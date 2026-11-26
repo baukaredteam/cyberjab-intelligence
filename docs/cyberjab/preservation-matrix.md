@@ -1,6 +1,6 @@
 # Upstream feature preservation matrix
 
-Initial source inventory at the pinned commit. Every runtime row is pending. Navigation is a starting index. API, CLI, background and provider-only behavior needs independent review.
+Initial source inventory at the pinned commit. QA ran a focused test batch. The end-to-end acceptance checks below remain pending. Record per-workspace results for navigation, secondary controls, settings, empty and error states, and server authorization. Runtime route registration, CLI, background and provider-only behavior require separate checks.
 
 | Upstream surface | Evidence | Runtime acceptance |
 | --- | --- | --- |

@@ -1,6 +1,14 @@
 # Workforce access and customer isolation
 
-Status: proposed controls, pending independent review and implementation.
+Status: design revised after initial QA review. Independent re-verification and implementation are pending.
+
+## M0 security findings
+
+1. **Workforce identity.** Upstream `backend/main.py` uses `_enforce_server_mode_auth` for team-server API sessions. In workstation mode `get_current_user` can return the synthetic local administrator. Every customer-scoped entry point must require team-server mode, a verified workforce session and an explicit current customer permission. A platform administrator manages grants and does not inherit customer read access. In workstation mode, both the MSSP navigation and the corresponding API are unavailable. Preserve upstream workstation behavior.
+2. **Customer-private storage and discovery.** Keep MSSP private data in an additive store. Legacy global history, indexing, shared AI state and search paths receive no customer-private records. Search and list queries apply customer authorization before calculating results, counts or facets. Customer-private search and caching are outside the first M1 slice. Before adding caching, partition on customer, permission scope and revision, and test cache behavior after a grant changes.
+3. **Model egress.** Disable outbound inference for any analysis with customer-private context by default. Accept only a synthetic fixture adapter in development and verification. A separate reviewed policy must authorize any additional adapter. Verify that a configured upstream provider, retry, fallback or asynchronous execution cannot send customer-private inputs.
+
+Additional review items include grant revocation during queued work, file and export permissions, retention enforcement and audit integrity. Each scoped artifact must retain its authorization context through regeneration, preview and download.
 
 ## Data and trust
 
