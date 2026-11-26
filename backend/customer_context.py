@@ -1318,7 +1318,7 @@ class CustomerContext:
                 "SELECT state,note FROM revision_telemetry WHERE revision_id=?", (verified["id"],)).fetchall()
             active = (pir["active_revision_id"] == revision["id"]
                       and self._pir_status(pir, revision) == "ACTIVE")
-            effective, overall, codes = self._relevance_effective(fields, state, telemetry, active)
+            codes = self._relevance_effective(fields, state, telemetry, active)[2]
             db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
                        "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
                        "inventory_revision_id,reason_code,supersedes_id,created_at,created_by) "
