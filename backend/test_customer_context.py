@@ -1152,6 +1152,10 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(no_scope["overall"], "UNKNOWN")
         self.assertIsNone(no_scope["telemetry_scope"])
 
+        pending = self.create_pir(active=False)
+        inactive = self.assess(pending, pir_revision_id=pending["revision"]["id"])
+        self.assertEqual(inactive["reason_codes"], ["TELEMETRY_UNOBSERVED", "PIR_NOT_ACTIVE"])
+
         scoped = self.assess(pir, telemetry_feasibility="PARTIAL", telemetry_scope=self.scope())
         self.assertEqual(scoped["effective"]["telemetry_feasibility"], "PARTIAL")
         self.assertEqual(scoped["reason_codes"], [])
