@@ -54,7 +54,10 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ mode: newMode })
             });
-            if (!res.ok) throw new Error(`Failed to change mode (HTTP ${res.status})`);
+            if (!res.ok) {
+                const error = await res.json().catch(() => ({}));
+                throw new Error(typeof error.detail === 'string' ? error.detail : `Failed to change mode (HTTP ${res.status})`);
+            }
             deploymentState = await res.json();
             window.MANTIS_DEPLOYMENT = deploymentState;
             applyModeClasses();

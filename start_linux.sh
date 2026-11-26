@@ -24,15 +24,15 @@ if ! command -v pip3 &> /dev/null && ! python3 -m pip --version &> /dev/null; th
 fi
 
 # Parse CLI arguments
-MANTIS_MODE=""
+REQUESTED_MODE=""
 MANTIS_RECONFIG=""
 for arg in "$@"; do
     case "$arg" in
         --server|-s)
-            MANTIS_MODE="server"
+            REQUESTED_MODE="server"
             ;;
         --workstation|-w)
-            MANTIS_MODE="workstation"
+            REQUESTED_MODE="workstation"
             ;;
         --setup|--reconfigure)
             MANTIS_RECONFIG=1
@@ -67,9 +67,10 @@ else
 fi
 
 # Prompt for deployment mode if unset
-EXISTING_MODE=$(python3 -c "import deployment_config; print(deployment_config.get_deployment_mode())" 2>/dev/null || echo "workstation")
+if [ -n "$REQUESTED_MODE" ]; then export MANTIS_MODE="$REQUESTED_MODE"; fi
+EXISTING_MODE=$(python3 -c "import deployment_config; print(deployment_config.get_deployment_mode())") || exit 1
 
-if [ -n "$MANTIS_RECONFIG" ] || { [ -z "$MANTIS_MODE" ] && ! grep -q "^MANTIS_MODE=" "$REPO_ROOT/.env" 2>/dev/null; }; then
+if [ -n "$MANTIS_RECONFIG" ] || { [ -z "${MANTIS_MODE:-}" ] && ! grep -q "^MANTIS_MODE=" "$REPO_ROOT/.env" 2>/dev/null; }; then
     if [ -t 0 ]; then
         echo ""
         echo "======================================================================"
@@ -89,11 +90,14 @@ if [ -n "$MANTIS_RECONFIG" ] || { [ -z "$MANTIS_MODE" ] && ! grep -q "^MANTIS_MO
     fi
 fi
 
-if [ -n "$MANTIS_MODE" ]; then
-    python3 -c "import deployment_config; deployment_config.set_deployment_mode('$MANTIS_MODE')" 2>/dev/null
+if [ -n "${MANTIS_MODE:-}" ]; then
+    export MANTIS_MODE
+    python3 -c "import deployment_config; deployment_config.set_deployment_mode(__import__('os').environ['MANTIS_MODE'])" || exit 1
 else
     MANTIS_MODE="$EXISTING_MODE"
 fi
+MANTIS_MODE=$(python3 -c "import deployment_config; print(deployment_config.get_deployment_mode())") || exit 1
+export MANTIS_MODE
 
 echo "Active Deployment Mode: [$MANTIS_MODE]"
 

@@ -1,0 +1,148 @@
+"""Deployment policy contracts, using disposable configuration only."""
+import os
+import unittest
+import tempfile
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from unittest.mock import patch
+
+import deployment_config as config
+
+
+class DeploymentAPITests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = Path(self.folder.name) / ".env"
+        self.path.write_text("MANTIS_MODE=server\nOTHER=fixture\n")
+        self.path_patch = patch.object(config, "ENV_PATH", str(self.path))
+        self.path_patch.start()
+
+    def tearDown(self):
+        self.path_patch.stop()
+        self.folder.cleanup()
+
+    def client(self, user):
+        from deployment_routes import build_router
+        def identity():
+            if user is None:
+                raise HTTPException(status_code=401, detail="Authentication required")
+            return user
+        app = FastAPI()
+        app.include_router(build_router(identity))
+        return TestClient(app)
+
+    def test_missing_session_is_rejected(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client(None) as client:
+            before = self.path.read_bytes()
+            self.assertEqual(client.post("/api/config/deployment/mode", json={"mode": "server"}).status_code, 401)
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_admin_can_confirm_server_without_writing(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client({"role": "admin"}) as client:
+            before = self.path.read_bytes()
+            response = client.post("/api/config/deployment/mode", json={"mode": "team"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["mode"], "server")
+            self.assertTrue(response.json()["is_server"])
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_server_policy_cannot_be_changed_through_web(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client({"role": "admin"}) as client:
+            before = self.path.read_bytes()
+            self.assertEqual(client.post("/api/config/deployment/mode", json={"mode": "workstation"}).status_code, 400)
+            self.assertEqual(config.get_deployment_mode(), "server")
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_invalid_schema_never_writes(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client({"role": "admin"}) as client:
+            before = self.path.read_bytes()
+            for value in ["unsupported-mode", "", None, 12]:
+                with self.subTest(value=value):
+                    self.assertEqual(client.post("/api/config/deployment/mode", json={"mode": value}).status_code, 422)
+                    self.assertEqual(self.path.read_bytes(), before)
+
+    def test_workstation_stays_usable_and_transition_requires_restart(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "workstation"}), self.client({"role": "admin"}) as client:
+            self.assertEqual(client.post("/api/config/deployment/mode", json={"mode": "workstation"}).status_code, 200)
+            self.assertEqual(client.post("/api/config/deployment/mode", json={"mode": "server"}).status_code, 409)
+            self.assertEqual(config.get_deployment_mode(), "workstation")
+
+    def test_server_configuration_requires_an_administrator(self):
+        from deployment_routes import build_router
+        app = FastAPI()
+        app.include_router(build_router(lambda: {"id": "fixture", "role": "analyst"}))
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), TestClient(app) as client:
+            response = client.post("/api/config/deployment/mode", json={"mode": "server"})
+        self.assertEqual(response.status_code, 403)
+
+
+class ModeValidationTests(unittest.TestCase):
+    def test_explicit_invalid_startup_mode_has_no_workstation_fallback(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "unsupported-mode"}):
+            with self.assertRaises(ValueError):
+                config.get_deployment_mode()
+
+    def test_local_configuration_survives_new_process_in_both_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            backend = Path(folder) / "backend"
+            backend.mkdir()
+            shutil.copyfile(config.__file__, backend / "deployment_config.py")
+            path = Path(folder) / ".env"
+            path.write_text("OTHER=fixture\n MANTIS_MODE = workstation\nMANTIS_MODE=workstation\n")
+            env = dict(os.environ)
+            env.pop("MANTIS_MODE", None)
+            for mode in ["server", "workstation"]:
+                command = "import deployment_config as c; c.set_deployment_mode(__import__('sys').argv[1]); print(c.get_deployment_mode())"
+                saved = subprocess.run([sys.executable, "-c", command, mode], cwd=backend, env=env, capture_output=True, text=True)
+                self.assertEqual(saved.returncode, 0, saved.stderr)
+                restarted = subprocess.run([sys.executable, "-c", "import deployment_config as c; print(c.get_deployment_mode())"], cwd=backend, env=env, capture_output=True, text=True)
+                self.assertEqual(restarted.returncode, 0, restarted.stderr)
+                self.assertEqual(restarted.stdout.strip(), mode)
+                self.assertEqual(path.read_text(), f"OTHER=fixture\nMANTIS_MODE={mode}\n")
+
+    def test_read_failure_does_not_replace_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.mkdir()
+            with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
+                with self.assertRaises(OSError):
+                    config.set_deployment_mode("server")
+                self.assertEqual(config.get_deployment_mode(), "workstation")
+                self.assertTrue(path.is_dir())
+
+    def test_failed_persistence_does_not_change_active_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.write_text("MANTIS_MODE=workstation\nOTHER=fixture\n")
+            with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
+                with patch("os.replace", side_effect=OSError("fixture disk failure")):
+                    with self.assertRaises(OSError):
+                        config.set_deployment_mode("server")
+                self.assertEqual(config.get_deployment_mode(), "workstation")
+                self.assertEqual(path.read_text(), "MANTIS_MODE=workstation\nOTHER=fixture\n")
+
+    def test_invalid_setting_leaves_configuration_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.write_text("MANTIS_MODE=server\nOTHER=fixture\n")
+            before = path.read_bytes()
+            with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "server"}):
+                with self.assertRaises(ValueError):
+                    config.set_deployment_mode("unsupported-mode")
+                self.assertEqual(config.get_deployment_mode(), "server")
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_supported_modes_share_one_canonical_contract(self):
+        for value, expected in [("workstation", "workstation"), ("server", "server"),
+                                ("team", "server"), ("team_server", "server"),
+                                ("headless", "server"), (" SERVER ", "server")]:
+            with self.subTest(value=value):
+                self.assertEqual(config.normalize_deployment_mode(value), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

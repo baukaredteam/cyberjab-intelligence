@@ -2,6 +2,8 @@ import os
 import sys
 import shutil
 import logging
+import tempfile
+from contextlib import contextmanager
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 
@@ -48,7 +50,7 @@ def load_env_file() -> Dict[str, str]:
                     if k not in os.environ:
                         os.environ[k] = v
     except Exception as e:
-        logger.warning(f"Error loading .env file: {e}")
+        raise RuntimeError("Unable to load deployment configuration.") from e
     return loaded
 
 
@@ -56,12 +58,20 @@ def load_env_file() -> Dict[str, str]:
 load_env_file()
 
 
-def get_deployment_mode() -> str:
-    """Return 'server' or 'workstation' (default: workstation)."""
-    mode = os.environ.get("MANTIS_MODE", "").strip().lower()
+def normalize_deployment_mode(mode: str) -> str:
+    if not isinstance(mode, str):
+        raise ValueError("Deployment mode must be a supported string.")
+    mode = mode.strip().lower()
     if mode in ("server", "team_server", "team", "headless"):
         return "server"
-    return "workstation"
+    if mode == "workstation":
+        return mode
+    raise ValueError("Unsupported deployment mode. Use workstation or server.")
+
+
+def get_deployment_mode() -> str:
+    """Return 'server' or 'workstation' (default: workstation)."""
+    return normalize_deployment_mode(os.environ.get("MANTIS_MODE", "workstation"))
 
 
 def is_server_mode() -> bool:
@@ -69,43 +79,59 @@ def is_server_mode() -> bool:
     return get_deployment_mode() == "server"
 
 
-def set_deployment_mode(new_mode: str) -> str:
-    """Update MANTIS_MODE in os.environ and persist to .env file."""
-    mode = "server" if new_mode.lower() in ("server", "team", "team_server") else "workstation"
-    os.environ["MANTIS_MODE"] = mode
-
-    lines: List[str] = []
-    found = False
-    if os.path.exists(ENV_PATH):
-        try:
-            with open(ENV_PATH, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-        except Exception:
-            lines = []
-
-    new_lines = []
-    for line in lines:
-        if line.strip().startswith("MANTIS_MODE="):
-            new_lines.append(f"MANTIS_MODE={mode}\n")
-            found = True
+@contextmanager
+def _configuration_lock():
+    with open(ENV_PATH + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            if os.fstat(lock.fileno()).st_size == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         else:
-            new_lines.append(line)
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
-    if not found:
+
+def set_deployment_mode(new_mode: str) -> str:
+    """Persist a trusted local startup choice before updating this process."""
+    mode = normalize_deployment_mode(new_mode)
+    with _configuration_lock():
+        try:
+            with open(ENV_PATH, "r", encoding="utf-8") as source:
+                lines = source.readlines()
+        except FileNotFoundError:
+            lines = []
+        new_lines = []
+        for line in lines:
+            key = line.strip().split("=", 1)[0].strip()
+            if key != "MANTIS_MODE":
+                new_lines.append(line)
         if new_lines and not new_lines[-1].endswith("\n"):
             new_lines[-1] += "\n"
-        new_lines.append(f"\n# Deployment Mode (workstation | server)\nMANTIS_MODE={mode}\n")
-
-    try:
-        with open(ENV_PATH, "w", encoding="utf-8") as f:
-            f.writelines(new_lines)
-    except Exception as e:
-        logger.warning(f"Failed to write MANTIS_MODE to .env: {e}")
-
-    # Ensure folders are provisioned if server mode
-    if mode == "server":
-        ensure_server_directories()
-
+        new_lines.append(f"MANTIS_MODE={mode}\n")
+        descriptor, temporary = tempfile.mkstemp(prefix=".mantis-env-", dir=os.path.dirname(ENV_PATH))
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+                target.writelines(new_lines)
+                target.flush()
+                os.fsync(target.fileno())
+            if os.path.exists(ENV_PATH):
+                shutil.copymode(ENV_PATH, temporary)
+            os.replace(temporary, ENV_PATH)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        os.environ["MANTIS_MODE"] = mode
     return mode
 
 

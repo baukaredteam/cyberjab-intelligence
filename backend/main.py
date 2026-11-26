@@ -549,25 +549,9 @@ def startup_status():
     return {"tasks": dict(_startup_status)}
 
 
-class DeploymentModeRequest(BaseModel):
-    mode: str
-
-
 @app.get("/api/config/deployment")
 def get_deployment_config():
     """Returns deployment mode (workstation vs server), tool auto-detection, and staging paths."""
-    return deployment_config.get_deployment_summary()
-
-
-@app.post("/api/config/deployment/mode")
-def set_deployment_mode_endpoint(req: DeploymentModeRequest):
-    """Updates deployment mode (workstation vs server) and persists to .env."""
-    if deployment_config.is_server_mode() and req.mode.lower() == "workstation":
-        raise HTTPException(
-            status_code=400,
-            detail="Switching to Workstation mode from the web interface is disabled while running in Team Server mode. Configure MANTIS_MODE at startup via run.bat or .env."
-        )
-    mode = deployment_config.set_deployment_mode(req.mode)
     return deployment_config.get_deployment_summary()
 
 
@@ -640,6 +624,9 @@ def require_admin_user(current_user: Dict[str, Any] = Depends(get_current_user))
         raise HTTPException(status_code=403, detail="Administrator role required.")
     return current_user
 
+
+from deployment_routes import build_router as build_deployment_router
+app.include_router(build_deployment_router(get_current_user))
 
 from ti_cases_routes import build_router as build_ti_cases_router
 app.include_router(build_ti_cases_router(get_current_user, require_admin_user))
