@@ -122,17 +122,55 @@ def set_deployment_mode(new_mode: str) -> str:
         descriptor, temporary = tempfile.mkstemp(prefix=".mantis-env-", dir=os.path.dirname(ENV_PATH))
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+                if os.path.exists(ENV_PATH):
+                    _preserve_configuration_permissions(ENV_PATH, temporary)
                 target.writelines(new_lines)
                 target.flush()
                 os.fsync(target.fileno())
-            if os.path.exists(ENV_PATH):
-                shutil.copymode(ENV_PATH, temporary)
             os.replace(temporary, ENV_PATH)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
         os.environ["MANTIS_MODE"] = mode
     return mode
+
+
+def _preserve_configuration_permissions(source: str, target: str) -> None:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        get_security = security.GetFileSecurityW
+        get_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        get_security.restype = wintypes.BOOL
+        set_security = security.SetFileSecurityW
+        set_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+        set_security.restype = wintypes.BOOL
+        get_control = security.GetSecurityDescriptorControl
+        get_control.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.WORD),
+                               ctypes.POINTER(wintypes.DWORD)]
+        get_control.restype = wintypes.BOOL
+        size = wintypes.DWORD()
+        get_security(source, 7, None, 0, ctypes.byref(size))
+        if not size.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        descriptor = ctypes.create_string_buffer(size.value)
+        if not get_security(source, 7, descriptor, size.value, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not get_control(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        protection = 0x80000000 if control.value & 0x1000 else 0x20000000
+        if not set_security(target, 7 | protection, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        metadata = os.stat(source)
+        os.chown(target, metadata.st_uid, metadata.st_gid)
+        shutil.copystat(source, target)
+        if hasattr(os, "listxattr"):
+            for attribute in os.listxattr(source):
+                os.setxattr(target, attribute, os.getxattr(source, attribute))
 
 
 def ensure_server_directories() -> Dict[str, str]:

@@ -1,12 +1,33 @@
 """Deployment policy API; identity is supplied by the application's session resolver."""
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, StrictStr, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, StrictStr
+try:
+    from pydantic import field_validator
+except ImportError:
+    from pydantic import validator as field_validator
 
 import deployment_config
 
 logger = logging.getLogger("mantis.deployment")
+
+
+async def audit_deployment_policy(request: Request, call_next):
+    if request.method != "POST" or request.url.path != "/api/config/deployment/mode":
+        return await call_next(request)
+    mode = deployment_config.get_deployment_mode()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        logger.info("Deployment policy decision", extra={
+            "actor": getattr(request.state, "deployment_actor", None),
+            "effective_mode": mode, "configured_mode": mode,
+            "decision_status": status,
+        })
 
 
 class DeploymentModeRequest(BaseModel):
@@ -21,18 +42,20 @@ class DeploymentModeRequest(BaseModel):
 def build_router(get_current_user):
     router = APIRouter()
 
-    @router.post("/api/config/deployment/mode")
-    def set_deployment_mode(req: DeploymentModeRequest, user=Depends(get_current_user)):
+    def deployment_admin(request: Request, user=Depends(get_current_user)):
+        request.state.deployment_actor = user.get("id")
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Administrator role required.")
+        return user
+
+    @router.post("/api/config/deployment/mode")
+    def set_deployment_mode(req: DeploymentModeRequest, user=Depends(deployment_admin)):
         current = deployment_config.get_deployment_mode()
         if req.mode != current:
-            logger.warning("Deployment transition denied actor=%s mode=%s", user.get("id"), current)
             raise HTTPException(
                 status_code=400 if current == "server" else 409,
                 detail="Configure MANTIS_MODE using the local launcher or .env and restart MANTIS. Web mode changes are disabled.",
             )
-        logger.info("Deployment policy unchanged actor=%s mode=%s", user.get("id"), current)
         return deployment_config.get_deployment_summary()
 
     return router

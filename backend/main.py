@@ -289,6 +289,8 @@ def _enforce_server_mode_auth(request: Request) -> None:
 
 
 app = FastAPI(title="MANTIS", dependencies=[Depends(_enforce_server_mode_auth)])
+from deployment_routes import audit_deployment_policy
+app.middleware("http")(audit_deployment_policy)
 import tg_mtproto
 app.include_router(tg_mtproto.router)
 _background_updates_started = False

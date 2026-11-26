@@ -79,7 +79,7 @@ python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 9999
 | RE tools | Enter the path, or browse | Auto-detected from `backend/data/tools/` or `PATH` |
 | Samples and stealer logs | Browse locally or drag and drop | `backend/data/staging/` drop zones |
 
-You can switch modes later in **Settings -> Deployment Mode** without restarting the server, and check tool discovery and staging counts there.
+Use the local launcher `--server` / `--workstation`, or configure `MANTIS_MODE` locally and restart all workers to change modes. **Settings -> Deployment Mode** still shows tool discovery and staging counts; web mode transitions are rejected. See [deployment policy](deployment-policy.md).
 
 ## 4. First sign-in (Team Server)
 

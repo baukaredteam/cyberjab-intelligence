@@ -26,14 +26,30 @@ class DeploymentAPITests(unittest.TestCase):
         self.folder.cleanup()
 
     def client(self, user):
-        from deployment_routes import build_router
+        from deployment_routes import build_router, audit_deployment_policy
         def identity():
             if user is None:
                 raise HTTPException(status_code=401, detail="Authentication required")
             return user
         app = FastAPI()
+        app.middleware("http")(audit_deployment_policy)
         app.include_router(build_router(identity))
         return TestClient(app)
+
+    def test_decisions_are_audited_without_request_contents(self):
+        for user, mode, status in [(None, "server", 401), ({"id": "fixture", "role": "analyst"}, "server", 403),
+                                   ({"id": "fixture", "role": "admin"}, "", 422),
+                                   ({"id": "fixture", "role": "admin"}, "workstation", 400),
+                                   ({"id": "fixture", "role": "admin"}, "server", 200)]:
+            with self.subTest(status=status), patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client(user) as client:
+                with self.assertLogs("mantis.deployment", level="INFO") as captured:
+                    response = client.post("/api/config/deployment/mode", json={"mode": mode})
+                self.assertEqual(response.status_code, status)
+                record = captured.records[-1]
+                self.assertEqual(record.decision_status, status)
+                self.assertEqual(record.effective_mode, "server")
+                self.assertEqual(record.configured_mode, "server")
+                self.assertEqual(record.getMessage(), "Deployment policy decision")
 
     def test_missing_session_is_rejected(self):
         with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client(None) as client:
@@ -81,6 +97,49 @@ class DeploymentAPITests(unittest.TestCase):
 
 
 class ModeValidationTests(unittest.TestCase):
+    def test_competing_writer_cannot_change_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.write_text("MANTIS_MODE=workstation\nOTHER=fixture\n")
+            with open(str(path) + ".lock", "w+b") as lock:
+                lock.write(b"0")
+                lock.flush()
+                lock.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
+                        with self.assertRaises(OSError):
+                            config.set_deployment_mode("server")
+                        self.assertEqual(config.get_deployment_mode(), "workstation")
+                        self.assertEqual(path.read_text(), "MANTIS_MODE=workstation\nOTHER=fixture\n")
+                finally:
+                    if os.name == "nt":
+                        lock.seek(0)
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+    @unittest.skipUnless(os.name == "nt", "Windows DACL contract")
+    def test_existing_protected_dacl_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.write_text("MANTIS_MODE=workstation\nOTHER=fixture\n")
+            env = dict(os.environ, CTI13_ACL_FIXTURE=str(path))
+            inspect_acl = "$a=Get-Acl -LiteralPath $env:CTI13_ACL_FIXTURE; $a.Owner; $a.Group; $a.AreAccessRulesProtected; $a.AccessToString"
+            protect = "$p=$env:CTI13_ACL_FIXTURE; $a=Get-Acl -LiteralPath $p; $a.SetAccessRuleProtection($true,$true); Set-Acl -LiteralPath $p -AclObject $a; " + inspect_acl
+            before = subprocess.run(["powershell", "-NoProfile", "-Command", protect], env=env, capture_output=True)
+            self.assertEqual(before.returncode, 0, before.stderr)
+            with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
+                config.set_deployment_mode("server")
+            after = subprocess.run(["powershell", "-NoProfile", "-Command", inspect_acl], env=env, capture_output=True)
+            self.assertEqual(after.returncode, 0, after.stderr)
+            self.assertEqual(after.stdout.strip(), before.stdout.strip())
+
     def test_explicit_invalid_startup_mode_has_no_workstation_fallback(self):
         with patch.dict(os.environ, {"MANTIS_MODE": "unsupported-mode"}):
             with self.assertRaises(ValueError):
