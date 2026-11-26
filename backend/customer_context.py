@@ -24,6 +24,8 @@ MAPPING_STATUSES = ("UNVERIFIED", "VERIFIED", "REJECTED")
 TELEMETRY_STATES = ("AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN")
 PIR_STATUSES = ("DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED")
 PIR_PRIORITIES = ("P1", "P2", "P3")
+APPLICABILITY_VALUES = ("MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN")
+ALIGNMENT_VALUES = ("ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN")
 
 
 class ContextError(Exception):
@@ -151,6 +153,13 @@ SCHEMA = [
     "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
     "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
     "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
+    "CREATE TABLE relevance_assessments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), pir_revision_id TEXT NOT NULL REFERENCES pir_revisions(id), evidence_record_id TEXT, claim_id TEXT, applicability TEXT NOT NULL CHECK(applicability IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), pir_alignment TEXT NOT NULL CHECK(pir_alignment IN ('ALIGNED','PARTIAL','NOT_ALIGNED','UNKNOWN')), telemetry_feasibility TEXT NOT NULL CHECK(telemetry_feasibility IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), inventory_revision_id TEXT REFERENCES inventory_revisions(id), reason_code TEXT, supersedes_id TEXT REFERENCES relevance_assessments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)))",
+    "CREATE INDEX relevance_assessments_pir ON relevance_assessments(pir_revision_id, id)",
+    "CREATE TRIGGER relevance_assessments_update_immutable BEFORE UPDATE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
+    "CREATE TRIGGER relevance_assessments_delete_immutable BEFORE DELETE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
+    "CREATE TRIGGER relevance_assessments_insert_existing BEFORE INSERT ON relevance_assessments WHEN EXISTS (SELECT 1 FROM relevance_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Relevance assessment already exists'); END",
+    "CREATE TRIGGER relevance_assessments_scope_insert BEFORE INSERT ON relevance_assessments WHEN NOT EXISTS (SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Relevance assessment scope is invalid'); END",
+    "CREATE TRIGGER relevance_assessments_supersedes_insert BEFORE INSERT ON relevance_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relevance_assessments s JOIN pir_revisions sr ON sr.id=s.pir_revision_id WHERE s.id=NEW.supersedes_id AND s.customer_id=NEW.customer_id AND sr.pir_id=(SELECT pir_id FROM pir_revisions WHERE id=NEW.pir_revision_id)) BEGIN SELECT RAISE(ABORT,'Superseded assessment is invalid'); END",
 ]
 
 # Trusted-writer boundary: a draft insert, an active-pointer swap and a later approval UPDATE cannot
@@ -1169,6 +1178,185 @@ class CustomerContext:
             return self._pir_view(db, db.execute("SELECT * FROM pirs WHERE id=?", (pir["id"],)).fetchone())
         return self.run(actor, "pir.retire", write, customer_id=customer_id, entity_type="pir",
                         entity_id=_canonical_uuid(pir_id), request_id=request_id)
+
+    # --- Relevance assessments ------------------------------------------
+
+    @staticmethod
+    def _relevance_payload(body):
+        body = _mapping(body, "relevance assessment", {
+            "claim_id", "evidence_record_id", "pir_revision_id", "applicability", "pir_alignment",
+            "telemetry_feasibility", "rationale", "supersedes_id"})
+
+        def identifier(value, label):
+            if value is None:
+                return None
+            canonical = _canonical_uuid(value)
+            if canonical is None:
+                raise ContextError(422, "Invalid " + label, "VALIDATION")
+            return canonical
+
+        claim = identifier(body.get("claim_id"), "claim_id")
+        evidence = identifier(body.get("evidence_record_id"), "evidence_record_id")
+        if (claim is None) == (evidence is None):
+            raise ContextError(422, "Exactly one of claim_id and evidence_record_id is required", "VALIDATION")
+        applicability = body.get("applicability")
+        alignment = body.get("pir_alignment")
+        feasibility = body.get("telemetry_feasibility")
+        if applicability not in APPLICABILITY_VALUES or alignment not in ALIGNMENT_VALUES \
+                or feasibility not in TELEMETRY_STATES:
+            raise ContextError(422, "Invalid relevance dimension", "VALIDATION")
+        return {"claim_id": claim, "evidence_record_id": evidence,
+                "pir_revision_id": body.get("pir_revision_id"), "applicability": applicability,
+                "pir_alignment": alignment, "telemetry_feasibility": feasibility,
+                "rationale": _text(body.get("rationale"), "rationale", 2000),
+                "supersedes_id": identifier(body.get("supersedes_id"), "supersedes_id")}
+
+    def _inventory_state(self, db, customer_id):
+        verified = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? AND status='VERIFIED' "
+                              "ORDER BY revision DESC LIMIT 1", (customer_id,)).fetchone()
+        if verified is not None:
+            age = max(0, (self._now().date() - datetime.fromisoformat(verified["verified_at"]).date()).days)
+            return ("VERIFIED" if age <= self.max_age_days else "STALE"), verified
+        draft = db.execute("SELECT 1 FROM inventory_revisions WHERE customer_id=? AND status='DRAFT' LIMIT 1",
+                           (customer_id,)).fetchone()
+        return ("DRAFT_ONLY" if draft is not None else "NONE"), None
+
+    @staticmethod
+    def _relevance_effective(values, inventory_state, telemetry, pir_active):
+        applicability = values["applicability"]
+        alignment = values["pir_alignment"]
+        feasibility = values["telemetry_feasibility"]
+        codes = []
+        if inventory_state in ("NONE", "DRAFT_ONLY"):
+            codes.append("INVENTORY_MISSING")
+            applicability = feasibility = "UNKNOWN"
+        elif inventory_state == "STALE":
+            codes.append("INVENTORY_STALE")
+            applicability = feasibility = "UNKNOWN"
+        elif not telemetry:
+            feasibility = "UNKNOWN"
+        elif feasibility == "UNAVAILABLE" and not any(
+                row["state"] == "UNAVAILABLE" and row["note"].strip() for row in telemetry):
+            feasibility = "UNKNOWN"
+        if not pir_active:
+            codes.append("PIR_NOT_ACTIVE")
+            alignment = "UNKNOWN"
+        dimensions = (applicability, alignment, feasibility)
+        if "UNKNOWN" in dimensions:
+            overall = "UNKNOWN"
+        elif applicability == "NOT_MATCHED":
+            overall = "NOT_MATCHED"
+        elif dimensions == ("MATCHED", "ALIGNED", "AVAILABLE"):
+            overall = "MATCHED"
+        else:
+            overall = "PARTIALLY_MATCHED"
+        return {"applicability": applicability, "pir_alignment": alignment,
+                "telemetry_feasibility": feasibility}, overall, codes
+
+    def _relevance_views(self, db, rows, pir):
+        state, verified = self._inventory_state(db, pir["customer_id"])
+        telemetry = [] if verified is None else db.execute(
+            "SELECT state,note FROM revision_telemetry WHERE revision_id=?", (verified["id"],)).fetchall()
+        revisions = {revision["id"]: revision for revision in db.execute(
+            "SELECT * FROM pir_revisions WHERE pir_id=?", (pir["id"],))}
+        items = []
+        for row in rows:
+            revision = revisions.get(row["pir_revision_id"])
+            active = (revision is not None and pir["active_revision_id"] == revision["id"]
+                      and self._pir_status(pir, revision) == "ACTIVE")
+            effective, overall, codes = self._relevance_effective(row, state, telemetry, active)
+            if row["inventory_revision_id"] is None:
+                revision_state = state
+            elif verified is not None and row["inventory_revision_id"] == verified["id"]:
+                revision_state = state
+            else:
+                revision_state = "SUPERSEDED"
+            items.append({
+                "id": row["id"], "customer_id": row["customer_id"],
+                "pir_revision_id": row["pir_revision_id"],
+                "evidence_record_id": row["evidence_record_id"], "claim_id": row["claim_id"],
+                "supersedes_id": row["supersedes_id"], "rationale": row["rationale"],
+                "inventory_revision_id": row["inventory_revision_id"],
+                "inventory_revision_state": revision_state,
+                "recorded": {"applicability": row["applicability"], "pir_alignment": row["pir_alignment"],
+                             "telemetry_feasibility": row["telemetry_feasibility"]},
+                "effective": effective, "overall": overall,
+                "reason_code": codes[0] if codes else None, "reason_codes": codes,
+                "created_at": row["created_at"], "created_by": row["created_by"]})
+        return items
+
+    def create_relevance_assessment(self, actor, customer_id, pir_id, body, request_id=None):
+        assessment_id = str(uuid4())
+        audit_fields = {}
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_MANAGE")
+            fields = self._relevance_payload(body)
+            customer = _canonical_uuid(customer_id)
+            pir = self._pir_row(db, customer, pir_id)
+            if fields["pir_revision_id"] is None:
+                if pir["active_revision_id"] is None:
+                    raise ContextError(409, "PIR has no active revision", "CONFLICT")
+                revision_id = pir["active_revision_id"]
+            else:
+                revision_id = _canonical_uuid(fields["pir_revision_id"])
+                if revision_id is None:
+                    raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+            revision = db.execute("SELECT * FROM pir_revisions WHERE id=? AND pir_id=?",
+                                  (revision_id, pir["id"])).fetchone()
+            if revision is None:
+                raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+            if fields["supersedes_id"] is not None:
+                prior = db.execute(
+                    "SELECT r.pir_id FROM relevance_assessments s JOIN pir_revisions r ON r.id=s.pir_revision_id "
+                    "WHERE s.id=? AND s.customer_id=?", (fields["supersedes_id"], customer)).fetchone()
+                if prior is None or prior["pir_id"] != pir["id"]:
+                    raise ContextError(422, "Unknown superseded assessment", "VALIDATION")
+            state, verified = self._inventory_state(db, customer)
+            telemetry = [] if verified is None else db.execute(
+                "SELECT state,note FROM revision_telemetry WHERE revision_id=?", (verified["id"],)).fetchall()
+            active = (pir["active_revision_id"] == revision["id"]
+                      and self._pir_status(pir, revision) == "ACTIVE")
+            effective, overall, codes = self._relevance_effective(fields, state, telemetry, active)
+            db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
+                       "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
+                       "inventory_revision_id,reason_code,supersedes_id,created_at,created_by) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (assessment_id, customer, revision["id"], fields["evidence_record_id"],
+                        fields["claim_id"], fields["applicability"], fields["pir_alignment"],
+                        fields["telemetry_feasibility"], fields["rationale"],
+                        verified["id"] if verified is not None else None, codes[0] if codes else None,
+                        fields["supersedes_id"], self.now(), actor))
+            audit_fields.update(entity_id=assessment_id, revision=revision["revision"])
+            row = db.execute("SELECT * FROM relevance_assessments WHERE id=?", (assessment_id,)).fetchone()
+            return self._relevance_views(db, [row], pir)[0]
+        return self.run(actor, "relevance.create", write, customer_id=customer_id,
+                        entity_type="relevance_assessment", request_id=request_id,
+                        audit_fields=audit_fields)
+
+    def list_relevance_assessments(self, actor, customer_id, pir_id, limit=50, offset=0, request_id=None):
+        if (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100
+                or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+        audit_fields = {}
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            pir = self._pir_row(db, customer, pir_id)
+            total = db.execute("SELECT count(*) FROM relevance_assessments s JOIN pir_revisions r "
+                               "ON r.id=s.pir_revision_id WHERE r.pir_id=?", (pir["id"],)).fetchone()[0]
+            rows = db.execute("SELECT s.* FROM relevance_assessments s JOIN pir_revisions r "
+                              "ON r.id=s.pir_revision_id WHERE r.pir_id=? ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
+                              (pir["id"], limit, offset)).fetchall()
+            active = db.execute("SELECT id,revision FROM pir_revisions WHERE id=?",
+                                (pir["active_revision_id"],)).fetchone() if pir["active_revision_id"] else None
+            audit_fields.update(entity_id=active["id"] if active is not None else None,
+                                revision=active["revision"] if active is not None else None)
+            return {"items": self._relevance_views(db, rows, pir), "total": total}
+        return self.run(actor, "relevance.list", read, customer_id=customer_id,
+                        entity_type="pir_revision", request_id=request_id, audit_fields=audit_fields)
 
     # --- Capabilities and audit -----------------------------------------
 

@@ -989,5 +989,411 @@ class PIRLifecycleTests(unittest.TestCase):
                           if any(word in column.lower() for word in ("token", "password", "secret", "api_key"))})
 
 
+class RelevanceTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name) / "private"
+        self.now = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
+        self.registry = CustomerRegistry(self.root / "registry.db", USERS.get)
+        self.context_path = self.root / "context.db"
+        self.context = CustomerContext(self.context_path, USERS.get, self.registry.open,
+                                       now=lambda: self.now,
+                                       grant_lookup=self.registry.administration)
+        self.registry.set_create_permission("admin", "analyst_a", True)
+        self.registry.set_create_permission("admin", "analyst_b", True)
+        self.a = self.registry.create("analyst_a", "Synthetic A", "private fixture A")["id"]
+        self.b = self.registry.create("analyst_b", "Synthetic B", "private fixture B")["id"]
+        self.registry.set_grant("admin", self.a, "verifier", True)
+        for actor, target, capability in (
+                ("admin", "analyst_a", "INVENTORY_MANAGE"), ("admin", "analyst_a", "PIR_MANAGE"),
+                ("admin", "verifier", "INVENTORY_VERIFY"), ("admin", "verifier", "PIR_APPROVE")):
+            self.context.set_capability(actor, target, capability, True)
+        self.values = self.dictionary()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def dictionary(self):
+        one = self.context.create_instance("admin", "Synthetic Console 1", "EU managed console", "7.5")
+        domain = self.context.create_domain("admin", one["id"], "Events", "primary", 30)
+        log_source = self.context.create_log_source("admin", one["id"], "Windows Security",
+                                                    "Microsoft Windows Security Event Log", "7.5",
+                                                    "Microsoft", "Windows")
+        category = self.context.create_event_category("admin", one["id"], "auth", "Authentication", None)
+        return {"one": one, "domain": domain, "log_source": log_source, "category": category}
+
+    def inventory_body(self, telemetry=True, state="PARTIAL", note="process creation only; no command line"):
+        body = {
+            "source_note": "manual console walkthrough, synthetic fixture",
+            "bindings": [{"instance_id": self.values["one"]["id"], "domain_id": self.values["domain"]["id"]}],
+            "log_sources": [{"log_source_type_id": self.values["log_source"]["id"]}],
+            "event_categories": [{"event_category_id": self.values["category"]["id"]}],
+            "field_mappings": [{"instance_id": self.values["one"]["id"], "concept": "process_name",
+                                "qradar_field": "ProcessImage", "field_kind": "EVENT_FIELD"}],
+        }
+        if telemetry:
+            body["telemetry"] = [{
+                "instance_id": self.values["one"]["id"], "domain_id": self.values["domain"]["id"],
+                "log_source_type_id": self.values["log_source"]["id"],
+                "event_category_id": self.values["category"]["id"], "state": state,
+                "retention_days": 30, "observed_from": "2026-09-01", "observed_to": "2026-11-20",
+                "note": note}]
+        return body
+
+    def verified_inventory(self, telemetry=True, state="PARTIAL", note="process creation only; no command line"):
+        draft = self.context.create_inventory_revision("analyst_a", self.a, self.inventory_body(telemetry, state, note))
+        return self.context.verify_inventory_revision("verifier", self.a, draft["id"], "VERIFIED",
+                                                      "checked against console export")
+
+    def pir_body(self, **changes):
+        values = {
+            "decision": "Decide whether to fund EDR coverage for the finance segment",
+            "question": "Which finance-segment hosts lack process-lineage telemetry?",
+            "priority": "P1",
+            "valid_from": "2026-11-01",
+            "valid_until": "2027-03-01",
+            "review_interval_days": 30,
+            "rationale": "Budget decision due in Q1",
+        }
+        values.update(changes)
+        return values
+
+    def create_pir(self, active=True, **changes):
+        pir = self.context.create_pir("analyst_a", self.a, self.pir_body(**changes))
+        if active:
+            self.context.activate_pir_revision("verifier", self.a, pir["id"], pir["revision"]["id"])
+            pir = self.context.get_pir("analyst_a", self.a, pir["id"])
+            pir["revision"] = pir["active_revision"]
+        return pir
+
+    def empty_customer_pir(self):
+        customer = self.registry.create("analyst_a", "Synthetic Empty", "no inventory")["id"]
+        self.registry.set_grant("admin", customer, "verifier", True)
+        pir = self.context.create_pir("analyst_a", customer, self.pir_body())
+        self.context.activate_pir_revision("verifier", customer, pir["id"], pir["revision"]["id"])
+        return customer, self.context.get_pir("analyst_a", customer, pir["id"])
+
+    def relevance(self, **changes):
+        values = {"claim_id": str(uuid4()), "applicability": "MATCHED", "pir_alignment": "ALIGNED",
+                  "telemetry_feasibility": "AVAILABLE", "rationale": "claim matches P1 scope"}
+        values.update(changes)
+        return values
+
+    def assess(self, pir, customer=None, actor="analyst_a", **changes):
+        return self.context.create_relevance_assessment(
+            actor, customer or self.a, pir["id"], self.relevance(**changes))
+
+    def history(self, pir, customer=None, **kwargs):
+        return self.context.list_relevance_assessments("analyst_a", customer or self.a, pir["id"], **kwargs)
+
+    def test_no_inventory_downgrades_not_matched_and_orders_reason_codes(self):
+        draft = self.create_pir(active=False)
+        assessment = self.assess(draft, pir_revision_id=draft["revision"]["id"],
+                                 applicability="NOT_MATCHED", pir_alignment="NOT_ALIGNED",
+                                 telemetry_feasibility="UNAVAILABLE", rationale="quiet window, no events")
+        self.assertEqual(assessment["recorded"], {"applicability": "NOT_MATCHED", "pir_alignment": "NOT_ALIGNED",
+                                                  "telemetry_feasibility": "UNAVAILABLE"})
+        self.assertEqual(assessment["effective"], {"applicability": "UNKNOWN", "pir_alignment": "UNKNOWN",
+                                                   "telemetry_feasibility": "UNKNOWN"})
+        self.assertEqual((assessment["overall"], assessment["reason_code"]), ("UNKNOWN", "INVENTORY_MISSING"))
+        self.assertEqual(assessment["reason_codes"], ["INVENTORY_MISSING", "PIR_NOT_ACTIVE"])
+        self.assertIsNone(assessment["inventory_revision_id"])
+        self.assertEqual(assessment["inventory_revision_state"], "NONE")
+
+        active = self.create_pir()
+        only_missing = self.assess(active)
+        self.assertEqual(only_missing["reason_codes"], ["INVENTORY_MISSING"])
+        self.assertEqual(only_missing["effective"]["pir_alignment"], "ALIGNED")
+        self.assertEqual(only_missing["overall"], "UNKNOWN")
+
+        self.context.create_inventory_revision("analyst_a", self.a, self.inventory_body())
+        draft_only = self.assess(active)
+        self.assertEqual(draft_only["inventory_revision_state"], "DRAFT_ONLY")
+        self.assertEqual(draft_only["reason_codes"], ["INVENTORY_MISSING"])
+
+    def test_stale_inventory_forces_unknown_with_inventory_stale(self):
+        revision = self.verified_inventory()
+        pir = self.create_pir()
+        self.now = self.now + timedelta(days=91)
+        assessment = self.assess(pir)
+        self.assertEqual(assessment["reason_codes"], ["INVENTORY_STALE"])
+        self.assertEqual(assessment["reason_code"], "INVENTORY_STALE")
+        self.assertEqual(assessment["effective"], {"applicability": "UNKNOWN", "pir_alignment": "ALIGNED",
+                                                   "telemetry_feasibility": "UNKNOWN"})
+        self.assertEqual(assessment["overall"], "UNKNOWN")
+        self.assertEqual(assessment["inventory_revision_id"], revision["id"])
+        self.assertEqual(assessment["inventory_revision_state"], "STALE")
+
+    def test_missing_telemetry_is_unknown_and_explicit_unavailable_is_preserved(self):
+        pir = self.create_pir()
+        self.verified_inventory(telemetry=False)
+        missing = self.assess(pir, telemetry_feasibility="UNAVAILABLE")
+        self.assertEqual(missing["recorded"]["telemetry_feasibility"], "UNAVAILABLE")
+        self.assertEqual(missing["effective"]["telemetry_feasibility"], "UNKNOWN")
+        self.assertEqual(missing["overall"], "UNKNOWN")
+        self.assertEqual(missing["reason_codes"], [])
+
+        self.verified_inventory(state="AVAILABLE", note="")
+        contradictory = self.assess(pir, telemetry_feasibility="UNAVAILABLE")
+        self.assertEqual(contradictory["effective"]["telemetry_feasibility"], "UNKNOWN")
+
+        self.verified_inventory(state="UNAVAILABLE", note="collector observed no events for this DSM")
+        explicit = self.assess(pir, telemetry_feasibility="UNAVAILABLE")
+        self.assertEqual(explicit["effective"]["telemetry_feasibility"], "UNAVAILABLE")
+        self.assertEqual(explicit["effective"]["applicability"], "MATCHED")
+
+        self.verified_inventory(state="PARTIAL", note="process creation only")
+        partial = self.assess(pir, telemetry_feasibility="PARTIAL")
+        self.assertEqual(partial["effective"]["telemetry_feasibility"], "PARTIAL")
+
+    def test_not_matched_requires_rationale_and_is_downgraded_without_inventory(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        for rationale in ("", "   ", None):
+            body = self.relevance(applicability="NOT_MATCHED")
+            if rationale is None:
+                body.pop("rationale")
+            else:
+                body["rationale"] = rationale
+            with self.subTest(rationale=rationale), self.assertRaises(ContextError) as rejected:
+                self.context.create_relevance_assessment("analyst_a", self.a, pir["id"], body)
+            self.assertEqual(rejected.exception.status, 422)
+        with self.assertRaises(ContextError) as partial:
+            self.context.create_relevance_assessment(
+                "analyst_a", self.a, pir["id"],
+                {"claim_id": str(uuid4()), "applicability": "PARTIALLY_MATCHED", "pir_alignment": "PARTIAL",
+                 "telemetry_feasibility": "PARTIAL", "rationale": ""})
+        self.assertEqual(partial.exception.status, 422)
+
+        customer, empty_pir = self.empty_customer_pir()
+        downgraded = self.assess(empty_pir, customer=customer, applicability="NOT_MATCHED",
+                                 pir_alignment="NOT_ALIGNED", telemetry_feasibility="UNAVAILABLE",
+                                 rationale="no matching events were observed")
+        self.assertEqual(downgraded["effective"]["applicability"], "UNKNOWN")
+        self.assertEqual(downgraded["overall"], "UNKNOWN")
+        self.assertEqual(downgraded["reason_codes"], ["INVENTORY_MISSING"])
+
+    def test_inactive_or_non_active_pir_forces_alignment_unknown(self):
+        self.verified_inventory()
+        active = self.create_pir()
+        second = self.context.create_pir_revision("analyst_a", self.a, active["id"],
+                                                  self.pir_body(decision="Revised decision"))
+        self.context.activate_pir_revision("verifier", self.a, active["id"], second["revision"]["id"])
+        stale_revision = self.assess(active, pir_revision_id=active["revision"]["id"])
+        self.assertEqual(stale_revision["effective"]["pir_alignment"], "UNKNOWN")
+        self.assertEqual(stale_revision["reason_codes"], ["PIR_NOT_ACTIVE"])
+
+        draft = self.create_pir(active=False)
+        scheduled = self.create_pir(valid_from="2027-05-01", valid_until="2027-09-01")
+        expired = self.create_pir()
+        retired = self.create_pir(decision="Retired decision")
+        self.context.retire_pir("verifier", self.a, retired["id"])
+        self.now = datetime(2027, 4, 1, 12, 0, tzinfo=timezone.utc)
+        self.verified_inventory()
+        for label, pir, revision in (
+                ("draft", draft, draft["revision"]["id"]),
+                ("scheduled", scheduled, scheduled["active_revision_id"]),
+                ("expired", expired, expired["active_revision_id"]),
+                ("retired", retired, retired["active_revision_id"])):
+            with self.subTest(pir=label):
+                assessment = self.assess(pir, pir_revision_id=revision, applicability="MATCHED",
+                                         pir_alignment="ALIGNED", telemetry_feasibility="PARTIAL")
+                self.assertEqual(assessment["effective"], {"applicability": "MATCHED",
+                                                           "pir_alignment": "UNKNOWN",
+                                                           "telemetry_feasibility": "PARTIAL"})
+                self.assertEqual((assessment["overall"], assessment["reason_codes"]),
+                                 ("UNKNOWN", ["PIR_NOT_ACTIVE"]))
+
+    def test_inventory_revision_is_recorded_and_superseded_after_new_verification(self):
+        first = self.verified_inventory()
+        pir = self.create_pir()
+        assessment = self.assess(pir)
+        self.assertEqual((assessment["inventory_revision_id"], assessment["inventory_revision_state"]),
+                         (first["id"], "VERIFIED"))
+        second = self.verified_inventory()
+        self.assertEqual(second["revision"], 2)
+        superseded = [item for item in self.history(pir)["items"] if item["id"] == assessment["id"]][0]
+        self.assertEqual((superseded["inventory_revision_id"], superseded["inventory_revision_state"]),
+                         (first["id"], "SUPERSEDED"))
+        newer = self.assess(pir)
+        self.assertEqual((newer["inventory_revision_id"], newer["inventory_revision_state"]),
+                         (second["id"], "VERIFIED"))
+        correction = self.assess(pir, supersedes_id=assessment["id"])
+        self.assertEqual(correction["supersedes_id"], assessment["id"])
+
+    def test_payload_validation_and_unknown_keys_are_rejected(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        for invalid in (
+                {"claim_id": None, "evidence_record_id": None},
+                {"claim_id": str(uuid4()), "evidence_record_id": str(uuid4())},
+                {"claim_id": "not-a-uuid"},
+                {"evidence_record_id": "not-a-uuid"},
+                {"applicability": "BOGUS"},
+                {"pir_alignment": "BOGUS"},
+                {"telemetry_feasibility": "BOGUS"},
+                {"supersedes_id": "not-a-uuid"},
+                {"supersedes_id": str(uuid4())},
+                {"unknown": "value"},
+                {"rationale": "x" * 2001}):
+            with self.subTest(invalid=invalid), self.assertRaises(ContextError) as rejected:
+                self.context.create_relevance_assessment("analyst_a", self.a, pir["id"],
+                                                         {**self.relevance(), **invalid})
+            self.assertEqual(rejected.exception.status, 422)
+        with self.assertRaises(ContextError) as foreign_revision:
+            self.context.create_relevance_assessment("analyst_a", self.a, pir["id"],
+                                                     self.relevance(pir_revision_id=str(uuid4())))
+        self.assertEqual(foreign_revision.exception.status, 409)
+        evidence = self.assess(pir, claim_id=None, evidence_record_id=str(uuid4()))
+        self.assertIsNone(evidence["claim_id"])
+        self.assertIsNotNone(evidence["evidence_record_id"])
+
+    def test_relevance_rows_are_append_only_and_scope_bound(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        assessment = self.assess(pir)
+        customer, foreign_pir = self.empty_customer_pir()
+        foreign = self.assess(foreign_pir, customer=customer)
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE relevance_assessments SET rationale='rewritten' WHERE id=?",
+                           (assessment["id"],))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM relevance_assessments WHERE id=?", (assessment["id"],))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT OR REPLACE INTO relevance_assessments(id,customer_id,pir_revision_id,"
+                           "evidence_record_id,claim_id,applicability,pir_alignment,telemetry_feasibility,"
+                           "rationale,inventory_revision_id,reason_code,supersedes_id,created_at,created_by) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (assessment["id"], self.a, pir["revision"]["id"], None, str(uuid4()), "MATCHED",
+                            "ALIGNED", "AVAILABLE", "rewritten", None, None, None,
+                            assessment["created_at"], "intruder"))
+            for evidence, claim in ((None, None), (str(uuid4()), str(uuid4()))):
+                with self.subTest(evidence=evidence, claim=claim), self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,"
+                               "evidence_record_id,claim_id,applicability,pir_alignment,telemetry_feasibility,"
+                               "rationale,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                               (str(uuid4()), self.a, pir["revision"]["id"], evidence, claim, "MATCHED",
+                                "ALIGNED", "AVAILABLE", "note", self.context.now(), "analyst_a"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,claim_id,"
+                           "applicability,pir_alignment,telemetry_feasibility,rationale,created_at,created_by) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (str(uuid4()), self.a, foreign_pir["active_revision"]["id"], str(uuid4()), "MATCHED",
+                            "ALIGNED", "AVAILABLE", "note", self.context.now(), "analyst_a"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,claim_id,"
+                           "applicability,pir_alignment,telemetry_feasibility,rationale,supersedes_id,"
+                           "created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                           (str(uuid4()), customer, foreign_pir["active_revision"]["id"], str(uuid4()), "MATCHED",
+                            "ALIGNED", "AVAILABLE", "note", assessment["id"], self.context.now(), "analyst_a"))
+        self.assertEqual(self.context.get_pir("analyst_a", self.a, pir["id"])["status"], "ACTIVE")
+        self.assertEqual(self.history(pir)["items"][0]["rationale"], "claim matches P1 scope")
+
+    def test_relevance_history_paginates_and_isolates_customers(self):
+        self.verified_inventory()
+        first = self.create_pir(decision="First PIR")
+        second = self.create_pir(decision="Second PIR")
+        older = self.assess(first)
+        newer = self.assess(first)
+        self.assess(second)
+        listing = self.history(first)
+        self.assertEqual(listing["total"], 2)
+        self.assertEqual([item["id"] for item in listing["items"]], [newer["id"], older["id"]])
+        page = self.history(first, limit=1, offset=1)
+        self.assertEqual((page["total"], [item["id"] for item in page["items"]]), (2, [older["id"]]))
+        for limit, offset in ((0, 0), (101, 0), (True, 0), (50, -1)):
+            with self.subTest(limit=limit, offset=offset), self.assertRaises(ContextError) as invalid:
+                self.history(first, limit=limit, offset=offset)
+            self.assertEqual(invalid.exception.status, 422)
+
+        for customer in (self.b, str(uuid4()), "not-a-uuid"):
+            with self.assertRaises(RegistryError) as denied:
+                self.history(first, customer=customer)
+            self.assertEqual((denied.exception.status, denied.exception.detail), (404, "Customer not found"))
+            with self.assertRaises(RegistryError) as denied_write:
+                self.context.create_relevance_assessment("analyst_a", customer, first["id"], self.relevance())
+            self.assertEqual(denied_write.exception.status, 404)
+
+        with self.assertRaises(ContextError) as missing_pir:
+            self.history({"id": str(uuid4())})
+        self.assertEqual(missing_pir.exception.status, 404)
+        self.context.set_capability("admin", "analyst_b", "PIR_MANAGE", True)
+        foreign_pir = self.context.create_pir("analyst_b", self.b, self.pir_body(decision="B PIR"))
+        with self.assertRaises(ContextError) as foreign:
+            self.history(foreign_pir)
+        self.assertEqual(foreign.exception.status, 404)
+        with self.assertRaises(ContextError) as wrong_revision:
+            self.assess(first, pir_revision_id=second["revision"]["id"])
+        self.assertEqual(wrong_revision.exception.status, 409)
+
+        pending = self.create_pir(active=False)
+        with self.assertRaises(ContextError) as no_active:
+            self.assess(pending)
+        self.assertEqual(no_active.exception.status, 409)
+
+    def test_relevance_requires_pir_manage_and_audits_identifiers_only(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        self.registry.set_grant("admin", self.a, "analyst_b", True)
+        with self.assertRaises(ContextError) as denied:
+            self.context.create_relevance_assessment("analyst_b", self.a, pir["id"],
+                                                     self.relevance(rationale="sensitive rationale"))
+        self.assertEqual(denied.exception.status, 403)
+        self.assertEqual(self.context.list_relevance_assessments("analyst_b", self.a, pir["id"])["total"], 0)
+
+        created = self.context.create_relevance_assessment(
+            "analyst_a", self.a, pir["id"],
+            self.relevance(rationale="sensitive rationale", claim_id=str(uuid4())),
+            request_id="cti26-relevance-create")
+        self.context.list_relevance_assessments("analyst_a", self.a, pir["id"],
+                                                request_id="cti26-relevance-read")
+        events = self.context.audit_events("admin", customer_id=self.a)["items"]
+        serialized = json.dumps(events)
+        self.assertNotIn("sensitive rationale", serialized)
+        allowed = [event for event in events
+                   if event["action"] == "relevance.create" and event["decision"] == "allow"]
+        self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"]) for event in allowed},
+                         {("relevance_assessment", created["id"], 1)})
+        self.assertTrue(any(event["request_id"] == "cti26-relevance-create" for event in allowed))
+        refused = [event for event in events
+                   if event["action"] == "relevance.create" and event["decision"] == "deny"]
+        self.assertEqual({(event["actor_id"], event["reason_code"]) for event in refused},
+                         {("analyst_b", "CAPABILITY_REQUIRED")})
+        reads = [event for event in events if event["action"] == "relevance.list" and event["decision"] == "allow"]
+        self.assertTrue(reads)
+        self.assertTrue(all(event["entity_type"] == "pir_revision" for event in reads))
+        self.assertTrue(any(event["request_id"] == "cti26-relevance-read" for event in reads))
+
+    def test_relevance_audit_failure_prevents_returning_private_content(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        self.assess(pir, rationale="private reasoning")
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            db.execute("CREATE TRIGGER fixture_relevance_audit_failure BEFORE INSERT ON context_audit "
+                       "WHEN NEW.action='relevance.list' AND NEW.decision='allow' "
+                       "BEGIN SELECT RAISE(ABORT,'fixture audit unavailable'); END")
+        with self.assertRaises(sqlite3.Error):
+            self.history(pir)
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            db.execute("DROP TRIGGER fixture_relevance_audit_failure")
+
+    def test_relevance_schema_is_version_one_append_only_and_credential_free(self):
+        with closing(sqlite3.connect(self.context_path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(relevance_assessments)")}
+            triggers = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+            indexes = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        self.assertTrue({"id", "customer_id", "pir_revision_id", "evidence_record_id", "claim_id",
+                         "applicability", "pir_alignment", "telemetry_feasibility", "rationale",
+                         "inventory_revision_id", "reason_code", "supersedes_id", "created_at",
+                         "created_by"} <= columns)
+        self.assertLessEqual({"relevance_assessments_update_immutable",
+                              "relevance_assessments_delete_immutable"}, triggers)
+        self.assertIn("relevance_assessments_pir", indexes)
+        self.assertFalse({column for column in columns
+                          if any(word in column.lower() for word in ("token", "password", "secret", "api_key"))})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -181,6 +181,18 @@ class ActivateIn(BaseModel):
     approval_note: Optional[StrictStr] = Field(default=None, max_length=2000)
 
 
+class RelevanceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claim_id: Optional[StrictStr] = None
+    evidence_record_id: Optional[StrictStr] = None
+    pir_revision_id: Optional[StrictStr] = None
+    applicability: Literal["MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN"]
+    pir_alignment: Literal["ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN"]
+    telemetry_feasibility: Literal["AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN"]
+    rationale: StrictStr = Field(min_length=1, max_length=2000)
+    supersedes_id: Optional[StrictStr] = None
+
+
 Capability = Literal["INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE"]
 PIRStatus = Literal["DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED"]
 
@@ -334,6 +346,17 @@ def build_router(get_current_user, context=None, registry=None):
                            limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
                            actor=Depends(workforce)):
         return invoke(request, "list_pir_revisions", actor, customer_id, pir_id, limit, offset)
+
+    @router.post("/customers/{customer_id}/pirs/{pir_id}/relevance", status_code=201)
+    def create_relevance(customer_id: str, pir_id: str, request: Request, body: RelevanceIn,
+                         actor=Depends(workforce)):
+        return invoke(request, "create_relevance_assessment", actor, customer_id, pir_id, body.model_dump())
+
+    @router.get("/customers/{customer_id}/pirs/{pir_id}/relevance")
+    def list_relevance(customer_id: str, pir_id: str, request: Request,
+                       limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                       actor=Depends(workforce)):
+        return invoke(request, "list_relevance_assessments", actor, customer_id, pir_id, limit, offset)
 
     @router.put("/admin/context-permissions/{user_id}/{capability}")
     def set_capability(user_id: str, capability: Capability, request: Request, body: PermissionIn,
