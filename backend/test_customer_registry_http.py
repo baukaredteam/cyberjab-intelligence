@@ -137,8 +137,10 @@ def scenario(reopen=False):
             assert client.get("/api/mssp/customers/" + own, headers=headers).status_code == 200
             denied = client.get("/api/mssp/customers/" + other, headers=headers)
             missing = client.get("/api/mssp/customers/" + str(uuid4()), headers=headers)
-            assert denied.status_code == missing.status_code == 404
-            assert denied.json() == missing.json() == {"detail": "Customer not found"}
+            invalid = client.get("/api/mssp/customers/not-a-uuid", headers=headers)
+            assert denied.status_code == missing.status_code == invalid.status_code == 404
+            assert denied.json() == missing.json() == invalid.json() == {"detail": "Customer not found"}
+            assert invalid.headers["cache-control"] == "no-store"
             listing = client.get("/api/mssp/customers?limit=1&offset=1", headers=headers).json()
             assert listing == {"items": [], "total": 1}
         for headers in [admin, unassigned]:
@@ -152,8 +154,14 @@ def scenario(reopen=False):
         assert client.put(self_grant, headers=admin).status_code == 403
         grant = f"/api/mssp/admin/customers/{a}/grants/{ids['bravo']}"
         assert client.put(grant, headers=admin).status_code == 200
-        assert client.get("/api/mssp/customers/" + a, headers=bravo).status_code == 200
+        tagged = client.get("/api/mssp/customers/" + a, headers={**bravo, "X-Request-ID": "cti14-open-tagged"})
+        assert tagged.status_code == 200
+        assert tagged.headers["x-request-id"] == "cti14-open-tagged"
         assert client.delete(grant, headers=admin).status_code == 200
+        missing_revoke = client.delete(grant, headers={**admin, "X-Request-ID": "cti14-missing-revoke"})
+        assert missing_revoke.status_code == 404
+        assert missing_revoke.json() == {"detail": "Active grant not found"}
+        assert missing_revoke.headers["cache-control"] == "no-store"
         assert client.get("/api/mssp/customers/" + a, headers=bravo).status_code == 404
         assert client.get("/api/mssp/admin/audit", headers=alpha).status_code == 403
         assert client.get("/api/mssp/customers").status_code == 401
@@ -173,6 +181,12 @@ def scenario(reopen=False):
         assert "private fixture" not in json.dumps(events)
         assert "Synthetic A" not in json.dumps(events)
         assert {"customer.create", "customer.creator_grant", "customer.revoke"} <= {e["action"] for e in events}
+        assert all(e["request_id"] for e in events)
+        assert any(e["request_id"] == "cti14-open-tagged" and e["decision"] == "allow" for e in events)
+        assert any(e["request_id"] == "cti14-missing-revoke" and e["decision"] == "deny"
+                   and e["action"] == "customer.revoke" for e in events)
+        assert any(e["action"] == "customer.open" and e["decision"] == "deny"
+                   and e["customer_id"] == "not-a-uuid" for e in events)
         assert "ai_service" not in sys.modules
         assert hashlib.sha256(provider_path.read_bytes()).hexdigest() == provider_hash
         for legacy_file in Path("data").glob("*.db"):

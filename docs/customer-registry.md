@@ -48,29 +48,49 @@ contains the existing session resolver without changing its algorithm.
 | DELETE `/api/mssp/admin/customers/{uuid}/grants/{user_id}` | Admin; revoke active grant, retain history |
 | GET `/api/mssp/admin/audit?limit=100&offset=0` | Admin; bounded identifier-only security audit |
 
-Registry responses use `Cache-Control: no-store`, including handled errors.
+Registry responses use `Cache-Control: no-store`, including handled errors, and
+carry an `X-Request-ID`. A bounded `X-Request-ID` request header is preserved;
+otherwise the server generates one. Every allow/deny audit event records it and
+the audit API returns it. Invalid `customer_id` path values on profile reads
+return the same 404 as an unknown or foreign UUID and produce a deny event.
 Invalid input is 422, missing/invalid session 401, permission refusal 403,
 inaccessible/missing content 404, storage/schema/audit unavailability 503.
 Successful private reads are not returned when their audit cannot be committed.
 Authentication-level refusals are observed in the existing application logging
 boundary; customer service allow/deny events persist in its private audit.
+Revoking a grant that is not active returns 404 and records `decision=deny`;
+it never records a false allow.
 
 ## Persistence and boundaries
 
 The separate store is `backend/customer_private/registry.db`, outside legacy
-`backend/data`. The directory is ignored by Git. Operators must preserve this
-directory with the existing workforce DB when restarting the same installation.
-No credentials are copied into the Registry. The active workforce store is
-consulted for actors and grant targets; SQLite does not claim a cross-database
-foreign key to workforce users.
+`backend/data`. The directory is ignored by Git. On POSIX the store directory is
+restricted to `0700` and the database, WAL and SHM files to `0600`; Windows keeps
+the same private placement and does not fail on permission bits. Operators must
+preserve this directory with the existing workforce DB when restarting the same
+installation. No credentials are copied into the Registry. The active workforce
+store is consulted for actors and grant targets; SQLite does not claim a
+cross-database foreign key to workforce users.
 
 Schema version 1 uses WAL, foreign keys, busy timeout and transactional schema
-initialization. Unknown schema versions fail closed. There is one active grant
-per customer/identity, with revocation history. Customer content revision 1 is
-immutable. Audit is append-only through database update/delete guards and
-contains identifiers, actions, decisions, target identities and timestamps;
-it has no profile text, tokens or provider secrets. There is no deletion/export
-contract, production retention policy or rollback that silently drops records.
+initialization. Existing version-1 stores gain the additive `request_id` audit
+column when opened; unknown schema versions fail closed. There is one active
+grant per customer/identity, with revocation history. Customer content revision
+1 is immutable. Audit is append-only through database update/delete guards and
+contains identifiers, actions, decisions, request IDs, target identities and
+timestamps; it has no profile text, tokens or provider secrets. There is no
+deletion/export contract, production retention policy or rollback that silently
+drops records.
+
+### Inherited workforce-creation limit
+
+Upstream MANTIS lets an administrator create new users through
+`POST /api/auth/users`. The no-self-grant rule here prevents accidental or
+direct self-reading, but it is not a strict two-person control: the same
+administrator could create another administrator account and use it to obtain a
+grant. Before real customer data is used, add a separate approver or refuse
+grants to accounts created by the granting administrator, or move workforce
+identity to an external IdP. This slice implements neither control.
 
 The new service/router have no AI/provider, legacy history or background-job
 dependencies. Existing upstream AI features are not rewritten or disabled.
@@ -93,6 +113,7 @@ the repository root:
 ```
 python backend/test_customer_registry.py -v
 python backend/test_customer_registry_http.py -v
+python backend/test_customer_registry_main.py -v
 ```
 
 The HTTP test copies only needed Python sources to disposable storage. It
@@ -103,6 +124,14 @@ and DNS are rejected; loopback IPC needed by the Windows event loop is allowed.
 It verifies a fresh process reopening the same profile/grants/audit. A synthetic
 upstream-compatible AI settings DB is configured but unchanged and no AI module
 is imported. Private profile content never reaches legacy DB fixtures.
+
+The main test copies the complete backend Python source to disposable storage,
+imports the real `backend/main.py` application, and exercises the Registry
+routes through ASGI without lifespan or background updates. It checks route
+wiring, `Cache-Control: no-store`, request-ID propagation into audit, the
+invalid-UUID 404 and the workstation-mode block. External sockets and DNS are
+rejected. It is a route-level ASGI smoke, not a browser, QRadar, AI-provider or
+full startup acceptance test.
 
 To exercise compatibility with PR 2 without merging it, export that PR's pinned
 `deployment_config.py` and `deployment_routes.py` to a temporary directory and
