@@ -2,6 +2,9 @@ import os
 import sys
 import shutil
 import logging
+import tempfile
+import stat
+from contextlib import contextmanager
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 
@@ -48,7 +51,7 @@ def load_env_file() -> Dict[str, str]:
                     if k not in os.environ:
                         os.environ[k] = v
     except Exception as e:
-        logger.warning(f"Error loading .env file: {e}")
+        raise RuntimeError("Unable to load deployment configuration.") from e
     return loaded
 
 
@@ -56,12 +59,25 @@ def load_env_file() -> Dict[str, str]:
 load_env_file()
 
 
-def get_deployment_mode() -> str:
-    """Return 'server' or 'workstation' (default: workstation)."""
-    mode = os.environ.get("MANTIS_MODE", "").strip().lower()
+def normalize_deployment_mode(mode: str) -> str:
+    if not isinstance(mode, str):
+        raise ValueError("Deployment mode must be a supported string.")
+    mode = mode.strip().lower()
     if mode in ("server", "team_server", "team", "headless"):
         return "server"
-    return "workstation"
+    if mode == "workstation":
+        return mode
+    raise ValueError("Unsupported deployment mode. Use workstation or server.")
+
+
+def get_deployment_mode() -> str:
+    """Return 'server' or 'workstation' (default: workstation)."""
+    return normalize_deployment_mode(os.environ.get("MANTIS_MODE", "workstation"))
+
+
+def get_deployment_mode_setting() -> tuple[str, bool]:
+    """Return the canonical mode and whether environment or .env configured it."""
+    return get_deployment_mode(), "MANTIS_MODE" in os.environ
 
 
 def is_server_mode() -> bool:
@@ -69,44 +85,115 @@ def is_server_mode() -> bool:
     return get_deployment_mode() == "server"
 
 
-def set_deployment_mode(new_mode: str) -> str:
-    """Update MANTIS_MODE in os.environ and persist to .env file."""
-    mode = "server" if new_mode.lower() in ("server", "team", "team_server") else "workstation"
-    os.environ["MANTIS_MODE"] = mode
-
-    lines: List[str] = []
-    found = False
-    if os.path.exists(ENV_PATH):
-        try:
-            with open(ENV_PATH, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-        except Exception:
-            lines = []
-
-    new_lines = []
-    for line in lines:
-        if line.strip().startswith("MANTIS_MODE="):
-            new_lines.append(f"MANTIS_MODE={mode}\n")
-            found = True
+@contextmanager
+def _configuration_lock():
+    with open(ENV_PATH + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            if os.fstat(lock.fileno()).st_size == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         else:
-            new_lines.append(line)
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
-    if not found:
+
+def set_deployment_mode(new_mode: str) -> str:
+    """Persist a trusted local startup choice before updating this process."""
+    mode = normalize_deployment_mode(new_mode)
+    _reject_indirect_configuration(ENV_PATH)
+    _reject_indirect_configuration(ENV_PATH + ".lock")
+    with _configuration_lock():
+        _reject_indirect_configuration(ENV_PATH)
+        try:
+            with open(ENV_PATH, "r", encoding="utf-8") as source:
+                lines = source.readlines()
+        except FileNotFoundError:
+            lines = []
+        new_lines = []
+        for line in lines:
+            key = line.strip().split("=", 1)[0].strip()
+            if key != "MANTIS_MODE":
+                new_lines.append(line)
         if new_lines and not new_lines[-1].endswith("\n"):
             new_lines[-1] += "\n"
-        new_lines.append(f"\n# Deployment Mode (workstation | server)\nMANTIS_MODE={mode}\n")
-
-    try:
-        with open(ENV_PATH, "w", encoding="utf-8") as f:
-            f.writelines(new_lines)
-    except Exception as e:
-        logger.warning(f"Failed to write MANTIS_MODE to .env: {e}")
-
-    # Ensure folders are provisioned if server mode
-    if mode == "server":
-        ensure_server_directories()
-
+        new_lines.append(f"MANTIS_MODE={mode}\n")
+        descriptor, temporary = tempfile.mkstemp(prefix=".mantis-env-", dir=os.path.dirname(ENV_PATH))
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+                if os.path.exists(ENV_PATH):
+                    _preserve_configuration_permissions(ENV_PATH, temporary)
+                target.writelines(new_lines)
+                target.flush()
+                os.fsync(target.fileno())
+            _reject_indirect_configuration(ENV_PATH)
+            os.replace(temporary, ENV_PATH)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        os.environ["MANTIS_MODE"] = mode
     return mode
+
+
+def _reject_indirect_configuration(path: str) -> None:
+    try:
+        metadata = os.lstat(path)
+    except FileNotFoundError:
+        return
+    reparse_point = getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if stat.S_ISLNK(metadata.st_mode) or reparse_point:
+        raise OSError("Symbolic links and reparse points are not supported for deployment configuration writes.")
+
+
+def _preserve_configuration_permissions(source: str, target: str) -> None:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        get_security = security.GetFileSecurityW
+        get_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        get_security.restype = wintypes.BOOL
+        set_security = security.SetFileSecurityW
+        set_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+        set_security.restype = wintypes.BOOL
+        get_control = security.GetSecurityDescriptorControl
+        get_control.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.WORD),
+                               ctypes.POINTER(wintypes.DWORD)]
+        get_control.restype = wintypes.BOOL
+        size = wintypes.DWORD()
+        get_security(source, 7, None, 0, ctypes.byref(size))
+        if not size.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        descriptor = ctypes.create_string_buffer(size.value)
+        if not get_security(source, 7, descriptor, size.value, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not get_control(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        protection = 0x80000000 if control.value & 0x1000 else 0x20000000
+        if not set_security(target, 7 | protection, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        metadata = os.stat(source)
+        attributes = {name: os.getxattr(source, name) for name in os.listxattr(source)} if hasattr(os, "listxattr") else {}
+        if hasattr(os, "listxattr"):
+            for attribute in set(os.listxattr(target)) - attributes.keys():
+                os.removexattr(target, attribute)
+        os.chown(target, metadata.st_uid, metadata.st_gid)
+        os.chmod(target, stat.S_IMODE(metadata.st_mode))
+        for attribute, value in attributes.items():
+            os.setxattr(target, attribute, value)
 
 
 def ensure_server_directories() -> Dict[str, str]:
@@ -350,3 +437,17 @@ def get_deployment_summary() -> Dict[str, Any]:
 # Auto-provision server directories if started in server mode
 if is_server_mode():
     ensure_server_directories()
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Resolve local launcher deployment policy.")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--launcher-state", action="store_true")
+    action.add_argument("--save-launcher-mode", action="store_true")
+    args = parser.parse_args()
+    if args.save_launcher_mode:
+        print(set_deployment_mode(os.environ.get("MANTIS_MODE", "")))
+    else:
+        mode, configured = get_deployment_mode_setting()
+        print(mode, "configured" if configured else "default")
