@@ -382,6 +382,10 @@ An expired or scheduled PIR stays readable and auditable; it cannot receive a
 | `telemetry_feasibility` | TEXT | `AVAILABLE`, `PARTIAL`, `UNAVAILABLE`, `UNKNOWN` |
 | `rationale` | TEXT | NOT NULL, 1–2000 chars |
 | `inventory_revision_id` | TEXT | NULL, FK `inventory_revisions(id)` |
+| `telemetry_instance_id` | TEXT | NULL; scope of the telemetry judgment |
+| `telemetry_domain_id` | TEXT | NULL, set with `telemetry_instance_id` |
+| `telemetry_log_source_type_id` | TEXT | NULL, set with `telemetry_instance_id` |
+| `telemetry_event_category_id` | TEXT | NULL, optional category within the log source |
 | `reason_code` | TEXT | NULL; machine-readable downgrade reason |
 | `supersedes_id` | TEXT | NULL, FK `relevance_assessments(id)` |
 | `created_at`, `created_by` | TEXT | NOT NULL |
@@ -392,6 +396,12 @@ optional `supersedes_id` column (same table, nullable). No Admiralty ratings,
 impact scores or hypothesis rows are stored in M2. Hypothesis linkage is a
 contract, not a table: M5 stores the immutable `pir_revision_id` it used, and M2
 guarantees that a revision id never changes meaning.
+
+`inventory_revision_id` is the verified inventory revision the assessment used;
+`NULL` means no verified inventory existed at that time. The telemetry scope
+names the instance, domain and log source (and optionally the event category)
+the telemetry judgment is about; the three required scope columns are set
+together or all left null.
 
 #### `context_permissions`
 
@@ -423,20 +433,33 @@ Instance ── domain / log_source_type / event_category / custom_property
 
 These rules are normative and each has a test.
 
-1. No verified inventory (`NONE` or `DRAFT_ONLY`): `applicability` and
+1. No verified inventory (`MISSING`): `applicability` and
    `telemetry_feasibility` are forced to `UNKNOWN` with
    `reason_code=INVENTORY_MISSING`, regardless of the submitted values.
    `NOT_MATCHED` is never returned in this state.
 2. Stale verified inventory (`STALE`): both dimensions are forced to `UNKNOWN`
    with `reason_code=INVENTORY_STALE`.
-3. Verified inventory exists but has no telemetry observation for the relevant
-   instance/domain/log source: telemetry is `UNKNOWN`, not `UNAVAILABLE`.
-   `UNAVAILABLE` requires an explicit observation with a note.
+3. Telemetry is judged against the assessment's recorded inventory revision
+   (rule 7) and, when present, its `telemetry_scope`. With no scope, telemetry
+   is accepted only as `UNKNOWN`; any other submitted value is downgraded to
+   `UNKNOWN` with `reason_code=TELEMETRY_UNOBSERVED`. With a scope, the service
+   looks for an observation for that instance, domain and log source in the
+   recorded revision: no observation downgrades to `UNKNOWN` with
+   `TELEMETRY_UNOBSERVED`; a submitted `UNAVAILABLE` is kept only when the
+   observation is `UNAVAILABLE` with a non-empty note, otherwise it is
+   downgraded to `UNKNOWN` with `TELEMETRY_UNVERIFIED`; other submitted values
+   are kept. If several observations match the instance, domain and log source,
+   `UNAVAILABLE` is kept only when all of them are `UNAVAILABLE` with a
+   non-empty note. `event_category_id` is validated and echoed but does not
+   narrow this lookup.
 4. A PIR that is `DRAFT`, `SCHEDULED`, `EXPIRED` or `RETIRED` forces
    `pir_alignment=UNKNOWN` with `reason_code=PIR_NOT_ACTIVE`. `applicability` and
    telemetry may still be assessed.
 5. `NOT_MATCHED` and `PARTIALLY_MATCHED` require a current verified inventory
-   and a non-empty rationale.
+   and a non-empty rationale at write time. A historical row whose recorded
+   revision later becomes `SUPERSEDED` keeps the values it recorded; it is not
+   re-judged against the newer inventory, and it still carries
+   `INVENTORY_STALE` when the recorded revision passes the maximum age.
 6. Absence of events is never recorded as absence of a threat. M2 stores no
    event counts; the rule exists so M4–M6 cannot treat a quiet window as
    `NOT_MATCHED`.
@@ -446,10 +469,12 @@ These rules are normative and each has a test.
 
 When more than one rule applies, the response returns every applicable code in
 a derived `reason_codes` list ordered `INVENTORY_MISSING`, `INVENTORY_STALE`,
-`PIR_NOT_ACTIVE`, and `reason_code` equals the first entry. Inventory state
-outranks PIR state because it decides applicability and telemetry while PIR
-state decides alignment only; an inactive PIR therefore never hides a missing or
-stale inventory.
+`TELEMETRY_UNOBSERVED`, `TELEMETRY_UNVERIFIED`, `PIR_NOT_ACTIVE`, and
+`reason_code` equals the first entry. Inventory state outranks telemetry, and
+telemetry outranks PIR state: inventory decides applicability and telemetry,
+telemetry decides feasibility, PIR state decides alignment only; an inactive PIR
+therefore never hides a missing or stale inventory or an unobserved telemetry
+scope.
 
 Read responses return both the recorded values and the effective values
 computed now, so a later staleness cannot silently rewrite history. They also
@@ -605,18 +630,30 @@ deny audit event.
 
 ```json
 {"claim_id": "…", "pir_revision_id": "…",
+ "telemetry_scope": {"instance_id": "…", "domain_id": "…",
+                     "log_source_type_id": "…", "event_category_id": "…"},
  "applicability": "MATCHED", "pir_alignment": "ALIGNED",
  "telemetry_feasibility": "AVAILABLE", "rationale": "claim matches P1 scope"}
 ```
 
 `pir_revision_id` is optional and defaults to the active revision; naming a
 non-active or expired revision forces `pir_alignment=UNKNOWN` with
-`reason_code=PIR_NOT_ACTIVE`.
+`reason_code=PIR_NOT_ACTIVE`. `telemetry_scope` is optional; `event_category_id`
+inside it is optional. The scope is validated against the recorded inventory
+revision and stored with the assessment.
 
 The response includes `recorded`, `effective` and `overall` objects, plus
-`reason_code`, `reason_codes` and `inventory_revision_id`. If the service forced
-a value, the recorded value is echoed for audit but the effective value is the
-forced one.
+`reason_code`, `reason_codes`, `inventory_revision_id`, `telemetry_scope` and
+`inventory_revision_state`. If the service forced a value, the recorded value is
+echoed for audit but the effective value is the forced one.
+
+The effective values and `inventory_revision_state` are derived from the
+assessment's own `inventory_revision_id`, not from the current inventory:
+`NULL` stays `MISSING` permanently; a recorded revision keeps its own telemetry
+and age; it becomes `SUPERSEDED` once it is no longer the newest verified
+revision; and a recorded revision older than the maximum age also carries
+`INVENTORY_STALE`. `inventory_revision_state` is one of `MISSING`, `VERIFIED`,
+`STALE` or `SUPERSEDED`.
 
 ### Inventory response
 
@@ -644,9 +681,13 @@ server policy, not client input.
 2. `user_version=0` initializes; `user_version=1` opens; any other value raises
    `RuntimeError`, which the route maps to `503`. There is no downgrade and no
    silent reset.
-3. Additive changes inside version 1 are limited to `ALTER TABLE … ADD COLUMN`
-   with a constant default, executed before serving and recorded in the audit
-   store. Destructive or rewriting migrations require a new version and an
+3. Additive changes inside version 1 are limited to idempotent `CREATE TABLE`,
+   `CREATE INDEX` and `CREATE TRIGGER` statements using `IF NOT EXISTS`, and
+   `ALTER TABLE … ADD COLUMN` with a constant default. They run on every open
+   before serving, in one transaction; a fresh store (`user_version=0`) creates
+   the full schema. When an open actually adds an object or column, exactly one
+   `schema.ensure` audit event is written; an open with no changes writes none.
+   Destructive or rewriting migrations require a new version and an
    owner-approved plan.
 4. The store is independent of `registry.db`; no migration touches M1 tables.
    Rolling back M2 means stopping the service and restoring the previous
@@ -690,8 +731,9 @@ same IDs and hashes.
    even when the client submits `NOT_MATCHED`; `overall` is also `UNKNOWN`.
 9. Verified inventory older than `max_age_days` → `UNKNOWN` with
    `INVENTORY_STALE`.
-10. Missing telemetry row → `UNKNOWN`; explicit `UNAVAILABLE` with a note is
-    preserved.
+10. With a telemetry scope, a missing observation downgrades telemetry to
+    `UNKNOWN`; an explicit `UNAVAILABLE` observation with a note is preserved;
+    without a scope, telemetry is `UNKNOWN`.
 11. `NOT_MATCHED` without a non-empty rationale is rejected (`422`); with no
     current verified inventory it is downgraded to `UNKNOWN`, never rejected.
 12. PIR creation makes a `DRAFT` revision; activation by a second user swaps the
