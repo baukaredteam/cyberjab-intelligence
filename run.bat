@@ -39,12 +39,19 @@ if defined MANTIS_FORCE_DEPS (
 )
 
 REM --- 2) Check CLI arguments for mode overrides ---
-if "%1"=="--server" set "MANTIS_MODE=server"
-if "%1"=="-s" set "MANTIS_MODE=server"
-if "%1"=="--workstation" set "MANTIS_MODE=workstation"
-if "%1"=="-w" set "MANTIS_MODE=workstation"
-if "%1"=="--setup" set "MANTIS_RECONFIG=1"
-if "%1"=="--reconfigure" set "MANTIS_RECONFIG=1"
+set "REQUESTED_MODE="
+:PARSE_MODE_ARGS
+if "%~1"=="" goto :MODE_ARGS_PARSED
+if "%~1"=="--server" set "REQUESTED_MODE=server"
+if "%~1"=="-s" set "REQUESTED_MODE=server"
+if "%~1"=="--workstation" set "REQUESTED_MODE=workstation"
+if "%~1"=="-w" set "REQUESTED_MODE=workstation"
+if "%~1"=="--setup" set "MANTIS_RECONFIG=1"
+if "%~1"=="--reconfigure" set "MANTIS_RECONFIG=1"
+shift
+goto :PARSE_MODE_ARGS
+:MODE_ARGS_PARSED
+if defined REQUESTED_MODE set "MANTIS_MODE=%REQUESTED_MODE%"
 
 REM --- 3) Deployment Mode: Default to workstation ---
 set "EXISTING_MODE="
@@ -56,7 +63,7 @@ for /f "tokens=1,2" %%i in ('python backend/deployment_config.py --launcher-stat
 if not defined EXISTING_MODE exit /b 1
 if not "%MODE_SETTING%"=="configured" if not "%MODE_SETTING%"=="default" exit /b 1
 
-if defined MANTIS_RECONFIG goto :PROMPT_MODE
+if not defined REQUESTED_MODE if defined MANTIS_RECONFIG goto :PROMPT_MODE
 if defined MANTIS_MODE (
     python backend/deployment_config.py --save-launcher-mode
     if errorlevel 1 exit /b 1
@@ -107,7 +114,7 @@ set "APP_PORT=%MANTIS_PORT%"
 
 if "%MANTIS_MODE%"=="server" (
     echo [%TIME%] Running in TEAM SERVER mode. Host file dialogs are disabled; web uploads and staging folders are active.
-    echo [%TIME%] Access URL: http://0.0.0.0:%APP_PORT% (or your server's IP address)
+    echo [%TIME%] Access URL: http://0.0.0.0:%APP_PORT% ^(or your server's IP address^)
 ) else (
     echo [%TIME%] The app will open in your default browser at http://127.0.0.1:%APP_PORT%
     REM Open the browser in parallel for workstation users

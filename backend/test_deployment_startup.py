@@ -131,6 +131,42 @@ class DeploymentStartupTests(unittest.TestCase):
                 restarted = self.run_policy("--launcher-state")
                 self.assertEqual(restarted.stdout.strip(), expected + " configured")
 
+    @unittest.skipUnless(os.name == "nt", "Windows launcher process contract")
+    def test_windows_launcher_preserves_explicit_mode_priority(self):
+        source = (Path(__file__).resolve().parents[1] / "run.bat").read_text()
+        browser_lines = [line for line in source.splitlines() if line.strip().startswith('start "" /b cmd /c')]
+        self.assertEqual(len(browser_lines), 1)
+        source = source.replace(browser_lines[0], "    rem browser boundary stubbed in synthetic test")
+        (self.root / "run.bat").write_text(source)
+        (self.root / "uvicorn.py").write_text('import os\nfrom pathlib import Path\nPath(os.environ["CTI13_MODE_RESULT"]).write_text(os.environ["MANTIS_MODE"])\n')
+        env = dict(self.env, MANTIS_SKIP_DEPS="1", USER_MODE_CHOICE="2",
+                   CTI13_MODE_RESULT=str(self.root / "selected-mode"),
+                   PATH=str(Path(sys.executable).parent) + os.pathsep + self.env["PATH"])
+        env.pop("MANTIS_FORCE_DEPS", None)
+        env.pop("MANTIS_RELOAD", None)
+        for line, inherited, flags, reconfigure in [
+            (" MANTIS_MODE = server\n", None, [], False),
+            ('MANTIS_MODE="team_server"\n', None, [], False),
+            ("MANTIS_MODE=workstation\n", "server", [], False),
+            ("MANTIS_MODE=workstation\n", "workstation", ["--reconfigure", "--server"], False),
+            ("MANTIS_MODE=workstation\n", "workstation", ["--server"], True),
+        ]:
+            with self.subTest(line=line, flags=flags, reconfigure=reconfigure):
+                (self.root / ".env").write_text(line)
+                case_env = dict(env)
+                case_env.pop("MANTIS_RECONFIG", None)
+                if inherited is not None:
+                    case_env["MANTIS_MODE"] = inherited
+                if reconfigure:
+                    case_env["MANTIS_RECONFIG"] = "1"
+                result = subprocess.run(["cmd.exe", "/d", "/c", "run.bat", *flags], cwd=self.root,
+                                        env=case_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                self.assertNotIn(b"MANTIS Deployment Mode Selection", result.stdout)
+                self.assertNotIn(b"The app will open in your default browser", result.stdout)
+                self.assertEqual((self.root / "selected-mode").read_text(), "server")
+                self.assertEqual(self.run_policy("--launcher-state").stdout.strip(), "server configured")
+
 
 if __name__ == "__main__":
     unittest.main()
