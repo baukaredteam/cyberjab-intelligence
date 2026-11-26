@@ -3,6 +3,7 @@ import sys
 import shutil
 import logging
 import tempfile
+import stat
 from contextlib import contextmanager
 from typing import Dict, Any, List, Optional
 from pathlib import Path
@@ -166,11 +167,14 @@ def _preserve_configuration_permissions(source: str, target: str) -> None:
             raise ctypes.WinError(ctypes.get_last_error())
     else:
         metadata = os.stat(source)
-        os.chown(target, metadata.st_uid, metadata.st_gid)
-        shutil.copystat(source, target)
+        attributes = {name: os.getxattr(source, name) for name in os.listxattr(source)} if hasattr(os, "listxattr") else {}
         if hasattr(os, "listxattr"):
-            for attribute in os.listxattr(source):
-                os.setxattr(target, attribute, os.getxattr(source, attribute))
+            for attribute in set(os.listxattr(target)) - attributes.keys():
+                os.removexattr(target, attribute)
+        os.chown(target, metadata.st_uid, metadata.st_gid)
+        os.chmod(target, stat.S_IMODE(metadata.st_mode))
+        for attribute, value in attributes.items():
+            os.setxattr(target, attribute, value)
 
 
 def ensure_server_directories() -> Dict[str, str]:

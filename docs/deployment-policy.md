@@ -29,7 +29,9 @@ lock, preserve unrelated settings, replace `.env` atomically, and only then
 update the local process environment. Read/write errors propagate. A successful
 write is not a claim of power-loss durability on every filesystem. Existing
 POSIX permission bits and Windows owner/group/DACL are copied before writing the temporary
-file; an error aborts saving. POSIX ownership and metadata are copied as well.
+file; an error aborts saving. POSIX ownership and extended attributes are copied
+as well; extra inherited attributes on the temporary file are removed before
+permission bits are restored.
 Operators remain responsible for host access and filesystem support. Windows
 DACL handling follows [GetFileSecurityW](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-getfilesecurityw)
 and [SetFileSecurityW](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-setfilesecurityw).

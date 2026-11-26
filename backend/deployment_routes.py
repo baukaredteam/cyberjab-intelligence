@@ -1,5 +1,6 @@
 """Deployment policy API; identity is supplied by the application's session resolver."""
 import logging
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StrictStr
@@ -23,11 +24,12 @@ async def audit_deployment_policy(request: Request, call_next):
         status = response.status_code
         return response
     finally:
-        logger.info("Deployment policy decision", extra={
+        decision = {
             "actor": getattr(request.state, "deployment_actor", None),
             "effective_mode": mode, "configured_mode": mode,
             "decision_status": status,
-        })
+        }
+        logger.info("Deployment policy decision %s", json.dumps(decision, sort_keys=True), extra=decision)
 
 
 class DeploymentModeRequest(BaseModel):

@@ -5,6 +5,7 @@ import tempfile
 import shutil
 import subprocess
 import sys
+import json
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -49,7 +50,9 @@ class DeploymentAPITests(unittest.TestCase):
                 self.assertEqual(record.decision_status, status)
                 self.assertEqual(record.effective_mode, "server")
                 self.assertEqual(record.configured_mode, "server")
-                self.assertEqual(record.getMessage(), "Deployment policy decision")
+                emitted = json.loads(record.getMessage().split("Deployment policy decision ", 1)[1])
+                self.assertEqual(emitted, {"actor": None if user is None else "fixture", "effective_mode": "server", "configured_mode": "server", "decision_status": status})
+                self.assertIn('"decision_status": ' + str(status), captured.output[-1])
 
     def test_missing_session_is_rejected(self):
         with patch.dict(os.environ, {"MANTIS_MODE": "server"}), self.client(None) as client:
@@ -97,6 +100,19 @@ class DeploymentAPITests(unittest.TestCase):
 
 
 class ModeValidationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and shutil.which("setfacl"), "POSIX default ACL fixture requires setfacl")
+    def test_parent_default_acl_does_not_expand_saved_file_permissions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(["setfacl", "-m", "d:u:65534:r--", folder], check=True, capture_output=True)
+            path = Path(folder) / ".env"
+            path.write_text("MANTIS_MODE=workstation\n")
+            subprocess.run(["setfacl", "-b", str(path)], check=True, capture_output=True)
+            path.chmod(0o640)
+            with patch.object(config, "ENV_PATH", str(path)), patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
+                config.set_deployment_mode("server")
+            self.assertNotIn("system.posix_acl_access", os.listxattr(path))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
     def test_competing_writer_cannot_change_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / ".env"
