@@ -15,6 +15,12 @@ import deployment_config as config
 
 
 class DeploymentAPITests(unittest.TestCase):
+    def test_existing_openapi_operation_identity_is_preserved(self):
+        with self.client({"id": "fixture", "role": "admin"}) as client:
+            schema = client.get("/openapi.json").json()
+        operation = schema["paths"]["/api/config/deployment/mode"]["post"]
+        self.assertEqual(operation["operationId"], "set_deployment_mode_endpoint_api_config_deployment_mode_post")
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.path = Path(self.folder.name) / ".env"

@@ -51,7 +51,7 @@ def build_router(get_current_user):
         return user
 
     @router.post("/api/config/deployment/mode")
-    def set_deployment_mode(req: DeploymentModeRequest, user=Depends(deployment_admin)):
+    def set_deployment_mode_endpoint(req: DeploymentModeRequest, user=Depends(deployment_admin)):
         current = deployment_config.get_deployment_mode()
         if req.mode != current:
             raise HTTPException(
