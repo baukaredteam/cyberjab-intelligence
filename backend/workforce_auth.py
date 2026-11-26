@@ -32,4 +32,3 @@ def get_current_user(
         }
 
     raise HTTPException(status_code=401, detail="Authentication required in Team Server mode.")
-
