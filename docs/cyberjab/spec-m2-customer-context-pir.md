@@ -1,7 +1,8 @@
 # M2 — Customer Context and PIR
 
-Status: specification draft for review. No implementation is included in this
-branch. This document does not approve delivery, a migration or a deployment.
+Status: specification draft for review. The 2026-11-26 revision aligns it with
+the merged M1 at `9feee59`. No implementation is included in this branch. This
+document does not approve delivery, a migration or a deployment.
 
 ## Scope
 
@@ -19,10 +20,10 @@ M2 adds the customer-scoped context that M4–M6 will consume:
 M2 owns the recording scaffold for relevance; independent Admiralty ratings,
 business impact and lineage-aware corroboration remain M4 work.
 
-M2 depends on M1 as proposed in
-[PR 3](https://github.com/baukaredteam/cyberjab-intelligence/pull/3)
-(`m1/cti-14-customer-registry`, `428c3c6`). It reuses the M1 customer UUID,
-grant, admin-metadata, audit and `backend/customer_private/registry.db`
+M2 depends on M1 as merged into `main` at `9feee59`
+([PR 3](https://github.com/baukaredteam/cyberjab-intelligence/pull/3),
+`m1/cti-14-customer-registry`; merged by `44f3ee1`). It reuses the M1 customer
+UUID, grant, admin-metadata, audit and `backend/customer_private/registry.db`
 boundaries and does not change them.
 
 Out of scope: live QRadar API calls, QRadar configuration writes, AQL execution,
@@ -39,7 +40,8 @@ and any frontend redesign beyond additive screens.
 | [`docs/cyberjab/product-spec.md`](https://github.com/baukaredteam/cyberjab-intelligence/blob/m0/project-foundation/docs/cyberjab/product-spec.md) | M2 acceptance intent and delivery order |
 | [`docs/cyberjab/security-model.md`](https://github.com/baukaredteam/cyberjab-intelligence/blob/m0/project-foundation/docs/cyberjab/security-model.md) | Workforce, shared, customer-private and restricted boundaries |
 | [`ADR 0002`](https://github.com/baukaredteam/cyberjab-intelligence/blob/916e20b/docs/adr/0002-customer-registry-boundaries.md) | M1 authorization, store and audit boundaries |
-| [`PR 3`](https://github.com/baukaredteam/cyberjab-intelligence/pull/3) | Proposed M1 routes, permissions and storage |
+| [`PR 3`](https://github.com/baukaredteam/cyberjab-intelligence/pull/3) | M1 routes, permissions and storage at `9feee59` |
+| `docs/customer-registry.md` | M1 verification record and its inherited workforce-creation limit |
 | `backend/native_query_converter.py` | Existing MANTIS QRadar field defaults (unverified, see below) |
 | `backend/sigma_converter.py` | Existing MANTIS AQL conversion behavior (not reused for storage) |
 | `backend/auth_service.py` | Workforce roles: `admin` and `analyst` only |
@@ -65,9 +67,13 @@ The glossary definitions apply unchanged. M2 adds three implementation terms:
 
 M2 stays inside the M1 boundary:
 
-- Every request needs a verified workforce session in Team Server mode.
-- Customer content needs a current M1 grant. Missing and foreign content return
-  the same `404`.
+- Every request needs a verified workforce session in Team Server mode. A
+  deployment that is not a Team Server refuses with `403` before the session
+  check.
+- Customer content needs a current M1 grant. Every
+  `/api/mssp/customers/{customer_id}/…` endpoint returns the same `404` for a
+  missing, foreign or inaccessible customer. Identifier-only admin endpoints and
+  the QRadar dictionary take no customer ID and are not covered by that rule.
 - M2 never queries `registry.db` directly. The route calls the M1
   `CustomerRegistry.open(actor, customer_id)` first and treats its `404` as the
   authorization result. This keeps one grant implementation.
@@ -77,13 +83,20 @@ M2 stays inside the M1 boundary:
 - Administrators without a customer grant cannot read inventory, PIR or
   relevance content. They can read identifier-only audit, provision
   capabilities and maintain the QRadar instance dictionary, matching M1.
+- Administrator refusal is `403` with the detail `Administrator role required`.
+  M1 writes that text without a trailing period in the service and with a
+  period in `require_admin_user`, so clients and tests assert the status, not
+  the text.
 - `admin` and `analyst` are the only MANTIS roles. No `lead` role is invented.
   Lead aggregate behavior from the product spec waits for an owner decision.
 
 ### Capabilities
 
-Capabilities are additive and default to absent, like the M1 create permission.
-They only take effect together with a current customer grant.
+M1 has no capability framework: `create_permissions` is a single boolean per
+user. M2 does not extend it. M2 adds `context_permissions`, keyed by
+`(user_id, capability)`, under the same rules: provisioned by an administrator,
+absent by default, never implied by a role, and effective only together with a
+current customer grant.
 
 | Capability | Allows |
 | --- | --- |
@@ -92,11 +105,17 @@ They only take effect together with a current customer grant.
 | `PIR_MANAGE` | Create PIRs and draft revisions; record relevance assessments |
 | `PIR_APPROVE` | Activate or retire a PIR revision |
 
-Direct self-provisioning is refused with `403`, matching M1. An administrator
-provisions another active workforce user. Verification and activation require an
-actor different from the revision author (separation of duties). A single-user
-installation therefore cannot produce a verified revision; this is an explicit
-inherited operational limit, not a hidden bypass.
+An administrator provisions another active workforce user. Only enabling one's
+own capability is refused with `403`; self-disable stays allowed, as in M1.
+Verification and activation require a different active workforce account from
+the revision author: actor-level separation, not a two-person control. One
+administrator can create a second active account through the inherited M1
+`POST /api/auth/users` route, grant it the capability and verify with it. M1
+records this inherited limit in `docs/customer-registry.md` ("Inherited
+workforce-creation limit"); M2 adds no approver and does not refuse grants to
+accounts created by the granting administrator. What M2 does enforce: the
+verifying or approving actor is a distinct active workforce UUID from
+`created_by`, and no actor can verify or approve their own revision.
 
 ## Data model
 
@@ -326,8 +345,10 @@ The owner defaults to the creating actor. A non-admin may not name another
 owner, because M1 exposes no cross-user grant check to a non-admin and M2 must
 not read `registry.db` directly. An admin may name another active workforce
 user after confirming that user's grant through M1 administration metadata.
-Otherwise the request returns `403 OWNER_GRANT_UNVERIFIABLE`. The same rule
-applies when the owner is changed in a later revision.
+An unknown or inactive owner is `422 Active workforce target required` before
+any grant check; an active user without a verifiable grant returns
+`403 OWNER_GRANT_UNVERIFIABLE`. The same rule applies when the owner is changed
+in a later revision.
 
 Derived PIR status, never stored:
 
@@ -423,6 +444,13 @@ These rules are normative and each has a test.
    is later superseded, the historical row keeps its reference and the API
    returns `inventory_revision_state=SUPERSEDED`.
 
+When more than one rule applies, the response returns every applicable code in
+a derived `reason_codes` list ordered `INVENTORY_MISSING`, `INVENTORY_STALE`,
+`PIR_NOT_ACTIVE`, and `reason_code` equals the first entry. Inventory state
+outranks PIR state because it decides applicability and telemetry while PIR
+state decides alignment only; an inactive PIR therefore never hides a missing or
+stale inventory.
+
 Read responses return both the recorded values and the effective values
 computed now, so a later staleness cannot silently rewrite history. They also
 return a derived `overall` value:
@@ -439,10 +467,23 @@ return a derived `overall` value:
 Base prefix `/api/mssp`, same as M1. All responses set `Cache-Control: no-store`
 and `X-Request-ID`; a bounded client `X-Request-ID` is preserved, otherwise the
 server generates one. Errors use FastAPI's `{"detail": "<string>"}` shape, as in
-M1. Validation is `422`; missing/invalid session `401`; capability refusal
-`403`; missing, foreign or inaccessible content `404`; state/revision conflict
-`409`; storage, schema or audit unavailability `503`. A successful private read
-is not returned if its audit event cannot be committed.
+M1.
+
+| Status | Meaning |
+| --- | --- |
+| `401` | Missing or invalid workforce session |
+| `403` | Not a Team Server (checked before the session), administrator role required, capability required, or separation of duties |
+| `404` | Missing, foreign or inaccessible customer content, on `/api/mssp/customers/{customer_id}/…` only |
+| `409` | State or revision conflict |
+| `422` | Validation, including an unknown or inactive workforce target |
+| `503` | Storage, schema or audit unavailability |
+
+A malformed customer UUID returns the same `404` body as a foreign or missing
+one. An unknown or inactive workforce `user_id` — grant target, capability
+target or PIR owner — is `422` (`Active workforce target required`), never
+`404`: only customer content uses the uniform `404`. Clients and tests assert
+the status code, not the detail text. A successful private read is not returned
+if its audit event cannot be committed.
 
 ### Endpoints
 
@@ -573,8 +614,9 @@ non-active or expired revision forces `pir_alignment=UNKNOWN` with
 `reason_code=PIR_NOT_ACTIVE`.
 
 The response includes `recorded`, `effective` and `overall` objects, plus
-`reason_code` and `inventory_revision_id`. If the service forced a value, the
-recorded value is echoed for audit but the effective value is the forced one.
+`reason_code`, `reason_codes` and `inventory_revision_id`. If the service forced
+a value, the recorded value is echoed for audit but the effective value is the
+forced one.
 
 ### Inventory response
 
@@ -679,20 +721,23 @@ same IDs and hashes.
 
 ## Owner decisions and gaps
 
-1. M1 (PR 3) is still draft and not merged. M2's authorization composition,
-   error semantics and store placement must be re-checked against the merged
-   M1 commit before implementation starts.
+1. Closed. M1 is merged into `main` at `9feee59`; this revision re-checks the
+   authorization composition, error semantics and store placement against that
+   commit and against `44f3ee1`. No further re-check is required before M2
+   implementation starts; later M1 changes need a new review.
 2. MANTIS has no `lead` role. The product-spec lead aggregate view is not
    implementable in M2 without a new role or explicit capability; M2 defers it.
 3. QRadar field names are analyst-asserted only. The MANTIS defaults (`Image`,
    `CommandLine`, `ParentImage`, `UserName`, `EventID`) are not verified for any
    instance. A read-only console export or a documented field list from the
    owner is required before any mapping can be marked `VERIFIED`.
-4. `INVENTORY_MAX_AGE_DAYS = 90` is a proposed default. The owner must accept it
-   or set a customer-specific policy, which M2 does not model per customer.
-5. Separation of duties requires at least two active staff accounts. A
-   single-admin installation cannot create a verified inventory; this is
-   intentional but needs operational sign-off.
+4. `INVENTORY_MAX_AGE_DAYS = 90` is adopted by Chief CTI as the default until
+   the owner decides; the owner may accept it or set a customer-specific
+   policy, which M2 does not model per customer.
+5. Separation of duties is actor-level and needs two distinct active workforce
+   accounts, not a two-person control: one administrator can create the second
+   account and verify with it, as M1 documents. Operational sign-off for that
+   inherited limit is still required.
 6. M1 has no customer edit, archive, search or deletion contract. M2 therefore
    has no inventory/PIR deletion or export contract, and retention is "keep with
    the installation" until the owner sets a policy.
@@ -704,8 +749,9 @@ same IDs and hashes.
 9. QRadar dictionary writes are admin-only. Giving analysts dictionary write
    access would need a new shared-config capability and a separate review; M2
    keeps the restricted-config boundary from the security model.
-10. PIR validity uses UTC calendar dates. A per-customer timezone is not modeled;
-    the owner must confirm this is acceptable or add a policy later.
+10. PIR validity uses UTC calendar dates, adopted by Chief CTI as the default
+    until the owner decides. A per-customer timezone is not modeled; the owner
+    may confirm this is acceptable or add a policy later.
 
 ## Non-goals
 
@@ -716,13 +762,15 @@ features.
 
 ## Acceptance
 
-A1. `docs/cyberjab/spec-m2-customer-context-pir.md` is on `spec/m2-m3`, and the
-branch contains no change under `backend/` or `frontend/`.
+A1. `docs/cyberjab/spec-m2-customer-context-pir.md` is merged into `main` at
+`44f3ee1`; this alignment revision lands from that commit on
+`docs/m2-spec-align` and changes no file outside `docs/cyberjab/`.
 
 A2. For a customer with no verified inventory, every relevance response has
-`effective.applicability=UNKNOWN`, `overall=UNKNOWN` and
-`reason_code=INVENTORY_MISSING`; a test submits `NOT_MATCHED` and asserts it is
-downgraded.
+`effective.applicability=UNKNOWN`, `overall=UNKNOWN` and `INVENTORY_MISSING` as
+the first entry of `reason_codes` (and therefore as `reason_code`);
+`PIR_NOT_ACTIVE` may follow when the PIR is not active. A test submits
+`NOT_MATCHED` and asserts the downgrade and the code order.
 
 A3. With a verified inventory older than the configured maximum age, the
 response has `reason_code=INVENTORY_STALE`.
@@ -735,14 +783,18 @@ A5. A PIR has immutable revision content, one active pointer, a derived status,
 a derived review-overdue flag and no background job; expiry and scheduling are
 asserted by injecting a clock.
 
-A6. Every customer-scoped M2 endpoint returns `404` for a foreign customer UUID
-and for a missing one, without differing bodies.
+A6. Every `/api/mssp/customers/{customer_id}/…` endpoint returns `404` for a
+foreign customer UUID and for a missing or malformed one, with the same body and
+headers; identifier-only admin endpoints are outside this rule.
 
 A7. `backend/customer_private/context.db` opens at `user_version=1`; an unknown
 version yields `503` with no write.
 
-A8. Audit rows contain identifiers, action, decision, request ID and timestamp
-only; a test greps for fixture names, PIR questions and notes and finds none.
+A8. Audit rows contain `customer_id`, `entity_type`, `entity_id`, `revision`,
+`action`, `decision`, `reason_code`, `request_id`, `actor_id` and `timestamp`
+only, where `reason_code` is a fixed machine code and never free text; no names,
+PIR questions, rationales, notes, field values or secrets appear. A test greps
+for fixture names, PIR questions and notes and finds none.
 
 A9. The HTTP test runs with an injected audit failure and asserts private
 content is not returned.
