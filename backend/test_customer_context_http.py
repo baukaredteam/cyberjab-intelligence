@@ -414,7 +414,10 @@ def scenario(reopen=False):
         assert client.get("/api/mssp/customers/%s/pirs?status=RETIRED" % a, headers=alpha).json()["total"] == 1
 
         relevance_body = {"claim_id": str(uuid4()), "applicability": "MATCHED", "pir_alignment": "ALIGNED",
-                          "telemetry_feasibility": "AVAILABLE", "rationale": "claim matches P1 scope"}
+                          "telemetry_feasibility": "AVAILABLE", "rationale": "claim matches P1 scope",
+                          "telemetry_scope": {"instance_id": one, "domain_id": domain,
+                                              "log_source_type_id": log_source,
+                                              "event_category_id": category}}
         for customer in (b, str(uuid4()), "not-a-uuid"):
             for method, suffix, body in [
                     ("GET", "/pirs", None),
@@ -469,6 +472,15 @@ def scenario(reopen=False):
                            json={**relevance_body, "evidence_record_id": str(uuid4())}).status_code == 422
         assert client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, pir_id), headers=alpha,
                            json={**relevance_body, "applicability": "BOGUS"}).status_code == 422
+        assert client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, pir_id), headers=alpha,
+                           json={**relevance_body, "pir_revision_id": "not-a-uuid"}).status_code == 422
+        assert client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, pir_id), headers=alpha,
+                           json={**relevance_body, "telemetry_scope": {
+                               "instance_id": one, "domain_id": str(uuid4()),
+                               "log_source_type_id": log_source}}).status_code == 422
+        assert client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, pir_id), headers=alpha,
+                           json={**relevance_body, "telemetry_scope": {
+                               "instance_id": one, "domain_id": domain}}).status_code == 422
         assert client.get("/api/mssp/customers/%s/pirs/%s/relevance?limit=0" % (a, pir_id),
                           headers=alpha).status_code == 422
         assert client.get("/api/mssp/customers/%s/pirs/%s/relevance?offset=-1" % (a, pir_id),
@@ -492,6 +504,7 @@ def scenario(reopen=False):
         assert retired_view["reason_code"] == "PIR_NOT_ACTIVE"
         assert retired_view["inventory_revision_id"] == revision
         assert retired_view["inventory_revision_state"] == "VERIFIED"
+        assert retired_view["telemetry_scope"] == relevance_body["telemetry_scope"]
 
         draft_pir = client.post("/api/mssp/customers/%s/pirs" % a, headers=alpha,
                                 json={**pir_body, "decision": "Draft relevance PIR"}).json()
@@ -525,7 +538,7 @@ def scenario(reopen=False):
         assert unavailable.status_code == 201
         assert unavailable.json()["effective"]["telemetry_feasibility"] == "UNKNOWN"
         assert unavailable.json()["overall"] == "UNKNOWN"
-        assert unavailable.json()["reason_codes"] == []
+        assert unavailable.json()["reason_codes"] == ["TELEMETRY_UNVERIFIED"]
 
         not_matched = client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, active_pir["id"]),
                                   headers=alpha,
@@ -548,14 +561,23 @@ def scenario(reopen=False):
         assert evidence.status_code == 201, evidence.text
         assert evidence.json()["claim_id"] is None and evidence.json()["evidence_record_id"]
 
+        unscoped_body = {key: value for key, value in relevance_body.items() if key != "telemetry_scope"}
+        unscoped = client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (a, active_pir["id"]),
+                               headers=alpha, json=unscoped_body)
+        assert unscoped.status_code == 201, unscoped.text
+        assert unscoped.json()["telemetry_scope"] is None
+        assert unscoped.json()["effective"]["telemetry_feasibility"] == "UNKNOWN"
+        assert unscoped.json()["reason_codes"] == ["TELEMETRY_UNOBSERVED"]
+
         history = client.get("/api/mssp/customers/%s/pirs/%s/relevance?limit=2&offset=1"
                              % (a, active_pir["id"]), headers=alpha)
         assert history.status_code == 200
-        assert history.json()["total"] == 5 and len(history.json()["items"]) == 2
+        assert history.json()["total"] == 6 and len(history.json()["items"]) == 2
         full_history = client.get("/api/mssp/customers/%s/pirs/%s/relevance?limit=10"
                                   % (a, active_pir["id"]), headers=alpha).json()
-        assert full_history["items"][0]["id"] == evidence.json()["id"]
-        assert full_history["items"][1]["id"] == correction.json()["id"]
+        assert full_history["items"][0]["id"] == unscoped.json()["id"]
+        assert full_history["items"][1]["id"] == evidence.json()["id"]
+        assert full_history["items"][2]["id"] == correction.json()["id"]
 
         for statement, params in (
                 ("UPDATE relevance_assessments SET rationale='rewritten' WHERE id=?", (first_view["id"],)),
@@ -587,7 +609,7 @@ def scenario(reopen=False):
                            headers=verifier, json={}).status_code == 200
         empty = client.post("/api/mssp/customers/%s/pirs/%s/relevance" % (empty_customer, empty_pir["id"]),
                             headers=alpha,
-                            json={**relevance_body, "applicability": "NOT_MATCHED",
+                            json={**unscoped_body, "applicability": "NOT_MATCHED",
                                   "pir_alignment": "NOT_ALIGNED", "telemetry_feasibility": "UNAVAILABLE",
                                   "rationale": "no matching events were observed"})
         assert empty.status_code == 201, empty.text
@@ -597,7 +619,7 @@ def scenario(reopen=False):
         assert empty.json()["overall"] == "UNKNOWN"
         assert empty.json()["reason_codes"] == ["INVENTORY_MISSING"]
         assert empty.json()["inventory_revision_id"] is None
-        assert empty.json()["inventory_revision_state"] == "NONE"
+        assert empty.json()["inventory_revision_state"] == "MISSING"
 
         relevance_audit = client.get("/api/mssp/admin/context-audit?customer_id=%s&limit=100" % a,
                                      headers=admin).json()["items"]

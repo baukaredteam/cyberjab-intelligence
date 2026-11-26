@@ -181,6 +181,14 @@ class ActivateIn(BaseModel):
     approval_note: Optional[StrictStr] = Field(default=None, max_length=2000)
 
 
+class TelemetryScopeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instance_id: StrictStr
+    domain_id: StrictStr
+    log_source_type_id: StrictStr
+    event_category_id: Optional[StrictStr] = None
+
+
 class RelevanceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     claim_id: Optional[StrictStr] = None
@@ -191,6 +199,7 @@ class RelevanceIn(BaseModel):
     telemetry_feasibility: Literal["AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN"]
     rationale: StrictStr = Field(min_length=1, max_length=2000)
     supersedes_id: Optional[StrictStr] = None
+    telemetry_scope: Optional[TelemetryScopeIn] = None
 
 
 Capability = Literal["INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE"]

@@ -153,12 +153,13 @@ SCHEMA = [
     "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
     "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
     "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
-    "CREATE TABLE relevance_assessments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), pir_revision_id TEXT NOT NULL REFERENCES pir_revisions(id), evidence_record_id TEXT, claim_id TEXT, applicability TEXT NOT NULL CHECK(applicability IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), pir_alignment TEXT NOT NULL CHECK(pir_alignment IN ('ALIGNED','PARTIAL','NOT_ALIGNED','UNKNOWN')), telemetry_feasibility TEXT NOT NULL CHECK(telemetry_feasibility IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), inventory_revision_id TEXT REFERENCES inventory_revisions(id), reason_code TEXT, supersedes_id TEXT REFERENCES relevance_assessments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)))",
+    "CREATE TABLE relevance_assessments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), pir_revision_id TEXT NOT NULL REFERENCES pir_revisions(id), evidence_record_id TEXT, claim_id TEXT, applicability TEXT NOT NULL CHECK(applicability IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), pir_alignment TEXT NOT NULL CHECK(pir_alignment IN ('ALIGNED','PARTIAL','NOT_ALIGNED','UNKNOWN')), telemetry_feasibility TEXT NOT NULL CHECK(telemetry_feasibility IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), inventory_revision_id TEXT REFERENCES inventory_revisions(id), reason_code TEXT, supersedes_id TEXT REFERENCES relevance_assessments(id), telemetry_instance_id TEXT, telemetry_domain_id TEXT, telemetry_log_source_type_id TEXT, telemetry_event_category_id TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)), CHECK((telemetry_instance_id IS NULL) = (telemetry_domain_id IS NULL) AND (telemetry_instance_id IS NULL) = (telemetry_log_source_type_id IS NULL)))",
     "CREATE INDEX relevance_assessments_pir ON relevance_assessments(pir_revision_id, id)",
     "CREATE TRIGGER relevance_assessments_update_immutable BEFORE UPDATE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
     "CREATE TRIGGER relevance_assessments_delete_immutable BEFORE DELETE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
     "CREATE TRIGGER relevance_assessments_insert_existing BEFORE INSERT ON relevance_assessments WHEN EXISTS (SELECT 1 FROM relevance_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Relevance assessment already exists'); END",
     "CREATE TRIGGER relevance_assessments_scope_insert BEFORE INSERT ON relevance_assessments WHEN NOT EXISTS (SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Relevance assessment scope is invalid'); END",
+    "CREATE TRIGGER relevance_assessments_inventory_scope_insert BEFORE INSERT ON relevance_assessments WHEN NEW.inventory_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_revisions WHERE id=NEW.inventory_revision_id AND customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Inventory revision scope is invalid'); END",
     "CREATE TRIGGER relevance_assessments_supersedes_insert BEFORE INSERT ON relevance_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relevance_assessments s JOIN pir_revisions sr ON sr.id=s.pir_revision_id WHERE s.id=NEW.supersedes_id AND s.customer_id=NEW.customer_id AND sr.pir_id=(SELECT pir_id FROM pir_revisions WHERE id=NEW.pir_revision_id)) BEGIN SELECT RAISE(ABORT,'Superseded assessment is invalid'); END",
 ]
 
@@ -1182,21 +1183,30 @@ class CustomerContext:
     # --- Relevance assessments ------------------------------------------
 
     @staticmethod
+    def _telemetry_scope(row):
+        if row["telemetry_instance_id"] is None:
+            return None
+        return {"instance_id": row["telemetry_instance_id"], "domain_id": row["telemetry_domain_id"],
+                "log_source_type_id": row["telemetry_log_source_type_id"],
+                "event_category_id": row["telemetry_event_category_id"]}
+
+    @staticmethod
     def _relevance_payload(body):
         body = _mapping(body, "relevance assessment", {
             "claim_id", "evidence_record_id", "pir_revision_id", "applicability", "pir_alignment",
-            "telemetry_feasibility", "rationale", "supersedes_id"})
+            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
 
         def identifier(value, label):
-            if value is None:
-                return None
             canonical = _canonical_uuid(value)
             if canonical is None:
                 raise ContextError(422, "Invalid " + label, "VALIDATION")
             return canonical
 
-        claim = identifier(body.get("claim_id"), "claim_id")
-        evidence = identifier(body.get("evidence_record_id"), "evidence_record_id")
+        def optional(value, label):
+            return None if value is None else identifier(value, label)
+
+        claim = optional(body.get("claim_id"), "claim_id")
+        evidence = optional(body.get("evidence_record_id"), "evidence_record_id")
         if (claim is None) == (evidence is None):
             raise ContextError(422, "Exactly one of claim_id and evidence_record_id is required", "VALIDATION")
         applicability = body.get("applicability")
@@ -1205,39 +1215,87 @@ class CustomerContext:
         if applicability not in APPLICABILITY_VALUES or alignment not in ALIGNMENT_VALUES \
                 or feasibility not in TELEMETRY_STATES:
             raise ContextError(422, "Invalid relevance dimension", "VALIDATION")
+        scope_fields = {"telemetry_instance_id": None, "telemetry_domain_id": None,
+                        "telemetry_log_source_type_id": None, "telemetry_event_category_id": None}
+        scope = body.get("telemetry_scope")
+        if scope is not None:
+            scope = _mapping(scope, "telemetry_scope", {"instance_id", "domain_id", "log_source_type_id",
+                                                        "event_category_id"})
+            for key, column in (("instance_id", "telemetry_instance_id"),
+                                ("domain_id", "telemetry_domain_id"),
+                                ("log_source_type_id", "telemetry_log_source_type_id")):
+                scope_fields[column] = identifier(scope.get(key), "telemetry_scope." + key)
+            scope_fields["telemetry_event_category_id"] = optional(
+                scope.get("event_category_id"), "telemetry_scope.event_category_id")
         return {"claim_id": claim, "evidence_record_id": evidence,
                 "pir_revision_id": body.get("pir_revision_id"), "applicability": applicability,
                 "pir_alignment": alignment, "telemetry_feasibility": feasibility,
                 "rationale": _text(body.get("rationale"), "rationale", 2000),
-                "supersedes_id": identifier(body.get("supersedes_id"), "supersedes_id")}
-
-    def _inventory_state(self, db, customer_id):
-        verified = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? AND status='VERIFIED' "
-                              "ORDER BY revision DESC LIMIT 1", (customer_id,)).fetchone()
-        if verified is not None:
-            age = max(0, (self._now().date() - datetime.fromisoformat(verified["verified_at"]).date()).days)
-            return ("VERIFIED" if age <= self.max_age_days else "STALE"), verified
-        draft = db.execute("SELECT 1 FROM inventory_revisions WHERE customer_id=? AND status='DRAFT' LIMIT 1",
-                           (customer_id,)).fetchone()
-        return ("DRAFT_ONLY" if draft is not None else "NONE"), None
+                "supersedes_id": optional(body.get("supersedes_id"), "supersedes_id"), **scope_fields}
 
     @staticmethod
-    def _relevance_effective(values, inventory_state, telemetry, pir_active):
+    def _current_verified(db, customer_id):
+        return db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? AND status='VERIFIED' "
+                          "ORDER BY revision DESC LIMIT 1", (customer_id,)).fetchone()
+
+    @staticmethod
+    def _validate_telemetry_scope(db, revision_id, fields):
+        if fields["telemetry_instance_id"] is None:
+            return
+        binding = db.execute("SELECT 1 FROM revision_bindings WHERE revision_id=? AND instance_id=? "
+                             "AND domain_id=?",
+                             (revision_id, fields["telemetry_instance_id"],
+                              fields["telemetry_domain_id"])).fetchone()
+        source = db.execute("SELECT 1 FROM revision_log_sources WHERE revision_id=? AND instance_id=? "
+                            "AND log_source_type_id=?",
+                            (revision_id, fields["telemetry_instance_id"],
+                             fields["telemetry_log_source_type_id"])).fetchone()
+        category = fields["telemetry_event_category_id"]
+        category_row = None if category is None else db.execute(
+            "SELECT 1 FROM revision_categories WHERE revision_id=? AND event_category_id=?",
+            (revision_id, category)).fetchone()
+        if binding is None or source is None or (category is not None and category_row is None):
+            raise ContextError(422, "Unknown telemetry scope", "VALIDATION")
+
+    def _relevance_effective(self, db, values, current_verified, pir_active):
         applicability = values["applicability"]
         alignment = values["pir_alignment"]
         feasibility = values["telemetry_feasibility"]
         codes = []
-        if inventory_state in ("NONE", "DRAFT_ONLY"):
+        revision = None
+        if values["inventory_revision_id"] is not None:
+            revision = db.execute("SELECT * FROM inventory_revisions WHERE id=?",
+                                  (values["inventory_revision_id"],)).fetchone()
+        if revision is None or revision["status"] != "VERIFIED":
+            inventory_state = "MISSING"
             codes.append("INVENTORY_MISSING")
             applicability = feasibility = "UNKNOWN"
-        elif inventory_state == "STALE":
-            codes.append("INVENTORY_STALE")
-            applicability = feasibility = "UNKNOWN"
-        elif not telemetry:
-            feasibility = "UNKNOWN"
-        elif feasibility == "UNAVAILABLE" and not any(
-                row["state"] == "UNAVAILABLE" and row["note"].strip() for row in telemetry):
-            feasibility = "UNKNOWN"
+        else:
+            age = max(0, (self._now().date() - datetime.fromisoformat(revision["verified_at"]).date()).days)
+            if current_verified is not None and current_verified["id"] == revision["id"]:
+                inventory_state = "STALE" if age > self.max_age_days else "VERIFIED"
+            else:
+                inventory_state = "SUPERSEDED"
+            if age > self.max_age_days:
+                codes.append("INVENTORY_STALE")
+                applicability = feasibility = "UNKNOWN"
+            elif values["telemetry_instance_id"] is None:
+                if feasibility != "UNKNOWN":
+                    feasibility = "UNKNOWN"
+                    codes.append("TELEMETRY_UNOBSERVED")
+            else:
+                observations = db.execute(
+                    "SELECT state,note FROM revision_telemetry WHERE revision_id=? AND instance_id=? "
+                    "AND domain_id=? AND log_source_type_id=?",
+                    (revision["id"], values["telemetry_instance_id"], values["telemetry_domain_id"],
+                     values["telemetry_log_source_type_id"])).fetchall()
+                if not observations:
+                    feasibility = "UNKNOWN"
+                    codes.append("TELEMETRY_UNOBSERVED")
+                elif feasibility == "UNAVAILABLE" and not all(
+                        row["state"] == "UNAVAILABLE" and row["note"].strip() for row in observations):
+                    feasibility = "UNKNOWN"
+                    codes.append("TELEMETRY_UNVERIFIED")
         if not pir_active:
             codes.append("PIR_NOT_ACTIVE")
             alignment = "UNKNOWN"
@@ -1251,12 +1309,10 @@ class CustomerContext:
         else:
             overall = "PARTIALLY_MATCHED"
         return {"applicability": applicability, "pir_alignment": alignment,
-                "telemetry_feasibility": feasibility}, overall, codes
+                "telemetry_feasibility": feasibility}, overall, codes, inventory_state
 
     def _relevance_views(self, db, rows, pir):
-        state, verified = self._inventory_state(db, pir["customer_id"])
-        telemetry = [] if verified is None else db.execute(
-            "SELECT state,note FROM revision_telemetry WHERE revision_id=?", (verified["id"],)).fetchall()
+        current = self._current_verified(db, pir["customer_id"])
         revisions = {revision["id"]: revision for revision in db.execute(
             "SELECT * FROM pir_revisions WHERE pir_id=?", (pir["id"],))}
         items = []
@@ -1264,20 +1320,15 @@ class CustomerContext:
             revision = revisions.get(row["pir_revision_id"])
             active = (revision is not None and pir["active_revision_id"] == revision["id"]
                       and self._pir_status(pir, revision) == "ACTIVE")
-            effective, overall, codes = self._relevance_effective(row, state, telemetry, active)
-            if row["inventory_revision_id"] is None:
-                revision_state = state
-            elif verified is not None and row["inventory_revision_id"] == verified["id"]:
-                revision_state = state
-            else:
-                revision_state = "SUPERSEDED"
+            effective, overall, codes, inventory_state = self._relevance_effective(db, row, current, active)
             items.append({
                 "id": row["id"], "customer_id": row["customer_id"],
                 "pir_revision_id": row["pir_revision_id"],
                 "evidence_record_id": row["evidence_record_id"], "claim_id": row["claim_id"],
                 "supersedes_id": row["supersedes_id"], "rationale": row["rationale"],
                 "inventory_revision_id": row["inventory_revision_id"],
-                "inventory_revision_state": revision_state,
+                "inventory_revision_state": inventory_state,
+                "telemetry_scope": self._telemetry_scope(row),
                 "recorded": {"applicability": row["applicability"], "pir_alignment": row["pir_alignment"],
                              "telemetry_feasibility": row["telemetry_feasibility"]},
                 "effective": effective, "overall": overall,
@@ -1302,7 +1353,7 @@ class CustomerContext:
             else:
                 revision_id = _canonical_uuid(fields["pir_revision_id"])
                 if revision_id is None:
-                    raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+                    raise ContextError(422, "Invalid pir_revision_id", "VALIDATION")
             revision = db.execute("SELECT * FROM pir_revisions WHERE id=? AND pir_id=?",
                                   (revision_id, pir["id"])).fetchone()
             if revision is None:
@@ -1313,21 +1364,25 @@ class CustomerContext:
                     "WHERE s.id=? AND s.customer_id=?", (fields["supersedes_id"], customer)).fetchone()
                 if prior is None or prior["pir_id"] != pir["id"]:
                     raise ContextError(422, "Unknown superseded assessment", "VALIDATION")
-            state, verified = self._inventory_state(db, customer)
-            telemetry = [] if verified is None else db.execute(
-                "SELECT state,note FROM revision_telemetry WHERE revision_id=?", (verified["id"],)).fetchall()
+            current = self._current_verified(db, customer)
+            if current is not None:
+                self._validate_telemetry_scope(db, current["id"], fields)
+            recorded = dict(fields, inventory_revision_id=current["id"] if current is not None else None)
             active = (pir["active_revision_id"] == revision["id"]
                       and self._pir_status(pir, revision) == "ACTIVE")
-            codes = self._relevance_effective(fields, state, telemetry, active)[2]
+            codes = self._relevance_effective(db, recorded, current, active)[2]
             db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
                        "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
-                       "inventory_revision_id,reason_code,supersedes_id,created_at,created_by) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       "inventory_revision_id,reason_code,supersedes_id,telemetry_instance_id,"
+                       "telemetry_domain_id,telemetry_log_source_type_id,telemetry_event_category_id,"
+                       "created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (assessment_id, customer, revision["id"], fields["evidence_record_id"],
                         fields["claim_id"], fields["applicability"], fields["pir_alignment"],
                         fields["telemetry_feasibility"], fields["rationale"],
-                        verified["id"] if verified is not None else None, codes[0] if codes else None,
-                        fields["supersedes_id"], self.now(), actor))
+                        current["id"] if current is not None else None, codes[0] if codes else None,
+                        fields["supersedes_id"], fields["telemetry_instance_id"],
+                        fields["telemetry_domain_id"], fields["telemetry_log_source_type_id"],
+                        fields["telemetry_event_category_id"], self.now(), actor))
             audit_fields.update(entity_id=assessment_id, revision=revision["revision"])
             row = db.execute("SELECT * FROM relevance_assessments WHERE id=?", (assessment_id,)).fetchone()
             return self._relevance_views(db, [row], pir)[0]
