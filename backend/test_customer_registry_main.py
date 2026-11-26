@@ -102,9 +102,17 @@ def scenario():
     assert opened.headers["x-request-id"] == "cti14-main-open"
     denied = client.get("/api/mssp/customers/" + customer, headers=admin)
     invalid = client.get("/api/mssp/customers/not-a-uuid", headers=alpha)
-    assert denied.status_code == invalid.status_code == 404
-    assert denied.json() == invalid.json() == {"detail": "Customer not found"}
+    oversized = client.get("/api/mssp/customers/" + "x" * 4000,
+                           headers={**alpha, "X-Request-ID": "cti14-main-oversized"})
+    assert denied.status_code == invalid.status_code == oversized.status_code == 404
+    assert denied.json() == invalid.json() == oversized.json() == {"detail": "Customer not found"}
     assert invalid.headers["cache-control"] == "no-store"
+
+    broken_grant = "/api/mssp/admin/customers/not-a-uuid/grants/" + ids["bravo"]
+    broken_put = client.put(broken_grant, headers={**admin, "X-Request-ID": "cti14-main-broken-grant"})
+    broken_delete = client.delete(broken_grant, headers={**admin, "X-Request-ID": "cti14-main-broken-revoke"})
+    assert broken_put.status_code == broken_delete.status_code == 404
+    assert broken_put.json() == broken_delete.json() == {"detail": "Customer not found"}
 
     missing_revoke = client.delete(
         "/api/mssp/admin/customers/%s/grants/%s" % (customer, ids["bravo"]),
@@ -117,7 +125,17 @@ def scenario():
     assert any(event["action"] == "customer.open" and event["decision"] == "allow"
                and event["request_id"] == "cti14-main-open" for event in events)
     assert any(event["action"] == "customer.open" and event["decision"] == "deny"
-               and event["customer_id"] == "not-a-uuid" for event in events)
+               and event["customer_id"] is None for event in events)
+    assert any(event["action"] == "customer.open" and event["decision"] == "deny"
+               and event["request_id"] == "cti14-main-oversized"
+               and event["customer_id"] is None for event in events)
+    for request_id, action in [("cti14-main-broken-grant", "customer.grant"),
+                               ("cti14-main-broken-revoke", "customer.revoke")]:
+        assert any(event["action"] == action and event["decision"] == "deny"
+                   and event["request_id"] == request_id
+                   and event["customer_id"] is None for event in events)
+    assert all(event["customer_id"] is None or len(event["customer_id"]) <= 64
+               for event in events)
     assert any(event["action"] == "customer.revoke" and event["decision"] == "deny"
                and event["request_id"] == "cti14-main-revoke" for event in events)
 

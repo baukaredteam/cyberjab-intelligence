@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, StrictBool, StrictStr
@@ -40,7 +40,8 @@ async def registry_response_policy(request, call_next):
     if registry_path:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Request-ID"] = request.state.registry_request_id
-        logger.info("Registry HTTP decision actor=%s status=%s",
+        logger.info("Registry HTTP decision request_id=%s actor=%s status=%s",
+                    request.state.registry_request_id,
                     getattr(request.state, "registry_actor", None), response.status_code)
     return response
 
@@ -96,12 +97,12 @@ def build_router(get_current_user, registry=None):
         return invoke(request, "administration", actor)
 
     @router.put("/admin/customers/{customer_id}/grants/{user_id}")
-    def grant(customer_id: UUID, user_id: str, request: Request, actor=Depends(workforce)):
-        return invoke(request, "set_grant", actor, str(customer_id), user_id, True)
+    def grant(customer_id: str, user_id: str, request: Request, actor=Depends(workforce)):
+        return invoke(request, "set_grant", actor, customer_id, user_id, True)
 
     @router.delete("/admin/customers/{customer_id}/grants/{user_id}")
-    def revoke(customer_id: UUID, user_id: str, request: Request, actor=Depends(workforce)):
-        return invoke(request, "set_grant", actor, str(customer_id), user_id, False)
+    def revoke(customer_id: str, user_id: str, request: Request, actor=Depends(workforce)):
+        return invoke(request, "set_grant", actor, customer_id, user_id, False)
 
     @router.get("/admin/audit")
     def audit(request: Request, limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0), actor=Depends(workforce)):

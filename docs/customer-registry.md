@@ -51,15 +51,23 @@ contains the existing session resolver without changing its algorithm.
 Registry responses use `Cache-Control: no-store`, including handled errors, and
 carry an `X-Request-ID`. A bounded `X-Request-ID` request header is preserved;
 otherwise the server generates one. Every allow/deny audit event records it and
-the audit API returns it. Invalid `customer_id` path values on profile reads
-return the same 404 as an unknown or foreign UUID and produce a deny event.
-Invalid input is 422, missing/invalid session 401, permission refusal 403,
+the audit API returns it. Invalid `customer_id` path values on profile reads,
+grants and revocations return the same 404 as an unknown or foreign UUID and
+produce a deny event; the audit stores the canonical UUID or NULL, never the raw
+path value. Invalid input is 422, missing/invalid session 401, permission refusal 403,
 inaccessible/missing content 404, storage/schema/audit unavailability 503.
 Successful private reads are not returned when their audit cannot be committed.
 Authentication-level refusals are observed in the existing application logging
 boundary; customer service allow/deny events persist in its private audit.
 Revoking a grant that is not active returns 404 and records `decision=deny`;
 it never records a false allow.
+
+### Known request-ID limit
+
+`X-Request-ID` is a client-supplied correlation hint. Only its syntax and length
+are checked; it is not authenticated, can be reused or spoofed, and is never used
+for authorization. Treat it only as a join key between the response header,
+application log and audit event.
 
 ## Persistence and boundaries
 
@@ -72,10 +80,22 @@ installation. No credentials are copied into the Registry. The active workforce
 store is consulted for actors and grant targets; SQLite does not claim a
 cross-database foreign key to workforce users.
 
+### Known storage-permission limit
+
+Permission bits are re-applied on every connection as a best-effort, POSIX-only
+guard. Windows does not enforce them, and a process running as the same OS user
+can still read the store. They do not replace OS-level access control.
+
 Schema version 1 uses WAL, foreign keys, busy timeout and transactional schema
 initialization. Existing version-1 stores gain the additive `request_id` audit
-column when opened; unknown schema versions fail closed. There is one active
-grant per customer/identity, with revocation history. Customer content revision
+column when opened; unknown schema versions fail closed. New stores create the
+audit `customer_id` column with
+`CHECK(customer_id IS NULL OR length(customer_id) <= 64)`. An existing version-1
+store cannot gain that constraint without rebuilding the append-only table, so
+opening it is preserved: the service canonicalizes every identifier before
+insert and stores NULL for an invalid UUID. The application-level bound applies
+to both new and existing stores; only new stores enforce it in storage. There is
+one active grant per customer/identity, with revocation history. Customer content revision
 1 is immutable. Audit is append-only through database update/delete guards and
 contains identifiers, actions, decisions, request IDs, target identities and
 timestamps; it has no profile text, tokens or provider secrets. There is no

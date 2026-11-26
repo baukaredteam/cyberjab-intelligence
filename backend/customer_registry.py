@@ -13,6 +13,15 @@ class RegistryError(Exception):
         super().__init__(detail)
 
 
+def _canonical_customer_id(customer_id):
+    if customer_id is None:
+        return None
+    try:
+        return str(UUID(str(customer_id)))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 class CustomerRegistry:
     def __init__(self, path, user_lookup):
         self.path = Path(path)
@@ -31,7 +40,7 @@ class CustomerRegistry:
                     "CREATE TABLE create_permissions (user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))",
                     "CREATE TABLE grants (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), user_id TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, revoked_at TEXT, revoked_by TEXT)",
                     "CREATE UNIQUE INDEX active_customer_grant ON grants(customer_id,user_id) WHERE revoked_at IS NULL",
-                    "CREATE TABLE audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT, target_user_id TEXT, decision TEXT NOT NULL, timestamp TEXT NOT NULL, request_id TEXT)",
+                    "CREATE TABLE audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT CHECK(customer_id IS NULL OR length(customer_id) <= 64), target_user_id TEXT, decision TEXT NOT NULL, timestamp TEXT NOT NULL, request_id TEXT)",
                     "CREATE TRIGGER immutable_audit_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'Audit is append-only'); END",
                     "CREATE TRIGGER immutable_audit_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'Audit is append-only'); END",
                 ]
@@ -88,7 +97,7 @@ class CustomerRegistry:
 
     def audit(self, db, actor, action, customer_id, decision, target=None, request_id=None):
         db.execute("INSERT INTO audit(id,actor_id,action,customer_id,target_user_id,decision,timestamp,request_id) VALUES(?,?,?,?,?,?,?,?)",
-                   (str(uuid4()), actor, action, customer_id, target, decision, self.now(), request_id))
+                   (str(uuid4()), actor, action, _canonical_customer_id(customer_id), target, decision, self.now(), request_id))
 
     def run(self, actor, action, customer_id, operation, target=None, request_id=None):
         request_id = request_id or str(uuid4())
@@ -147,10 +156,7 @@ class CustomerRegistry:
         return self.run(actor, "customer.list", None, read, request_id=request_id)
 
     def open(self, actor, customer_id, request_id=None):
-        try:
-            normalized = str(UUID(str(customer_id)))
-        except (AttributeError, TypeError, ValueError):
-            normalized = None
+        normalized = _canonical_customer_id(customer_id)
         def read(db, rid):
             if normalized is None:
                 raise RegistryError(404, "Customer not found")
@@ -158,24 +164,27 @@ class CustomerRegistry:
             if row is None:
                 raise RegistryError(404, "Customer not found")
             return dict(row)
-        return self.run(actor, "customer.open", normalized or customer_id, read, request_id=request_id)
+        return self.run(actor, "customer.open", normalized, read, request_id=request_id)
 
     def set_grant(self, actor, customer_id, target, active, request_id=None):
+        normalized = _canonical_customer_id(customer_id)
         def write(db, rid):
             self.admin(actor)
             self.target_user(target)
+            if normalized is None:
+                raise RegistryError(404, "Customer not found")
             if active and actor == target:
                 raise RegistryError(403, "Direct self-assignment is not permitted")
-            if not db.execute("SELECT 1 FROM customers WHERE id=?", (customer_id,)).fetchone():
+            if not db.execute("SELECT 1 FROM customers WHERE id=?", (normalized,)).fetchone():
                 raise RegistryError(404, "Customer not found")
             if active:
-                db.execute("INSERT OR IGNORE INTO grants(id,customer_id,user_id,created_at,created_by) VALUES(?,?,?,?,?)", (str(uuid4()), customer_id, target, self.now(), actor))
+                db.execute("INSERT OR IGNORE INTO grants(id,customer_id,user_id,created_at,created_by) VALUES(?,?,?,?,?)", (str(uuid4()), normalized, target, self.now(), actor))
             else:
-                revoked = db.execute("UPDATE grants SET revoked_at=?,revoked_by=? WHERE customer_id=? AND user_id=? AND revoked_at IS NULL", (self.now(), actor, customer_id, target))
+                revoked = db.execute("UPDATE grants SET revoked_at=?,revoked_by=? WHERE customer_id=? AND user_id=? AND revoked_at IS NULL", (self.now(), actor, normalized, target))
                 if revoked.rowcount == 0:
                     raise RegistryError(404, "Active grant not found")
-            return {"customer_id": customer_id, "user_id": target, "active": active}
-        return self.run(actor, "customer.grant" if active else "customer.revoke", customer_id, write, target, request_id)
+            return {"customer_id": normalized, "user_id": target, "active": active}
+        return self.run(actor, "customer.grant" if active else "customer.revoke", normalized, write, target, request_id)
 
     def administration(self, actor, request_id=None):
         def read(db, rid):

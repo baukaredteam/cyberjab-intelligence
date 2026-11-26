@@ -59,6 +59,15 @@ def scenario(reopen=False):
     with contextlib.redirect_stdout(io.StringIO()):
         import auth_service as auth
     from customer_registry import CustomerRegistry
+    log_messages = []
+
+    class RegistryLogCapture(logging.Handler):
+        def emit(self, record):
+            log_messages.append(record.getMessage())
+
+    registry_logger = logging.getLogger("cyberjab.registry")
+    registry_logger.setLevel(logging.INFO)
+    registry_logger.addHandler(RegistryLogCapture())
     path = Path("customer_private/registry.db")
     provider_path = Path("data/mantis_ai.db")
     if not reopen:
@@ -143,6 +152,10 @@ def scenario(reopen=False):
             assert invalid.headers["cache-control"] == "no-store"
             listing = client.get("/api/mssp/customers?limit=1&offset=1", headers=headers).json()
             assert listing == {"items": [], "total": 1}
+        oversized = client.get("/api/mssp/customers/" + "x" * 4000,
+                               headers={**alpha, "X-Request-ID": "cti14-oversized-open"})
+        assert oversized.status_code == 404
+        assert oversized.json() == {"detail": "Customer not found"}
         for headers in [admin, unassigned]:
             assert client.get("/api/mssp/customers", headers=headers).json() == {"items": [], "total": 0}
             assert client.get("/api/mssp/customers/" + a, headers=headers).status_code == 404
@@ -152,6 +165,11 @@ def scenario(reopen=False):
         assert "private fixture" not in json.dumps(metadata)
         self_grant = f"/api/mssp/admin/customers/{a}/grants/{ids['admin']}"
         assert client.put(self_grant, headers=admin).status_code == 403
+        broken_grant = "/api/mssp/admin/customers/not-a-uuid/grants/" + ids["bravo"]
+        broken_put = client.put(broken_grant, headers={**admin, "X-Request-ID": "cti14-broken-grant"})
+        broken_delete = client.delete(broken_grant, headers={**admin, "X-Request-ID": "cti14-broken-revoke"})
+        assert broken_put.status_code == broken_delete.status_code == 404
+        assert broken_put.json() == broken_delete.json() == {"detail": "Customer not found"}
         grant = f"/api/mssp/admin/customers/{a}/grants/{ids['bravo']}"
         assert client.put(grant, headers=admin).status_code == 200
         tagged = client.get("/api/mssp/customers/" + a, headers={**bravo, "X-Request-ID": "cti14-open-tagged"})
@@ -186,7 +204,16 @@ def scenario(reopen=False):
         assert any(e["request_id"] == "cti14-missing-revoke" and e["decision"] == "deny"
                    and e["action"] == "customer.revoke" for e in events)
         assert any(e["action"] == "customer.open" and e["decision"] == "deny"
-                   and e["customer_id"] == "not-a-uuid" for e in events)
+                   and e["customer_id"] is None for e in events)
+        assert any(e["request_id"] == "cti14-oversized-open" and e["decision"] == "deny"
+                   and e["action"] == "customer.open" and e["customer_id"] is None for e in events)
+        for request_id, action in [("cti14-broken-grant", "customer.grant"),
+                                   ("cti14-broken-revoke", "customer.revoke")]:
+            assert any(e["request_id"] == request_id and e["decision"] == "deny"
+                       and e["action"] == action and e["customer_id"] is None for e in events)
+        assert all(e["customer_id"] is None or len(e["customer_id"]) <= 64 for e in events)
+        assert any("request_id=cti14-oversized-open" in message and "status=404" in message
+                   for message in log_messages)
         assert "ai_service" not in sys.modules
         assert hashlib.sha256(provider_path.read_bytes()).hexdigest() == provider_hash
         for legacy_file in Path("data").glob("*.db"):

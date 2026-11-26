@@ -103,7 +103,28 @@ class CustomerRegistryTests(unittest.TestCase):
         self.assertEqual((error.exception.status, error.exception.detail), (404, "Customer not found"))
         denied = [e for e in self.registry.audit_events("admin") if e["request_id"] == "req-invalid"]
         self.assertEqual([(e["action"], e["decision"], e["customer_id"]) for e in denied],
-                         [("customer.open", "deny", "not-a-uuid")])
+                         [("customer.open", "deny", None)])
+
+    def test_oversized_customer_id_is_denied_and_audited_without_the_raw_value(self):
+        oversized = "x" * 4000
+        with self.assertRaises(RegistryError) as error:
+            self.registry.open("alpha", oversized, request_id="req-oversized-open")
+        self.assertEqual((error.exception.status, error.exception.detail), (404, "Customer not found"))
+        with self.assertRaises(RegistryError) as error:
+            self.registry.set_grant("admin", oversized, "bravo", True, request_id="req-oversized-grant")
+        self.assertEqual((error.exception.status, error.exception.detail), (404, "Customer not found"))
+        denied = {e["request_id"]: e for e in self.registry.audit_events("admin")
+                  if e["request_id"] in {"req-oversized-open", "req-oversized-grant"}}
+        self.assertEqual(set(denied), {"req-oversized-open", "req-oversized-grant"})
+        for event in denied.values():
+            self.assertEqual(event["decision"], "deny")
+            self.assertIsNone(event["customer_id"])
+
+    def test_new_audit_schema_rejects_oversized_customer_id(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO audit(id,actor_id,action,customer_id,decision,timestamp) "
+                           "VALUES('oversized','admin','customer.open',?,'deny','t')", ("x" * 65,))
 
     def test_revoking_an_absent_grant_is_denied_without_a_false_allow(self):
         a, _ = self.profiles()
@@ -122,10 +143,13 @@ class CustomerRegistryTests(unittest.TestCase):
             db.execute("CREATE TRIGGER immutable_audit_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'Audit is append-only'); END")
             db.execute("INSERT INTO audit(id,actor_id,action,decision,timestamp) VALUES('old','admin','customer.open','deny','t')")
             db.execute("PRAGMA user_version=1")
-        CustomerRegistry(path, self.users.get)
+        registry = CustomerRegistry(path, self.users.get)
+        with registry.connect() as db:
+            registry.audit(db, "admin", "customer.open", "x" * 4000, "deny", request_id="req-old")
         with closing(sqlite3.connect(path)) as db:
             self.assertIn("request_id", {row[1] for row in db.execute("PRAGMA table_info(audit)")})
             self.assertIsNone(db.execute("SELECT request_id FROM audit WHERE id='old'").fetchone()[0])
+            self.assertIsNone(db.execute("SELECT customer_id FROM audit WHERE request_id='req-old'").fetchone()[0])
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission bits only")
     def test_private_storage_permissions_are_restricted(self):
