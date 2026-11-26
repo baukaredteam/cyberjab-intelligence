@@ -5,6 +5,7 @@ No provider, QRadar or AI call is attempted; non-loopback sockets are refused.
 """
 import ast
 import contextlib
+from datetime import datetime, timezone
 import io
 import json
 import logging
@@ -19,6 +20,9 @@ import sys
 import tempfile
 import unittest
 from uuid import uuid4
+
+
+FIXED_NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 
 
 def app_for(registry, context):
@@ -61,7 +65,8 @@ def scenario(reopen=False):
 
     path = Path("customer_private/registry.db")
     registry = CustomerRegistry(path, auth.get_user_by_id)
-    context = CustomerContext(Path("customer_private/context.db"), auth.get_user_by_id, registry.open)
+    context = CustomerContext(Path("customer_private/context.db"), auth.get_user_by_id, registry.open,
+                              now=lambda: FIXED_NOW, grant_lookup=registry.administration)
     password = os.environ["CTI24_FIXTURE_PASSWORD"]
     original_connect = socket.socket.connect
 
@@ -91,9 +96,19 @@ def scenario(reopen=False):
                                   "/inventory/revisions/" + state["revision"], headers=alpha)
             assert revision.status_code == 200
             assert revision.json()["content_hash"] == state["hash"]
+            pir = client.get("/api/mssp/customers/%s/pirs/%s" % (state["customer"], state["pir"]),
+                             headers=alpha)
+            assert pir.status_code == 200, pir.text
+            assert pir.json()["status"] == "RETIRED"
+            assert pir.json()["active_revision_id"] == state["pir_active_revision"]
+            history = client.get("/api/mssp/customers/%s/pirs/%s/revisions"
+                                 % (state["customer"], state["pir"]), headers=alpha)
+            assert history.status_code == 200 and history.json()["total"] == 2
             admin = login(client, "admin")
             audit = client.get("/api/mssp/admin/context-audit?limit=100", headers=admin).json()
-            assert audit["total"] >= len(audit["items"]) > 0
+            assert audit["total"] >= state["audit_total"] > 0
+            assert audit["items"][0]["id"] == state["audit_first_id"]
+            assert audit["items"][0]["sequence"] == state["audit_first_sequence"]
             print("Fresh-process reopen of context.db: PASS")
             return
 
@@ -117,7 +132,8 @@ def scenario(reopen=False):
                           headers=admin).status_code == 200
 
         for user, capability in [("alpha", "INVENTORY_MANAGE"), ("alpha", "INVENTORY_VERIFY"),
-                                 ("verifier", "INVENTORY_VERIFY")]:
+                                 ("verifier", "INVENTORY_VERIFY"), ("alpha", "PIR_MANAGE"),
+                                 ("alpha", "PIR_APPROVE"), ("verifier", "PIR_APPROVE")]:
             provisioned = client.put("/api/mssp/admin/context-permissions/%s/%s" % (ids[user], capability),
                                      headers=admin, json={"enabled": True})
             assert provisioned.status_code == 200, provisioned.text
@@ -290,12 +306,157 @@ def scenario(reopen=False):
         with contextlib.closing(sqlite3.connect("customer_private/context.db")) as db, db:
             db.execute("DROP TRIGGER fixture_context_audit_failure")
 
+        pir_body = {
+            "decision": "Decide whether to fund EDR coverage for the finance segment",
+            "question": "Which finance-segment hosts lack process-lineage telemetry?",
+            "priority": "P1",
+            "valid_from": "2026-11-01",
+            "valid_until": "2027-03-01",
+            "review_interval_days": 30,
+            "rationale": "Budget decision due in Q1",
+        }
+        no_pir_capability = client.post("/api/mssp/customers/%s/pirs" % b, headers=bravo, json=pir_body)
+        assert no_pir_capability.status_code == 403
+        assert no_pir_capability.json() == {"detail": "Context capability required"}
+        assert client.post("/api/mssp/customers/%s/pirs" % a, headers=alpha,
+                           json={**pir_body, "unknown": "value"}).status_code == 422
+        unknown_owner = client.post("/api/mssp/customers/%s/pirs" % a, headers=alpha,
+                                    json={**pir_body, "owner_user_id": str(uuid4())})
+        assert unknown_owner.status_code == 422
+        assert unknown_owner.json() == {"detail": "Active workforce target required"}
+        assert client.post("/api/mssp/customers/%s/pirs" % a, headers=alpha,
+                           json={**pir_body, "owner_user_id": ids["verifier"]}).status_code == 403
+        created_pir = client.post("/api/mssp/customers/%s/pirs" % a,
+                                  headers={**alpha, "X-Request-ID": "cti25-http-pir-create"}, json=pir_body)
+        assert created_pir.status_code == 201, created_pir.text
+        assert created_pir.headers["cache-control"] == "no-store"
+        assert created_pir.headers["x-request-id"] == "cti25-http-pir-create"
+        assert created_pir.headers["location"].endswith("/pirs/" + created_pir.json()["id"])
+        pir = created_pir.json()
+        pir_id, first_revision = pir["id"], pir["revision"]["id"]
+        assert pir["status"] == "DRAFT" and pir["active_revision_id"] is None
+        assert pir["revision"]["revision"] == 1 and pir["revisions_total"] == 1
+
+        listing = client.get("/api/mssp/customers/%s/pirs" % a, headers=alpha)
+        assert listing.status_code == 200 and listing.json()["total"] == 1
+        assert listing.json()["items"][0]["status"] == "DRAFT"
+        assert client.get("/api/mssp/customers/%s/pirs?status=DRAFT" % a, headers=alpha).json()["total"] == 1
+        assert client.get("/api/mssp/customers/%s/pirs?status=ACTIVE" % a, headers=alpha).json()["total"] == 0
+        assert client.get("/api/mssp/customers/%s/pirs?status=NOPE" % a, headers=alpha).status_code == 422
+        assert client.get("/api/mssp/customers/%s/pirs/%s" % (a, pir_id), headers=alpha).status_code == 200
+        assert client.get("/api/mssp/customers/%s/pirs/%s" % (a, "not-a-uuid"), headers=alpha).status_code == 404
+
+        self_approve = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                                   % (a, pir_id, first_revision), headers=alpha, json={})
+        assert self_approve.status_code == 403, self_approve.text
+        assert self_approve.json() == {"detail": "Separation of duties required"}
+        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                           % (a, pir_id, first_revision), headers=verifier,
+                           json={"approval_note": "ok", "unknown": "value"}).status_code == 422
+        activated = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                                % (a, pir_id, first_revision),
+                                headers={**verifier, "X-Request-ID": "cti25-http-pir-activate"},
+                                json={"approval_note": "approved for Q1 planning"})
+        assert activated.status_code == 200, activated.text
+        assert activated.json()["active_revision_id"] == first_revision
+        assert activated.json()["previous_revision_id"] is None
+        assert activated.json()["status"] == "ACTIVE"
+        assert activated.json()["next_review_at"] == "2026-12-26"
+        assert activated.json()["review_overdue"] is False
+        read_pir = client.get("/api/mssp/customers/%s/pirs/%s" % (a, pir_id), headers=alpha).json()
+        assert read_pir["active_revision"]["approved_by"] == ids["verifier"]
+        assert read_pir["active_revision"]["approval_note"] == "approved for Q1 planning"
+
+        edited = client.post("/api/mssp/customers/%s/pirs/%s/revisions" % (a, pir_id), headers=alpha,
+                             json={**pir_body, "decision": "Decide whether to extend EDR coverage"})
+        assert edited.status_code == 201, edited.text
+        assert edited.json()["status"] == "ACTIVE"
+        assert edited.json()["active_revision_id"] == first_revision
+        second_revision = edited.json()["revision"]["id"]
+        swapped = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                              % (a, pir_id, second_revision), headers=verifier, json={})
+        assert swapped.status_code == 200, swapped.text
+        assert swapped.json()["previous_revision_id"] == first_revision
+        assert swapped.json()["active_revision_id"] == second_revision
+        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                           % (a, pir_id, first_revision), headers=verifier, json={}).status_code == 409
+        history = client.get("/api/mssp/customers/%s/pirs/%s/revisions" % (a, pir_id), headers=alpha).json()
+        assert history["total"] == 2 and history["items"][0]["id"] == second_revision
+
+        scheduled = client.post("/api/mssp/customers/%s/pirs" % a, headers=alpha,
+                                json={**pir_body, "decision": "Future PIR", "valid_from": "2027-01-01",
+                                      "valid_until": "2027-06-01"})
+        assert scheduled.status_code == 201
+        scheduled_ready = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                                      % (a, scheduled.json()["id"], scheduled.json()["revision"]["id"]),
+                                      headers=verifier, json={})
+        assert scheduled_ready.status_code == 200
+        assert scheduled_ready.json()["status"] == "SCHEDULED"
+        assert scheduled_ready.json()["review_overdue"] is False
+
+        retired = client.post("/api/mssp/customers/%s/pirs/%s/retire" % (a, pir_id), headers=verifier)
+        assert retired.status_code == 200 and retired.json()["status"] == "RETIRED"
+        assert client.get("/api/mssp/customers/%s/pirs/%s" % (a, pir_id), headers=alpha).status_code == 200
+        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions" % (a, pir_id), headers=alpha,
+                           json={**pir_body, "decision": "Late revision"}).status_code == 409
+        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                           % (a, pir_id, second_revision), headers=verifier, json={}).status_code == 409
+        assert client.post("/api/mssp/customers/%s/pirs/%s/retire" % (a, pir_id),
+                           headers=verifier).status_code == 409
+        assert client.get("/api/mssp/customers/%s/pirs?status=RETIRED" % a, headers=alpha).json()["total"] == 1
+
+        for customer in (b, str(uuid4()), "not-a-uuid"):
+            for method, suffix, body in [
+                    ("GET", "/pirs", None),
+                    ("POST", "/pirs", pir_body),
+                    ("GET", "/pirs/" + pir_id, None),
+                    ("POST", "/pirs/%s/revisions" % pir_id, pir_body),
+                    ("POST", "/pirs/%s/revisions/%s/activate" % (pir_id, first_revision), {}),
+                    ("POST", "/pirs/%s/retire" % pir_id, None),
+                    ("GET", "/pirs/%s/revisions" % pir_id, None)]:
+                response = client.request(method, "/api/mssp/customers/%s%s" % (customer, suffix),
+                                          headers=unassigned, json=body)
+                assert response.status_code == 404, (method, customer, response.text)
+                assert response.json() == {"detail": "Customer not found"}
+                assert response.headers["cache-control"] == "no-store"
+
+        pir_audit = client.get("/api/mssp/admin/context-audit?customer_id=%s&limit=100" % a,
+                               headers=admin)
+        assert pir_audit.status_code == 200
+        pir_events = pir_audit.json()["items"]
+        serialized = json.dumps(pir_events)
+        for secret in ("Decide whether to fund EDR coverage", "Which finance-segment hosts lack",
+                       "Budget decision due in Q1", "approved for Q1 planning", "Synthetic A",
+                       "manual console walkthrough"):
+            assert secret not in serialized
+        assert any(event["action"] == "pir.create" and event["decision"] == "allow"
+                   and event["request_id"] == "cti25-http-pir-create" for event in pir_events)
+        assert any(event["action"] == "pir.revision.activate" and event["decision"] == "allow"
+                   and event["request_id"] == "cti25-http-pir-activate" for event in pir_events)
+        assert any(event["action"] == "pir.revision.activate" and event["decision"] == "deny"
+                   for event in pir_events)
+
+        with contextlib.closing(sqlite3.connect("customer_private/context.db")) as db, db:
+            db.execute("CREATE TRIGGER fixture_pir_audit_failure BEFORE INSERT ON context_audit "
+                       "WHEN NEW.action='pir.read' AND NEW.decision='allow' "
+                       "BEGIN SELECT RAISE(ABORT,'fixture audit unavailable'); END")
+        blocked_pir = client.get("/api/mssp/customers/%s/pirs/%s" % (a, pir_id), headers=alpha)
+        assert blocked_pir.status_code == 503, blocked_pir.text
+        assert "Decide whether" not in blocked_pir.text
+        with contextlib.closing(sqlite3.connect("customer_private/context.db")) as db, db:
+            db.execute("DROP TRIGGER fixture_pir_audit_failure")
+
         with patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
             assert client.get("/api/mssp/qradar/instances", headers=admin).status_code == 403
 
+        final_audit = client.get("/api/mssp/admin/context-audit?limit=100", headers=admin).json()
         Path("scenario.json").write_text(json.dumps({
             "customer": a, "revision": revision,
-            "hash": verified.json()["content_hash"]}))
+            "hash": verified.json()["content_hash"],
+            "pir": pir_id, "pir_active_revision": second_revision,
+            "audit_total": final_audit["total"],
+            "audit_first_id": final_audit["items"][0]["id"],
+            "audit_first_sequence": final_audit["items"][0]["sequence"]}))
     restarted = subprocess.run([sys.executable, __file__, "--reopen"], cwd=Path.cwd(),
                                capture_output=True, text=True, timeout=60)
     assert restarted.returncode == 0, restarted.stderr
@@ -332,6 +493,7 @@ def scenario_unknown_version():
         assert db.execute("PRAGMA user_version").fetchone()[0] == 999
         assert db.execute("SELECT * FROM sentinel").fetchall() == [("keep",)]
         assert db.execute("SELECT count(*) FROM sqlite_master WHERE name='inventory_revisions'").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('pirs','pir_revisions')").fetchone()[0] == 0
     print("Unknown context.db schema version: 503, no schema write: PASS")
 
 
