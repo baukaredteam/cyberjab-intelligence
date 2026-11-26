@@ -378,8 +378,10 @@ def scenario(reopen=False):
         assert swapped.status_code == 200, swapped.text
         assert swapped.json()["previous_revision_id"] == first_revision
         assert swapped.json()["active_revision_id"] == second_revision
-        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
-                           % (a, pir_id, first_revision), headers=verifier, json={}).status_code == 409
+        stale = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                            % (a, pir_id, first_revision), headers=verifier, json={})
+        assert stale.status_code == 409
+        assert stale.json() == {"detail": "PIR revision is already approved"}
         history = client.get("/api/mssp/customers/%s/pirs/%s/revisions" % (a, pir_id), headers=alpha).json()
         assert history["total"] == 2 and history["items"][0]["id"] == second_revision
 

@@ -506,6 +506,7 @@ class PIRLifecycleTests(unittest.TestCase):
         self.assertEqual(created["revision"]["revision"], 1)
         self.assertEqual(created["revision"]["approval_state"], "DRAFT")
         self.assertEqual(created["revision"]["owner_user_id"], "analyst_a")
+        self.assertEqual(created["latest_revision"]["id"], created["revision"]["id"])
         self.assertEqual(created["revisions_total"], 1)
 
         with self.assertRaises(ContextError) as self_approval:
@@ -553,7 +554,8 @@ class PIRLifecycleTests(unittest.TestCase):
                          ["APPROVED", "APPROVED"])
         with self.assertRaises(ContextError) as stale:
             self.activate(created, created["revision"])
-        self.assertEqual(stale.exception.status, 409)
+        self.assertEqual((stale.exception.status, stale.exception.detail),
+                         (409, "PIR revision is already approved"))
         other = self.create(decision="Other PIR")
         with self.assertRaises(ContextError) as foreign_revision:
             self.activate(created, other["revision"])
@@ -710,18 +712,24 @@ class PIRLifecycleTests(unittest.TestCase):
         retired = self.create(decision="Retired decision")
         self.activate(retired, retired["revision"])
         self.context.retire_pir("verifier", self.a, retired["id"])
+        self.create(decision="Draft two")
+        self.create(decision="Draft three")
         self.context.create_pir("analyst_b", self.b, self.body(decision="B decision"))
 
         listing = self.context.list_pirs("analyst_a", self.a)
-        self.assertEqual(listing["total"], 4)
+        self.assertEqual(listing["total"], 6)
         self.assertEqual({item["status"] for item in listing["items"]},
                          {"DRAFT", "ACTIVE", "SCHEDULED", "RETIRED"})
-        for status in ("DRAFT", "ACTIVE", "SCHEDULED", "RETIRED"):
+        expected = {"DRAFT": 3, "ACTIVE": 1, "SCHEDULED": 1, "RETIRED": 1}
+        for status, count in expected.items():
             filtered = self.context.list_pirs("analyst_a", self.a, status=status)
             self.assertEqual((filtered["total"], [item["status"] for item in filtered["items"]]),
-                             (1, [status]))
+                             (count, [status] * count))
+        draft_page = self.context.list_pirs("analyst_a", self.a, status="DRAFT", limit=1, offset=1)
+        self.assertEqual((draft_page["total"], [item["status"] for item in draft_page["items"]]),
+                         (3, ["DRAFT"]))
         page = self.context.list_pirs("analyst_a", self.a, limit=2, offset=1)
-        self.assertEqual((page["total"], len(page["items"])), (4, 2))
+        self.assertEqual((page["total"], len(page["items"])), (6, 2))
         with self.assertRaises(ContextError) as invalid_status:
             self.context.list_pirs("analyst_a", self.a, status="BOGUS")
         self.assertEqual(invalid_status.exception.status, 422)
@@ -740,9 +748,12 @@ class PIRLifecycleTests(unittest.TestCase):
                     ("UPDATE pir_revisions SET approved_by='analyst_a' WHERE id=?", (created["revision"]["id"],)),
                     ("UPDATE pir_revisions SET approval_note='rewritten' WHERE id=?", (created["revision"]["id"],)),
                     ("DELETE FROM pir_revisions WHERE id=?", (created["revision"]["id"],)),
+                    ("UPDATE pir_revisions SET id=? WHERE id=?", (str(uuid4()), created["revision"]["id"])),
                     ("UPDATE pir_revisions SET question='rewritten' WHERE id=?", (draft["revision"]["id"],)),
+                    ("UPDATE pir_revisions SET id=? WHERE id=?", (str(uuid4()), draft["revision"]["id"])),
                     ("UPDATE pir_revisions SET approved_at='2026-12-01T00:00:00+00:00' WHERE id=?",
-                     (draft["revision"]["id"],))):
+                     (draft["revision"]["id"],)),
+                    ("UPDATE pirs SET id=? WHERE id=?", (str(uuid4()), created["id"]))):
                 with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
                     db.execute(sql, params)
             with self.assertRaises(sqlite3.IntegrityError):
@@ -754,6 +765,75 @@ class PIRLifecycleTests(unittest.TestCase):
                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                            (str(uuid4()), created["id"], 2, "d", "q", "analyst_a", "P1",
                             "2026-11-01", "2027-03-01", 30, "r", "DRAFT", self.context.now(), "analyst_a"))
+
+    def test_direct_sql_cannot_fake_activation(self):
+        created = self.create()
+        approved_id = str(uuid4())
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO pir_revisions(id,pir_id,revision,decision,question,owner_user_id,"
+                           "priority,valid_from,valid_until,review_interval_days,rationale,approval_state,"
+                           "created_at,created_by,approved_at,approved_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (approved_id, created["id"], 99, "d", "q", "analyst_a", "P1",
+                            "2026-11-01", "2027-03-01", 30, "r", "APPROVED",
+                            self.context.now(), "analyst_a", self.context.now(), "verifier"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?", (approved_id, created["id"]))
+        self.assertEqual((self.review(created["id"])["status"],
+                          self.context.list_pir_revisions("analyst_a", self.a, created["id"])["total"]),
+                         ("DRAFT", 1))
+
+        pointer = self.create(decision="Pointer repair")
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?",
+                       (pointer["revision"]["id"], pointer["id"]))
+        self.assertEqual(self.review(pointer["id"])["status"], "DRAFT")
+        repaired = self.activate(pointer, pointer["revision"])
+        self.assertEqual(repaired["status"], "ACTIVE")
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE pirs SET active_revision_id=NULL WHERE id=?", (pointer["id"],))
+
+    def test_validity_boundaries_are_inclusive(self):
+        starts = self.create(valid_from="2026-11-26", valid_until="2026-12-31")
+        self.activate(starts, starts["revision"])
+        self.assertEqual(self.review(starts["id"])["status"], "ACTIVE")
+        ends = self.create(valid_from="2026-11-01", valid_until="2026-11-26")
+        self.activate(ends, ends["revision"])
+        self.assertEqual(self.review(ends["id"])["status"], "ACTIVE")
+        self.now = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(self.review(ends["id"])["status"], "EXPIRED")
+
+    def test_pir_audit_points_at_revisions_and_numbers(self):
+        created = self.context.create_pir("analyst_a", self.a, self.body())
+        self.context.activate_pir_revision("verifier", self.a, created["id"], created["revision"]["id"])
+        edited = self.context.create_pir_revision("analyst_a", self.a, created["id"],
+                                                 self.body(decision="Second revision"))
+        events = self.context.audit_events("admin", customer_id=self.a)["items"]
+        activated = [event for event in events
+                     if event["action"] == "pir.revision.activate" and event["decision"] == "allow"]
+        self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"])
+                          for event in activated},
+                         {("pir_revision", created["revision"]["id"], 1)})
+        revision_created = [event for event in events
+                            if event["action"] == "pir.revision.create" and event["decision"] == "allow"]
+        self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"])
+                          for event in revision_created},
+                         {("pir_revision", edited["revision"]["id"], 2)})
+        pir_created = [event for event in events
+                       if event["action"] == "pir.create" and event["decision"] == "allow"]
+        self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"])
+                          for event in pir_created},
+                         {("pir", created["id"], 1)})
+
+    def test_pir_list_filters_expired_after_clock_advance(self):
+        expired = self.create(valid_from="2026-11-01", valid_until="2026-11-30")
+        self.activate(expired, expired["revision"])
+        self.now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        listing = self.context.list_pirs("analyst_a", self.a, status="EXPIRED")
+        self.assertEqual((listing["total"], [item["id"] for item in listing["items"]]),
+                         (1, [expired["id"]]))
+        self.assertEqual(self.context.list_pirs("analyst_a", self.a, status="ACTIVE")["total"], 0)
 
     def test_pir_retirement_and_active_pointer_are_guarded(self):
         created = self.create()
@@ -799,6 +879,11 @@ class PIRLifecycleTests(unittest.TestCase):
             self.context.activate_pir_revision("verifier", self.a, created["id"],
                                                created["revision"]["id"], "x" * 2001)
         self.assertEqual(long_note.exception.status, 422)
+        denied = [event for event in self.context.audit_events("admin", customer_id=self.a)["items"]
+                  if event["action"] == "pir.revision.activate" and event["decision"] == "deny"]
+        self.assertTrue(denied)
+        self.assertEqual(denied[-1]["reason_code"], "VALIDATION")
+        self.assertEqual(self.review(created["id"])["status"], "DRAFT")
         self.assertEqual(self.context.list_pirs("analyst_a", self.a)["total"], 1)
 
     def test_pir_audit_is_identifier_only_and_carries_request_id(self):
