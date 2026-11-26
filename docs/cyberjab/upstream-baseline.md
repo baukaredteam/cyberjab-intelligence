@@ -1,6 +1,6 @@
 # MANTIS upstream baseline
 
-Status: independent static checks and a focused upstream test batch are complete. Application startup and behavioral preservation remain open.
+Status: independent static checks, focused upstream tests, isolated startup, authentication, targeted browser smoke and website build are complete. Full behavioral preservation remains open.
 
 - Upstream: https://github.com/fareedfauzi/MANTIS
 - Pinned commit: 305520adbf3b0a7b121f7161cb8b13acfe9bb176
@@ -13,7 +13,9 @@ Status: independent static checks and a focused upstream test batch are complete
 
 - Chief CTI verified the destination main SHA, reviewed the baseline source, parsed 294 backend Python files and syntax-checked 37 frontend JavaScript files. The Python parser reported the upstream invalid escape warning in `backend/sigma_updater.py`.
 - QA Release independently reported 141 passing tests in 12 files with synthetic fixtures and Python 3.14.4, including 57 audit regression checks. Nine initial errors were attributed to missing Beautiful Soup, then cleared after dependency setup. This batch excludes the live-server authentication test.
-- In the follow-up, QA reported isolated launches in workstation and team-server modes, 12 passing authentication checks and browser smoke screenshots. The final command log and per-screen coverage have yet to be consolidated. The separate Astro build, optional provider behavior and full end-to-end preservation remain open. Backend research identified 425 direct HTTP decorators, a source count rather than a runtime route count.
+- QA recorded workstation and team-server launches on an internal Docker network with outbound traffic blocked. The authentication workflow passed 12 checks (exit 0). Browser smoke covered Home, IOC Search with offline provider errors, Today's Intelligence, YARA Workbench and team-server login. The complete team-server log and a workstation excerpt were retained.
+- The independent website run completed `npm install` and `npm run build` with exit 0. Astro checked 15 files and reported zero errors, warnings or hints.
+- YARA Rule Explorer, Sample Scanner, other unlisted UI workflows and live provider behavior remain outside this run. Backend research identified 425 direct HTTP decorators, a source count rather than a runtime route count.
 - Independent Git verification found matching names and SHAs for all 27 upstream branches. The private repository has one additional documentation branch. Both symbolic HEADs point to main.
 - CTI-16 tracks reproducible upstream verification. CTI-13 tracks the design security findings, with workforce access, customer-private discovery and model egress requiring independent closure. M1 remains blocked until these M0 criteria are met and Chief CTI records GO. Record exceptions with explicit scope and supporting evidence.
 
