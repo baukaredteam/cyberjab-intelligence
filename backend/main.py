@@ -606,33 +606,7 @@ class UserKeySaveRequest(BaseModel):
     key: str
 
 
-def get_current_user(
-    request: Request,
-    authorization: Optional[str] = Header(None),
-    mantis_session: Optional[str] = Cookie(None),
-) -> Dict[str, Any]:
-    """Resolve active user. Checks session token; in workstation mode defaults to local analyst."""
-    token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization.split(" ", 1)[1].strip()
-    elif mantis_session:
-        token = mantis_session.strip()
-
-    if token:
-        user = auth_service.verify_session_token(token)
-        if user:
-            user["mode"] = "server" if deployment_config.is_server_mode() else "workstation"
-            return user
-
-    if not deployment_config.is_server_mode():
-        return {
-            "id": "workstation_user",
-            "username": "local_analyst",
-            "role": "admin",
-            "mode": "workstation",
-        }
-
-    raise HTTPException(status_code=401, detail="Authentication required in Team Server mode.")
+from workforce_auth import get_current_user
 
 
 def require_admin_user(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
@@ -640,6 +614,10 @@ def require_admin_user(current_user: Dict[str, Any] = Depends(get_current_user))
         raise HTTPException(status_code=403, detail="Administrator role required.")
     return current_user
 
+
+from customer_registry_routes import build_router as build_customer_registry_router, registry_response_policy
+app.middleware("http")(registry_response_policy)
+app.include_router(build_customer_registry_router(get_current_user))
 
 from ti_cases_routes import build_router as build_ti_cases_router
 app.include_router(build_ti_cases_router(get_current_user, require_admin_user))

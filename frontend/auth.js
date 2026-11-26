@@ -2,6 +2,9 @@
 (function () {
     let currentUser = null;
     let authInitialized = false;
+    function notifyIdentity() {
+        window.dispatchEvent(new CustomEvent("mantis:identity", { detail: { id: currentUser?.id || null } }));
+    }
     let sessionToken = localStorage.getItem('mantis_token') || sessionStorage.getItem('mantis_token') || null;
 
     // Mapping between backend provider keys and localStorage keys
@@ -90,6 +93,7 @@
             if (res.status === 401) {
                 // Server mode and unauthenticated
                 currentUser = null;
+                notifyIdentity();
                 syncUserRoleUI();
                 showLoginModal();
                 return null;
@@ -97,6 +101,7 @@
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             currentUser = data.user;
+            notifyIdentity();
             hideLoginModal();
             renderUserNavPill();
             syncUserRoleUI();
@@ -131,6 +136,7 @@
             }
 
             currentUser = data.user;
+            notifyIdentity();
             hideLoginModal();
             renderUserNavPill();
             syncUserRoleUI();
@@ -150,6 +156,7 @@
     }
 
     async function logout() {
+        window.dispatchEvent(new CustomEvent('mantis:identity', { detail: { id: null } }));
         try {
             await (originalFetch || window.fetch)('/api/auth/logout', { method: 'POST' });
         } catch (e) {
@@ -159,6 +166,7 @@
         localStorage.removeItem('mantis_token');
         sessionStorage.removeItem('mantis_token');
         currentUser = null;
+        notifyIdentity();
         syncUserRoleUI();
         window.location.reload();
     }
@@ -606,6 +614,7 @@
                 localStorage.removeItem('mantis_token');
                 sessionStorage.removeItem('mantis_token');
                 currentUser = null;
+                notifyIdentity();
                 showLoginModal();
             }
         }

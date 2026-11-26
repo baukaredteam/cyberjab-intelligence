@@ -1,0 +1,9 @@
+.customer-registry-nav { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; }
+.customer-registry-nav[hidden], #customer-registry-dialog [hidden] { display: none; }
+#customer-registry-dialog { width: min(850px, 90vw); max-height: 85vh; overflow: auto; color: var(--text-color, #eee); background: var(--bg-color, #17202c); border: 1px solid #65758a; border-radius: 10px; padding: 24px; }
+#customer-registry-dialog::backdrop { background: #0009; }
+#customer-registry-dialog header { display: flex; justify-content: space-between; align-items: center; }
+#customer-registry-dialog label { display: grid; gap: 5px; margin: 12px 0; }
+#customer-registry-dialog input, #customer-registry-dialog textarea { color: inherit; background: #0003; border: 1px solid #65758a; padding: 8px; }
+#customer-registry-dialog button { cursor: pointer; padding: 8px 12px; margin: 4px; }
+#registry-profile p { white-space: pre-wrap; overflow-wrap: anywhere; }
