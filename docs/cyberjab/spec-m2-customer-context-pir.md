@@ -111,7 +111,9 @@ below; the store is not exposed as a general configuration API.
 
 ### Tables
 
-All timestamps are UTC ISO-8601 strings. All IDs are server-generated UUIDs
+All timestamps are UTC ISO-8601 strings. PIR `valid_from` and `valid_until` are
+UTC calendar dates, so an analyst in another zone may see a one-day boundary
+difference; M2 has no per-customer timezone. All IDs are server-generated UUIDs
 unless stated. Every table is created inside one transactional schema
 initialization; an unknown schema version fails closed.
 
@@ -231,16 +233,20 @@ not rewrite history.
 | `revision_bindings` | `revision_id` FK, `instance_id`, `instance_name`, `domain_id`, `domain_name`; PK `(revision_id, domain_id)` |
 | `revision_log_sources` | `revision_id` FK, `instance_id`, `log_source_type_id`, `log_source_name`, `dsm_name`, `dsm_version`; PK `(revision_id, log_source_type_id)` |
 | `revision_categories` | `revision_id` FK, `event_category_id`, `category_key`, `name`; PK `(revision_id, event_category_id)` |
-| `revision_field_mappings` | `revision_id` FK, `concept`, `qradar_field`, `field_kind`, `verification_status`, `verified_by`, `verified_at`, `verification_note`; PK `(revision_id, concept, qradar_field)` |
+| `revision_field_mappings` | `revision_id` FK, `instance_id`, `concept`, `qradar_field`, `field_kind`, `verification_status`, `verified_by`, `verified_at`, `verification_note`; PK `(revision_id, instance_id, concept, qradar_field)` |
 | `revision_telemetry` | `revision_id` FK, `instance_id`, `domain_id`, `log_source_type_id`, `event_category_id` NULL, `state`, `retention_days` NULL, `observed_from` NULL, `observed_to` NULL, `note` |
 
 `revision_bindings` has a trigger requiring the domain to belong to the named
 instance. `revision_field_mappings.field_kind` is `EVENT_FIELD` or
 `CUSTOM_PROPERTY`; a `CUSTOM_PROPERTY` row must reference an existing
-`custom_properties.name` for the same instance, checked by the service inside the
-same transaction. `revision_telemetry.state` is `AVAILABLE`, `PARTIAL`,
-`UNAVAILABLE` or `UNKNOWN`; `PARTIAL` and `UNAVAILABLE` require a non-empty note.
-A unique expression index on
+`custom_properties.name` for the same `instance_id`, checked by the service
+inside the same transaction. `revision_telemetry.state` is `AVAILABLE`,
+`PARTIAL`, `UNAVAILABLE` or `UNKNOWN`; `PARTIAL` and `UNAVAILABLE` require a
+non-empty note. Every telemetry row must reference an existing
+`(revision_id, domain_id)` binding and a log source whose `instance_id` matches
+that binding; the service validates both inside the transaction. A telemetry
+`retention_days` is the observed value for that scope and takes precedence over
+the domain default. A unique expression index on
 `(revision_id, instance_id, domain_id, log_source_type_id, COALESCE(event_category_id, ''))`
 prevents duplicate observations.
 
@@ -530,9 +536,14 @@ expired revision or a revision whose author is the approver returns `403` or
 `POST …/relevance`:
 
 ```json
-{"claim_id": "…", "applicability": "MATCHED", "pir_alignment": "ALIGNED",
+{"claim_id": "…", "pir_revision_id": "…",
+ "applicability": "MATCHED", "pir_alignment": "ALIGNED",
  "telemetry_feasibility": "AVAILABLE", "rationale": "claim matches P1 scope"}
 ```
+
+`pir_revision_id` is optional and defaults to the active revision; naming a
+non-active or expired revision forces `pir_alignment=UNKNOWN` with
+`reason_code=PIR_NOT_ACTIVE`.
 
 The response includes `recorded`, `effective` and `overall` objects, plus
 `reason_code` and `inventory_revision_id`. If the service forced a value, the
@@ -633,6 +644,8 @@ same IDs and hashes.
 22. A simulated audit-write failure prevents returning private content.
 23. QRadar dictionary writes by an analyst return `403`; admin writes are
     audited; a retired dictionary entry cannot be referenced by a new revision.
+24. A telemetry row whose domain is not bound in the same revision, or whose log
+    source belongs to another instance, is rejected `422` with no partial write.
 
 ## Acceptance
 
@@ -696,6 +709,8 @@ revision, active PIR and audit sequence.
 9. QRadar dictionary writes are admin-only. Giving analysts dictionary write
    access would need a new shared-config capability and a separate review; M2
    keeps the restricted-config boundary from the security model.
+10. PIR validity uses UTC calendar dates. A per-customer timezone is not modeled;
+    the owner must confirm this is acceptable or add a policy later.
 
 ## Non-goals
 

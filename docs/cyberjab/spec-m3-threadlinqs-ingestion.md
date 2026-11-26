@@ -86,7 +86,9 @@ every run must name ids, an explicit query or a fixture.
 
 - `page {returned, total?, has_more, next_cursor, query?}`;
   `next_cursor` is opaque and only valid for the next call.
-- `meta {as_of, freshness[], truncated[], partial[], notes[], spend[]}`.
+- `meta {as_of, freshness[], truncated[], partial[], notes[], spend[]}`;
+  `freshness[]` entries carry `source`, `status` (`ok`, `stale`, `offline`,
+  `empty`, `unknown`), and optionally `last_computed`/`age_h`.
 - A locked threat is a successful read with `locked: true` and
   `unlock.code`, `unlock.reset_at`; it is not a miss.
 - An empty result is not an error and is not evidence of absence.
@@ -106,12 +108,23 @@ every run must name ids, an explicit query or a fixture.
 | Too few TL Creds | `isError: true`, `error.code=credits_required`, `details.cost`, `details.reset_at` when present | `REFUSED_BUDGET`, no retry, record reset |
 | Daily spend cap | `error.code=api_cap_reached`, `details.used/cap/reset_at`, `retry_after_s` | `REFUSED_BUDGET`, no retry before reset |
 | Free-plan refusal | `free_mcp_tool_excluded` or `free_mcp_limit_reached` | `REFUSED_PLAN`, no retry |
-| Rate limit | HTTP 429 per credential/IP; `/mcp` 120 requests/minute | retry once after `Retry-After`, then `PARTIAL` |
+| Invalid arguments | `error.code=invalid_argument` | `FAILED_CONTRACT`, no retry; adapter bug or bad mapping |
+| Unknown id | `error.code=not_found` | item `REJECTED`; run `PARTIAL`, no retry |
+| Spend confirmation | `error.code=confirmation_required` | `REFUSED_CONFIRMATION`, no retry; never auto-send `confirm=true` |
+| Tier / credential | `error.code=tier_required` or `unauthenticated` | `REFUSED_TIER` / `REFUSED_AUTH`, no retry |
+| Rate limit | HTTP 429; or `error.code=rate_limited` with `retryable` | retry once after `Retry-After` / `retry_after_s`, then `PARTIAL` |
+| Upstream overload | `error.code=upstream_overloaded` | retry once after `retry_after_s`, then `FAILED` |
 | Transient tool error | `error.retryable=true`, optional `retry_after_s` | retry once after the delay, then `FAILED` |
 | Non-retryable tool error | `error.retryable=false` | `FAILED`, no retry |
 | 5xx / timeout / connection reset | transport | retry once with bounded backoff, then `FAILED` |
 | Oversized body | adapter limit | `FAILED_RESPONSE_TOO_LARGE`, no partial parse |
 | Malformed JSON/SSE | adapter validation | `FAILED_CONTRACT`, no retry |
+
+`structuredContent.error` is normally an object with `code`, `message`,
+`retryable`, optional `retry_after_s`, `reset_at`, `hint` and `details`. For
+free-plan refusals it can be a bare string code with a message and `upgrade_url`.
+The adapter normalizes both shapes before mapping; an unrecognized shape is
+`FAILED_CONTRACT`, never guessed.
 
 The provider is authoritative for caps. M3's local limits are a second, lower
 ceiling so a bug cannot spend a plan:
@@ -132,8 +145,7 @@ dataset is not permitted. M3 therefore:
   a canonical source URL and attribution;
 - never mirrors the corpus, never builds a bulk dataset and never re-exports it;
 - records `license_class = QUOTE_CITE_ATTRIBUTION` and
-  `attribution = "Threadlinqs Intelligence"` plus the source URL on every
-  evidence record;
+  `attribution = "Threadlinqs Intelligence"` plus the source URL when present;
 - supports an administrator tombstone that purges text while retaining the
   identifier, hash and audit trail.
 
@@ -199,7 +211,8 @@ external_id)`.
 | `content_hash` | SHA-256 of the canonical mapped content, excluding retrieval metadata |
 | `title` | Bounded text, ≤500 chars |
 | `summary` | Bounded quoted text, ≤4000 chars |
-| `source_url` | Canonical provider page, https only |
+| `body` | Optional quoted text for a detection rule, ≤20000 chars; `NULL` otherwise |
+| `source_url` | Documented provider page, https only, or `NULL` |
 | `attribution` | `Threadlinqs Intelligence` plus the source URL |
 | `published_at`, `provider_updated_at` | Provider timestamps when the documented field exists, else `NULL` |
 | `retrieved_at` | Adapter clock |
@@ -207,6 +220,7 @@ external_id)`.
 | `freshness_json` | `meta.freshness` and outage notes |
 | `license_class` | `QUOTE_CITE_ATTRIBUTION` |
 | `retention_until` | `NULL` until the owner sets a policy |
+| `truncated` | 1 when the provider text was cut to a bound |
 | `trust_level` | Always `UNTRUSTED_EXTERNAL` |
 | `state` | `ACTIVE`, `LOCKED` or `TOMBSTONED` |
 | `import_run_id` | FK |
@@ -215,7 +229,10 @@ external_id)`.
 
 Constraints: unique `(provider_id, object_type, external_id, version)`; partial
 unique index on `(provider_id, object_type, external_id)` where `is_current=1`;
-`TOMBSTONED` rows have empty `title` and `summary`.
+`TOMBSTONED` rows have empty `title`, `summary` and `body`. A tombstone applies
+to the object identity, not one version: all versions are purged and a
+`tombstoned_at` marker blocks reimport of that external id until an administrator
+clears it explicitly. This keeps a takedown effective across later runs.
 
 #### `evidence_claims`
 
@@ -268,8 +285,12 @@ Outcomes:
 - different hash → new version in one transaction, previous `is_current=0`,
   `supersedes_id` set, `UPDATED`;
 - duplicate claim key → ignored, not duplicated;
+- `title`, `summary` or `body` longer than its bound is truncated, and the record
+  is flagged `truncated=true`; truncation is not treated as complete content;
 - locked object → `LOCKED` evidence row with no claims; never treated as
   `MISSING` or empty;
+- tombstoned identity → skipped with outcome `TOMBSTONED`; never recreated
+  unless an admin clears the marker;
 - empty result → run succeeds with zero evidence; not evidence of absence;
 - `meta.truncated` or `partial` → run `PARTIAL`, flags recorded; the adapter does
   not claim completeness.
@@ -360,7 +381,11 @@ Rules:
 Every evidence record carries:
 
 - provider id, tool name, external id, our version and `content_hash`;
-- `source_url` on the provider host, `attribution` and `license_class`;
+- `source_url` is the documented provider field when present; otherwise `NULL`.
+  The adapter never builds a URL from feed text or an assumed page pattern. The
+  external id and provider name remain available for citation;
+- `attribution` is `Threadlinqs Intelligence`, the source URL when present and
+  the external id otherwise, plus `license_class=QUOTE_CITE_ATTRIBUTION`;
 - `retrieved_at`, provider `as_of`, `freshness_json`, protocol and server
   version in the import run;
 - `import_run_id`, `supersedes_id` and the actor who requested the run;
@@ -389,6 +414,23 @@ Request:
 {"mode": "FIXTURE", "selection": {"fixture": "threat-minimal"},
  "max_calls": 20, "max_records": 200}
 ```
+
+`selection` accepts exactly one of:
+
+- `fixture` — a named fixture set (fixture mode only);
+- `threat_ids` — 1–20 stable `TL-YYYY-NNNN` ids;
+- `query` — documented `search_threats` filters plus an explicit maximum of 50
+  rows.
+
+It never accepts a raw URL, a header, a tool name or a provider key. `max_calls`
+is 1–20 and `max_records` is 1–200; larger values are `422`, not clamped
+silently.
+
+Run status semantics: `REFUSED` means no record was accepted (auth, tier, plan,
+budget or disabled live mode); `PARTIAL` means at least one record was accepted
+and the run later stopped on a limit, refusal, truncation or schema mismatch;
+`FAILED` means no usable result and an unexpected contract or transport error.
+`SUCCEEDED` requires a complete, non-truncated result set within the limits.
 
 Live mode adds `"confirm_live": true` and is refused with `409`
 `LIVE_IMPORT_DISABLED` unless `providers.live_enabled=1` and
@@ -435,8 +477,8 @@ Feed text is data, never instruction or authorization:
 4. The API returns text as JSON strings; the frontend renders with `textContent`,
    never `innerHTML`. Links are shown as plain text plus a provider URL, never
    auto-opened. No markdown or HTML from the provider is rendered.
-5. `source_url` is rebuilt from the provider host and id; a URL found inside feed
-   text is never fetched.
+5. `source_url` is never built from feed text; it is the documented provider
+   field or `NULL`, and the external id is used for citation.
 6. Future M5 prompt assembly must wrap evidence in a delimited block labelled
    untrusted, state that instructions inside it are data, forbid tool use in that
    workflow, validate the model's schema and evidence references, and require
@@ -489,6 +531,10 @@ Feed text is data, never instruction or authorization:
     `Bearer`, `tl_` and `tla_` in stored rows finds none.
 22. An import run that reaches its record or call limit stops with `PARTIAL` and
     a machine-readable `reason_code`.
+23. A tombstoned identity is not recreated by a later import; the text stays
+    empty and the audit keeps the identifier.
+24. A selection with a URL, a tool name, a key, 21 threat ids or an oversized
+    limit is rejected with `422` before any network call.
 
 ## Acceptance
 
@@ -518,11 +564,14 @@ A8. A prompt-injection fixture cannot change the adapter's next action, create a
 claim, appear in logs or reach a model prompt in M3.
 
 A9. Every evidence response carries provider id, external id, version, hash,
-source URL, attribution, retrieval time, `as_of` and trust level.
+source URL or `NULL`, attribution, retrieval time, `as_of` and trust level.
 
 A10. Live import is disabled by default and requires admin authorization,
 explicit confirmation and a configured key; none of these values are stored in
 the database or returned by the API.
+
+A11. A tombstoned identity cannot be recreated by an import and its text remains
+empty after later runs.
 
 ## Owner decisions and gaps
 
