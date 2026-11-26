@@ -759,12 +759,33 @@ class PIRLifecycleTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE pir_revisions SET approval_state='APPROVED',approved_at=?,approved_by=? WHERE id=?",
                            (self.context.now(), "verifier", draft["revision"]["id"]))
-            with self.assertRaises(sqlite3.IntegrityError):
-                db.execute("INSERT INTO pir_revisions(id,pir_id,revision,decision,question,owner_user_id,priority,"
-                           "valid_from,valid_until,review_interval_days,rationale,approval_state,created_at,created_by) "
-                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (str(uuid4()), created["id"], 2, "d", "q", "analyst_a", "P1",
-                            "2026-11-01", "2027-03-01", 30, "r", "DRAFT", self.context.now(), "analyst_a"))
+
+    def test_insert_or_replace_cannot_rewrite_pir_or_revision(self):
+        created = self.create()
+        self.activate(created, created["revision"])
+        revision_id = created["revision"]["id"]
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            for sql, params in (
+                    ("INSERT OR REPLACE INTO pir_revisions(id,pir_id,revision,decision,question,"
+                     "owner_user_id,priority,valid_from,valid_until,review_interval_days,rationale,"
+                     "approval_state,created_at,created_by,approved_at,approved_by,approval_note) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (revision_id, created["id"], 1, "rewritten decision", "rewritten question",
+                      "analyst_a", "P1", "2026-11-01", "2027-03-01", 30, "rewritten", "DRAFT",
+                      created["revision"]["created_at"], "analyst_a", None, None, None)),
+                    ("INSERT OR REPLACE INTO pirs(id,customer_id,active_revision_id,retired_at,"
+                     "retired_by,created_at,created_by) VALUES(?,?,?,?,?,?,?)",
+                     (created["id"], self.a, revision_id, self.context.now(), "intruder",
+                      created["created_at"], "intruder"))):
+                with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError) as blocked:
+                    db.execute(sql, params)
+                self.assertIn("already exists", str(blocked.exception))
+        pir = self.review(created["id"])
+        self.assertEqual((pir["status"], pir["created_by"], pir["retired_at"]),
+                         ("ACTIVE", "analyst_a", None))
+        self.assertEqual(pir["active_revision"]["decision"], self.body()["decision"])
+        self.assertEqual(pir["active_revision"]["approved_by"], "verifier")
+        self.assertEqual(pir["active_revision"]["approval_state"], "APPROVED")
 
     def test_direct_sql_cannot_fake_activation(self):
         created = self.create()
@@ -825,6 +846,22 @@ class PIRLifecycleTests(unittest.TestCase):
         self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"])
                           for event in pir_created},
                          {("pir", created["id"], 1)})
+
+    def test_pir_deny_audit_points_at_the_revision(self):
+        created = self.create()
+        expired = self.create(valid_from="2026-11-01", valid_until="2026-11-20")
+        with self.assertRaises(ContextError) as self_approval:
+            self.activate(created, created["revision"], actor="analyst_a")
+        self.assertEqual(self_approval.exception.status, 403)
+        with self.assertRaises(ContextError) as expiration:
+            self.activate(expired, expired["revision"])
+        self.assertEqual(expiration.exception.status, 409)
+        denied = [event for event in self.context.audit_events("admin", customer_id=self.a)["items"]
+                  if event["action"] == "pir.revision.activate" and event["decision"] == "deny"]
+        self.assertEqual({(event["entity_type"], event["entity_id"], event["revision"])
+                          for event in denied},
+                         {("pir_revision", created["revision"]["id"], 1),
+                          ("pir_revision", expired["revision"]["id"], 1)})
 
     def test_pir_list_filters_expired_after_clock_advance(self):
         expired = self.create(valid_from="2026-11-01", valid_until="2026-11-30")

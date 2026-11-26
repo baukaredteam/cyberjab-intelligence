@@ -140,16 +140,21 @@ SCHEMA = [
     "CREATE INDEX pirs_customer ON pirs(customer_id, created_at DESC, id)",
     "CREATE TABLE pir_revisions (id TEXT PRIMARY KEY, pir_id TEXT NOT NULL REFERENCES pirs(id), revision INTEGER NOT NULL CHECK(revision >= 1), decision TEXT NOT NULL CHECK(length(decision) BETWEEN 1 AND 500), question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 2000), owner_user_id TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('P1','P2','P3')), valid_from TEXT NOT NULL, valid_until TEXT NOT NULL, review_interval_days INTEGER NOT NULL CHECK(review_interval_days BETWEEN 1 AND 365), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), approval_state TEXT NOT NULL DEFAULT 'DRAFT' CHECK(approval_state IN ('DRAFT','APPROVED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, approved_at TEXT, approved_by TEXT, approval_note TEXT CHECK(approval_note IS NULL OR length(approval_note) <= 2000), UNIQUE(pir_id, revision), CHECK(valid_until >= valid_from), CHECK(approval_state != 'APPROVED' OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND approved_by != created_by)))",
     "CREATE TRIGGER pirs_identity_immutable BEFORE UPDATE ON pirs WHEN NEW.id != OLD.id OR NEW.customer_id != OLD.customer_id OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR identity is immutable'); END",
+    "CREATE TRIGGER pirs_insert_existing BEFORE INSERT ON pirs WHEN EXISTS (SELECT 1 FROM pirs WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR already exists'); END",
     "CREATE TRIGGER pirs_retired_final BEFORE UPDATE ON pirs WHEN OLD.retired_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR retirement is final'); END",
     "CREATE TRIGGER pirs_active_revision_owner BEFORE UPDATE OF active_revision_id ON pirs WHEN (NEW.active_revision_id IS NULL AND OLD.active_revision_id IS NOT NULL) OR (NEW.active_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.active_revision_id AND pir_id=NEW.id)) BEGIN SELECT RAISE(ABORT,'PIR active revision is invalid'); END",
     "CREATE TRIGGER pirs_delete_immutable BEFORE DELETE ON pirs BEGIN SELECT RAISE(ABORT,'PIR is retained'); END",
     "CREATE TRIGGER pir_revisions_content_immutable BEFORE UPDATE ON pir_revisions WHEN NEW.id != OLD.id OR NEW.pir_id != OLD.pir_id OR NEW.revision != OLD.revision OR NEW.decision != OLD.decision OR NEW.question != OLD.question OR NEW.owner_user_id != OLD.owner_user_id OR NEW.priority != OLD.priority OR NEW.valid_from != OLD.valid_from OR NEW.valid_until != OLD.valid_until OR NEW.review_interval_days != OLD.review_interval_days OR NEW.rationale != OLD.rationale OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR revision content is immutable'); END",
     "CREATE TRIGGER pir_revisions_insert_draft_only BEFORE INSERT ON pir_revisions WHEN NEW.approval_state != 'DRAFT' OR NEW.approved_at IS NOT NULL OR NEW.approved_by IS NOT NULL OR NEW.approval_note IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR revisions start as drafts'); END",
+    "CREATE TRIGGER pir_revisions_insert_existing BEFORE INSERT ON pir_revisions WHEN EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR revision already exists'); END",
     "CREATE TRIGGER pir_revisions_approval_final BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'APPROVED' BEGIN SELECT RAISE(ABORT,'PIR approval is final'); END",
     "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
     "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
     "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
 ]
+
+# Trusted-writer boundary: a draft insert, an active-pointer swap and a later approval UPDATE cannot
+# be told apart from legitimate activation here; add an intent table if external writers appear.
 
 for _table in ("revision_bindings", "revision_log_sources", "revision_categories",
                "revision_field_mappings", "revision_telemetry"):
@@ -228,6 +233,7 @@ class CustomerContext:
         try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA recursive_triggers=ON")
             db.execute("PRAGMA busy_timeout=5000")
             self._restrict_storage()
             with db:
@@ -289,6 +295,9 @@ class CustomerContext:
                                           "CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
             raise
         except ContextError as error:
+            if audit_fields:
+                entity_id = audit_fields.get("entity_id", entity_id)
+                revision = audit_fields.get("revision", revision)
             with self.connect() as db:
                 self.audit(db, actor, action, customer_id, entity_type, entity_id, revision,
                            "deny", error.reason or "DENIED", request_id)
@@ -1126,13 +1135,13 @@ class CustomerContext:
                                    (identifier, pir["id"])).fetchone() if identifier else None)
             if revision is None:
                 raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+            audit_fields.update(entity_id=revision["id"], revision=revision["revision"])
             if revision["approval_state"] == "APPROVED":
                 raise ContextError(409, "PIR revision is already approved", "CONFLICT")
             if revision["created_by"] == actor:
                 raise ContextError(403, "Separation of duties required", "SEPARATION_OF_DUTIES")
             if self._now().date() > date.fromisoformat(revision["valid_until"]):
                 raise ContextError(409, "PIR revision is expired", "CONFLICT")
-            audit_fields.update(entity_id=revision["id"], revision=revision["revision"])
             db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?", (revision["id"], pir["id"]))
             updated = db.execute("UPDATE pir_revisions SET approval_state='APPROVED',approved_at=?,"
                                  "approved_by=?,approval_note=? WHERE id=? AND approval_state='DRAFT'",
