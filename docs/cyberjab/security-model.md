@@ -10,6 +10,12 @@ Status: design revised after initial QA review. Independent re-verification and 
 
 Additional review items include grant revocation during queued work, file and export permissions, retention enforcement and audit integrity. Each scoped artifact must retain its authorization context through regeneration, preview and download.
 
+## Independent review update
+
+- A P0 deployment configuration finding remains open. In team-server mode a workforce session is insufficient authorization to change deployment policy. Reject invalid modes, reserve deployment configuration for authorized administrators and enforce the team-server boundary across restarts. Preserve supported workstation configuration. Require independent verification before M1.
+- Keep customer-private material out of both server-side legacy stores and browser IOC history. The existing IOC history uses IndexedDB. Treat browser storage as a separate persistence boundary and verify that a user or customer switch exposes no private history or credentials.
+- Enforce default-deny customer-context inference at the provider boundary, including retry, fallback and background execution. Keep synthetic fixtures as the only supported M0 verification adapter. These are design requirements. No upstream runtime controls were added in this PR.
+
 ## Data and trust
 
 | Boundary | Objects | Enforcement |
