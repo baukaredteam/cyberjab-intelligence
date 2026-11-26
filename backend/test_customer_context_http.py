@@ -698,6 +698,105 @@ def scenario_unknown_version():
     print("Unknown context.db schema version: 503, no schema write: PASS")
 
 
+def scenario_legacy():
+    from unittest.mock import patch
+    import auth_service as auth
+    from fastapi.testclient import TestClient
+    from customer_registry import CustomerRegistry
+    from customer_context import SCHEMA
+
+    private = Path("customer_private")
+    private.mkdir(exist_ok=True)
+    path = private / "context.db"
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        for statement in SCHEMA:
+            if statement.startswith("CREATE ") and "relevance_assessments" in statement:
+                continue
+            db.execute(statement)
+        db.execute("PRAGMA user_version=1")
+    registry = CustomerRegistry(private / "registry.db", auth.get_user_by_id)
+    password = os.environ["CTI24_FIXTURE_PASSWORD"]
+    original_connect = socket.socket.connect
+
+    def local_only(sock, address):
+        if isinstance(address, tuple) and address[0].startswith("127."):
+            return original_connect(sock, address)
+        raise AssertionError("External sockets forbidden")
+
+    def login(client, name):
+        response = client.post("/api/auth/login", json={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        token = response.json()["token"]
+        client.cookies.clear()
+        return {"Authorization": "Bearer " + token}
+
+    pir_body = {
+        "decision": "Decide whether to fund EDR coverage for the finance segment",
+        "question": "Which finance-segment hosts lack process-lineage telemetry?",
+        "priority": "P1",
+        "valid_from": "2026-11-01",
+        "valid_until": "2027-03-01",
+        "review_interval_days": 30,
+        "rationale": "Budget decision due in Q1",
+    }
+    with patch("socket.socket.connect", new=local_only), \
+         patch("socket.getaddrinfo", side_effect=AssertionError("External DNS forbidden")):
+        with TestClient(app_for(registry, None)) as client:
+            for name in ["alpha", "verifier"]:
+                auth.create_user(name, password)
+            ids = {name: auth.get_user_by_username(name)["id"]
+                   for name in ["admin", "alpha", "verifier"]}
+            admin = login(client, "admin")
+            alpha = login(client, "alpha")
+            verifier = login(client, "verifier")
+            assert client.put("/api/mssp/admin/create-permissions/" + ids["alpha"], headers=admin,
+                              json={"enabled": True}).status_code == 200
+            customer = client.post("/api/mssp/customers", headers=alpha,
+                                   json={"display_name": "Synthetic Legacy"}).json()["id"]
+            assert client.put("/api/mssp/admin/customers/%s/grants/%s" % (customer, ids["verifier"]),
+                              headers=admin).status_code == 200
+            for user, capability in (("alpha", "PIR_MANAGE"), ("verifier", "PIR_APPROVE")):
+                provisioned = client.put("/api/mssp/admin/context-permissions/%s/%s"
+                                         % (ids[user], capability), headers=admin, json={"enabled": True})
+                assert provisioned.status_code == 200, provisioned.text
+            pir = client.post("/api/mssp/customers/%s/pirs" % customer, headers=alpha, json=pir_body)
+            assert pir.status_code == 201, pir.text
+            activated = client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                                    % (customer, pir.json()["id"], pir.json()["revision"]["id"]),
+                                    headers=verifier, json={})
+            assert activated.status_code == 200, activated.text
+            created = client.post("/api/mssp/customers/%s/pirs/%s/relevance"
+                                  % (customer, pir.json()["id"]), headers=alpha,
+                                  json={"claim_id": str(uuid4()), "applicability": "MATCHED",
+                                        "pir_alignment": "ALIGNED", "telemetry_feasibility": "AVAILABLE",
+                                        "rationale": "legacy upgrade check"})
+            assert created.status_code == 201, created.text
+            assert created.json()["inventory_revision_state"] == "MISSING"
+            history = client.get("/api/mssp/customers/%s/pirs/%s/relevance"
+                                 % (customer, pir.json()["id"]), headers=alpha)
+            assert history.status_code == 200, history.text
+            assert history.json()["total"] == 1
+        with contextlib.closing(sqlite3.connect("customer_private/context.db")) as db:
+            assert db.execute("SELECT count(*) FROM context_audit "
+                              "WHERE action='schema.ensure'").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM sqlite_master "
+                              "WHERE name='relevance_assessments'").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM sqlite_master "
+                              "WHERE name='relevance_assessments_inventory_scope_insert'").fetchone()[0] == 1
+
+    with patch("socket.getaddrinfo", side_effect=AssertionError("External DNS forbidden")):
+        with TestClient(app_for(registry, None)) as client:
+            alpha = login(client, "alpha")
+            reopened = client.get("/api/mssp/customers/%s/pirs/%s/relevance"
+                                  % (customer, pir.json()["id"]), headers=alpha)
+            assert reopened.status_code == 200, reopened.text
+            assert reopened.json()["total"] == 1
+    with contextlib.closing(sqlite3.connect("customer_private/context.db")) as db:
+        assert db.execute("SELECT count(*) FROM context_audit "
+                          "WHERE action='schema.ensure'").fetchone()[0] == 1
+    print("Version-1 store without relevance: HTTP relevance upgrade PASS")
+
+
 def make_backend(folder):
     backend = Path(folder) / "backend"
     backend.mkdir()
@@ -738,11 +837,16 @@ class ContextHTTPTests(unittest.TestCase):
     def test_unknown_schema_version_returns_503(self):
         self.run_scenario("--unknown-version")
 
+    def test_version_one_store_without_relevance_upgrades_over_http(self):
+        self.run_scenario("--legacy")
+
 
 if __name__ == "__main__":
     if "--scenario" in sys.argv or "--reopen" in sys.argv:
         scenario("--reopen" in sys.argv)
     elif "--unknown-version" in sys.argv:
         scenario_unknown_version()
+    elif "--legacy" in sys.argv:
+        scenario_legacy()
     else:
         unittest.main()
