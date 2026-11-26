@@ -5,8 +5,8 @@ provider spend is included in this branch.
 
 ## Scope
 
-M3 adds authorized ingestion of public Threadlinqs Intelligence material into
-CyberJab's **shared** evidence model:
+M3 adds authorized ingestion of Threadlinqs Intelligence material into CyberJab's
+**shared** evidence model:
 
 - a stdlib-only MCP adapter with an injectable transport;
 - a documented mapping from provider tools and objects to evidence records and
@@ -193,9 +193,9 @@ header or raw response.
 #### `import_items`
 
 `id UUID PK`, `import_run_id` FK, `external_id`, `object_type`, `outcome`
-(`CREATED`/`UPDATED`/`UNCHANGED`/`REJECTED`/`LOCKED`), `reason_code`,
-`detail` (bounded, no raw text). Unique `(import_run_id, object_type,
-external_id)`.
+(`CREATED`/`UPDATED`/`UNCHANGED`/`REJECTED`/`LOCKED`/`TOMBSTONED`),
+`reason_code`, `detail` (bounded, no raw text). Unique `(import_run_id,
+object_type, external_id)`.
 
 #### `evidence_records`
 
@@ -203,6 +203,7 @@ external_id)`.
 | --- | --- |
 | `id` | UUID PK |
 | `provider_id` | `threadlinqs` |
+| `tool_name` | MCP tool that produced the record |
 | `object_type` | `THREAT`, `IOC`, `DETECTION`, `ACTOR`, `CVE`, `ENTITY` |
 | `external_id` | Provider id; for IOCs `type:normalized_value` |
 | `version` | Our monotonic version, starting at 1 |
@@ -288,8 +289,8 @@ Outcomes:
   is flagged `truncated=true`; truncation is not treated as complete content;
 - locked object → `LOCKED` evidence row with no claims; never treated as
   `MISSING` or empty;
-- tombstoned identity → skipped with outcome `TOMBSTONED`; never recreated
-  unless an admin clears the marker;
+- tombstoned identity → skipped with outcome `TOMBSTONED`; M3 has no clear or
+  restore path, so a later import cannot resurrect it;
 - invalid or restricted input → `REJECTED` with a reason code and no evidence:
   a missing or wrong-typed required field, an unsupported object type, a
   non-https or foreign source URL, an unknown licence class, or a value that
@@ -434,9 +435,10 @@ Request:
 `selection` accepts exactly one of:
 
 - `fixture` — a named fixture set (fixture mode only);
-- `threat_ids` — 1–20 stable `TL-YYYY-NNNN` ids;
-- `query` — documented `search_threats` filters plus an explicit maximum of 50
-  rows.
+- `threat_ids` — 1–16 stable `TL-YYYY-NNNN` ids (leaves room for the status and
+  account calls inside the 20-call limit);
+- `query` — documented `search_threats` filters plus an explicit maximum of 10
+  rows, so the dossiers fit the call budget.
 
 It never accepts a raw URL, a header, a tool name or a provider key. `max_calls`
 is 1–20 and `max_records` is 1–200; larger values are `422`, not clamped
@@ -447,6 +449,11 @@ budget or disabled live mode); `PARTIAL` means at least one record was accepted
 and the run later stopped on a limit, refusal, truncation or schema mismatch;
 `FAILED` means no usable result and an unexpected contract or transport error.
 `SUCCEEDED` requires a complete, non-truncated result set within the limits.
+
+There is no API that flips `live_enabled`; it is a deliberate server-side
+configuration change, separate from any request. There is also no clear/restore
+path for a tombstone in M3: a reversal requires a separately reviewed
+administrative procedure, not a normal endpoint.
 
 Live mode adds `"confirm_live": true` and is refused with `409`
 `LIVE_IMPORT_DISABLED` unless `providers.live_enabled=1` and
@@ -549,7 +556,7 @@ Feed text is data, never instruction or authorization:
     a machine-readable `reason_code`.
 23. A tombstoned identity is not recreated by a later import; the text stays
     empty and the audit keeps the identifier.
-24. A selection with a URL, a tool name, a key, 21 threat ids or an oversized
+24. A selection with a URL, a tool name, a key, 17 threat ids or an oversized
     limit is rejected with `422` before any network call.
 25. A record with an unknown licence class, a foreign source URL or an
     unsupported object type is rejected with no evidence row.

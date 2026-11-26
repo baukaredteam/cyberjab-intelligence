@@ -16,6 +16,9 @@ M2 adds the customer-scoped context that M4–M6 will consume:
 - relevance assessments with explicit `MATCHED`, `PARTIALLY_MATCHED`,
   `NOT_MATCHED` and `UNKNOWN` states.
 
+M2 owns the recording scaffold for relevance; independent Admiralty ratings,
+business impact and lineage-aware corroboration remain M4 work.
+
 M2 depends on M1 as proposed in
 [PR 3](https://github.com/baukaredteam/cyberjab-intelligence/pull/3)
 (`m1/cti-14-customer-registry`, `428c3c6`). It reuses the M1 customer UUID,
@@ -321,13 +324,20 @@ applies when the owner is changed in a later revision.
 Derived PIR status, never stored:
 
 - `DRAFT` — no active revision;
-- `ACTIVE` — active revision exists, not retired and `today <= valid_until`;
+- `SCHEDULED` — active revision exists, not retired and `today < valid_from`;
+- `ACTIVE` — active revision exists, not retired and
+  `valid_from <= today <= valid_until`;
 - `EXPIRED` — active revision exists, not retired and `today > valid_until`;
 - `RETIRED` — `retired_at` is set.
 
+`next_review_at` is derived as `approved_at + review_interval_days`, and
+`review_overdue` is true when `today > next_review_at` for an active or scheduled
+PIR. Overdue review does not expire a PIR and starts no job; it is a read-time
+flag.
+
 Expiry is computed on read. No scheduler, cron job or background task is added.
-An expired PIR stays readable and auditable; it cannot be activated or receive
-new relevance assessments until a new revision is approved.
+An expired or scheduled PIR stays readable and auditable; it cannot receive a
+`pir_alignment` other than `UNKNOWN` until it is active.
 
 #### `relevance_assessments`
 
@@ -393,9 +403,9 @@ These rules are normative and each has a test.
 3. Verified inventory exists but has no telemetry observation for the relevant
    instance/domain/log source: telemetry is `UNKNOWN`, not `UNAVAILABLE`.
    `UNAVAILABLE` requires an explicit observation with a note.
-4. A PIR that is `DRAFT`, `EXPIRED` or `RETIRED` forces `pir_alignment=UNKNOWN`
-   with `reason_code=PIR_NOT_ACTIVE`. `applicability` and telemetry may still be
-   assessed.
+4. A PIR that is `DRAFT`, `SCHEDULED`, `EXPIRED` or `RETIRED` forces
+   `pir_alignment=UNKNOWN` with `reason_code=PIR_NOT_ACTIVE`. `applicability` and
+   telemetry may still be assessed.
 5. `NOT_MATCHED` and `PARTIALLY_MATCHED` require a current verified inventory
    and a non-empty rationale.
 6. Absence of events is never recorded as absence of a threat. M2 stores no
@@ -635,22 +645,25 @@ same IDs and hashes.
     pointer; the old revision remains readable.
 13. Editing an active PIR creates a draft without changing the active revision.
 14. Expired PIR is readable, cannot be activated, and forces
-    `pir_alignment=UNKNOWN`.
+    `pir_alignment=UNKNOWN`; a future-dated PIR is `SCHEDULED` and also forces
+    `UNKNOWN`.
 15. Retired PIR is readable and cannot be edited.
 16. PIR owner without a current grant is rejected; a non-admin cannot name
     another owner; revocation takes effect on the next request.
-17. Audit is append-only, contains no names/questions/notes, records allow and
+17. A PIR whose review date has passed reports `review_overdue=true` without a
+    status change or a background job.
+18. Audit is append-only, contains no names/questions/notes, records allow and
     deny, and carries the request ID.
-18. Pagination filters by customer before count and offset.
-19. A restart in a new process with the same files returns the same profile,
+19. Pagination filters by customer before count and offset.
+20. A restart in a new process with the same files returns the same profile,
     revision, PIR and audit sequence.
-20. Tests install a socket guard; no provider, QRadar or AI call is attempted.
-21. Schema contains no credential columns; a scan for `token`, `password`,
+21. Tests install a socket guard; no provider, QRadar or AI call is attempted.
+22. Schema contains no credential columns; a scan for `token`, `password`,
     `secret` and `api_key` in the schema finds none.
-22. A simulated audit-write failure prevents returning private content.
-23. QRadar dictionary writes by an analyst return `403`; admin writes are
+23. A simulated audit-write failure prevents returning private content.
+24. QRadar dictionary writes by an analyst return `403`; admin writes are
     audited; a retired dictionary entry cannot be referenced by a new revision.
-24. A telemetry row whose domain is not bound in the same revision, or whose log
+25. A telemetry row whose domain is not bound in the same revision, or whose log
     source belongs to another instance, is rejected `422` with no partial write.
 
 ## Owner decisions and gaps
@@ -707,8 +720,9 @@ A4. A second user with `INVENTORY_VERIFY` can verify a draft; the author
 receives `403` when attempting self-verification; direct SQL mutation of a
 verified snapshot fails.
 
-A5. A PIR has immutable revisions, one active pointer, a derived status and no
-background job; expiry is asserted by injecting a clock.
+A5. A PIR has immutable revisions, one active pointer, a derived status, a
+derived review-overdue flag and no background job; expiry and scheduling are
+asserted by injecting a clock.
 
 A6. Every customer-scoped M2 endpoint returns `404` for a foreign customer UUID
 and for a missing one, without differing bodies.
