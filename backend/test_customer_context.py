@@ -746,6 +746,9 @@ class PIRLifecycleTests(unittest.TestCase):
                 with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
                     db.execute(sql, params)
             with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE pir_revisions SET approval_state='APPROVED',approved_at=?,approved_by=? WHERE id=?",
+                           (self.context.now(), "verifier", draft["revision"]["id"]))
+            with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO pir_revisions(id,pir_id,revision,decision,question,owner_user_id,priority,"
                            "valid_from,valid_until,review_interval_days,rationale,approval_state,created_at,created_by) "
                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

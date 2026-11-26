@@ -145,6 +145,7 @@ SCHEMA = [
     "CREATE TRIGGER pir_revisions_content_immutable BEFORE UPDATE ON pir_revisions WHEN NEW.pir_id != OLD.pir_id OR NEW.revision != OLD.revision OR NEW.decision != OLD.decision OR NEW.question != OLD.question OR NEW.owner_user_id != OLD.owner_user_id OR NEW.priority != OLD.priority OR NEW.valid_from != OLD.valid_from OR NEW.valid_until != OLD.valid_until OR NEW.review_interval_days != OLD.review_interval_days OR NEW.rationale != OLD.rationale OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR revision content is immutable'); END",
     "CREATE TRIGGER pir_revisions_approval_final BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'APPROVED' BEGIN SELECT RAISE(ABORT,'PIR approval is final'); END",
     "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
+    "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
     "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
 ]
 
@@ -1100,12 +1101,12 @@ class CustomerContext:
                 raise ContextError(403, "Separation of duties required", "SEPARATION_OF_DUTIES")
             if self._now().date() > date.fromisoformat(revision["valid_until"]):
                 raise ContextError(409, "PIR revision is expired", "CONFLICT")
+            db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?", (revision["id"], pir["id"]))
             updated = db.execute("UPDATE pir_revisions SET approval_state='APPROVED',approved_at=?,"
                                  "approved_by=?,approval_note=? WHERE id=? AND approval_state='DRAFT'",
                                  (self.now(), actor, approval_note, revision["id"]))
             if updated.rowcount != 1:
                 raise ContextError(409, "PIR revision is already active", "CONFLICT")
-            db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?", (revision["id"], pir["id"]))
             view = self._pir_view(db, db.execute("SELECT * FROM pirs WHERE id=?", (pir["id"],)).fetchone())
             return {"pir_id": pir["id"], "customer_id": customer, "status": view["status"],
                     "revision_id": revision["id"], "active_revision_id": view["active_revision_id"],
