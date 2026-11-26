@@ -12,7 +12,7 @@ Additional review items include grant revocation during queued work, file and ex
 
 ## Independent review update
 
-- A P0 deployment configuration finding remains open. In team-server mode a workforce session is insufficient authorization to change deployment policy. Reject invalid modes, reserve deployment configuration for authorized administrators and enforce the team-server boundary across restarts. Preserve supported workstation configuration. Require independent verification before M1.
+- The deployment configuration finding has an independently verified candidate in [PR 2](https://github.com/baukaredteam/cyberjab-intelligence/pull/2). Integration and combined verification remain pending. See [ADR 0002](../adr/0002-customer-registry-boundaries.md) for the accepted registry design.
 - Keep customer-private material out of both server-side legacy stores and browser IOC history. The existing IOC history uses IndexedDB. Treat browser storage as a separate persistence boundary and verify that a user or customer switch exposes no private history or credentials.
 - Enforce default-deny customer-context inference at the provider boundary, including retry, fallback and background execution. Keep synthetic fixtures as the only supported M0 verification adapter. These are design requirements. No upstream runtime controls were added in this PR.
 
