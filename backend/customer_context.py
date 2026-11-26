@@ -26,6 +26,8 @@ PIR_STATUSES = ("DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED")
 PIR_PRIORITIES = ("P1", "P2", "P3")
 APPLICABILITY_VALUES = ("MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN")
 ALIGNMENT_VALUES = ("ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN")
+SCOPE_COLUMNS = ("telemetry_instance_id", "telemetry_domain_id",
+                 "telemetry_log_source_type_id", "telemetry_event_category_id")
 
 
 class ContextError(Exception):
@@ -115,52 +117,52 @@ def _content_hash(payload):
 
 
 SCHEMA = [
-    "CREATE TABLE instances (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, deployment_label TEXT NOT NULL, console_version TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL)",
-    "CREATE UNIQUE INDEX instances_display_name ON instances(display_name)",
-    "CREATE TABLE domains (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
-    "CREATE TABLE log_source_types (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, vendor TEXT, product TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
-    "CREATE TABLE event_categories (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), category_key TEXT NOT NULL, name TEXT NOT NULL, parent_key TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, category_key))",
-    "CREATE TABLE custom_properties (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
-    "CREATE TABLE inventory_revisions (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), revision INTEGER NOT NULL CHECK(revision >= 1), status TEXT NOT NULL CHECK(status IN ('DRAFT','VERIFIED','REJECTED')), source_note TEXT NOT NULL CHECK(length(source_note) BETWEEN 1 AND 2000), content_hash TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, verified_at TEXT, verified_by TEXT, verification_note TEXT CHECK(verification_note IS NULL OR length(verification_note) <= 2000), UNIQUE(customer_id, revision), CHECK(status != 'VERIFIED' OR (verified_at IS NOT NULL AND verified_by IS NOT NULL AND length(trim(coalesce(verification_note,''))) > 0 AND verified_by != created_by)), CHECK(status != 'REJECTED' OR length(trim(coalesce(verification_note,''))) > 0))",
-    "CREATE TABLE revision_bindings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, instance_name TEXT NOT NULL, domain_id TEXT NOT NULL, domain_name TEXT NOT NULL, PRIMARY KEY(revision_id, domain_id))",
-    "CREATE TABLE revision_log_sources (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, log_source_name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, PRIMARY KEY(revision_id, log_source_type_id))",
-    "CREATE TABLE revision_categories (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), event_category_id TEXT NOT NULL, category_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(revision_id, event_category_id))",
-    "CREATE TABLE revision_field_mappings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, concept TEXT NOT NULL CHECK(concept IN (" + ",".join("'%s'" % value for value in CONCEPTS) + ")), qradar_field TEXT NOT NULL, field_kind TEXT NOT NULL CHECK(field_kind IN ('EVENT_FIELD','CUSTOM_PROPERTY')), verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK(verification_status IN ('UNVERIFIED','VERIFIED','REJECTED')), verified_by TEXT, verified_at TEXT, verification_note TEXT, PRIMARY KEY(revision_id, instance_id, concept, qradar_field))",
-    "CREATE TABLE revision_telemetry (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, domain_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, event_category_id TEXT, state TEXT NOT NULL CHECK(state IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), observed_from TEXT, observed_to TEXT, note TEXT NOT NULL DEFAULT '', CHECK(state NOT IN ('PARTIAL','UNAVAILABLE') OR length(trim(note)) > 0), FOREIGN KEY(revision_id, domain_id) REFERENCES revision_bindings(revision_id, domain_id))",
-    "CREATE UNIQUE INDEX revision_telemetry_observation ON revision_telemetry(revision_id, instance_id, domain_id, log_source_type_id, COALESCE(event_category_id,''))",
-    "CREATE TRIGGER revision_bindings_instance_domain_insert BEFORE INSERT ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
-    "CREATE TRIGGER revision_bindings_instance_domain_update BEFORE UPDATE ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
-    "CREATE TRIGGER inventory_revisions_immutable BEFORE UPDATE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
-    "CREATE TRIGGER inventory_revisions_delete_immutable BEFORE DELETE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
-    "CREATE TRIGGER inventory_revisions_customer_immutable BEFORE UPDATE OF customer_id ON inventory_revisions WHEN NEW.customer_id != OLD.customer_id BEGIN SELECT RAISE(ABORT,'Inventory revision customer is immutable'); END",
-    "CREATE TABLE context_permissions (user_id TEXT NOT NULL, capability TEXT NOT NULL CHECK(capability IN (" + ",".join("'%s'" % value for value in CAPABILITIES) + ")), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(user_id, capability))",
-    "CREATE TABLE context_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT CHECK(customer_id IS NULL OR length(customer_id) <= 64), entity_type TEXT NOT NULL, entity_id TEXT, revision INTEGER, decision TEXT NOT NULL CHECK(decision IN ('allow','deny')), reason_code TEXT, request_id TEXT NOT NULL, timestamp TEXT NOT NULL)",
-    "CREATE INDEX context_audit_customer ON context_audit(customer_id, sequence)",
-    "CREATE TRIGGER context_audit_update BEFORE UPDATE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
-    "CREATE TRIGGER context_audit_delete BEFORE DELETE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
-    "CREATE TABLE pirs (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), active_revision_id TEXT REFERENCES pir_revisions(id), retired_at TEXT, retired_by TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
-    "CREATE INDEX pirs_customer ON pirs(customer_id, created_at DESC, id)",
-    "CREATE TABLE pir_revisions (id TEXT PRIMARY KEY, pir_id TEXT NOT NULL REFERENCES pirs(id), revision INTEGER NOT NULL CHECK(revision >= 1), decision TEXT NOT NULL CHECK(length(decision) BETWEEN 1 AND 500), question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 2000), owner_user_id TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('P1','P2','P3')), valid_from TEXT NOT NULL, valid_until TEXT NOT NULL, review_interval_days INTEGER NOT NULL CHECK(review_interval_days BETWEEN 1 AND 365), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), approval_state TEXT NOT NULL DEFAULT 'DRAFT' CHECK(approval_state IN ('DRAFT','APPROVED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, approved_at TEXT, approved_by TEXT, approval_note TEXT CHECK(approval_note IS NULL OR length(approval_note) <= 2000), UNIQUE(pir_id, revision), CHECK(valid_until >= valid_from), CHECK(approval_state != 'APPROVED' OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND approved_by != created_by)))",
-    "CREATE TRIGGER pirs_identity_immutable BEFORE UPDATE ON pirs WHEN NEW.id != OLD.id OR NEW.customer_id != OLD.customer_id OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR identity is immutable'); END",
-    "CREATE TRIGGER pirs_insert_existing BEFORE INSERT ON pirs WHEN EXISTS (SELECT 1 FROM pirs WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR already exists'); END",
-    "CREATE TRIGGER pirs_retired_final BEFORE UPDATE ON pirs WHEN OLD.retired_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR retirement is final'); END",
-    "CREATE TRIGGER pirs_active_revision_owner BEFORE UPDATE OF active_revision_id ON pirs WHEN (NEW.active_revision_id IS NULL AND OLD.active_revision_id IS NOT NULL) OR (NEW.active_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.active_revision_id AND pir_id=NEW.id)) BEGIN SELECT RAISE(ABORT,'PIR active revision is invalid'); END",
-    "CREATE TRIGGER pirs_delete_immutable BEFORE DELETE ON pirs BEGIN SELECT RAISE(ABORT,'PIR is retained'); END",
-    "CREATE TRIGGER pir_revisions_content_immutable BEFORE UPDATE ON pir_revisions WHEN NEW.id != OLD.id OR NEW.pir_id != OLD.pir_id OR NEW.revision != OLD.revision OR NEW.decision != OLD.decision OR NEW.question != OLD.question OR NEW.owner_user_id != OLD.owner_user_id OR NEW.priority != OLD.priority OR NEW.valid_from != OLD.valid_from OR NEW.valid_until != OLD.valid_until OR NEW.review_interval_days != OLD.review_interval_days OR NEW.rationale != OLD.rationale OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR revision content is immutable'); END",
-    "CREATE TRIGGER pir_revisions_insert_draft_only BEFORE INSERT ON pir_revisions WHEN NEW.approval_state != 'DRAFT' OR NEW.approved_at IS NOT NULL OR NEW.approved_by IS NOT NULL OR NEW.approval_note IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR revisions start as drafts'); END",
-    "CREATE TRIGGER pir_revisions_insert_existing BEFORE INSERT ON pir_revisions WHEN EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.id OR (pir_id=NEW.pir_id AND revision=NEW.revision)) BEGIN SELECT RAISE(ABORT,'PIR revision already exists'); END",
-    "CREATE TRIGGER pir_revisions_approval_final BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'APPROVED' BEGIN SELECT RAISE(ABORT,'PIR approval is final'); END",
-    "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
-    "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
-    "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
-    "CREATE TABLE relevance_assessments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), pir_revision_id TEXT NOT NULL REFERENCES pir_revisions(id), evidence_record_id TEXT, claim_id TEXT, applicability TEXT NOT NULL CHECK(applicability IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), pir_alignment TEXT NOT NULL CHECK(pir_alignment IN ('ALIGNED','PARTIAL','NOT_ALIGNED','UNKNOWN')), telemetry_feasibility TEXT NOT NULL CHECK(telemetry_feasibility IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), inventory_revision_id TEXT REFERENCES inventory_revisions(id), reason_code TEXT, supersedes_id TEXT REFERENCES relevance_assessments(id), telemetry_instance_id TEXT, telemetry_domain_id TEXT, telemetry_log_source_type_id TEXT, telemetry_event_category_id TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)), CHECK((telemetry_instance_id IS NULL) = (telemetry_domain_id IS NULL) AND (telemetry_instance_id IS NULL) = (telemetry_log_source_type_id IS NULL)))",
-    "CREATE INDEX relevance_assessments_pir ON relevance_assessments(pir_revision_id, id)",
-    "CREATE TRIGGER relevance_assessments_update_immutable BEFORE UPDATE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
-    "CREATE TRIGGER relevance_assessments_delete_immutable BEFORE DELETE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
-    "CREATE TRIGGER relevance_assessments_insert_existing BEFORE INSERT ON relevance_assessments WHEN EXISTS (SELECT 1 FROM relevance_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Relevance assessment already exists'); END",
-    "CREATE TRIGGER relevance_assessments_scope_insert BEFORE INSERT ON relevance_assessments WHEN NOT EXISTS (SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Relevance assessment scope is invalid'); END",
-    "CREATE TRIGGER relevance_assessments_inventory_scope_insert BEFORE INSERT ON relevance_assessments WHEN NEW.inventory_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_revisions WHERE id=NEW.inventory_revision_id AND customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Inventory revision scope is invalid'); END",
-    "CREATE TRIGGER relevance_assessments_supersedes_insert BEFORE INSERT ON relevance_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relevance_assessments s JOIN pir_revisions sr ON sr.id=s.pir_revision_id WHERE s.id=NEW.supersedes_id AND s.customer_id=NEW.customer_id AND sr.pir_id=(SELECT pir_id FROM pir_revisions WHERE id=NEW.pir_revision_id)) BEGIN SELECT RAISE(ABORT,'Superseded assessment is invalid'); END",
+    "CREATE TABLE IF NOT EXISTS instances (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, deployment_label TEXT NOT NULL, console_version TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS instances_display_name ON instances(display_name)",
+    "CREATE TABLE IF NOT EXISTS domains (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE IF NOT EXISTS log_source_types (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, vendor TEXT, product TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE IF NOT EXISTS event_categories (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), category_key TEXT NOT NULL, name TEXT NOT NULL, parent_key TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, category_key))",
+    "CREATE TABLE IF NOT EXISTS custom_properties (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE IF NOT EXISTS inventory_revisions (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), revision INTEGER NOT NULL CHECK(revision >= 1), status TEXT NOT NULL CHECK(status IN ('DRAFT','VERIFIED','REJECTED')), source_note TEXT NOT NULL CHECK(length(source_note) BETWEEN 1 AND 2000), content_hash TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, verified_at TEXT, verified_by TEXT, verification_note TEXT CHECK(verification_note IS NULL OR length(verification_note) <= 2000), UNIQUE(customer_id, revision), CHECK(status != 'VERIFIED' OR (verified_at IS NOT NULL AND verified_by IS NOT NULL AND length(trim(coalesce(verification_note,''))) > 0 AND verified_by != created_by)), CHECK(status != 'REJECTED' OR length(trim(coalesce(verification_note,''))) > 0))",
+    "CREATE TABLE IF NOT EXISTS revision_bindings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, instance_name TEXT NOT NULL, domain_id TEXT NOT NULL, domain_name TEXT NOT NULL, PRIMARY KEY(revision_id, domain_id))",
+    "CREATE TABLE IF NOT EXISTS revision_log_sources (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, log_source_name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, PRIMARY KEY(revision_id, log_source_type_id))",
+    "CREATE TABLE IF NOT EXISTS revision_categories (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), event_category_id TEXT NOT NULL, category_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(revision_id, event_category_id))",
+    "CREATE TABLE IF NOT EXISTS revision_field_mappings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, concept TEXT NOT NULL CHECK(concept IN (" + ",".join("'%s'" % value for value in CONCEPTS) + ")), qradar_field TEXT NOT NULL, field_kind TEXT NOT NULL CHECK(field_kind IN ('EVENT_FIELD','CUSTOM_PROPERTY')), verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK(verification_status IN ('UNVERIFIED','VERIFIED','REJECTED')), verified_by TEXT, verified_at TEXT, verification_note TEXT, PRIMARY KEY(revision_id, instance_id, concept, qradar_field))",
+    "CREATE TABLE IF NOT EXISTS revision_telemetry (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, domain_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, event_category_id TEXT, state TEXT NOT NULL CHECK(state IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), observed_from TEXT, observed_to TEXT, note TEXT NOT NULL DEFAULT '', CHECK(state NOT IN ('PARTIAL','UNAVAILABLE') OR length(trim(note)) > 0), FOREIGN KEY(revision_id, domain_id) REFERENCES revision_bindings(revision_id, domain_id))",
+    "CREATE UNIQUE INDEX IF NOT EXISTS revision_telemetry_observation ON revision_telemetry(revision_id, instance_id, domain_id, log_source_type_id, COALESCE(event_category_id,''))",
+    "CREATE TRIGGER IF NOT EXISTS revision_bindings_instance_domain_insert BEFORE INSERT ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
+    "CREATE TRIGGER IF NOT EXISTS revision_bindings_instance_domain_update BEFORE UPDATE ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
+    "CREATE TRIGGER IF NOT EXISTS inventory_revisions_immutable BEFORE UPDATE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS inventory_revisions_delete_immutable BEFORE DELETE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS inventory_revisions_customer_immutable BEFORE UPDATE OF customer_id ON inventory_revisions WHEN NEW.customer_id != OLD.customer_id BEGIN SELECT RAISE(ABORT,'Inventory revision customer is immutable'); END",
+    "CREATE TABLE IF NOT EXISTS context_permissions (user_id TEXT NOT NULL, capability TEXT NOT NULL CHECK(capability IN (" + ",".join("'%s'" % value for value in CAPABILITIES) + ")), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(user_id, capability))",
+    "CREATE TABLE IF NOT EXISTS context_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT CHECK(customer_id IS NULL OR length(customer_id) <= 64), entity_type TEXT NOT NULL, entity_id TEXT, revision INTEGER, decision TEXT NOT NULL CHECK(decision IN ('allow','deny')), reason_code TEXT, request_id TEXT NOT NULL, timestamp TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS context_audit_customer ON context_audit(customer_id, sequence)",
+    "CREATE TRIGGER IF NOT EXISTS context_audit_update BEFORE UPDATE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS context_audit_delete BEFORE DELETE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
+    "CREATE TABLE IF NOT EXISTS pirs (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), active_revision_id TEXT REFERENCES pir_revisions(id), retired_at TEXT, retired_by TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS pirs_customer ON pirs(customer_id, created_at DESC, id)",
+    "CREATE TABLE IF NOT EXISTS pir_revisions (id TEXT PRIMARY KEY, pir_id TEXT NOT NULL REFERENCES pirs(id), revision INTEGER NOT NULL CHECK(revision >= 1), decision TEXT NOT NULL CHECK(length(decision) BETWEEN 1 AND 500), question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 2000), owner_user_id TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('P1','P2','P3')), valid_from TEXT NOT NULL, valid_until TEXT NOT NULL, review_interval_days INTEGER NOT NULL CHECK(review_interval_days BETWEEN 1 AND 365), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), approval_state TEXT NOT NULL DEFAULT 'DRAFT' CHECK(approval_state IN ('DRAFT','APPROVED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, approved_at TEXT, approved_by TEXT, approval_note TEXT CHECK(approval_note IS NULL OR length(approval_note) <= 2000), UNIQUE(pir_id, revision), CHECK(valid_until >= valid_from), CHECK(approval_state != 'APPROVED' OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND approved_by != created_by)))",
+    "CREATE TRIGGER IF NOT EXISTS pirs_identity_immutable BEFORE UPDATE ON pirs WHEN NEW.id != OLD.id OR NEW.customer_id != OLD.customer_id OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR identity is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS pirs_insert_existing BEFORE INSERT ON pirs WHEN EXISTS (SELECT 1 FROM pirs WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR already exists'); END",
+    "CREATE TRIGGER IF NOT EXISTS pirs_retired_final BEFORE UPDATE ON pirs WHEN OLD.retired_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR retirement is final'); END",
+    "CREATE TRIGGER IF NOT EXISTS pirs_active_revision_owner BEFORE UPDATE OF active_revision_id ON pirs WHEN (NEW.active_revision_id IS NULL AND OLD.active_revision_id IS NOT NULL) OR (NEW.active_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.active_revision_id AND pir_id=NEW.id)) BEGIN SELECT RAISE(ABORT,'PIR active revision is invalid'); END",
+    "CREATE TRIGGER IF NOT EXISTS pirs_delete_immutable BEFORE DELETE ON pirs BEGIN SELECT RAISE(ABORT,'PIR is retained'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_content_immutable BEFORE UPDATE ON pir_revisions WHEN NEW.id != OLD.id OR NEW.pir_id != OLD.pir_id OR NEW.revision != OLD.revision OR NEW.decision != OLD.decision OR NEW.question != OLD.question OR NEW.owner_user_id != OLD.owner_user_id OR NEW.priority != OLD.priority OR NEW.valid_from != OLD.valid_from OR NEW.valid_until != OLD.valid_until OR NEW.review_interval_days != OLD.review_interval_days OR NEW.rationale != OLD.rationale OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR revision content is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_insert_draft_only BEFORE INSERT ON pir_revisions WHEN NEW.approval_state != 'DRAFT' OR NEW.approved_at IS NOT NULL OR NEW.approved_by IS NOT NULL OR NEW.approval_note IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR revisions start as drafts'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_insert_existing BEFORE INSERT ON pir_revisions WHEN EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.id OR (pir_id=NEW.pir_id AND revision=NEW.revision)) BEGIN SELECT RAISE(ABORT,'PIR revision already exists'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_approval_final BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'APPROVED' BEGIN SELECT RAISE(ABORT,'PIR approval is final'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
+    "CREATE TRIGGER IF NOT EXISTS pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
+    "CREATE TABLE IF NOT EXISTS relevance_assessments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), pir_revision_id TEXT NOT NULL REFERENCES pir_revisions(id), evidence_record_id TEXT, claim_id TEXT, applicability TEXT NOT NULL CHECK(applicability IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), pir_alignment TEXT NOT NULL CHECK(pir_alignment IN ('ALIGNED','PARTIAL','NOT_ALIGNED','UNKNOWN')), telemetry_feasibility TEXT NOT NULL CHECK(telemetry_feasibility IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), inventory_revision_id TEXT REFERENCES inventory_revisions(id), reason_code TEXT, supersedes_id TEXT REFERENCES relevance_assessments(id), telemetry_instance_id TEXT, telemetry_domain_id TEXT, telemetry_log_source_type_id TEXT, telemetry_event_category_id TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)), CHECK((telemetry_instance_id IS NULL) = (telemetry_domain_id IS NULL) AND (telemetry_instance_id IS NULL) = (telemetry_log_source_type_id IS NULL)))",
+    "CREATE INDEX IF NOT EXISTS relevance_assessments_pir ON relevance_assessments(pir_revision_id, id)",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_update_immutable BEFORE UPDATE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_delete_immutable BEFORE DELETE ON relevance_assessments BEGIN SELECT RAISE(ABORT,'Relevance assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_insert_existing BEFORE INSERT ON relevance_assessments WHEN EXISTS (SELECT 1 FROM relevance_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Relevance assessment already exists'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_scope_insert BEFORE INSERT ON relevance_assessments WHEN NOT EXISTS (SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Relevance assessment scope is invalid'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_inventory_scope_insert BEFORE INSERT ON relevance_assessments WHEN NEW.inventory_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_revisions WHERE id=NEW.inventory_revision_id AND customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Inventory revision scope is invalid'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_supersedes_insert BEFORE INSERT ON relevance_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relevance_assessments s JOIN pir_revisions sr ON sr.id=s.pir_revision_id WHERE s.id=NEW.supersedes_id AND s.customer_id=NEW.customer_id AND sr.pir_id=(SELECT pir_id FROM pir_revisions WHERE id=NEW.pir_revision_id)) BEGIN SELECT RAISE(ABORT,'Superseded assessment is invalid'); END",
 ]
 
 # Trusted-writer boundary: a draft insert, an active-pointer swap and a later approval UPDATE cannot
@@ -169,17 +171,17 @@ SCHEMA = [
 for _table in ("revision_bindings", "revision_log_sources", "revision_categories",
                "revision_field_mappings", "revision_telemetry"):
     SCHEMA.append(
-        "CREATE TRIGGER {table}_draft_insert BEFORE INSERT ON {table} "
+        "CREATE TRIGGER IF NOT EXISTS {table}_draft_insert BEFORE INSERT ON {table} "
         "WHEN (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
         "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
     SCHEMA.append(
-        "CREATE TRIGGER {table}_draft_update BEFORE UPDATE ON {table} "
+        "CREATE TRIGGER IF NOT EXISTS {table}_draft_update BEFORE UPDATE ON {table} "
         "WHEN NEW.revision_id != OLD.revision_id "
         "OR (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
         "OR (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
         "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
     SCHEMA.append(
-        "CREATE TRIGGER {table}_draft_delete BEFORE DELETE ON {table} "
+        "CREATE TRIGGER IF NOT EXISTS {table}_draft_delete BEFORE DELETE ON {table} "
         "WHEN (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
         "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
 
@@ -222,8 +224,7 @@ class CustomerContext:
             if version == 0:
                 try:
                     db.execute("BEGIN IMMEDIATE")
-                    for statement in SCHEMA:
-                        db.execute(statement)
+                    self._apply_schema(db)
                     db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
                                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                                (str(uuid4()), "system", "context.schema.initialize", None, "schema", None, None,
@@ -233,8 +234,44 @@ class CustomerContext:
                 except Exception:
                     db.rollback()
                     raise
+            else:
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    if self._ensure_schema(db):
+                        self._audit_schema_ensure(db)
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
         finally:
             db.close()
+
+    @staticmethod
+    def _schema_objects(db):
+        return {row["name"] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger')")}
+
+    @staticmethod
+    def _apply_schema(db):
+        for statement in SCHEMA:
+            db.execute(statement)
+
+    def _ensure_schema(self, db):
+        before = self._schema_objects(db)
+        self._apply_schema(db)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(relevance_assessments)")}
+        added = False
+        for column in SCOPE_COLUMNS:
+            if column not in columns:
+                db.execute("ALTER TABLE relevance_assessments ADD COLUMN " + column + " TEXT")
+                added = True
+        return added or self._schema_objects(db) != before
+
+    def _audit_schema_ensure(self, db):
+        db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (str(uuid4()), "system", "schema.ensure", None, "schema", "1", None,
+                    "allow", None, str(uuid4()), self.now()))
 
     @contextmanager
     def connect(self):

@@ -433,7 +433,7 @@ Instance ── domain / log_source_type / event_category / custom_property
 
 These rules are normative and each has a test.
 
-1. No verified inventory (`NONE` or `DRAFT_ONLY`): `applicability` and
+1. No verified inventory (`MISSING`): `applicability` and
    `telemetry_feasibility` are forced to `UNKNOWN` with
    `reason_code=INVENTORY_MISSING`, regardless of the submitted values.
    `NOT_MATCHED` is never returned in this state.
@@ -448,12 +448,18 @@ These rules are normative and each has a test.
    `TELEMETRY_UNOBSERVED`; a submitted `UNAVAILABLE` is kept only when the
    observation is `UNAVAILABLE` with a non-empty note, otherwise it is
    downgraded to `UNKNOWN` with `TELEMETRY_UNVERIFIED`; other submitted values
-   are kept.
+   are kept. If several observations match the instance, domain and log source,
+   `UNAVAILABLE` is kept only when all of them are `UNAVAILABLE` with a
+   non-empty note. `event_category_id` is validated and echoed but does not
+   narrow this lookup.
 4. A PIR that is `DRAFT`, `SCHEDULED`, `EXPIRED` or `RETIRED` forces
    `pir_alignment=UNKNOWN` with `reason_code=PIR_NOT_ACTIVE`. `applicability` and
    telemetry may still be assessed.
 5. `NOT_MATCHED` and `PARTIALLY_MATCHED` require a current verified inventory
-   and a non-empty rationale.
+   and a non-empty rationale at write time. A historical row whose recorded
+   revision later becomes `SUPERSEDED` keeps the values it recorded; it is not
+   re-judged against the newer inventory, and it still carries
+   `INVENTORY_STALE` when the recorded revision passes the maximum age.
 6. Absence of events is never recorded as absence of a threat. M2 stores no
    event counts; the rule exists so M4–M6 cannot treat a quiet window as
    `NOT_MATCHED`.
@@ -675,9 +681,13 @@ server policy, not client input.
 2. `user_version=0` initializes; `user_version=1` opens; any other value raises
    `RuntimeError`, which the route maps to `503`. There is no downgrade and no
    silent reset.
-3. Additive changes inside version 1 are limited to `ALTER TABLE … ADD COLUMN`
-   with a constant default, executed before serving and recorded in the audit
-   store. Destructive or rewriting migrations require a new version and an
+3. Additive changes inside version 1 are limited to idempotent `CREATE TABLE`,
+   `CREATE INDEX` and `CREATE TRIGGER` statements using `IF NOT EXISTS`, and
+   `ALTER TABLE … ADD COLUMN` with a constant default. They run on every open
+   before serving, in one transaction; a fresh store (`user_version=0`) creates
+   the full schema. When an open actually adds an object or column, exactly one
+   `schema.ensure` audit event is written; an open with no changes writes none.
+   Destructive or rewriting migrations require a new version and an
    owner-approved plan.
 4. The store is independent of `registry.db`; no migration touches M1 tables.
    Rolling back M2 means stopping the service and restoring the previous
