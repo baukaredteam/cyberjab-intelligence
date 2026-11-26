@@ -773,13 +773,21 @@ class PIRLifecycleTests(unittest.TestCase):
                      (revision_id, created["id"], 1, "rewritten decision", "rewritten question",
                       "analyst_a", "P1", "2026-11-01", "2027-03-01", 30, "rewritten", "DRAFT",
                       created["revision"]["created_at"], "analyst_a", None, None, None)),
+                    ("INSERT OR REPLACE INTO pir_revisions(id,pir_id,revision,decision,question,"
+                     "owner_user_id,priority,valid_from,valid_until,review_interval_days,rationale,"
+                     "approval_state,created_at,created_by,approved_at,approved_by,approval_note) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (str(uuid4()), created["id"], 1, "rewritten under a new id", "rewritten question",
+                      "analyst_a", "P1", "2026-11-01", "2027-03-01", 30, "rewritten", "DRAFT",
+                      created["revision"]["created_at"], "analyst_a", None, None, None)),
                     ("INSERT OR REPLACE INTO pirs(id,customer_id,active_revision_id,retired_at,"
                      "retired_by,created_at,created_by) VALUES(?,?,?,?,?,?,?)",
                      (created["id"], self.a, revision_id, self.context.now(), "intruder",
                       created["created_at"], "intruder"))):
-                with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError) as blocked:
-                    db.execute(sql, params)
-                self.assertIn("already exists", str(blocked.exception))
+                with self.subTest(sql=sql):
+                    with self.assertRaises(sqlite3.IntegrityError) as blocked:
+                        db.execute(sql, params)
+                    self.assertIn("already exists", str(blocked.exception))
         pir = self.review(created["id"])
         self.assertEqual((pir["status"], pir["created_by"], pir["retired_at"]),
                          ("ACTIVE", "analyst_a", None))
