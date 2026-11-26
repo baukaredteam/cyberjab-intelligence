@@ -127,6 +127,8 @@ SCHEMA = [
     "CREATE TRIGGER revision_bindings_instance_domain_insert BEFORE INSERT ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
     "CREATE TRIGGER revision_bindings_instance_domain_update BEFORE UPDATE ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
     "CREATE TRIGGER inventory_revisions_immutable BEFORE UPDATE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER inventory_revisions_delete_immutable BEFORE DELETE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER inventory_revisions_customer_immutable BEFORE UPDATE OF customer_id ON inventory_revisions WHEN NEW.customer_id != OLD.customer_id BEGIN SELECT RAISE(ABORT,'Inventory revision customer is immutable'); END",
     "CREATE TABLE context_permissions (user_id TEXT NOT NULL, capability TEXT NOT NULL CHECK(capability IN (" + ",".join("'%s'" % value for value in CAPABILITIES) + ")), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(user_id, capability))",
     "CREATE TABLE context_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT CHECK(customer_id IS NULL OR length(customer_id) <= 64), entity_type TEXT NOT NULL, entity_id TEXT, revision INTEGER, decision TEXT NOT NULL CHECK(decision IN ('allow','deny')), reason_code TEXT, request_id TEXT NOT NULL, timestamp TEXT NOT NULL)",
     "CREATE INDEX context_audit_customer ON context_audit(customer_id, sequence)",
@@ -136,12 +138,20 @@ SCHEMA = [
 
 for _table in ("revision_bindings", "revision_log_sources", "revision_categories",
                "revision_field_mappings", "revision_telemetry"):
-    for _operation, _row in (("INSERT", "NEW"), ("UPDATE", "OLD"), ("DELETE", "OLD")):
-        SCHEMA.append(
-            "CREATE TRIGGER {table}_draft_{operation} BEFORE {operation} ON {table} "
-            "WHEN (SELECT status FROM inventory_revisions WHERE id={row}.revision_id) != 'DRAFT' "
-            "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(
-                table=_table, operation=_operation.lower(), row=_row))
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_insert BEFORE INSERT ON {table} "
+        "WHEN (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_update BEFORE UPDATE ON {table} "
+        "WHEN NEW.revision_id != OLD.revision_id "
+        "OR (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
+        "OR (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_delete BEFORE DELETE ON {table} "
+        "WHEN (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
 
 
 class CustomerContext:
@@ -881,7 +891,7 @@ class CustomerContext:
         def write(db, rid):
             self.admin(actor)
             self.target_user(target)
-            if actor == target:
+            if actor == target and enabled:
                 raise ContextError(403, "Direct self-assignment is not permitted", "SELF_ASSIGNMENT")
             db.execute("INSERT INTO context_permissions(user_id,capability,enabled) VALUES(?,?,?) "
                        "ON CONFLICT(user_id,capability) DO UPDATE SET enabled=excluded.enabled",

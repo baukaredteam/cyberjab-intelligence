@@ -14,6 +14,7 @@ from customer_context import CustomerContext, ContextError
 
 USERS = {
     "admin": {"id": "admin", "username": "admin", "role": "admin", "is_active": 1},
+    "admin2": {"id": "admin2", "username": "admin2", "role": "admin", "is_active": 1},
     "analyst_a": {"id": "analyst_a", "username": "analyst_a", "role": "analyst", "is_active": 1},
     "analyst_b": {"id": "analyst_b", "username": "analyst_b", "role": "analyst", "is_active": 1},
     "verifier": {"id": "verifier", "username": "verifier", "role": "analyst", "is_active": 1},
@@ -250,6 +251,80 @@ class ContextStoreTests(unittest.TestCase):
             self.verify(values, revision)
         self.assertEqual(again.exception.status, 409)
 
+    def test_child_rows_cannot_be_reparented(self):
+        values = self.dictionary()
+        empty_verified = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "empty verified"})
+        self.context.verify_inventory_revision("verifier", self.a, empty_verified["id"], "VERIFIED", "empty verified")
+        empty_draft = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "empty draft"})
+        verified_with_binding = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "verified with binding",
+                                  "bindings": [{"instance_id": values["one"]["id"], "domain_id": values["domain"]["id"]}],
+                                  "log_sources": [{"log_source_type_id": values["log_source"]["id"]}]})
+        self.context.verify_inventory_revision("verifier", self.a, verified_with_binding["id"],
+                                               "VERIFIED", "verified with binding")
+        telemetry_target = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "telemetry target",
+                                  "bindings": [{"instance_id": values["one"]["id"], "domain_id": values["domain"]["id"]}],
+                                  "log_sources": [{"log_source_type_id": values["log_source"]["id"]}]})
+        binding_source = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "binding source",
+                                  "bindings": [{"instance_id": values["one"]["id"], "domain_id": values["domain"]["id"]}]})
+        content_source = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "content source",
+                                  "log_sources": [{"log_source_type_id": values["log_source"]["id"]}],
+                                  "event_categories": [{"event_category_id": values["category"]["id"]}],
+                                  "field_mappings": [{"instance_id": values["one"]["id"], "concept": "process_name",
+                                                      "qradar_field": "ProcessImage", "field_kind": "CUSTOM_PROPERTY"}]})
+        telemetry_source = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "telemetry source",
+                                  "bindings": [{"instance_id": values["one"]["id"], "domain_id": values["domain"]["id"]}],
+                                  "log_sources": [{"log_source_type_id": values["log_source"]["id"]}],
+                                  "telemetry": [{"instance_id": values["one"]["id"], "domain_id": values["domain"]["id"],
+                                                 "log_source_type_id": values["log_source"]["id"], "state": "AVAILABLE"}]})
+
+        moves = [
+            ("revision_bindings", binding_source["id"]),
+            ("revision_log_sources", content_source["id"]),
+            ("revision_categories", content_source["id"]),
+            ("revision_field_mappings", content_source["id"]),
+        ]
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            for table, source in moves:
+                for target, mode in ((empty_verified["id"], "verified"), (empty_draft["id"], "draft")):
+                    with self.subTest(table=table, target=mode), self.assertRaises(sqlite3.IntegrityError):
+                        db.execute("UPDATE " + table + " SET revision_id=? WHERE revision_id=?", (target, source))
+            for target, mode in ((verified_with_binding["id"], "verified"), (telemetry_target["id"], "draft")):
+                with self.subTest(table="revision_telemetry", target=mode), self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("UPDATE revision_telemetry SET revision_id=? WHERE revision_id=?",
+                               (target, telemetry_source["id"]))
+        for source in (binding_source, content_source, telemetry_source):
+            snapshot = self.context.get_inventory_revision("analyst_a", self.a, source["id"])
+            self.assertTrue(snapshot["bindings"] or snapshot["log_sources"] or snapshot["telemetry"])
+
+    def test_verified_empty_revision_cannot_be_deleted(self):
+        empty_verified = self.context.create_inventory_revision(
+            "analyst_a", self.a, {"source_note": "empty verified"})
+        self.context.verify_inventory_revision("verifier", self.a, empty_verified["id"], "VERIFIED", "empty verified")
+        draft = self.context.create_inventory_revision("analyst_a", self.a, {"source_note": "deletable draft"})
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM inventory_revisions WHERE id=?", (empty_verified["id"],))
+            db.execute("DELETE FROM inventory_revisions WHERE id=?", (draft["id"],))
+        with closing(sqlite3.connect(self.context_path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM inventory_revisions WHERE id=?",
+                                        (empty_verified["id"],)).fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM inventory_revisions WHERE id=?",
+                                        (draft["id"],)).fetchone()[0], 0)
+
+    def test_draft_customer_id_is_immutable(self):
+        _, revision = self.draft()
+        with closing(sqlite3.connect(self.context_path)) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE inventory_revisions SET customer_id=? WHERE id=?", (self.b, revision["id"]))
+        self.assertEqual(self.context.get_inventory_revision("analyst_a", self.a, revision["id"])["customer_id"], self.a)
+
     def test_hash_mismatch_blocks_verification(self):
         values, revision = self.draft()
         with closing(sqlite3.connect(self.context_path)) as db, db:
@@ -342,6 +417,16 @@ class ContextStoreTests(unittest.TestCase):
             self.context.get_inventory("analyst_a", self.a)
         with closing(sqlite3.connect(self.context_path)) as db, db:
             db.execute("DROP TRIGGER fixture_context_audit_failure")
+
+    def test_capability_self_disable_is_allowed_but_self_enable_is_not(self):
+        self.context.set_capability("admin2", "admin", "INVENTORY_MANAGE", True)
+        with self.assertRaises(ContextError) as self_enable:
+            self.context.set_capability("admin", "admin", "INVENTORY_MANAGE", True)
+        self.assertEqual(self_enable.exception.status, 403)
+        self.assertEqual(self.context.set_capability("admin", "admin", "INVENTORY_MANAGE", False),
+                         {"user_id": "admin", "capability": "INVENTORY_MANAGE", "enabled": False})
+        self.assertIn({"user_id": "admin", "capability": "INVENTORY_MANAGE", "enabled": False},
+                      self.context.list_capabilities("admin")["items"])
 
     def test_capability_provisioning_is_admin_only_two_party_and_audited(self):
         with self.assertRaises(ContextError) as self_provision:
