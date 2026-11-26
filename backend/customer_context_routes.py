@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 import auth_service
@@ -164,7 +164,25 @@ class PermissionIn(BaseModel):
     enabled: StrictBool
 
 
+class PIRIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: StrictStr = Field(min_length=1, max_length=500)
+    question: StrictStr = Field(min_length=1, max_length=2000)
+    owner_user_id: Optional[StrictStr] = None
+    priority: Literal["P1", "P2", "P3"]
+    valid_from: date
+    valid_until: date
+    review_interval_days: StrictInt = Field(ge=1, le=365)
+    rationale: StrictStr = Field(min_length=1, max_length=2000)
+
+
+class ActivateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approval_note: Optional[StrictStr] = Field(default=None, max_length=2000)
+
+
 Capability = Literal["INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE"]
+PIRStatus = Literal["DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED"]
 
 
 def build_router(get_current_user, context=None, registry=None):
@@ -187,7 +205,7 @@ def build_router(get_current_user, context=None, registry=None):
                 if registry_store is None:
                     registry_store = CustomerRegistry(private / "registry.db", auth_service.get_user_by_id)
                 store = CustomerContext(private / "context.db", auth_service.get_user_by_id,
-                                        registry_store.open)
+                                        registry_store.open, grant_lookup=registry_store.administration)
             return getattr(store, method)(*args, request_id=getattr(request.state, "registry_request_id", None))
         except (ContextError, RegistryError) as error:
             raise HTTPException(error.status, error.detail) from error
@@ -278,6 +296,44 @@ def build_router(get_current_user, context=None, registry=None):
                       body.decision, body.note,
                       [entry.model_dump() for entry in body.verified_mappings],
                       [entry.model_dump() for entry in body.rejected_mappings])
+
+    @router.get("/customers/{customer_id}/pirs")
+    def list_pirs(customer_id: str, request: Request, status: Optional[PIRStatus] = Query(None),
+                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                  actor=Depends(workforce)):
+        return invoke(request, "list_pirs", actor, customer_id, status, limit, offset)
+
+    @router.post("/customers/{customer_id}/pirs", status_code=201)
+    def create_pir(customer_id: str, request: Request, body: PIRIn, response: Response,
+                   actor=Depends(workforce)):
+        result = invoke(request, "create_pir", actor, customer_id, body.model_dump())
+        response.headers["Location"] = "/api/mssp/customers/%s/pirs/%s" % (result["customer_id"], result["id"])
+        return result
+
+    @router.get("/customers/{customer_id}/pirs/{pir_id}")
+    def read_pir(customer_id: str, pir_id: str, request: Request, actor=Depends(workforce)):
+        return invoke(request, "get_pir", actor, customer_id, pir_id)
+
+    @router.post("/customers/{customer_id}/pirs/{pir_id}/revisions", status_code=201)
+    def create_pir_revision(customer_id: str, pir_id: str, request: Request, body: PIRIn,
+                            actor=Depends(workforce)):
+        return invoke(request, "create_pir_revision", actor, customer_id, pir_id, body.model_dump())
+
+    @router.post("/customers/{customer_id}/pirs/{pir_id}/revisions/{revision_id}/activate")
+    def activate_pir_revision(customer_id: str, pir_id: str, revision_id: str, request: Request,
+                              body: Optional[ActivateIn] = None, actor=Depends(workforce)):
+        return invoke(request, "activate_pir_revision", actor, customer_id, pir_id, revision_id,
+                      body.approval_note if body else None)
+
+    @router.post("/customers/{customer_id}/pirs/{pir_id}/retire")
+    def retire_pir(customer_id: str, pir_id: str, request: Request, actor=Depends(workforce)):
+        return invoke(request, "retire_pir", actor, customer_id, pir_id)
+
+    @router.get("/customers/{customer_id}/pirs/{pir_id}/revisions")
+    def list_pir_revisions(customer_id: str, pir_id: str, request: Request,
+                           limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                           actor=Depends(workforce)):
+        return invoke(request, "list_pir_revisions", actor, customer_id, pir_id, limit, offset)
 
     @router.put("/admin/context-permissions/{user_id}/{capability}")
     def set_capability(user_id: str, capability: Capability, request: Request, body: PermissionIn,

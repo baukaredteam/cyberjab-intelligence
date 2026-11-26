@@ -5,7 +5,7 @@ opaque UUIDs validated by the caller (M1 CustomerRegistry.open for customers and
 the workforce lookup for users). It holds no QRadar credentials.
 """
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -22,6 +22,8 @@ CONCEPTS = ("source_ip", "destination_ip", "destination_port", "url", "file_name
 FIELD_KINDS = ("EVENT_FIELD", "CUSTOM_PROPERTY")
 MAPPING_STATUSES = ("UNVERIFIED", "VERIFIED", "REJECTED")
 TELEMETRY_STATES = ("AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN")
+PIR_STATUSES = ("DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED")
+PIR_PRIORITIES = ("P1", "P2", "P3")
 
 
 class ContextError(Exception):
@@ -134,7 +136,25 @@ SCHEMA = [
     "CREATE INDEX context_audit_customer ON context_audit(customer_id, sequence)",
     "CREATE TRIGGER context_audit_update BEFORE UPDATE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
     "CREATE TRIGGER context_audit_delete BEFORE DELETE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
+    "CREATE TABLE pirs (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), active_revision_id TEXT REFERENCES pir_revisions(id), retired_at TEXT, retired_by TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE INDEX pirs_customer ON pirs(customer_id, created_at DESC, id)",
+    "CREATE TABLE pir_revisions (id TEXT PRIMARY KEY, pir_id TEXT NOT NULL REFERENCES pirs(id), revision INTEGER NOT NULL CHECK(revision >= 1), decision TEXT NOT NULL CHECK(length(decision) BETWEEN 1 AND 500), question TEXT NOT NULL CHECK(length(question) BETWEEN 1 AND 2000), owner_user_id TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('P1','P2','P3')), valid_from TEXT NOT NULL, valid_until TEXT NOT NULL, review_interval_days INTEGER NOT NULL CHECK(review_interval_days BETWEEN 1 AND 365), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), approval_state TEXT NOT NULL DEFAULT 'DRAFT' CHECK(approval_state IN ('DRAFT','APPROVED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, approved_at TEXT, approved_by TEXT, approval_note TEXT CHECK(approval_note IS NULL OR length(approval_note) <= 2000), UNIQUE(pir_id, revision), CHECK(valid_until >= valid_from), CHECK(approval_state != 'APPROVED' OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND approved_by != created_by)))",
+    "CREATE TRIGGER pirs_identity_immutable BEFORE UPDATE ON pirs WHEN NEW.id != OLD.id OR NEW.customer_id != OLD.customer_id OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR identity is immutable'); END",
+    "CREATE TRIGGER pirs_insert_existing BEFORE INSERT ON pirs WHEN EXISTS (SELECT 1 FROM pirs WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR already exists'); END",
+    "CREATE TRIGGER pirs_retired_final BEFORE UPDATE ON pirs WHEN OLD.retired_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR retirement is final'); END",
+    "CREATE TRIGGER pirs_active_revision_owner BEFORE UPDATE OF active_revision_id ON pirs WHEN (NEW.active_revision_id IS NULL AND OLD.active_revision_id IS NOT NULL) OR (NEW.active_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.active_revision_id AND pir_id=NEW.id)) BEGIN SELECT RAISE(ABORT,'PIR active revision is invalid'); END",
+    "CREATE TRIGGER pirs_delete_immutable BEFORE DELETE ON pirs BEGIN SELECT RAISE(ABORT,'PIR is retained'); END",
+    "CREATE TRIGGER pir_revisions_content_immutable BEFORE UPDATE ON pir_revisions WHEN NEW.id != OLD.id OR NEW.pir_id != OLD.pir_id OR NEW.revision != OLD.revision OR NEW.decision != OLD.decision OR NEW.question != OLD.question OR NEW.owner_user_id != OLD.owner_user_id OR NEW.priority != OLD.priority OR NEW.valid_from != OLD.valid_from OR NEW.valid_until != OLD.valid_until OR NEW.review_interval_days != OLD.review_interval_days OR NEW.rationale != OLD.rationale OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by BEGIN SELECT RAISE(ABORT,'PIR revision content is immutable'); END",
+    "CREATE TRIGGER pir_revisions_insert_draft_only BEFORE INSERT ON pir_revisions WHEN NEW.approval_state != 'DRAFT' OR NEW.approved_at IS NOT NULL OR NEW.approved_by IS NOT NULL OR NEW.approval_note IS NOT NULL BEGIN SELECT RAISE(ABORT,'PIR revisions start as drafts'); END",
+    "CREATE TRIGGER pir_revisions_insert_existing BEFORE INSERT ON pir_revisions WHEN EXISTS (SELECT 1 FROM pir_revisions WHERE id=NEW.id OR (pir_id=NEW.pir_id AND revision=NEW.revision)) BEGIN SELECT RAISE(ABORT,'PIR revision already exists'); END",
+    "CREATE TRIGGER pir_revisions_approval_final BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'APPROVED' BEGIN SELECT RAISE(ABORT,'PIR approval is final'); END",
+    "CREATE TRIGGER pir_revisions_approval_once BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'DRAFT' AND (NEW.approved_at IS NOT OLD.approved_at OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approval_note IS NOT OLD.approval_note) BEGIN SELECT RAISE(ABORT,'PIR approval fields are set only at activation'); END",
+    "CREATE TRIGGER pir_revisions_approval_requires_activation BEFORE UPDATE ON pir_revisions WHEN OLD.approval_state = 'DRAFT' AND NEW.approval_state = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM pirs WHERE id=NEW.pir_id AND active_revision_id=NEW.id) BEGIN SELECT RAISE(ABORT,'PIR approval requires activation'); END",
+    "CREATE TRIGGER pir_revisions_delete_immutable BEFORE DELETE ON pir_revisions BEGIN SELECT RAISE(ABORT,'PIR revision is immutable'); END",
 ]
+
+# Trusted-writer boundary: a draft insert, an active-pointer swap and a later approval UPDATE cannot
+# be told apart from legitimate activation here; add an intent table if external writers appear.
 
 for _table in ("revision_bindings", "revision_log_sources", "revision_categories",
                "revision_field_mappings", "revision_telemetry"):
@@ -155,10 +175,11 @@ for _table in ("revision_bindings", "revision_log_sources", "revision_categories
 
 
 class CustomerContext:
-    def __init__(self, path, user_lookup, registry_open, max_age_days=90, now=None):
+    def __init__(self, path, user_lookup, registry_open, max_age_days=90, now=None, grant_lookup=None):
         self.path = Path(path)
         self.user_lookup = user_lookup
         self.registry_open = registry_open
+        self.grant_lookup = grant_lookup
         self.max_age_days = int(max_age_days)
         self._now = now or (lambda: datetime.now(timezone.utc))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +233,7 @@ class CustomerContext:
         try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA recursive_triggers=ON")
             db.execute("PRAGMA busy_timeout=5000")
             self._restrict_storage()
             with db:
@@ -255,13 +277,16 @@ class CustomerContext:
                     entity_type, entity_id, revision, decision, reason_code, request_id, self.now()))
 
     def run(self, actor, action, operation, customer_id=None, entity_type="none",
-            entity_id=None, revision=None, request_id=None):
+            entity_id=None, revision=None, request_id=None, audit_fields=None):
         request_id = request_id or str(uuid4())
         try:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.user(actor)
                 result = operation(db, request_id)
+                if audit_fields:
+                    entity_id = audit_fields.get("entity_id", entity_id)
+                    revision = audit_fields.get("revision", revision)
                 self.audit(db, actor, action, customer_id, entity_type, entity_id, revision,
                            "allow", None, request_id)
                 return result
@@ -270,6 +295,9 @@ class CustomerContext:
                                           "CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
             raise
         except ContextError as error:
+            if audit_fields:
+                entity_id = audit_fields.get("entity_id", entity_id)
+                revision = audit_fields.get("revision", revision)
             with self.connect() as db:
                 self.audit(db, actor, action, customer_id, entity_type, entity_id, revision,
                            "deny", error.reason or "DENIED", request_id)
@@ -879,6 +907,268 @@ class CustomerContext:
         return self.run(actor, "inventory.revision.verify", write, customer_id=customer_id,
                         entity_type="inventory_revision", entity_id=_canonical_uuid(revision_id),
                         request_id=request_id)
+
+    # --- PIRs ------------------------------------------------------------
+
+    @staticmethod
+    def _pir_revision_view(row):
+        return {key: row[key] for key in (
+            "id", "pir_id", "revision", "decision", "question", "owner_user_id", "priority",
+            "valid_from", "valid_until", "review_interval_days", "rationale", "approval_state",
+            "created_at", "created_by", "approved_at", "approved_by", "approval_note")}
+
+    def _pir_status(self, row, revision):
+        if row["retired_at"] is not None:
+            return "RETIRED"
+        if revision is None or revision["approved_at"] is None:
+            return "DRAFT"
+        today = self._now().date()
+        if today < date.fromisoformat(revision["valid_from"]):
+            return "SCHEDULED"
+        if today > date.fromisoformat(revision["valid_until"]):
+            return "EXPIRED"
+        return "ACTIVE"
+
+    @staticmethod
+    def _pir_next_review(revision):
+        if revision is None or revision["approved_at"] is None:
+            return None
+        approved = datetime.fromisoformat(revision["approved_at"]).date()
+        return (approved + timedelta(days=revision["review_interval_days"])).isoformat()
+
+    def _pir_views(self, db, rows):
+        if not rows:
+            return []
+        pir_ids = [row["id"] for row in rows]
+        holders = ",".join("?" * len(pir_ids))
+        active_ids = [row["active_revision_id"] for row in rows if row["active_revision_id"] is not None]
+        active_by_id = {}
+        if active_ids:
+            active_holders = ",".join("?" * len(active_ids))
+            active_by_id = {revision["id"]: revision for revision in db.execute(
+                "SELECT * FROM pir_revisions WHERE pir_id IN (" + holders + ") AND id IN ("
+                + active_holders + ")", (*pir_ids, *active_ids))}
+        latest_by_pir = {revision["pir_id"]: revision for revision in db.execute(
+            "SELECT * FROM (SELECT pir_revisions.*, ROW_NUMBER() OVER (PARTITION BY pir_id "
+            "ORDER BY revision DESC) AS position FROM pir_revisions WHERE pir_id IN (" + holders + ")) "
+            "WHERE position=1", pir_ids)}
+        totals = {revision["pir_id"]: revision["total"] for revision in db.execute(
+            "SELECT pir_id,count(*) AS total FROM pir_revisions WHERE pir_id IN (" + holders + ") "
+            "GROUP BY pir_id", pir_ids)}
+        today = self._now().date()
+        views = []
+        for row in rows:
+            active = active_by_id.get(row["active_revision_id"])
+            latest = latest_by_pir.get(row["id"])
+            status = self._pir_status(row, active)
+            next_review_at = self._pir_next_review(active)
+            overdue = (status in ("ACTIVE", "SCHEDULED") and next_review_at is not None
+                       and today > date.fromisoformat(next_review_at))
+            view = {key: row[key] for key in ("id", "customer_id", "active_revision_id", "retired_at",
+                                              "retired_by", "created_at", "created_by")}
+            view.update({
+                "status": status, "next_review_at": next_review_at, "review_overdue": overdue,
+                "active_revision": self._pir_revision_view(active) if active is not None else None,
+                "latest_revision": self._pir_revision_view(latest) if latest is not None else None,
+                "revisions_total": totals.get(row["id"], 0),
+            })
+            views.append(view)
+        return views
+
+    def _pir_view(self, db, row):
+        return self._pir_views(db, [row])[0]
+
+    def _pir_row(self, db, customer_id, pir_id):
+        identifier = _required_uuid(pir_id, "PIR not found")
+        row = db.execute("SELECT * FROM pirs WHERE id=? AND customer_id=?", (identifier, customer_id)).fetchone()
+        if row is None:
+            raise ContextError(404, "PIR not found", "NOT_FOUND")
+        return row
+
+    def _pir_payload(self, body):
+        body = _mapping(body, "PIR revision", {"decision", "question", "owner_user_id", "priority",
+                                               "valid_from", "valid_until", "review_interval_days",
+                                               "rationale"})
+        decision = _text(body.get("decision"), "decision", 500)
+        question = _text(body.get("question"), "question", 2000)
+        rationale = _text(body.get("rationale"), "rationale", 2000)
+        priority = body.get("priority")
+        if priority not in PIR_PRIORITIES:
+            raise ContextError(422, "Invalid priority", "VALIDATION")
+        valid_from = _iso_date(body.get("valid_from"))
+        valid_until = _iso_date(body.get("valid_until"))
+        if valid_from is None or valid_until is None or valid_until < valid_from:
+            raise ContextError(422, "Invalid validity window", "VALIDATION")
+        interval = body.get("review_interval_days")
+        if isinstance(interval, bool) or not isinstance(interval, int) or not 1 <= interval <= 365:
+            raise ContextError(422, "Invalid review_interval_days", "VALIDATION")
+        return {"decision": decision, "question": question, "rationale": rationale,
+                "priority": priority, "valid_from": valid_from, "valid_until": valid_until,
+                "review_interval_days": interval, "owner_user_id": body.get("owner_user_id")}
+
+    def _pir_owner(self, actor, customer_id, owner_user_id):
+        if owner_user_id is None:
+            return actor
+        if not isinstance(owner_user_id, str) or not owner_user_id:
+            raise ContextError(422, "Active workforce target required", "VALIDATION")
+        self.target_user(owner_user_id)
+        if owner_user_id == actor:
+            return actor
+        if self.user(actor)["role"] != "admin" or self.grant_lookup is None:
+            raise ContextError(403, "Owner grant unverifiable", "OWNER_GRANT_UNVERIFIABLE")
+        metadata = self.grant_lookup(actor)
+        grants = metadata.get("grants", []) if isinstance(metadata, dict) else []
+        if not any(grant.get("customer_id") == customer_id and grant.get("user_id") == owner_user_id
+                   and grant.get("revoked_at") is None for grant in grants):
+            raise ContextError(403, "Owner grant unverifiable", "OWNER_GRANT_UNVERIFIABLE")
+        return owner_user_id
+
+    def _insert_pir_revision(self, db, revision_id, pir_id, number, fields, owner, actor):
+        db.execute("INSERT INTO pir_revisions(id,pir_id,revision,decision,question,owner_user_id,priority,"
+                   "valid_from,valid_until,review_interval_days,rationale,approval_state,created_at,created_by) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (revision_id, pir_id, number, fields["decision"], fields["question"], owner,
+                    fields["priority"], fields["valid_from"], fields["valid_until"],
+                    fields["review_interval_days"], fields["rationale"], "DRAFT", self.now(), actor))
+        return db.execute("SELECT * FROM pir_revisions WHERE id=?", (revision_id,)).fetchone()
+
+    def create_pir(self, actor, customer_id, body, request_id=None):
+        pir_id, revision_id = str(uuid4()), str(uuid4())
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_MANAGE")
+            customer = _canonical_uuid(customer_id)
+            fields = self._pir_payload(body)
+            owner = self._pir_owner(actor, customer, fields["owner_user_id"])
+            db.execute("INSERT INTO pirs(id,customer_id,created_at,created_by) VALUES(?,?,?,?)",
+                       (pir_id, customer, self.now(), actor))
+            revision = self._insert_pir_revision(db, revision_id, pir_id, 1, fields, owner, actor)
+            view = self._pir_view(db, db.execute("SELECT * FROM pirs WHERE id=?", (pir_id,)).fetchone())
+            view["revision"] = self._pir_revision_view(revision)
+            return view
+        return self.run(actor, "pir.create", write, customer_id=customer_id, entity_type="pir",
+                        entity_id=pir_id, revision=1, request_id=request_id)
+
+    def create_pir_revision(self, actor, customer_id, pir_id, body, request_id=None):
+        revision_id = str(uuid4())
+        audit_fields = {}
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_MANAGE")
+            customer = _canonical_uuid(customer_id)
+            pir = self._pir_row(db, customer, pir_id)
+            if pir["retired_at"] is not None:
+                raise ContextError(409, "PIR is retired", "CONFLICT")
+            fields = self._pir_payload(body)
+            owner = self._pir_owner(actor, customer, fields["owner_user_id"])
+            number = db.execute("SELECT coalesce(max(revision),0)+1 FROM pir_revisions WHERE pir_id=?",
+                                (pir["id"],)).fetchone()[0]
+            revision = self._insert_pir_revision(db, revision_id, pir["id"], number, fields, owner, actor)
+            audit_fields.update(entity_id=revision["id"], revision=number)
+            view = self._pir_view(db, pir)
+            view["revision"] = self._pir_revision_view(revision)
+            return view
+        return self.run(actor, "pir.revision.create", write, customer_id=customer_id,
+                        entity_type="pir_revision", entity_id=_canonical_uuid(pir_id),
+                        request_id=request_id, audit_fields=audit_fields)
+
+    def list_pirs(self, actor, customer_id, status=None, limit=50, offset=0, request_id=None):
+        if status is not None and status not in PIR_STATUSES:
+            raise ContextError(422, "Invalid PIR status filter", "VALIDATION")
+        if (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100
+                or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            rows = db.execute("SELECT * FROM pirs WHERE customer_id=? ORDER BY created_at DESC, id",
+                              (_canonical_uuid(customer_id),)).fetchall()
+            views = self._pir_views(db, rows)
+            if status is not None:
+                views = [view for view in views if view["status"] == status]
+            return {"items": views[offset:offset + limit], "total": len(views)}
+        return self.run(actor, "pir.list", read, customer_id=customer_id, entity_type="customer",
+                        request_id=request_id)
+
+    def get_pir(self, actor, customer_id, pir_id, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            return self._pir_view(db, self._pir_row(db, _canonical_uuid(customer_id), pir_id))
+        return self.run(actor, "pir.read", read, customer_id=customer_id, entity_type="pir",
+                        entity_id=_canonical_uuid(pir_id), request_id=request_id)
+
+    def list_pir_revisions(self, actor, customer_id, pir_id, limit=50, offset=0, request_id=None):
+        if (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100
+                or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            pir = self._pir_row(db, _canonical_uuid(customer_id), pir_id)
+            total = db.execute("SELECT count(*) FROM pir_revisions WHERE pir_id=?", (pir["id"],)).fetchone()[0]
+            rows = db.execute("SELECT * FROM pir_revisions WHERE pir_id=? ORDER BY revision DESC LIMIT ? OFFSET ?",
+                              (pir["id"], limit, offset)).fetchall()
+            return {"items": [self._pir_revision_view(row) for row in rows], "total": total}
+        return self.run(actor, "pir.revisions.list", read, customer_id=customer_id, entity_type="pir",
+                        entity_id=_canonical_uuid(pir_id), request_id=request_id)
+
+    def activate_pir_revision(self, actor, customer_id, pir_id, revision_id, approval_note=None,
+                              request_id=None):
+        audit_fields = {}
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_APPROVE")
+            note = approval_note
+            if note is not None:
+                if not isinstance(note, str) or len(note) > 2000:
+                    raise ContextError(422, "Invalid approval note", "VALIDATION")
+                note = note.strip() or None
+            customer = _canonical_uuid(customer_id)
+            pir = self._pir_row(db, customer, pir_id)
+            if pir["retired_at"] is not None:
+                raise ContextError(409, "PIR is retired", "CONFLICT")
+            identifier = _canonical_uuid(revision_id)
+            revision = (db.execute("SELECT * FROM pir_revisions WHERE id=? AND pir_id=?",
+                                   (identifier, pir["id"])).fetchone() if identifier else None)
+            if revision is None:
+                raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+            audit_fields.update(entity_id=revision["id"], revision=revision["revision"])
+            if revision["approval_state"] == "APPROVED":
+                raise ContextError(409, "PIR revision is already approved", "CONFLICT")
+            if revision["created_by"] == actor:
+                raise ContextError(403, "Separation of duties required", "SEPARATION_OF_DUTIES")
+            if self._now().date() > date.fromisoformat(revision["valid_until"]):
+                raise ContextError(409, "PIR revision is expired", "CONFLICT")
+            db.execute("UPDATE pirs SET active_revision_id=? WHERE id=?", (revision["id"], pir["id"]))
+            updated = db.execute("UPDATE pir_revisions SET approval_state='APPROVED',approved_at=?,"
+                                 "approved_by=?,approval_note=? WHERE id=? AND approval_state='DRAFT'",
+                                 (self.now(), actor, note, revision["id"]))
+            if updated.rowcount != 1:
+                raise ContextError(409, "PIR revision is already approved", "CONFLICT")
+            view = self._pir_view(db, db.execute("SELECT * FROM pirs WHERE id=?", (pir["id"],)).fetchone())
+            return {"pir_id": pir["id"], "customer_id": customer, "status": view["status"],
+                    "revision_id": revision["id"], "active_revision_id": view["active_revision_id"],
+                    "previous_revision_id": pir["active_revision_id"],
+                    "next_review_at": view["next_review_at"], "review_overdue": view["review_overdue"]}
+        return self.run(actor, "pir.revision.activate", write, customer_id=customer_id,
+                        entity_type="pir_revision", entity_id=_canonical_uuid(pir_id),
+                        request_id=request_id, audit_fields=audit_fields)
+
+    def retire_pir(self, actor, customer_id, pir_id, request_id=None):
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_APPROVE")
+            pir = self._pir_row(db, _canonical_uuid(customer_id), pir_id)
+            if pir["retired_at"] is not None:
+                raise ContextError(409, "PIR is already retired", "CONFLICT")
+            db.execute("UPDATE pirs SET retired_at=?,retired_by=? WHERE id=?",
+                       (self.now(), actor, pir["id"]))
+            return self._pir_view(db, db.execute("SELECT * FROM pirs WHERE id=?", (pir["id"],)).fetchone())
+        return self.run(actor, "pir.retire", write, customer_id=customer_id, entity_type="pir",
+                        entity_id=_canonical_uuid(pir_id), request_id=request_id)
 
     # --- Capabilities and audit -----------------------------------------
 
