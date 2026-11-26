@@ -16,7 +16,7 @@ M2 adds the customer-scoped context that M4–M6 will consume:
 - relevance assessments with explicit `MATCHED`, `PARTIALLY_MATCHED`,
   `NOT_MATCHED` and `UNKNOWN` states.
 
-M2 depends on M1 as delivered in
+M2 depends on M1 as proposed in
 [PR 3](https://github.com/baukaredteam/cyberjab-intelligence/pull/3)
 (`m1/cti-14-customer-registry`, `428c3c6`). It reuses the M1 customer UUID,
 grant, admin-metadata, audit and `backend/customer_private/registry.db`
@@ -24,8 +24,9 @@ boundaries and does not change them.
 
 Out of scope: live QRadar API calls, QRadar configuration writes, AQL execution,
 offense/flow ingestion, customer search or editing beyond M1, customer deletion,
-AI inference, hypothesis authoring (M5), Admiralty ratings (M4), external
-delivery, scheduled jobs and any frontend redesign beyond additive screens.
+AI inference, hypothesis authoring (M5), Admiralty ratings, business-impact
+scoring and lineage-aware corroboration (M4), external delivery, scheduled jobs
+and any frontend redesign beyond additive screens.
 
 ## Sources of truth
 
@@ -35,7 +36,7 @@ delivery, scheduled jobs and any frontend redesign beyond additive screens.
 | [`docs/cyberjab/product-spec.md`](https://github.com/baukaredteam/cyberjab-intelligence/blob/m0/project-foundation/docs/cyberjab/product-spec.md) | M2 acceptance intent and delivery order |
 | [`docs/cyberjab/security-model.md`](https://github.com/baukaredteam/cyberjab-intelligence/blob/m0/project-foundation/docs/cyberjab/security-model.md) | Workforce, shared, customer-private and restricted boundaries |
 | [`ADR 0002`](https://github.com/baukaredteam/cyberjab-intelligence/blob/916e20b/docs/adr/0002-customer-registry-boundaries.md) | M1 authorization, store and audit boundaries |
-| [`PR 3`](https://github.com/baukaredteam/cyberjab-intelligence/pull/3) | Delivered M1 routes, permissions and storage |
+| [`PR 3`](https://github.com/baukaredteam/cyberjab-intelligence/pull/3) | Proposed M1 routes, permissions and storage |
 | `backend/native_query_converter.py` | Existing MANTIS QRadar field defaults (unverified, see below) |
 | `backend/sigma_converter.py` | Existing MANTIS AQL conversion behavior (not reused for storage) |
 | `backend/auth_service.py` | Workforce roles: `admin` and `analyst` only |
@@ -349,7 +350,9 @@ new relevance assessments until a new revision is approved.
 Exactly one of `evidence_record_id` and `claim_id` is non-null. Rows are
 append-only; a correction inserts a new assessment and references it through an
 optional `supersedes_id` column (same table, nullable). No Admiralty ratings,
-impact scores or hypothesis links are stored in M2.
+impact scores or hypothesis rows are stored in M2. Hypothesis linkage is a
+contract, not a table: M5 stores the immutable `pir_revision_id` it used, and M2
+guarantees that a revision id never changes meaning.
 
 #### `context_permissions`
 
@@ -483,7 +486,7 @@ Unknown keys are rejected. The response is
   "log_sources": [{"log_source_type_id": "…"}],
   "event_categories": [{"event_category_id": "…"}],
   "field_mappings": [
-    {"concept": "process_name", "qradar_field": "Image",
+    {"instance_id": "…", "concept": "process_name", "qradar_field": "Image",
      "field_kind": "CUSTOM_PROPERTY"}
   ],
   "telemetry": [
@@ -496,16 +499,15 @@ Unknown keys are rejected. The response is
 ```
 
 The draft body never sets mapping verification. Unknown keys are rejected
-(`422`). Every referenced instance, domain, log source, category, custom
-property and workforce owner must exist and be `ACTIVE`; otherwise `422` and no
-row is written.
+(`422`). Every referenced instance, domain, log source, category and custom
+property must exist and be `ACTIVE`; otherwise `422` and no row is written.
 
 `POST …/verify`:
 
 ```json
 {"decision": "VERIFIED", "note": "checked against console export",
- "verified_mappings": [{"concept": "process_name", "qradar_field": "Image"}],
- "rejected_mappings": [{"concept": "user_name", "qradar_field": "UserName",
+ "verified_mappings": [{"instance_id": "…", "concept": "process_name", "qradar_field": "Image"}],
+ "rejected_mappings": [{"instance_id": "…", "concept": "user_name", "qradar_field": "UserName",
                         "note": "field absent on this DSM"}]}
 ```
 
@@ -528,10 +530,14 @@ If `content_hash` no longer matches, `409` and no state change.
 }
 ```
 
+`owner_user_id` is optional and defaults to the requesting actor; another owner
+is allowed only under the rule above.
+
 Creation returns `201` with the PIR, the draft revision and derived `status`.
-Activation returns the swapped pointers and both revision IDs. Activation of an
-expired revision or a revision whose author is the approver returns `403` or
-`409` as applicable, and writes a deny audit event.
+Activation returns the swapped pointers and both revision IDs. Self-approval
+returns `403`. Activating an expired revision, a revision that does not belong to
+the PIR, or the already-active revision returns `409`. Every refusal writes a
+deny audit event.
 
 `POST …/relevance`:
 
@@ -623,8 +629,8 @@ same IDs and hashes.
    `INVENTORY_STALE`.
 10. Missing telemetry row → `UNKNOWN`; explicit `UNAVAILABLE` with a note is
     preserved.
-11. `NOT_MATCHED` without a current verified inventory or without a rationale
-    is rejected (`422`).
+11. `NOT_MATCHED` without a non-empty rationale is rejected (`422`); with no
+    current verified inventory it is downgraded to `UNKNOWN`, never rejected.
 12. PIR creation makes a `DRAFT` revision; activation by a second user swaps the
     pointer; the old revision remains readable.
 13. Editing an active PIR creates a draft without changing the active revision.
@@ -646,41 +652,6 @@ same IDs and hashes.
     audited; a retired dictionary entry cannot be referenced by a new revision.
 24. A telemetry row whose domain is not bound in the same revision, or whose log
     source belongs to another instance, is rejected `422` with no partial write.
-
-## Acceptance
-
-A1. `docs/cyberjab/spec-m2-customer-context-pir.md` is on `spec/m2-m3`, and the
-branch contains no change under `backend/` or `frontend/`.
-
-A2. With no verified inventory, every relevance response has
-`effective.applicability=UNKNOWN`, `overall=UNKNOWN` and
-`reason_code=INVENTORY_MISSING`; a test submits `NOT_MATCHED` and asserts it is
-downgraded.
-
-A3. With a verified inventory older than the configured maximum age, the same
-response has `reason_code=INVENTORY_STALE`.
-
-A4. A second user with `INVENTORY_VERIFY` can verify a draft; the author
-receives `403` when attempting self-verification; direct SQL mutation of a
-verified snapshot fails.
-
-A5. A PIR has immutable revisions, one active pointer, a derived status and no
-background job; expiry is asserted by injecting a clock.
-
-A6. Every customer-scoped M2 endpoint returns `404` for a foreign customer UUID
-and for a missing one, without differing bodies.
-
-A7. `backend/customer_private/context.db` opens at `user_version=1`; an unknown
-version yields `503` with no write.
-
-A8. Audit rows contain identifiers, action, decision, request ID and timestamp
-only; a test greps for fixture names, PIR questions and notes and finds none.
-
-A9. The HTTP test runs with an injected audit failure and asserts private
-content is not returned.
-
-A10. A fresh process reopening the same directory sees the same verified
-revision, active PIR and audit sequence.
 
 ## Owner decisions and gaps
 
@@ -718,3 +689,38 @@ No live QRadar integration, no automatic inventory discovery, no offense or flow
 data, no model calls, no hypothesis generation, no Admiralty rating, no external
 export, no scheduler, no customer portal and no change to upstream MANTIS
 features.
+
+## Acceptance
+
+A1. `docs/cyberjab/spec-m2-customer-context-pir.md` is on `spec/m2-m3`, and the
+branch contains no change under `backend/` or `frontend/`.
+
+A2. For a customer with no verified inventory, every relevance response has
+`effective.applicability=UNKNOWN`, `overall=UNKNOWN` and
+`reason_code=INVENTORY_MISSING`; a test submits `NOT_MATCHED` and asserts it is
+downgraded.
+
+A3. With a verified inventory older than the configured maximum age, the
+response has `reason_code=INVENTORY_STALE`.
+
+A4. A second user with `INVENTORY_VERIFY` can verify a draft; the author
+receives `403` when attempting self-verification; direct SQL mutation of a
+verified snapshot fails.
+
+A5. A PIR has immutable revisions, one active pointer, a derived status and no
+background job; expiry is asserted by injecting a clock.
+
+A6. Every customer-scoped M2 endpoint returns `404` for a foreign customer UUID
+and for a missing one, without differing bodies.
+
+A7. `backend/customer_private/context.db` opens at `user_version=1`; an unknown
+version yields `503` with no write.
+
+A8. Audit rows contain identifiers, action, decision, request ID and timestamp
+only; a test greps for fixture names, PIR questions and notes and finds none.
+
+A9. The HTTP test runs with an injected audit failure and asserts private
+content is not returned.
+
+A10. A fresh process reopening the same directory sees the same verified
+revision, active PIR and audit sequence.

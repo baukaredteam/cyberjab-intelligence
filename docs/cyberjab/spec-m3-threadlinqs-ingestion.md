@@ -40,12 +40,11 @@ Checked on 2026-11-26 without an authenticated call. Sources:
 - Authentication accepted by the server: OAuth 2.1 + PKCE, or a Bearer `tl_`
   API key. M3 uses a Bearer key from the environment; it never starts an OAuth
   flow, never opens a browser and never stores the key.
-- MCP access requires the Purple tier (or Gold). A free account gets two calls
-  per day; a self-registered `tla_` agent key reaches MCP only after a human
-  claims it.
-- The endpoint is stateful in transport but advertises `stateless: true`; M3
-  sends no `Mcp-Session-Id` and tolerates one in a response. It never assumes a
-  pinned session.
+- Full MCP access requires Purple (or Gold). A free account gets two calls per
+  day; a self-registered `tla_` agent key reaches MCP only after a human claims
+  it.
+- The catalog advertises `stateless: true`; M3 sends no `Mcp-Session-Id` and
+  tolerates one in a response. It never assumes a pinned session.
 - Responses can be `application/json` or SSE (`text/event-stream` with `data:`
   frames). The live probe returned SSE for `initialize`; the adapter must parse
   both.
@@ -63,7 +62,7 @@ The catalog lists 25 tools. M3 pins these and sends no other tool name:
 | `status` | Contract and freshness check before a run | `include` optional |
 | `account` | Plan, TL Creds balance, spend before a live run | none |
 | `search_threats` | Find candidate threats by documented filters | keyword mode only, `limit` ≤ 50 |
-| `resolve_entity` | Normalize an actor, malware or tool name before a dossier read | one name, one type |
+| `resolve_entity` | Normalize an actor, malware or tool name before a dossier read | one name, optional type |
 | `get_threat` | Threat dossier by stable id | at most one id per call; explicit `sections` |
 | `search_iocs` | Find indicators by value | `value` required, `limit` ≤ 100, cursor paging |
 | `get_ioc` | One exact indicator dossier | exact value, `limit` ≤ 50 |
@@ -291,6 +290,11 @@ Outcomes:
   `MISSING` or empty;
 - tombstoned identity → skipped with outcome `TOMBSTONED`; never recreated
   unless an admin clears the marker;
+- invalid or restricted input → `REJECTED` with a reason code and no evidence:
+  a missing or wrong-typed required field, an unsupported object type, a
+  non-https or foreign source URL, an unknown licence class, or a value that
+  fails normalization. Unknown classification is never imported as if it were
+  cleared;
 - empty result → run succeeds with zero evidence; not evidence of absence;
 - `meta.truncated` or `partial` → run `PARTIAL`, flags recorded; the adapter does
   not claim completeness.
@@ -299,6 +303,18 @@ Concurrency: one importer, `BEGIN IMMEDIATE` per object, unique indexes as the
 final guard. No queue and no background worker in M3.
 
 ## Adapter design
+
+### MANTIS integration points
+
+- The M3 router is additive and is included in `backend/main.py` beside the
+  existing `include_router` calls. It reuses `get_current_user` and
+  `require_admin_user`; no second authentication path is introduced.
+- Roles stay `admin` and `analyst` (`backend/auth_service.py`), which is why
+  import is admin-only.
+- The new store lives outside `backend/data`; no legacy table or database is
+  altered. `.gitignore` gains `/backend/cyberjab_shared/`.
+- Tests follow the existing `backend/test_*.py` `unittest` pattern and reject
+  external sockets.
 
 New module `backend/threadlinqs_client.py`, standard library only
 (`urllib.request`, `json`, `ssl`, `hashlib`, `ipaddress`, `datetime`). No new
@@ -523,18 +539,57 @@ Feed text is data, never instruction or authorization:
     the flag off receives 409 with no outbound call.
 18. A missing key returns 503 before any network call; no key appears in the
     response, logs or database.
-19. Tombstoning clears title and summary, keeps id/hash/audit, and blocks
+19. Tombstoning clears title, summary and body, keeps id/hash/audit, and blocks
     re-reading the text.
 20. The socket guard proves that every test, including HTTP tests, makes no
     outbound connection.
-21. The database has no credential column, and a scan for `Authorization`,
-    `Bearer`, `tl_` and `tla_` in stored rows finds none.
+21. The database has no credential column, and the configured key value never
+    appears in any stored row, log line or error response.
 22. An import run that reaches its record or call limit stops with `PARTIAL` and
     a machine-readable `reason_code`.
 23. A tombstoned identity is not recreated by a later import; the text stays
     empty and the audit keeps the identifier.
 24. A selection with a URL, a tool name, a key, 21 threat ids or an oversized
     limit is rejected with `422` before any network call.
+25. A record with an unknown licence class, a foreign source URL or an
+    unsupported object type is rejected with no evidence row.
+
+## Owner decisions and gaps
+
+1. **Licence and retention.** The public terms allow quoting and citation with
+   attribution and forbid bulk redistribution. The owner must confirm in writing
+   that retaining bounded quoted excerpts in an internal evidence store, and the
+   proposed tombstone behavior, are permitted. Until then, live import remains
+   disabled in M3.
+2. **Plan and credential.** Full MCP access requires Purple or Gold; the free
+   allowance of two calls per day is not sufficient for ingestion. The owner
+   must provide a key and confirm the daily spend ceiling. The key is not in the
+   repository and this spec does not request it.
+3. **Exact JSON paths.** The catalog documents tool outputs at the object level,
+   not every nested field. The adapter's mapping is pinned by fixtures; a
+   provider change is detected as `SCHEMA_MISMATCH`, not guessed. A one-time
+   owner-approved capture is needed to pin the first real fixture.
+4. **No authenticated live probe.** This task verified the public contract, the
+   unauth `initialize`/401 behavior and the tool catalog. It did not spend a
+   call, unlock a threat or confirm a Purple response shape. That remains
+   unverified until a credentialed run is authorized.
+5. **Shared read access.** M3 lets any active workforce user read shared
+   evidence, matching the glossary's "cleared for use across internal customer
+   assignments". If the owner wants a narrower shared-intel permission, that is
+   a new capability and a security review.
+6. **No export.** `export`, STIX, Navigator, detection packs and blocklists are
+   out of scope. They have separate pricing and redistribution constraints.
+7. **No scheduling.** There is no background or scheduled import. Every run is
+   an explicit admin action.
+8. **One-provider adapter.** The schema is provider-neutral, but only
+   Threadlinqs is mapped. A second provider needs its own contract review and
+   mapping, not a generic scraper.
+
+## Non-goals
+
+No customer relevance, no Admiralty rating, no hypothesis generation, no
+detection deployment, no QRadar write, no provider export download, no OAuth
+browser flow, no scheduled import, no corpus mirror and no model call.
 
 ## Acceptance
 
@@ -567,44 +622,11 @@ A9. Every evidence response carries provider id, external id, version, hash,
 source URL or `NULL`, attribution, retrieval time, `as_of` and trust level.
 
 A10. Live import is disabled by default and requires admin authorization,
-explicit confirmation and a configured key; none of these values are stored in
-the database or returned by the API.
+explicit confirmation and a configured key; the key is never stored or returned,
+and the live enablement flag is server-side, not client input.
 
 A11. A tombstoned identity cannot be recreated by an import and its text remains
 empty after later runs.
 
-## Owner decisions and gaps
-
-1. **Licence and retention.** The public terms allow quoting and citation with
-   attribution and forbid bulk redistribution. The owner must confirm in writing
-   that retaining bounded quoted excerpts in an internal evidence store, and the
-   proposed tombstone behavior, are permitted. Until then, live import remains
-   disabled in M3.
-2. **Plan and credential.** MCP requires Purple or Gold. The owner must provide a
-   key and confirm the daily spend ceiling. The key is not in the repository and
-   this spec does not request it.
-3. **Exact JSON paths.** The catalog documents tool outputs at the object level,
-   not every nested field. The adapter's mapping is pinned by fixtures; a
-   provider change is detected as `SCHEMA_MISMATCH`, not guessed. A one-time
-   owner-approved capture is needed to pin the first real fixture.
-4. **No authenticated live probe.** This task verified the public contract, the
-   unauth `initialize`/401 behavior and the tool catalog. It did not spend a
-   call, unlock a threat or confirm a Purple response shape. That remains
-   unverified until a credentialed run is authorized.
-5. **Shared read access.** M3 lets any active workforce user read shared
-   evidence, matching the glossary's "cleared for use across internal customer
-   assignments". If the owner wants a narrower shared-intel permission, that is
-   a new capability and a security review.
-6. **No export.** `export`, STIX, Navigator, detection packs and blocklists are
-   out of scope. They have separate pricing and redistribution constraints.
-7. **No scheduling.** There is no background or scheduled import. Every run is
-   an explicit admin action.
-8. **One-provider adapter.** The schema is provider-neutral, but only
-   Threadlinqs is mapped. A second provider needs its own contract review and
-   mapping, not a generic scraper.
-
-## Non-goals
-
-No customer relevance, no Admiralty rating, no hypothesis generation, no
-detection deployment, no QRadar write, no provider export download, no OAuth
-browser flow, no scheduled import, no corpus mirror and no model call.
+A12. A record with an unknown licence class, a foreign source URL or an
+unsupported object type is rejected and produces no evidence row.
