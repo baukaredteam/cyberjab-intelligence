@@ -178,6 +178,7 @@ console; no parser capability is inferred.
 | `category_key` | TEXT | NOT NULL, 1–120 chars; the identifier or label shown in the console |
 | `name` | TEXT | NOT NULL, 1–200 chars |
 | `parent_key` | TEXT | NULL, ≤120 chars |
+| `status` | TEXT | `ACTIVE` or `RETIRED` |
 | `created_at`, `created_by`, `updated_at` | TEXT | NOT NULL |
 
 Unique `(instance_id, category_key)`. M2 does not assert numeric category IDs or
@@ -191,6 +192,7 @@ a taxonomy; the analyst records what the console documents.
 | `instance_id` | TEXT | NOT NULL, FK `instances(id)` |
 | `name` | TEXT | NOT NULL, 1–200 chars |
 | `description` | TEXT | NOT NULL default `''`, ≤1000 chars |
+| `status` | TEXT | `ACTIVE` or `RETIRED` |
 | `created_at`, `created_by`, `updated_at` | TEXT | NOT NULL |
 
 Unique `(instance_id, name)`. Only the property name and the analyst's note are
@@ -304,15 +306,21 @@ console and to a future live-integration review.
 | `valid_until` | TEXT | NOT NULL, date, `>= valid_from` |
 | `review_interval_days` | INTEGER | NOT NULL, 1–365 |
 | `rationale` | TEXT | NOT NULL, 1–2000 chars |
-| `approval_state` | TEXT | `DRAFT`, `APPROVED`, `REJECTED` |
+| `approval_state` | TEXT | `DRAFT` or `APPROVED` |
 | `created_at` | TEXT | NOT NULL |
 | `created_by` | TEXT | NOT NULL |
 | `approved_at`, `approved_by` | TEXT | NULL |
 | `approval_note` | TEXT | NULL, ≤2000 chars |
 
 Unique `(pir_id, revision)`. An `APPROVED` revision requires an approver
-different from the author. Revisions are immutable; a correction creates the
-next revision.
+different from the author. Revision content is immutable; the approval fields
+move once from empty to set at activation, and cannot be changed afterward.
+
+The activate endpoint is the only approval transition: in one transaction it
+sets `approval_state=APPROVED`, `approved_at`, `approved_by` and
+`approval_note`, then swaps `pirs.active_revision_id`. There is no separate
+approve endpoint and no `REJECTED` revision state; an unwanted draft is simply
+never activated.
 
 The owner defaults to the creating actor. A non-admin may not name another
 owner, because M1 exposes no cross-user grant check to a non-admin and M2 must
@@ -446,8 +454,11 @@ is not returned if its audit event cannot be committed.
 | `POST /qradar/instances/{instance_id}/domains` | Admin | Add a domain |
 | `PUT /qradar/instances/{instance_id}/domains/{domain_id}` | Admin | Update or retire a domain |
 | `POST /qradar/instances/{instance_id}/log-sources` | Admin | Add a log source type and DSM label |
+| `PUT /qradar/instances/{instance_id}/log-sources/{log_source_type_id}` | Admin | Update or retire a log source type |
 | `POST /qradar/instances/{instance_id}/event-categories` | Admin | Add an event category |
+| `PUT /qradar/instances/{instance_id}/event-categories/{event_category_id}` | Admin | Update or retire an event category |
 | `POST /qradar/instances/{instance_id}/custom-properties` | Admin | Add a custom property name |
+| `PUT /qradar/instances/{instance_id}/custom-properties/{custom_property_id}` | Admin | Update or retire a custom property |
 | `GET /customers/{customer_id}/inventory` | Grant | Current state, verified revision, counts |
 | `POST /customers/{customer_id}/inventory/revisions` | Grant + `INVENTORY_MANAGE` | Create a `DRAFT` revision |
 | `GET /customers/{customer_id}/inventory/revisions?limit=&offset=` | Grant | Revision summaries, newest first |
@@ -720,8 +731,8 @@ A4. A second user with `INVENTORY_VERIFY` can verify a draft; the author
 receives `403` when attempting self-verification; direct SQL mutation of a
 verified snapshot fails.
 
-A5. A PIR has immutable revisions, one active pointer, a derived status, a
-derived review-overdue flag and no background job; expiry and scheduling are
+A5. A PIR has immutable revision content, one active pointer, a derived status,
+a derived review-overdue flag and no background job; expiry and scheduling are
 asserted by injecting a clock.
 
 A6. Every customer-scoped M2 endpoint returns `404` for a foreign customer UUID

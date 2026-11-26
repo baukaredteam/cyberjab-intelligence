@@ -422,7 +422,7 @@ response.
 | `GET /api/mssp/intel/imports/{id}` | Admin | Counts, outcomes, error code |
 | `GET /api/mssp/intel/evidence?type=&q=&limit=&offset=` | Active workforce session | Shared read; no customer scope |
 | `GET /api/mssp/intel/evidence/{id}` | Active workforce session | Full record with provenance |
-| `DELETE /api/mssp/intel/evidence/{id}` | Admin | Tombstone and text purge |
+| `DELETE /api/mssp/intel/evidence/{id}` | Admin | Tombstone the object identity and purge all version text |
 | `GET /api/mssp/admin/intel-audit?limit=&offset=` | Admin | Identifier-only audit |
 
 Request:
