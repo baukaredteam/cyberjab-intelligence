@@ -1,0 +1,931 @@
+"""Customer-scoped QRadar context store and immutable inventory revisions.
+
+The store is independent of registry.db: customer and user identifiers are
+opaque UUIDs validated by the caller (M1 CustomerRegistry.open for customers and
+the workforce lookup for users). It holds no QRadar credentials.
+"""
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+from uuid import UUID, uuid4
+
+from customer_registry import RegistryError
+
+CAPABILITIES = ("INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE")
+CONCEPTS = ("source_ip", "destination_ip", "destination_port", "url", "file_name",
+            "file_hash_sha256", "process_name", "command_line", "parent_process",
+            "user_name", "event_id", "qid", "event_category", "log_source_type")
+FIELD_KINDS = ("EVENT_FIELD", "CUSTOM_PROPERTY")
+MAPPING_STATUSES = ("UNVERIFIED", "VERIFIED", "REJECTED")
+TELEMETRY_STATES = ("AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN")
+
+
+class ContextError(Exception):
+    def __init__(self, status, detail, reason=None):
+        self.status, self.detail, self.reason = status, detail, reason
+        super().__init__(detail)
+
+
+def _canonical_uuid(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(UUID(value))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _required_uuid(value, detail):
+    canonical = _canonical_uuid(value)
+    if canonical is None:
+        raise ContextError(404, detail, "NOT_FOUND")
+    return canonical
+
+
+def _text(value, label, maximum, minimum=1):
+    if not isinstance(value, str):
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    trimmed = value.strip()
+    if not minimum <= len(trimmed) <= maximum:
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    return trimmed
+
+
+def _optional_text(value, label, maximum):
+    if value is None:
+        return None
+    return _text(value, label, maximum)
+
+
+def _mapping(value, label, allowed):
+    if not isinstance(value, dict):
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    unknown = set(value) - set(allowed)
+    if unknown:
+        raise ContextError(422, "Unknown keys in " + label, "VALIDATION")
+    return value
+
+
+def _items(value, label):
+    if not isinstance(value, list):
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    return value
+
+
+def _status(value):
+    if value not in ("ACTIVE", "RETIRED"):
+        raise ContextError(422, "Invalid status", "VALIDATION")
+    return value
+
+
+def _retention(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ContextError(422, "Invalid retention_days", "VALIDATION")
+    return value
+
+
+def _iso_date(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value.isoformat()
+    if not isinstance(value, str):
+        raise ContextError(422, "Invalid date", "VALIDATION")
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as error:
+        raise ContextError(422, "Invalid date", "VALIDATION") from error
+
+
+def _content_hash(payload):
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+SCHEMA = [
+    "CREATE TABLE instances (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, deployment_label TEXT NOT NULL, console_version TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX instances_display_name ON instances(display_name)",
+    "CREATE TABLE domains (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE log_source_types (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, vendor TEXT, product TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE event_categories (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), category_key TEXT NOT NULL, name TEXT NOT NULL, parent_key TEXT, status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, category_key))",
+    "CREATE TABLE custom_properties (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES instances(id), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(instance_id, name))",
+    "CREATE TABLE inventory_revisions (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL CHECK(length(customer_id) BETWEEN 1 AND 64), revision INTEGER NOT NULL CHECK(revision >= 1), status TEXT NOT NULL CHECK(status IN ('DRAFT','VERIFIED','REJECTED')), source_note TEXT NOT NULL CHECK(length(source_note) BETWEEN 1 AND 2000), content_hash TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, verified_at TEXT, verified_by TEXT, verification_note TEXT CHECK(verification_note IS NULL OR length(verification_note) <= 2000), UNIQUE(customer_id, revision), CHECK(status != 'VERIFIED' OR (verified_at IS NOT NULL AND verified_by IS NOT NULL AND length(trim(coalesce(verification_note,''))) > 0 AND verified_by != created_by)), CHECK(status != 'REJECTED' OR length(trim(coalesce(verification_note,''))) > 0))",
+    "CREATE TABLE revision_bindings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, instance_name TEXT NOT NULL, domain_id TEXT NOT NULL, domain_name TEXT NOT NULL, PRIMARY KEY(revision_id, domain_id))",
+    "CREATE TABLE revision_log_sources (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, log_source_name TEXT NOT NULL, dsm_name TEXT NOT NULL, dsm_version TEXT, PRIMARY KEY(revision_id, log_source_type_id))",
+    "CREATE TABLE revision_categories (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), event_category_id TEXT NOT NULL, category_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(revision_id, event_category_id))",
+    "CREATE TABLE revision_field_mappings (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, concept TEXT NOT NULL CHECK(concept IN (" + ",".join("'%s'" % value for value in CONCEPTS) + ")), qradar_field TEXT NOT NULL, field_kind TEXT NOT NULL CHECK(field_kind IN ('EVENT_FIELD','CUSTOM_PROPERTY')), verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK(verification_status IN ('UNVERIFIED','VERIFIED','REJECTED')), verified_by TEXT, verified_at TEXT, verification_note TEXT, PRIMARY KEY(revision_id, instance_id, concept, qradar_field))",
+    "CREATE TABLE revision_telemetry (revision_id TEXT NOT NULL REFERENCES inventory_revisions(id), instance_id TEXT NOT NULL, domain_id TEXT NOT NULL, log_source_type_id TEXT NOT NULL, event_category_id TEXT, state TEXT NOT NULL CHECK(state IN ('AVAILABLE','PARTIAL','UNAVAILABLE','UNKNOWN')), retention_days INTEGER CHECK(retention_days IS NULL OR retention_days >= 0), observed_from TEXT, observed_to TEXT, note TEXT NOT NULL DEFAULT '', CHECK(state NOT IN ('PARTIAL','UNAVAILABLE') OR length(trim(note)) > 0), FOREIGN KEY(revision_id, domain_id) REFERENCES revision_bindings(revision_id, domain_id))",
+    "CREATE UNIQUE INDEX revision_telemetry_observation ON revision_telemetry(revision_id, instance_id, domain_id, log_source_type_id, COALESCE(event_category_id,''))",
+    "CREATE TRIGGER revision_bindings_instance_domain_insert BEFORE INSERT ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
+    "CREATE TRIGGER revision_bindings_instance_domain_update BEFORE UPDATE ON revision_bindings WHEN NOT EXISTS (SELECT 1 FROM domains WHERE id=NEW.domain_id AND instance_id=NEW.instance_id) BEGIN SELECT RAISE(ABORT,'Domain does not belong to instance'); END",
+    "CREATE TRIGGER inventory_revisions_immutable BEFORE UPDATE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER inventory_revisions_delete_immutable BEFORE DELETE ON inventory_revisions WHEN OLD.status != 'DRAFT' BEGIN SELECT RAISE(ABORT,'Verified inventory revision is immutable'); END",
+    "CREATE TRIGGER inventory_revisions_customer_immutable BEFORE UPDATE OF customer_id ON inventory_revisions WHEN NEW.customer_id != OLD.customer_id BEGIN SELECT RAISE(ABORT,'Inventory revision customer is immutable'); END",
+    "CREATE TABLE context_permissions (user_id TEXT NOT NULL, capability TEXT NOT NULL CHECK(capability IN (" + ",".join("'%s'" % value for value in CAPABILITIES) + ")), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(user_id, capability))",
+    "CREATE TABLE context_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, action TEXT NOT NULL, customer_id TEXT CHECK(customer_id IS NULL OR length(customer_id) <= 64), entity_type TEXT NOT NULL, entity_id TEXT, revision INTEGER, decision TEXT NOT NULL CHECK(decision IN ('allow','deny')), reason_code TEXT, request_id TEXT NOT NULL, timestamp TEXT NOT NULL)",
+    "CREATE INDEX context_audit_customer ON context_audit(customer_id, sequence)",
+    "CREATE TRIGGER context_audit_update BEFORE UPDATE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
+    "CREATE TRIGGER context_audit_delete BEFORE DELETE ON context_audit BEGIN SELECT RAISE(ABORT,'Audit is append-only'); END",
+]
+
+for _table in ("revision_bindings", "revision_log_sources", "revision_categories",
+               "revision_field_mappings", "revision_telemetry"):
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_insert BEFORE INSERT ON {table} "
+        "WHEN (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_update BEFORE UPDATE ON {table} "
+        "WHEN NEW.revision_id != OLD.revision_id "
+        "OR (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
+        "OR (SELECT status FROM inventory_revisions WHERE id=NEW.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
+    SCHEMA.append(
+        "CREATE TRIGGER {table}_draft_delete BEFORE DELETE ON {table} "
+        "WHEN (SELECT status FROM inventory_revisions WHERE id=OLD.revision_id) != 'DRAFT' "
+        "BEGIN SELECT RAISE(ABORT,'Inventory snapshot is immutable'); END".format(table=_table))
+
+
+class CustomerContext:
+    def __init__(self, path, user_lookup, registry_open, max_age_days=90, now=None):
+        self.path = Path(path)
+        self.user_lookup = user_lookup
+        self.registry_open = registry_open
+        self.max_age_days = int(max_age_days)
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._restrict(self.path.parent, 0o700)
+        self._initialise()
+
+    @staticmethod
+    def _restrict(path, mode):
+        if os.name == "posix":
+            os.chmod(path, mode)
+
+    def _restrict_storage(self):
+        self._restrict(self.path.parent, 0o700)
+        for suffix in ("", "-wal", "-shm"):
+            file = Path(str(self.path) + suffix)
+            if file.exists():
+                self._restrict(file, 0o600)
+
+    def _initialise(self):
+        db = sqlite3.connect(self.path, timeout=5)
+        try:
+            db.row_factory = sqlite3.Row
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1):
+                raise RuntimeError("Unsupported customer context schema version")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=5000")
+            self._restrict_storage()
+            if version == 0:
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    for statement in SCHEMA:
+                        db.execute(statement)
+                    db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
+                               "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                               (str(uuid4()), "system", "context.schema.initialize", None, "schema", None, None,
+                                "allow", None, "schema-initialize", self.now()))
+                    db.execute("PRAGMA user_version=1")
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+        finally:
+            db.close()
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=5000")
+            self._restrict_storage()
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def now(self):
+        return self._now().isoformat()
+
+    def user(self, user_id):
+        user = self.user_lookup(user_id)
+        if not user or not user.get("is_active") or user_id == "workstation_user":
+            raise ContextError(401, "Active workforce identity required", "INVALID_IDENTITY")
+        return user
+
+    def admin(self, user_id):
+        if self.user(user_id)["role"] != "admin":
+            raise ContextError(403, "Administrator role required", "ADMIN_REQUIRED")
+
+    def target_user(self, user_id):
+        user = self.user_lookup(user_id)
+        if not user or not user.get("is_active") or user_id == "workstation_user":
+            raise ContextError(422, "Active workforce target required", "VALIDATION")
+        return user
+
+    def _open(self, actor, customer_id, request_id):
+        return self.registry_open(actor, customer_id, request_id=request_id)
+
+    def _require_capability(self, db, actor, capability):
+        row = db.execute("SELECT enabled FROM context_permissions WHERE user_id=? AND capability=?",
+                         (actor, capability)).fetchone()
+        if not row or not row[0]:
+            raise ContextError(403, "Context capability required", "CAPABILITY_REQUIRED")
+
+    def audit(self, db, actor, action, customer_id, entity_type, entity_id, revision,
+              decision, reason_code, request_id):
+        db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (str(uuid4()), actor, action, _canonical_uuid(customer_id) if customer_id else None,
+                    entity_type, entity_id, revision, decision, reason_code, request_id, self.now()))
+
+    def run(self, actor, action, operation, customer_id=None, entity_type="none",
+            entity_id=None, revision=None, request_id=None):
+        request_id = request_id or str(uuid4())
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.user(actor)
+                result = operation(db, request_id)
+                self.audit(db, actor, action, customer_id, entity_type, entity_id, revision,
+                           "allow", None, request_id)
+                return result
+        except RegistryError as error:
+            self._deny_customer_not_found(actor, action, entity_type, entity_id, revision, request_id,
+                                          "CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
+            raise
+        except ContextError as error:
+            with self.connect() as db:
+                self.audit(db, actor, action, customer_id, entity_type, entity_id, revision,
+                           "deny", error.reason or "DENIED", request_id)
+            raise
+
+    def _deny_customer_not_found(self, actor, action, entity_type, entity_id, revision, request_id,
+                                 reason="CUSTOMER_NOT_FOUND"):
+        with self.connect() as db:
+            self.audit(db, actor, action, None, entity_type, entity_id, revision,
+                       "deny", reason, request_id)
+
+    # --- QRadar instance dictionary -------------------------------------
+
+    def _dictionary_item(self, db, instance_id):
+        item = dict(db.execute("SELECT * FROM instances WHERE id=?", (instance_id,)).fetchone())
+        for key, table, order in (
+                ("domains", "domains", "name"),
+                ("log_sources", "log_source_types", "name"),
+                ("event_categories", "event_categories", "category_key"),
+                ("custom_properties", "custom_properties", "name")):
+            item[key] = [dict(row) for row in db.execute(
+                "SELECT * FROM " + table + " WHERE instance_id=? ORDER BY " + order + ", id", (instance_id,))]
+        return item
+
+    def list_instances(self, actor, request_id=None):
+        def read(db, rid):
+            items = [self._dictionary_item(db, row["id"]) for row in
+                     db.execute("SELECT id FROM instances ORDER BY display_name, id")]
+            return {"items": items, "total": len(items)}
+        return self.run(actor, "qradar.dictionary.read", read, entity_type="instance",
+                        request_id=request_id)
+
+    def create_instance(self, actor, display_name, deployment_label, console_version=None, request_id=None):
+        display_name = _text(display_name, "display_name", 200)
+        deployment_label = _text(deployment_label, "deployment_label", 200)
+        console_version = _optional_text(console_version, "console_version", 80)
+        instance_id, now = str(uuid4()), self.now()
+
+        def write(db, rid):
+            self.admin(actor)
+            try:
+                db.execute("INSERT INTO instances VALUES(?,?,?,?,?,?,?,?)",
+                           (instance_id, display_name, deployment_label, console_version,
+                            "ACTIVE", now, actor, now))
+            except sqlite3.IntegrityError as error:
+                raise ContextError(409, "QRadar instance already exists", "CONFLICT") from error
+            return dict(db.execute("SELECT * FROM instances WHERE id=?", (instance_id,)).fetchone())
+        return self.run(actor, "qradar.instance.create", write, entity_type="instance",
+                        entity_id=instance_id, request_id=request_id)
+
+    def _update_row(self, db, table, row_id, label, values):
+        if not values:
+            return dict(db.execute("SELECT * FROM " + table + " WHERE id=?", (row_id,)).fetchone())
+        values["updated_at"] = self.now()
+        try:
+            db.execute("UPDATE " + table + " SET " + ",".join(column + "=?" for column in values) + " WHERE id=?",
+                       (*values.values(), row_id))
+        except sqlite3.IntegrityError as error:
+            raise ContextError(409, label + " already exists", "CONFLICT") from error
+        return dict(db.execute("SELECT * FROM " + table + " WHERE id=?", (row_id,)).fetchone())
+
+    def _changes(self, changes, allowed):
+        if not isinstance(changes, dict):
+            raise ContextError(422, "Invalid update fields", "VALIDATION")
+        unknown = set(changes) - set(allowed)
+        if unknown:
+            raise ContextError(422, "Unsupported update field", "VALIDATION")
+        return changes
+
+    def _instance_row(self, db, instance_id):
+        row = db.execute("SELECT * FROM instances WHERE id=?", (instance_id,)).fetchone()
+        if row is None:
+            raise ContextError(404, "Instance not found", "NOT_FOUND")
+        return row
+
+    def update_instance(self, actor, instance_id, changes, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        changes = self._changes(changes, {"display_name", "deployment_label", "console_version", "status"})
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            values = {}
+            if "display_name" in changes:
+                values["display_name"] = _text(changes["display_name"], "display_name", 200)
+            if "deployment_label" in changes:
+                values["deployment_label"] = _text(changes["deployment_label"], "deployment_label", 200)
+            if "console_version" in changes:
+                values["console_version"] = _optional_text(changes["console_version"], "console_version", 80)
+            if "status" in changes:
+                values["status"] = _status(changes["status"])
+            return self._update_row(db, "instances", instance_id, "QRadar instance", values)
+        return self.run(actor, "qradar.instance.update", write, entity_type="instance",
+                        entity_id=instance_id, request_id=request_id)
+
+    def create_domain(self, actor, instance_id, name, description="", retention_days=None, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        name = _text(name, "name", 200)
+        if not isinstance(description, str) or len(description) > 1000:
+            raise ContextError(422, "Invalid description", "VALIDATION")
+        retention_days = _retention(retention_days)
+        domain_id, now = str(uuid4()), self.now()
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            try:
+                db.execute("INSERT INTO domains VALUES(?,?,?,?,?,?,?,?,?)",
+                           (domain_id, instance_id, name, description, retention_days, "ACTIVE", now, actor, now))
+            except sqlite3.IntegrityError as error:
+                raise ContextError(409, "QRadar domain already exists", "CONFLICT") from error
+            return dict(db.execute("SELECT * FROM domains WHERE id=?", (domain_id,)).fetchone())
+        return self.run(actor, "qradar.domain.create", write, entity_type="domain",
+                        entity_id=domain_id, request_id=request_id)
+
+    def update_domain(self, actor, instance_id, domain_id, changes, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        domain_id = _required_uuid(domain_id, "Domain not found")
+        changes = self._changes(changes, {"name", "description", "retention_days", "status"})
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            if db.execute("SELECT 1 FROM domains WHERE id=? AND instance_id=?", (domain_id, instance_id)).fetchone() is None:
+                raise ContextError(404, "Domain not found", "NOT_FOUND")
+            values = {}
+            if "name" in changes:
+                values["name"] = _text(changes["name"], "name", 200)
+            if "description" in changes:
+                if not isinstance(changes["description"], str) or len(changes["description"]) > 1000:
+                    raise ContextError(422, "Invalid description", "VALIDATION")
+                values["description"] = changes["description"]
+            if "retention_days" in changes:
+                values["retention_days"] = _retention(changes["retention_days"])
+            if "status" in changes:
+                values["status"] = _status(changes["status"])
+            return self._update_row(db, "domains", domain_id, "QRadar domain", values)
+        return self.run(actor, "qradar.domain.update", write, entity_type="domain",
+                        entity_id=domain_id, request_id=request_id)
+
+    def create_log_source(self, actor, instance_id, name, dsm_name, dsm_version=None,
+                          vendor=None, product=None, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        name = _text(name, "name", 200)
+        dsm_name = _text(dsm_name, "dsm_name", 200)
+        dsm_version = _optional_text(dsm_version, "dsm_version", 80)
+        vendor = _optional_text(vendor, "vendor", 120)
+        product = _optional_text(product, "product", 120)
+        log_source_id, now = str(uuid4()), self.now()
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            try:
+                db.execute("INSERT INTO log_source_types VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                           (log_source_id, instance_id, name, dsm_name, dsm_version, vendor, product,
+                            "ACTIVE", now, actor, now))
+            except sqlite3.IntegrityError as error:
+                raise ContextError(409, "QRadar log source already exists", "CONFLICT") from error
+            return dict(db.execute("SELECT * FROM log_source_types WHERE id=?", (log_source_id,)).fetchone())
+        return self.run(actor, "qradar.log_source.create", write, entity_type="log_source_type",
+                        entity_id=log_source_id, request_id=request_id)
+
+    def update_log_source(self, actor, instance_id, log_source_type_id, changes, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        log_source_type_id = _required_uuid(log_source_type_id, "Log source not found")
+        changes = self._changes(changes, {"name", "dsm_name", "dsm_version", "vendor", "product", "status"})
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            if db.execute("SELECT 1 FROM log_source_types WHERE id=? AND instance_id=?",
+                          (log_source_type_id, instance_id)).fetchone() is None:
+                raise ContextError(404, "Log source not found", "NOT_FOUND")
+            values = {}
+            for field, maximum in (("name", 200), ("dsm_name", 200), ("dsm_version", 80),
+                                   ("vendor", 120), ("product", 120)):
+                if field in changes:
+                    values[field] = _optional_text(changes[field], field, maximum) if field in (
+                        "dsm_version", "vendor", "product") else _text(changes[field], field, maximum)
+            if "status" in changes:
+                values["status"] = _status(changes["status"])
+            return self._update_row(db, "log_source_types", log_source_type_id, "QRadar log source", values)
+        return self.run(actor, "qradar.log_source.update", write, entity_type="log_source_type",
+                        entity_id=log_source_type_id, request_id=request_id)
+
+    def create_event_category(self, actor, instance_id, category_key, name, parent_key=None, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        category_key = _text(category_key, "category_key", 120)
+        name = _text(name, "name", 200)
+        parent_key = _optional_text(parent_key, "parent_key", 120)
+        category_id, now = str(uuid4()), self.now()
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            try:
+                db.execute("INSERT INTO event_categories VALUES(?,?,?,?,?,?,?,?,?)",
+                           (category_id, instance_id, category_key, name, parent_key, "ACTIVE", now, actor, now))
+            except sqlite3.IntegrityError as error:
+                raise ContextError(409, "QRadar event category already exists", "CONFLICT") from error
+            return dict(db.execute("SELECT * FROM event_categories WHERE id=?", (category_id,)).fetchone())
+        return self.run(actor, "qradar.event_category.create", write, entity_type="event_category",
+                        entity_id=category_id, request_id=request_id)
+
+    def update_event_category(self, actor, instance_id, category_id, changes, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        category_id = _required_uuid(category_id, "Event category not found")
+        changes = self._changes(changes, {"category_key", "name", "parent_key", "status"})
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            if db.execute("SELECT 1 FROM event_categories WHERE id=? AND instance_id=?",
+                          (category_id, instance_id)).fetchone() is None:
+                raise ContextError(404, "Event category not found", "NOT_FOUND")
+            values = {}
+            if "category_key" in changes:
+                values["category_key"] = _text(changes["category_key"], "category_key", 120)
+            if "name" in changes:
+                values["name"] = _text(changes["name"], "name", 200)
+            if "parent_key" in changes:
+                values["parent_key"] = _optional_text(changes["parent_key"], "parent_key", 120)
+            if "status" in changes:
+                values["status"] = _status(changes["status"])
+            return self._update_row(db, "event_categories", category_id, "QRadar event category", values)
+        return self.run(actor, "qradar.event_category.update", write, entity_type="event_category",
+                        entity_id=category_id, request_id=request_id)
+
+    def create_custom_property(self, actor, instance_id, name, description="", request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        name = _text(name, "name", 200)
+        if not isinstance(description, str) or len(description) > 1000:
+            raise ContextError(422, "Invalid description", "VALIDATION")
+        property_id, now = str(uuid4()), self.now()
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            try:
+                db.execute("INSERT INTO custom_properties VALUES(?,?,?,?,?,?,?,?)",
+                           (property_id, instance_id, name, description, "ACTIVE", now, actor, now))
+            except sqlite3.IntegrityError as error:
+                raise ContextError(409, "QRadar custom property already exists", "CONFLICT") from error
+            return dict(db.execute("SELECT * FROM custom_properties WHERE id=?", (property_id,)).fetchone())
+        return self.run(actor, "qradar.custom_property.create", write, entity_type="custom_property",
+                        entity_id=property_id, request_id=request_id)
+
+    def update_custom_property(self, actor, instance_id, property_id, changes, request_id=None):
+        instance_id = _required_uuid(instance_id, "Instance not found")
+        property_id = _required_uuid(property_id, "Custom property not found")
+        changes = self._changes(changes, {"name", "description", "status"})
+
+        def write(db, rid):
+            self.admin(actor)
+            self._instance_row(db, instance_id)
+            if db.execute("SELECT 1 FROM custom_properties WHERE id=? AND instance_id=?",
+                          (property_id, instance_id)).fetchone() is None:
+                raise ContextError(404, "Custom property not found", "NOT_FOUND")
+            values = {}
+            if "name" in changes:
+                values["name"] = _text(changes["name"], "name", 200)
+            if "description" in changes:
+                if not isinstance(changes["description"], str) or len(changes["description"]) > 1000:
+                    raise ContextError(422, "Invalid description", "VALIDATION")
+                values["description"] = changes["description"]
+            if "status" in changes:
+                values["status"] = _status(changes["status"])
+            return self._update_row(db, "custom_properties", property_id, "QRadar custom property", values)
+        return self.run(actor, "qradar.custom_property.update", write, entity_type="custom_property",
+                        entity_id=property_id, request_id=request_id)
+
+    # --- Inventory revisions --------------------------------------------
+
+    def _active(self, db, table, row_id, label):
+        row = db.execute("SELECT * FROM " + table + " WHERE id=? AND status='ACTIVE'", (row_id,)).fetchone()
+        if row is None:
+            raise ContextError(422, "Unknown or inactive QRadar " + label + " reference", "VALIDATION")
+        return row
+
+    def _payload(self, db, body):
+        body = _mapping(body, "inventory revision", {"source_note", "bindings", "log_sources",
+                                                     "event_categories", "field_mappings", "telemetry"})
+        source_note = _text(body.get("source_note"), "source_note", 2000)
+        bindings, seen_domains = [], set()
+        for entry in _items(body.get("bindings", []), "bindings"):
+            entry = _mapping(entry, "binding", {"instance_id", "domain_id"})
+            instance_id = _canonical_uuid(entry.get("instance_id"))
+            domain_id = _canonical_uuid(entry.get("domain_id"))
+            if instance_id is None or domain_id is None or domain_id in seen_domains:
+                raise ContextError(422, "Invalid binding reference", "VALIDATION")
+            instance = self._active(db, "instances", instance_id, "instance")
+            domain = db.execute("SELECT * FROM domains WHERE id=? AND instance_id=? AND status='ACTIVE'",
+                                (domain_id, instance_id)).fetchone()
+            if domain is None:
+                raise ContextError(422, "Unknown or inactive QRadar domain reference", "VALIDATION")
+            seen_domains.add(domain_id)
+            bindings.append({"instance_id": instance_id, "instance_name": instance["display_name"],
+                             "domain_id": domain_id, "domain_name": domain["name"]})
+
+        log_sources, seen_sources = [], set()
+        for entry in _items(body.get("log_sources", []), "log_sources"):
+            entry = _mapping(entry, "log source", {"log_source_type_id"})
+            log_source_id = _canonical_uuid(entry.get("log_source_type_id"))
+            if log_source_id is None or log_source_id in seen_sources:
+                raise ContextError(422, "Invalid log source reference", "VALIDATION")
+            source = self._active(db, "log_source_types", log_source_id, "log source")
+            seen_sources.add(log_source_id)
+            log_sources.append({"instance_id": source["instance_id"], "log_source_type_id": log_source_id,
+                                "log_source_name": source["name"], "dsm_name": source["dsm_name"],
+                                "dsm_version": source["dsm_version"]})
+
+        categories, seen_categories = [], set()
+        for entry in _items(body.get("event_categories", []), "event_categories"):
+            entry = _mapping(entry, "event category", {"event_category_id"})
+            category_id = _canonical_uuid(entry.get("event_category_id"))
+            if category_id is None or category_id in seen_categories:
+                raise ContextError(422, "Invalid event category reference", "VALIDATION")
+            category = self._active(db, "event_categories", category_id, "event category")
+            seen_categories.add(category_id)
+            categories.append({"event_category_id": category_id, "category_key": category["category_key"],
+                               "name": category["name"]})
+
+        mappings, seen_mappings = [], set()
+        for entry in _items(body.get("field_mappings", []), "field_mappings"):
+            entry = _mapping(entry, "field mapping", {"instance_id", "concept", "qradar_field", "field_kind"})
+            instance_id = _canonical_uuid(entry.get("instance_id"))
+            concept = entry.get("concept")
+            qradar_field = _text(entry.get("qradar_field"), "qradar_field", 200)
+            field_kind = entry.get("field_kind")
+            if instance_id is None or concept not in CONCEPTS or field_kind not in FIELD_KINDS:
+                raise ContextError(422, "Invalid field mapping", "VALIDATION")
+            key = (instance_id, concept, qradar_field)
+            if key in seen_mappings:
+                raise ContextError(422, "Duplicate field mapping", "VALIDATION")
+            self._active(db, "instances", instance_id, "instance")
+            if field_kind == "CUSTOM_PROPERTY" and db.execute(
+                    "SELECT 1 FROM custom_properties WHERE instance_id=? AND name=? AND status='ACTIVE'",
+                    (instance_id, qradar_field)).fetchone() is None:
+                raise ContextError(422, "Unknown or inactive custom property reference", "VALIDATION")
+            seen_mappings.add(key)
+            mappings.append({"instance_id": instance_id, "concept": concept, "qradar_field": qradar_field,
+                             "field_kind": field_kind})
+
+        telemetry, seen_observations = [], set()
+        for entry in _items(body.get("telemetry", []), "telemetry"):
+            entry = _mapping(entry, "telemetry", {"instance_id", "domain_id", "log_source_type_id",
+                                                  "event_category_id", "state", "retention_days",
+                                                  "observed_from", "observed_to", "note"})
+            instance_id = _canonical_uuid(entry.get("instance_id"))
+            domain_id = _canonical_uuid(entry.get("domain_id"))
+            log_source_id = _canonical_uuid(entry.get("log_source_type_id"))
+            raw_category = entry.get("event_category_id")
+            category_id = _canonical_uuid(raw_category) if raw_category is not None else None
+            state = entry.get("state")
+            retention_days = _retention(entry.get("retention_days"))
+            observed_from = _iso_date(entry.get("observed_from"))
+            observed_to = _iso_date(entry.get("observed_to"))
+            note = entry.get("note", "")
+            if not isinstance(note, str) or len(note.strip()) > 2000:
+                raise ContextError(422, "Invalid telemetry note", "VALIDATION")
+            note = note.strip()
+            if state not in TELEMETRY_STATES or instance_id is None or domain_id is None or log_source_id is None:
+                raise ContextError(422, "Invalid telemetry observation", "VALIDATION")
+            if raw_category is not None and category_id is None:
+                raise ContextError(422, "Invalid event category reference", "VALIDATION")
+            if state in ("PARTIAL", "UNAVAILABLE") and not note:
+                raise ContextError(422, "Telemetry note required", "VALIDATION")
+            if observed_from and observed_to and observed_from > observed_to:
+                raise ContextError(422, "Invalid observation window", "VALIDATION")
+            binding = next((row for row in bindings
+                            if row["instance_id"] == instance_id and row["domain_id"] == domain_id), None)
+            source = self._active(db, "log_source_types", log_source_id, "log source")
+            if binding is None or source["instance_id"] != instance_id:
+                raise ContextError(422, "Telemetry does not match the bound domain and instance", "VALIDATION")
+            if category_id is not None:
+                self._active(db, "event_categories", category_id, "event category")
+            observation = (instance_id, domain_id, log_source_id, category_id or "")
+            if observation in seen_observations:
+                raise ContextError(422, "Duplicate telemetry observation", "VALIDATION")
+            seen_observations.add(observation)
+            telemetry.append({"instance_id": instance_id, "domain_id": domain_id,
+                              "log_source_type_id": log_source_id, "event_category_id": category_id,
+                              "state": state, "retention_days": retention_days,
+                              "observed_from": observed_from, "observed_to": observed_to, "note": note})
+        return {"source_note": source_note, "bindings": bindings, "log_sources": log_sources,
+                "event_categories": categories, "field_mappings": mappings, "telemetry": telemetry}
+
+    @staticmethod
+    def _hash_payload(rows):
+        return {
+            "source_note": rows["source_note"],
+            "bindings": sorted(({"instance_id": row["instance_id"], "instance_name": row["instance_name"],
+                                 "domain_id": row["domain_id"], "domain_name": row["domain_name"]}
+                                for row in rows["bindings"]), key=lambda row: (row["domain_id"], row["instance_id"])),
+            "log_sources": sorted(({"instance_id": row["instance_id"],
+                                    "log_source_type_id": row["log_source_type_id"],
+                                    "log_source_name": row["log_source_name"], "dsm_name": row["dsm_name"],
+                                    "dsm_version": row["dsm_version"]} for row in rows["log_sources"]),
+                                  key=lambda row: row["log_source_type_id"]),
+            "event_categories": sorted(({"event_category_id": row["event_category_id"],
+                                         "category_key": row["category_key"], "name": row["name"]}
+                                        for row in rows["event_categories"]),
+                                       key=lambda row: row["event_category_id"]),
+            "field_mappings": sorted(({"instance_id": row["instance_id"], "concept": row["concept"],
+                                       "qradar_field": row["qradar_field"], "field_kind": row["field_kind"]}
+                                      for row in rows["field_mappings"]),
+                                     key=lambda row: (row["instance_id"], row["concept"], row["qradar_field"])),
+            "telemetry": sorted(({"instance_id": row["instance_id"], "domain_id": row["domain_id"],
+                                  "log_source_type_id": row["log_source_type_id"],
+                                  "event_category_id": row["event_category_id"], "state": row["state"],
+                                  "retention_days": row["retention_days"],
+                                  "observed_from": row["observed_from"], "observed_to": row["observed_to"],
+                                  "note": row["note"]} for row in rows["telemetry"]),
+                                key=lambda row: (row["instance_id"], row["domain_id"],
+                                                 row["log_source_type_id"], row["event_category_id"] or "")),
+        }
+
+    def _stored_rows(self, db, revision_id, source_note):
+        rows = {
+            "source_note": source_note,
+            "bindings": [dict(row) for row in db.execute("SELECT * FROM revision_bindings WHERE revision_id=?", (revision_id,))],
+            "log_sources": [dict(row) for row in db.execute("SELECT * FROM revision_log_sources WHERE revision_id=?", (revision_id,))],
+            "event_categories": [dict(row) for row in db.execute("SELECT * FROM revision_categories WHERE revision_id=?", (revision_id,))],
+            "field_mappings": [dict(row) for row in db.execute("SELECT * FROM revision_field_mappings WHERE revision_id=?", (revision_id,))],
+            "telemetry": [dict(row) for row in db.execute("SELECT * FROM revision_telemetry WHERE revision_id=?", (revision_id,))],
+        }
+        return rows
+
+    def _revision(self, db, revision_id):
+        revision = dict(db.execute("SELECT * FROM inventory_revisions WHERE id=?", (revision_id,)).fetchone())
+        rows = self._stored_rows(db, revision_id, revision["source_note"])
+        revision["bindings"] = rows["bindings"]
+        revision["log_sources"] = rows["log_sources"]
+        revision["event_categories"] = rows["event_categories"]
+        revision["field_mappings"] = rows["field_mappings"]
+        revision["telemetry"] = rows["telemetry"]
+        return revision
+
+    @staticmethod
+    def _summary(row):
+        return {key: row[key] for key in ("id", "revision", "status", "created_at", "created_by", "verified_at")}
+
+    def _revision_row(self, db, customer_id, revision_id):
+        row = db.execute("SELECT * FROM inventory_revisions WHERE id=? AND customer_id=?",
+                         (revision_id, customer_id)).fetchone()
+        if row is None:
+            raise ContextError(404, "Inventory revision not found", "NOT_FOUND")
+        return row
+
+    def create_inventory_revision(self, actor, customer_id, body, request_id=None):
+        revision_id = str(uuid4())
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "INVENTORY_MANAGE")
+            rows = self._payload(db, body)
+            customer = _canonical_uuid(customer_id)
+            number = db.execute("SELECT coalesce(max(revision),0)+1 FROM inventory_revisions WHERE customer_id=?",
+                                (customer,)).fetchone()[0]
+            content_hash = _content_hash(self._hash_payload(rows))
+            db.execute("INSERT INTO inventory_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       (revision_id, customer, number, "DRAFT", rows["source_note"], content_hash,
+                        self.now(), actor, None, None, None))
+            for row in rows["bindings"]:
+                db.execute("INSERT INTO revision_bindings VALUES(?,?,?,?,?)",
+                           (revision_id, row["instance_id"], row["instance_name"],
+                            row["domain_id"], row["domain_name"]))
+            for row in rows["log_sources"]:
+                db.execute("INSERT INTO revision_log_sources VALUES(?,?,?,?,?,?)",
+                           (revision_id, row["instance_id"], row["log_source_type_id"],
+                            row["log_source_name"], row["dsm_name"], row["dsm_version"]))
+            for row in rows["event_categories"]:
+                db.execute("INSERT INTO revision_categories VALUES(?,?,?,?)",
+                           (revision_id, row["event_category_id"], row["category_key"], row["name"]))
+            for row in rows["field_mappings"]:
+                db.execute("INSERT INTO revision_field_mappings(revision_id,instance_id,concept,qradar_field,field_kind) VALUES(?,?,?,?,?)",
+                           (revision_id, row["instance_id"], row["concept"], row["qradar_field"], row["field_kind"]))
+            for row in rows["telemetry"]:
+                db.execute("INSERT INTO revision_telemetry VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (revision_id, row["instance_id"], row["domain_id"], row["log_source_type_id"],
+                            row["event_category_id"], row["state"], row["retention_days"],
+                            row["observed_from"], row["observed_to"], row["note"]))
+            return self._revision(db, revision_id)
+        return self.run(actor, "inventory.revision.create", write, customer_id=customer_id,
+                        entity_type="inventory_revision", entity_id=revision_id, request_id=request_id)
+
+    def list_inventory_revisions(self, actor, customer_id, limit=50, offset=0, request_id=None):
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100 or offset < 0:
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            total = db.execute("SELECT count(*) FROM inventory_revisions WHERE customer_id=?", (customer,)).fetchone()[0]
+            rows = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? ORDER BY revision DESC LIMIT ? OFFSET ?",
+                              (customer, limit, offset)).fetchall()
+            return {"items": [self._summary(row) for row in rows], "total": total}
+        return self.run(actor, "inventory.revision.list", read, customer_id=customer_id,
+                        entity_type="customer", request_id=request_id)
+
+    def get_inventory_revision(self, actor, customer_id, revision_id, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            identifier = _required_uuid(revision_id, "Inventory revision not found")
+            self._revision_row(db, _canonical_uuid(customer_id), identifier)
+            return self._revision(db, identifier)
+        return self.run(actor, "inventory.revision.read", read, customer_id=customer_id,
+                        entity_type="inventory_revision", entity_id=_canonical_uuid(revision_id),
+                        request_id=request_id)
+
+    def get_inventory(self, actor, customer_id, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            verified = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? AND status='VERIFIED' "
+                                  "ORDER BY revision DESC LIMIT 1", (customer,)).fetchone()
+            draft = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? AND status='DRAFT' "
+                               "ORDER BY revision DESC LIMIT 1", (customer,)).fetchone()
+            reference = verified or draft
+            if reference is None:
+                counts = {"bindings": 0, "log_sources": 0, "field_mappings": 0, "verified_field_mappings": 0}
+            else:
+                revision_id = reference["id"]
+                counts = {
+                    "bindings": db.execute("SELECT count(*) FROM revision_bindings WHERE revision_id=?", (revision_id,)).fetchone()[0],
+                    "log_sources": db.execute("SELECT count(*) FROM revision_log_sources WHERE revision_id=?", (revision_id,)).fetchone()[0],
+                    "field_mappings": db.execute("SELECT count(*) FROM revision_field_mappings WHERE revision_id=?", (revision_id,)).fetchone()[0],
+                    "verified_field_mappings": db.execute("SELECT count(*) FROM revision_field_mappings WHERE revision_id=? AND verification_status='VERIFIED'", (revision_id,)).fetchone()[0],
+                }
+            if verified is None:
+                state, verified_id, age = ("DRAFT_ONLY" if draft is not None else "NONE"), None, None
+            else:
+                age = max(0, (self._now().date() - datetime.fromisoformat(verified["verified_at"]).date()).days)
+                state, verified_id = ("VERIFIED" if age <= self.max_age_days else "STALE"), verified["id"]
+            rows = db.execute("SELECT * FROM inventory_revisions WHERE customer_id=? ORDER BY revision DESC",
+                              (customer,)).fetchall()
+            return {"customer_id": customer, "state": state, "verified_revision_id": verified_id,
+                    "verified_age_days": age, "max_age_days": self.max_age_days, "counts": counts,
+                    "revisions": [self._summary(row) for row in rows]}
+        return self.run(actor, "inventory.read", read, customer_id=customer_id,
+                        entity_type="customer", request_id=request_id)
+
+    def verify_inventory_revision(self, actor, customer_id, revision_id, decision, note,
+                                  verified_mappings=(), rejected_mappings=(), request_id=None):
+        note = _text(note, "verification note", 2000)
+        if decision not in ("VERIFIED", "REJECTED"):
+            raise ContextError(422, "Invalid verification decision", "VALIDATION")
+
+        def mapping_ref(entry, with_note):
+            allowed = {"instance_id", "concept", "qradar_field"}
+            if with_note:
+                allowed.add("note")
+            entry = _mapping(entry, "mapping decision", allowed)
+            instance_id = _canonical_uuid(entry.get("instance_id"))
+            concept = entry.get("concept")
+            qradar_field = _text(entry.get("qradar_field"), "qradar_field", 200)
+            if instance_id is None or concept not in CONCEPTS:
+                raise ContextError(422, "Invalid mapping decision", "VALIDATION")
+            mapping_note = _text(entry.get("note"), "mapping note", 2000) if with_note else None
+            return (instance_id, concept, qradar_field), mapping_note
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "INVENTORY_VERIFY")
+            identifier = _required_uuid(revision_id, "Inventory revision not found")
+            row = self._revision_row(db, _canonical_uuid(customer_id), identifier)
+            if row["status"] != "DRAFT":
+                raise ContextError(409, "Inventory revision is not a draft", "CONFLICT")
+            if row["created_by"] == actor:
+                raise ContextError(403, "Separation of duties required", "SEPARATION_OF_DUTIES")
+            verified = [mapping_ref(entry, False) for entry in _items(list(verified_mappings), "verified_mappings")]
+            rejected = [mapping_ref(entry, True) for entry in _items(list(rejected_mappings), "rejected_mappings")]
+            keys = [key for key, _ in verified] + [key for key, _ in rejected]
+            if len(keys) != len(set(keys)):
+                raise ContextError(422, "A mapping appears twice in the decision", "VALIDATION")
+            existing = {(m["instance_id"], m["concept"], m["qradar_field"]) for m in
+                        db.execute("SELECT instance_id, concept, qradar_field FROM revision_field_mappings WHERE revision_id=?",
+                                   (identifier,))}
+            if any(key not in existing for key in keys):
+                raise ContextError(422, "Unknown field mapping in revision", "VALIDATION")
+            stored = self._stored_rows(db, identifier, row["source_note"])
+            if _content_hash(self._hash_payload(stored)) != row["content_hash"]:
+                raise ContextError(409, "Inventory revision content hash mismatch", "CONFLICT")
+            if decision == "VERIFIED":
+                timestamp = self.now()
+                for key, _ in verified:
+                    db.execute("UPDATE revision_field_mappings SET verification_status='VERIFIED',verified_by=?,verified_at=?,verification_note=NULL "
+                               "WHERE revision_id=? AND instance_id=? AND concept=? AND qradar_field=?",
+                               (actor, timestamp, identifier, *key))
+                for key, mapping_note in rejected:
+                    db.execute("UPDATE revision_field_mappings SET verification_status='REJECTED',verified_by=?,verified_at=?,verification_note=? "
+                               "WHERE revision_id=? AND instance_id=? AND concept=? AND qradar_field=?",
+                               (actor, timestamp, mapping_note, identifier, *key))
+            updated = db.execute("UPDATE inventory_revisions SET status=?,verified_at=?,verified_by=?,verification_note=? "
+                                 "WHERE id=? AND status='DRAFT'",
+                                 (decision, self.now(), actor, note, identifier))
+            if updated.rowcount != 1:
+                raise ContextError(409, "Inventory revision is not a draft", "CONFLICT")
+            result = self._revision(db, identifier)
+            counts = {status.lower(): db.execute(
+                "SELECT count(*) FROM revision_field_mappings WHERE revision_id=? AND verification_status=?",
+                (identifier, status)).fetchone()[0] for status in MAPPING_STATUSES}
+            result["mapping_counts"] = {"verified": counts["verified"], "rejected": counts["rejected"],
+                                        "unverified": counts["unverified"]}
+            return result
+        return self.run(actor, "inventory.revision.verify", write, customer_id=customer_id,
+                        entity_type="inventory_revision", entity_id=_canonical_uuid(revision_id),
+                        request_id=request_id)
+
+    # --- Capabilities and audit -----------------------------------------
+
+    def set_capability(self, actor, target, capability, enabled, request_id=None):
+        if capability not in CAPABILITIES:
+            raise ContextError(422, "Unknown context capability", "VALIDATION")
+        if not isinstance(enabled, bool):
+            raise ContextError(422, "Invalid enabled value", "VALIDATION")
+
+        def write(db, rid):
+            self.admin(actor)
+            self.target_user(target)
+            if actor == target and enabled:
+                raise ContextError(403, "Direct self-assignment is not permitted", "SELF_ASSIGNMENT")
+            db.execute("INSERT INTO context_permissions(user_id,capability,enabled) VALUES(?,?,?) "
+                       "ON CONFLICT(user_id,capability) DO UPDATE SET enabled=excluded.enabled",
+                       (target, capability, int(enabled)))
+            return {"user_id": target, "capability": capability, "enabled": enabled}
+        return self.run(actor, "context.permission.set", write, entity_type="context_permission",
+                        entity_id=target, request_id=request_id)
+
+    def list_capabilities(self, actor, request_id=None):
+        def read(db, rid):
+            self.admin(actor)
+            rows = [dict(row) for row in db.execute(
+                "SELECT user_id,capability,enabled FROM context_permissions ORDER BY user_id,capability")]
+            for row in rows:
+                row["enabled"] = bool(row["enabled"])
+            return {"items": rows, "total": len(rows)}
+        return self.run(actor, "context.permissions.read", read, entity_type="context_permission",
+                        request_id=request_id)
+
+    def audit_events(self, actor, customer_id=None, limit=100, offset=0, request_id=None):
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100 or offset < 0:
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+        if customer_id is not None and _canonical_uuid(customer_id) is None:
+            raise ContextError(422, "Invalid customer filter", "VALIDATION")
+        canonical = _canonical_uuid(customer_id) if customer_id is not None else None
+        columns = ("sequence", "id", "actor_id", "action", "customer_id", "entity_type", "entity_id",
+                   "revision", "decision", "reason_code", "request_id", "timestamp")
+
+        def read(db, rid):
+            self.admin(actor)
+            predicate, params = ("WHERE customer_id=?", (canonical,)) if canonical else ("", ())
+            total = db.execute("SELECT count(*) FROM context_audit " + predicate, params).fetchone()[0]
+            rows = db.execute("SELECT " + ",".join(columns) + " FROM context_audit " + predicate +
+                              " ORDER BY sequence LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+            return {"items": [dict(row) for row in rows], "total": total}
+        return self.run(actor, "context.audit.read", read, customer_id=canonical,
+                        entity_type="context_audit", request_id=request_id)
