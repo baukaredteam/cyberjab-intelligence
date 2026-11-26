@@ -9,11 +9,21 @@ upgrading. Process environment takes precedence over `.env`.
 The Linux launcher's existing first-run prompt and noninteractive server default
 are preserved; the workstation default above describes an absent configuration
 at the Python boundary, not an override of launcher choices.
+Both launchers obtain the canonical mode and the explicit/default marker from
+`python backend/deployment_config.py --launcher-state` (from the repository
+root). They do not detect `.env` settings independently. The shared parser
+accepts its existing whitespace and quoted-value syntax. Explicit launcher mode
+flags take precedence over inherited environment, which takes precedence over
+the file. A configured workstation is not treated as an absent setting.
 
 Use the local launcher `--server` / `--workstation`, or configure `MANTIS_MODE`
 locally and restart all workers. Explicit launcher flags override the inherited
 mode. File-read and persistence failures stop the launch. A trusted local
 configuration change can select either mode; workstation remains supported.
+Writes through a symbolic link or Windows reparse point are unsupported and
+rejected before touching the link or its target. Use a regular configuration
+file for local saving. Read-only startup resolution can still read a linked
+configuration; it does not replace that link.
 
 The mode API requires the application's current administrator identity. In team
 server mode, the existing session resolver and global API guard remain in force.
@@ -40,6 +50,7 @@ Run focused tests from the repository root:
 
 ```
 python backend/test_deployment_policy.py -v
+python backend/test_deployment_startup.py -v
 ```
 
 These tests use synthetic identity dependencies at the router boundary and

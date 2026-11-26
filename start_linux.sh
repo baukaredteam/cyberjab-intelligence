@@ -68,9 +68,11 @@ fi
 
 # Prompt for deployment mode if unset
 if [ -n "$REQUESTED_MODE" ]; then export MANTIS_MODE="$REQUESTED_MODE"; fi
-EXISTING_MODE=$(python3 -c "import deployment_config; print(deployment_config.get_deployment_mode())") || exit 1
+MODE_STATE=$(python3 deployment_config.py --launcher-state) || exit 1
+read -r EXISTING_MODE MODE_SETTING <<< "$MODE_STATE"
+case "$MODE_SETTING" in configured|default) ;; *) exit 1 ;; esac
 
-if [ -n "$MANTIS_RECONFIG" ] || { [ -z "${MANTIS_MODE:-}" ] && ! grep -q "^MANTIS_MODE=" "$REPO_ROOT/.env" 2>/dev/null; }; then
+if [ -z "$REQUESTED_MODE" ] && { [ -n "$MANTIS_RECONFIG" ] || [ "$MODE_SETTING" = "default" ]; }; then
     if [ -t 0 ]; then
         echo ""
         echo "======================================================================"
@@ -92,11 +94,12 @@ fi
 
 if [ -n "${MANTIS_MODE:-}" ]; then
     export MANTIS_MODE
-    python3 -c "import deployment_config; deployment_config.set_deployment_mode(__import__('os').environ['MANTIS_MODE'])" || exit 1
+    python3 deployment_config.py --save-launcher-mode || exit 1
 else
     MANTIS_MODE="$EXISTING_MODE"
 fi
-MANTIS_MODE=$(python3 -c "import deployment_config; print(deployment_config.get_deployment_mode())") || exit 1
+MODE_STATE=$(python3 deployment_config.py --launcher-state) || exit 1
+read -r MANTIS_MODE MODE_SETTING <<< "$MODE_STATE"
 export MANTIS_MODE
 
 echo "Active Deployment Mode: [$MANTIS_MODE]"

@@ -75,6 +75,11 @@ def get_deployment_mode() -> str:
     return normalize_deployment_mode(os.environ.get("MANTIS_MODE", "workstation"))
 
 
+def get_deployment_mode_setting() -> tuple[str, bool]:
+    """Return the canonical mode and whether environment or .env configured it."""
+    return get_deployment_mode(), "MANTIS_MODE" in os.environ
+
+
 def is_server_mode() -> bool:
     """Check if server mode is active."""
     return get_deployment_mode() == "server"
@@ -106,7 +111,10 @@ def _configuration_lock():
 def set_deployment_mode(new_mode: str) -> str:
     """Persist a trusted local startup choice before updating this process."""
     mode = normalize_deployment_mode(new_mode)
+    _reject_indirect_configuration(ENV_PATH)
+    _reject_indirect_configuration(ENV_PATH + ".lock")
     with _configuration_lock():
+        _reject_indirect_configuration(ENV_PATH)
         try:
             with open(ENV_PATH, "r", encoding="utf-8") as source:
                 lines = source.readlines()
@@ -128,12 +136,23 @@ def set_deployment_mode(new_mode: str) -> str:
                 target.writelines(new_lines)
                 target.flush()
                 os.fsync(target.fileno())
+            _reject_indirect_configuration(ENV_PATH)
             os.replace(temporary, ENV_PATH)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
         os.environ["MANTIS_MODE"] = mode
     return mode
+
+
+def _reject_indirect_configuration(path: str) -> None:
+    try:
+        metadata = os.lstat(path)
+    except FileNotFoundError:
+        return
+    reparse_point = getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if stat.S_ISLNK(metadata.st_mode) or reparse_point:
+        raise OSError("Symbolic links and reparse points are not supported for deployment configuration writes.")
 
 
 def _preserve_configuration_permissions(source: str, target: str) -> None:
@@ -418,3 +437,17 @@ def get_deployment_summary() -> Dict[str, Any]:
 # Auto-provision server directories if started in server mode
 if is_server_mode():
     ensure_server_directories()
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Resolve local launcher deployment policy.")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--launcher-state", action="store_true")
+    action.add_argument("--save-launcher-mode", action="store_true")
+    args = parser.parse_args()
+    if args.save_launcher_mode:
+        print(set_deployment_mode(os.environ.get("MANTIS_MODE", "")))
+    else:
+        mode, configured = get_deployment_mode_setting()
+        print(mode, "configured" if configured else "default")

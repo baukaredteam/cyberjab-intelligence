@@ -47,27 +47,30 @@ if "%1"=="--setup" set "MANTIS_RECONFIG=1"
 if "%1"=="--reconfigure" set "MANTIS_RECONFIG=1"
 
 REM --- 3) Deployment Mode: Default to workstation ---
-python -c "import sys; sys.path.append('backend'); import deployment_config; deployment_config.get_deployment_mode()"
-if errorlevel 1 exit /b 1
-for /f "tokens=*" %%i in ('python -c "import sys; sys.path.append('backend'); import deployment_config; print(deployment_config.get_deployment_mode())" 2^>nul') do set "EXISTING_MODE=%%i"
+set "EXISTING_MODE="
+set "MODE_SETTING="
+for /f "tokens=1,2" %%i in ('python backend/deployment_config.py --launcher-state') do (
+    set "EXISTING_MODE=%%i"
+    set "MODE_SETTING=%%j"
+)
+if not defined EXISTING_MODE exit /b 1
+if not "%MODE_SETTING%"=="configured" if not "%MODE_SETTING%"=="default" exit /b 1
 
 if defined MANTIS_RECONFIG goto :PROMPT_MODE
 if defined MANTIS_MODE (
-    python -c "import sys; sys.path.append('backend'); import deployment_config; deployment_config.set_deployment_mode('%MANTIS_MODE%')" >nul 2>nul
+    python backend/deployment_config.py --save-launcher-mode
     if errorlevel 1 exit /b 1
     goto :MODE_CONFIGURED
 )
 
-REM Check if .env already specifies MANTIS_MODE
-findstr /i "^MANTIS_MODE=" .env >nul 2>nul
-if %errorlevel% equ 0 (
+if "%MODE_SETTING%"=="configured" (
     set "MANTIS_MODE=%EXISTING_MODE%"
     goto :MODE_CONFIGURED
 )
 
 REM By default, run as workstation
 set "MANTIS_MODE=workstation"
-python -c "import sys; sys.path.append('backend'); import deployment_config; deployment_config.set_deployment_mode('workstation')" >nul 2>nul
+python backend/deployment_config.py --save-launcher-mode
 if errorlevel 1 exit /b 1
 goto :MODE_CONFIGURED
 
@@ -85,15 +88,16 @@ if "%USER_MODE_CHOICE%"=="2" (
 ) else (
     set "MANTIS_MODE=workstation"
 )
-python -c "import sys; sys.path.append('backend'); import deployment_config; deployment_config.set_deployment_mode('%MANTIS_MODE%')" >nul 2>nul
+python backend/deployment_config.py --save-launcher-mode
 if errorlevel 1 exit /b 1
 echo [%TIME%] Deployment mode set to: %MANTIS_MODE% (saved to .env)
 echo.
 
 :MODE_CONFIGURED
-for /f "tokens=*" %%i in ('python -c "import sys; sys.path.append('backend'); import deployment_config; print(deployment_config.get_deployment_mode())"') do set "MANTIS_MODE=%%i"
-if not defined MANTIS_MODE set "MANTIS_MODE=%EXISTING_MODE%"
-if not defined MANTIS_MODE set "MANTIS_MODE=workstation"
+set "RESOLVED_MODE="
+for /f "tokens=1,2" %%i in ('python backend/deployment_config.py --launcher-state') do set "RESOLVED_MODE=%%i"
+if not defined RESOLVED_MODE exit /b 1
+set "MANTIS_MODE=%RESOLVED_MODE%"
 
 echo [%TIME%] Active Deployment Mode: [%MANTIS_MODE%]
 
