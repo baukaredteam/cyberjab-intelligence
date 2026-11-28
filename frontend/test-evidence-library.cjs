@@ -30,7 +30,7 @@ async function run() {
 
     const IDS = ['id-active', 'id-locked', 'id-tombstoned', 'id-injected', 'id-error', 'id-missing',
         'id-js-url', 'id-data-url', 'id-rel-url', 'id-https-url', 'id-secret-error', 'id-unauthorized',
-        'id-http-url'];
+        'id-http-url', 'id-versions-401'];
     const listItem = (index, type) => ({
         id: IDS[index] || `id-${index}`,
         object_type: type || 'THREAT',
@@ -89,7 +89,32 @@ async function run() {
             source_url: 'https://intel.threadlinqs.com/threat/TL-2026-0009' },
         'id-http-url': { ...active, id: 'id-http-url', title: 'Http source', claims: [],
             source_url: 'http://intel.threadlinqs.com/threat/TL-2026-0010' },
+        'id-versions-401': { ...active, id: 'id-versions-401', external_id: 'TL-2026-0013',
+            title: 'Versions unauthorized', claims: [] },
     };
+    const versionItem = (record, overrides = {}) => ({
+        id: record.id, version: record.version, is_current: true, state: record.state,
+        content_hash: record.content_hash, retrieved_at: record.retrieved_at, as_of: record.as_of,
+        truncated: Boolean(record.truncated), supersedes_id: record.supersedes_id ?? null,
+        import_run_id: record.import_run_id, created_at: record.created_at, ...overrides,
+    });
+    const histories = {
+        'id-active': [
+            versionItem(active, { supersedes_id: 'id-active-v1' }),
+            versionItem(active, { id: 'id-active-v1', version: 1, is_current: false,
+                retrieved_at: '2026-11-20T08:00:00Z', supersedes_id: null, truncated: true }),
+        ],
+        'id-data-url': [
+            versionItem(records['id-data-url'], { version: 42, retrieved_at: '2020-07-07T07:07:07Z' }),
+            versionItem(records['id-data-url'], { id: 'id-data-url-v1', version: 41, is_current: false,
+                retrieved_at: '2020-07-06T07:07:07Z', supersedes_id: null }),
+        ],
+    };
+    const historyFor = id => histories[id] || (records[id] ? [versionItem(records[id])] : []);
+    const versionsFailure = new Map([['id-rel-url', 500], ['id-https-url', 404],
+        ['id-versions-401', 401]]);
+    const heldVersions = new Set();
+    const versionReleases = new Map();
 
     window.fetch = async (path, options = {}) => {
         assert(path.startsWith('/api/mssp/'), 'unexpected origin: ' + path);
@@ -113,6 +138,24 @@ async function run() {
                 return new Promise(resolve => { releases.set(offset, () => resolve(response(200, body))); });
             }
             return response(200, body);
+        }
+        const versionsMatch = path.match(/^\/api\/mssp\/intel\/evidence\/([^?]+)\/versions$/);
+        if (versionsMatch) {
+            const id = decodeURIComponent(versionsMatch[1]);
+            if (!records[id]) return response(404, { detail: 'Evidence record not found' });
+            const status = versionsFailure.get(id);
+            if (status) return response(status, { detail: 'VERSIONS_SECRET_IN_BODY' });
+            if (heldVersions.has(id)) {
+                heldVersions.delete(id);
+                return new Promise(resolve => {
+                    versionReleases.set(id, () => {
+                        const items = historyFor(id);
+                        resolve(response(200, { items, total: items.length }));
+                    });
+                });
+            }
+            const items = historyFor(id);
+            return response(200, { items, total: items.length });
         }
         const match = path.match(/^\/api\/mssp\/intel\/evidence\/([^?]+)$/);
         if (match) {
@@ -215,6 +258,26 @@ async function run() {
     assert.equal(sourceLink.textContent, 'https://intel.threadlinqs.com/threat/TL-2026-0002');
     assert.equal(sourceLink.getAttribute('href'), 'https://intel.threadlinqs.com/threat/TL-2026-0002');
 
+    assert(calls.includes('/api/mssp/intel/evidence/id-active/versions'),
+        'opening a card must request its version history separately');
+    const versionsNode = get('evidence-detail').querySelector('.evidence-versions');
+    assert(versionsNode, 'the card must carry a version history section');
+    await waitFor(() => versionsNode.querySelectorAll('tbody tr').length === 2);
+    const versionRows = versionsNode.querySelectorAll('tbody tr');
+    assert.equal(versionRows[0].children[0].textContent, '2', 'the newest version comes first');
+    assert.equal(versionRows[0].children[1].textContent, 'ACTIVE');
+    assert.equal(versionRows[0].children[3].textContent, 'Current', 'the current version must be marked');
+    assert.equal(versionRows[0].children[5].textContent, 'id-active-v1',
+        'the newer version must point at the one it supersedes');
+    assert.equal(versionRows[1].children[0].textContent, '1');
+    assert.equal(versionRows[1].children[2].textContent, '2026-11-20T08:00:00Z');
+    assert.equal(versionRows[1].children[3].textContent, '—', 'an older version is not current');
+    assert.equal(versionRows[1].children[4].textContent, 'Truncated');
+    assert.equal(versionsNode.querySelector('a, button'), null,
+        'version history is metadata, never a link or an action');
+    assert(!versionsNode.textContent.includes('Synthetic loader activity'),
+        'version history must not carry provider text');
+
     openRow('Synthetic threat 6.');
     await waitFor(() => get('evidence-detail-body').textContent.includes('Javascript source'));
     assert.equal(get('evidence-detail').querySelector('.evidence-source a'), null,
@@ -223,8 +286,12 @@ async function run() {
         'an unsafe source_url stays visible as plain text');
     assert.equal(window.__pwned, undefined);
 
+    heldVersions.add('id-data-url');
     openRow('Synthetic threat 7.');
     await waitFor(() => get('evidence-detail-body').textContent.includes('Data source'));
+    await waitFor(() => versionReleases.has('id-data-url'));
+    assert(get('evidence-detail').textContent.includes('Loading version history…'),
+        'loading must be distinct from empty and error');
     assert.equal(get('evidence-detail').querySelector('.evidence-source a'), null,
         'a data: source_url must not become an anchor');
     assert.equal(window.__pwned, undefined);
@@ -233,12 +300,27 @@ async function run() {
     await waitFor(() => get('evidence-detail-body').textContent.includes('Relative source'));
     assert.equal(get('evidence-detail').querySelector('.evidence-source a'), null,
         'a relative source_url must not become an anchor');
+    await waitFor(() => get('evidence-detail').querySelector('.evidence-versions')
+        ?.textContent.includes(UNAVAILABLE));
+    assert(get('evidence-detail-body').textContent.includes('Relative source'),
+        'a version history error must keep the card');
+    assert(!get('evidence-detail').textContent.includes('VERSIONS_SECRET_IN_BODY'),
+        'a version history error body must never reach the DOM');
 
     openRow('Synthetic threat 9.');
     await waitFor(() => get('evidence-detail-body').textContent.includes('Https source'));
+    versionReleases.get('id-data-url')();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert(!get('evidence-detail').textContent.includes('2020-07-07T07:07:07Z'),
+        'a late version response must not repaint the newer card');
     const httpsLink = get('evidence-detail').querySelector('.evidence-source a');
     assert(httpsLink, 'an https source_url must stay a link');
     assert.equal(httpsLink.getAttribute('href'), 'https://intel.threadlinqs.com/threat/TL-2026-0009');
+    await waitFor(() => get('evidence-detail').querySelector('.evidence-versions')
+        ?.textContent.includes(NOT_FOUND));
+    assert(get('evidence-detail-body').textContent.includes('Https source'),
+        'a 404 on version history must keep the card');
+    assert(get('evidence-library-dialog').open, 'a 404 on version history must not close the card');
 
     openRow('Synthetic threat 12.');
     await waitFor(() => get('evidence-detail-body').textContent.includes('Http source'));
@@ -248,6 +330,10 @@ async function run() {
 
     openRow('Synthetic threat 1.');
     await waitFor(() => get('evidence-detail-body').textContent.includes('Synthetic locked threat'));
+    await waitFor(() => get('evidence-detail').querySelector('.evidence-versions')
+        ?.textContent.includes('Only this version'));
+    assert.equal(get('evidence-detail').querySelector('.evidence-versions tbody'), null,
+        'a single version must not render a history table');
     const lockedCard = get('evidence-detail').textContent;
     assert(lockedCard.includes('Locked by the provider'), 'LOCKED must be shown as locked');
     assert(lockedCard.includes('LOCKED'));
@@ -340,6 +426,15 @@ async function run() {
     get('evidence-type').value = 'CVE';
     get('evidence-type').dispatchEvent(new window.Event('change'));
     await waitFor(() => get('evidence-message').textContent === NO_ACCESS);
+
+    get('evidence-reset').click();
+    await waitFor(() => get('evidence-list').textContent.includes('Synthetic threat 0.'));
+    openRow('Synthetic threat 13.');
+    await waitFor(() => !get('evidence-library-dialog').open && get('evidence-library-nav').hidden);
+    assert(!window.document.body.textContent.includes('VERSIONS_SECRET_IN_BODY'),
+        'a versions 401 body must never reach the DOM');
+    assert(!window.document.body.textContent.includes('Synthetic loader campaign'),
+        'a versions 401 must clear the previous card');
 
     user = { id: 'bravo' };
     window.dispatchEvent(new window.CustomEvent('mantis:identity', { detail: { id: user.id } }));

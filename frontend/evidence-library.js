@@ -7,6 +7,9 @@
     const NO_ACCESS = 'You do not have access to the evidence library.';
     const UNAVAILABLE = 'The evidence library is unavailable.';
     const REFUSED = 'The request was rejected.';
+    const VERSIONS_LOADING = 'Loading version history…';
+    const VERSIONS_ONLY = 'Only this version';
+    const VERSIONS_NONE = 'No version history was returned.';
     const PROVENANCE = [
         ['Type', 'object_type'], ['External ID', 'external_id'], ['Version', 'version'],
         ['State', 'state'], ['Trust level', 'trust_level'], ['Provider', 'provider_id'],
@@ -26,6 +29,8 @@
     let query = '';
     let listToken = 0;
     let detailToken = 0;
+    let versionsHost = null;
+    let versionsData = null;
     let suppressedClose = 0;
     const current = version => version === generation && userId === window.MantisAuth?.getUser()?.id;
 
@@ -74,6 +79,8 @@
         objectType = '';
         listToken += 1;
         detailToken += 1;
+        versionsHost = null;
+        versionsData = null;
         nav.hidden = true;
         clearView();
         if (dialog?.open) { suppressedClose += 1; dialog.close(); }
@@ -298,6 +305,74 @@
         node.hidden = false;
     }
 
+    function paintVersions() {
+        const host = versionsHost;
+        if (!host || !host.isConnected) return;
+        host.replaceChildren(element('h4', null, 'Version history'));
+        if (!versionsData || versionsData.status === 'loading') {
+            host.append(element('p', 'evidence-note', VERSIONS_LOADING));
+            return;
+        }
+        if (versionsData.status === 'error') {
+            host.append(element('p', 'evidence-error', versionsData.message));
+            return;
+        }
+        if (versionsData.items.length < 2) {
+            host.append(element('p', 'evidence-note',
+                versionsData.items.length ? VERSIONS_ONLY : VERSIONS_NONE));
+            return;
+        }
+        const table = element('table', 'evidence-table');
+        const head = element('thead');
+        const headRow = element('tr');
+        for (const label of ['Version', 'State', 'Retrieved', 'Current', 'Truncated', 'Supersedes']) {
+            const th = element('th', null, label);
+            th.scope = 'col';
+            headRow.append(th);
+        }
+        head.append(headRow);
+        const body = element('tbody');
+        for (const item of versionsData.items) {
+            const row = element('tr');
+            cell(row, String(item.version));
+            cell(row, item.state || '—');
+            cell(row, item.retrieved_at || '—');
+            cell(row, item.is_current ? 'Current' : '—');
+            cell(row, item.truncated ? 'Truncated' : '—');
+            cell(row, item.supersedes_id || '—', 'evidence-id');
+            body.append(row);
+        }
+        table.append(head, body);
+        host.append(table);
+    }
+
+    function versionsSection(mount) {
+        const host = element('section', 'evidence-versions');
+        host.setAttribute('aria-label', 'Version history');
+        mount.append(host);
+        versionsHost = host;
+        paintVersions();
+    }
+
+    async function loadVersions(id, version, token) {
+        versionsHost = null;
+        versionsData = { status: 'loading', items: [], message: '' };
+        try {
+            const result = await request('intel/evidence/' + encodeURIComponent(id) + '/versions');
+            if (!current(version) || token !== detailToken) return;
+            versionsData = {
+                status: 'ready',
+                items: Array.isArray(result?.items) ? result.items : [],
+                message: '',
+            };
+        } catch (error) {
+            if (!current(version) || token !== detailToken) return;
+            if (error.status === 401) { reset(); return; }
+            versionsData = { status: 'error', items: [], message: errorText(error) };
+        }
+        paintVersions();
+    }
+
     function stateNotice(mount, data) {
         if (data.state === 'LOCKED') {
             mount.append(element('p', 'evidence-state evidence-locked',
@@ -318,12 +393,15 @@
         stateNotice(mount, data);
         if (data.state === 'TOMBSTONED') {
             addFacts(mount, data, PROVENANCE.concat([['Deleted at', 'deleted_at'], ['Deleted by', 'deleted_by']]));
+            versionsSection(mount);
             textBlock(mount, 'Summary', 'Text was removed.');
             textBlock(mount, 'Body', 'Text was removed.');
         } else if (data.state === 'LOCKED') {
             addFacts(mount, data, PROVENANCE.concat([['Truncated', 'truncated']]));
+            versionsSection(mount);
         } else {
             addFacts(mount, data, PROVENANCE.concat([['Truncated', 'truncated']]));
+            versionsSection(mount);
             textBlock(mount, 'Summary', data.summary);
             textBlock(mount, 'Body', data.body);
         }
@@ -364,6 +442,7 @@
         dialog.querySelector('#evidence-fields').hidden = true;
         dialog.querySelector('#evidence-freshness').hidden = true;
         claimsMessage.textContent = '';
+        loadVersions(id, version, token);
         try {
             const data = await request('intel/evidence/' + encodeURIComponent(id));
             if (!current(version) || token !== detailToken) return;
