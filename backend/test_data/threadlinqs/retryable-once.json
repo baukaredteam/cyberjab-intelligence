@@ -1,0 +1,53 @@
+{
+  "fixture": "retryable-once",
+  "description": "Hand-authored transient tool error followed by a successful read; the adapter retries once.",
+  "selection": {"threat_ids": ["TL-2026-0008"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "isError": true,
+        "content": [{"type": "text", "text": "Transient synthetic upstream error."}],
+        "structuredContent": {
+          "error": {
+            "code": "upstream_overloaded",
+            "message": "Synthetic upstream overload.",
+            "retryable": true,
+            "retry_after_s": 1
+          }
+        }
+      },
+      {
+        "content": [{"type": "text", "text": "Synthetic retryable fixture succeeded."}],
+        "structuredContent": {
+          "threats": [
+            {
+              "id": "TL-2026-0008",
+              "title": "Synthetic retryable threat",
+              "summary": "Synthetic content returned after one retry.",
+              "severity": "medium",
+              "category": "PHISHING",
+              "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0008",
+              "license_class": "QUOTE_CITE_ATTRIBUTION",
+              "locked": false
+            }
+          ],
+          "missing": [],
+          "page": {"returned": 1, "has_more": false},
+          "meta": {
+            "as_of": "2026-11-26T12:00:00Z",
+            "freshness": [{"source": "threats", "status": "ok"}],
+            "truncated": [],
+            "partial": [],
+            "notes": [],
+            "spend": []
+          }
+        }
+      }
+    ]
+  }
+}

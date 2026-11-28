@@ -1,0 +1,27 @@
+{
+  "fixture": "api-cap-reached",
+  "description": "Hand-authored daily API cap refusal with used/cap/reset; never retried.",
+  "selection": {"threat_ids": ["TL-2026-0007"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "isError": true,
+        "content": [{"type": "text", "text": "Daily API cap reached."}],
+        "structuredContent": {
+          "error": {
+            "code": "api_cap_reached",
+            "message": "Daily API cap reached.",
+            "retryable": false,
+            "retry_after_s": 3600,
+            "details": {"used": 500, "cap": 500, "reset_at": "2026-11-27T00:00:00Z"}
+          }
+        }
+      }
+    ]
+  }
+}

@@ -147,3 +147,4 @@ backend/data/tools/
 /backend/scripts
 backend/scripts/test_opendir_hunt.py
 /backend/customer_private/
+/backend/cyberjab_shared/

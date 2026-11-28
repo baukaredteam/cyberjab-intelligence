@@ -1,0 +1,42 @@
+{
+  "fixture": "threat-locked",
+  "description": "Hand-authored locked threat: a successful read with no unlocked content.",
+  "selection": {"threat_ids": ["TL-2026-0003"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "content": [{"type": "text", "text": "Synthetic locked threat fixture."}],
+        "structuredContent": {
+          "threats": [
+            {
+              "id": "TL-2026-0003",
+              "title": "Synthetic locked threat",
+              "summary": "",
+              "severity": "medium",
+              "category": "RANSOMWARE",
+              "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0003",
+              "license_class": "QUOTE_CITE_ATTRIBUTION",
+              "locked": true,
+              "unlock": {"code": "SYNTH-UNLOCK", "reset_at": "2026-11-27T00:00:00Z"}
+            }
+          ],
+          "missing": [],
+          "page": {"returned": 1, "has_more": false},
+          "meta": {
+            "as_of": "2026-11-26T12:00:00Z",
+            "freshness": [{"source": "threats", "status": "ok"}],
+            "truncated": [],
+            "partial": [],
+            "notes": [],
+            "spend": []
+          }
+        }
+      }
+    ]
+  }
+}
