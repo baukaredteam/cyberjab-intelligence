@@ -176,8 +176,10 @@
 
     function selectCustomer(kind, customer) {
         selected = { id: customer.id, display_name: customer.display_name };
-        for (const other of ['inventory', 'pir']) markPressed(other);
-        views[kind].contentOffset = 0;
+        for (const other of ['inventory', 'pir']) {
+            markPressed(other);
+            views[other].contentOffset = 0;
+        }
         reload(kind, generation);
     }
 
