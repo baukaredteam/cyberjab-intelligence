@@ -169,7 +169,9 @@ consulted; M4 decides relevance per customer.
 ### Tables
 
 Schema version 1, WAL, foreign keys, 5 s busy timeout, transactional
-initialization, unknown version fails closed.
+initialization, unknown version fails closed. Version 1 is the first schema:
+pre-release databases are recreated from scratch and there is no migration
+path.
 
 #### `providers`
 
@@ -212,6 +214,7 @@ object_type, external_id)`.
 | `title` | Bounded text, ≤500 chars |
 | `summary` | Bounded quoted text, ≤4000 chars |
 | `body` | Optional quoted text for a detection rule, ≤20000 chars; `NULL` otherwise |
+| `fields_json` | Bounded provider values, ≤ 20 KB, default `'{}'`; excess values are dropped and the record is flagged `truncated` |
 | `source_url` | Documented provider page, https only, or `NULL` |
 | `attribution` | `Threadlinqs Intelligence` plus the source URL |
 | `published_at`, `provider_updated_at` | Provider timestamps when the documented field exists, else `NULL` |
@@ -242,7 +245,9 @@ clears it explicitly. This keeps a takedown effective across later runs.
 (`PROPOSED`/`ACCEPTED`/`REJECTED`), `created_at`.
 
 Unique `(evidence_id, subject_type, subject_value, predicate, object_type,
-object_value)`. No reliability or credibility column: Admiralty is M4.
+object_value)`: uniqueness is scoped to one evidence version. Cross-version
+claim deduplication is M4. No reliability or credibility column: Admiralty is
+M4.
 
 Claims imported by the adapter default to `PROPOSED`. M3 does not add a review
 UI; an analyst acceptance API is M4. This prevents provider claims from silently
@@ -252,20 +257,22 @@ becoming trusted knowledge.
 
 `provider_id`, `window_start`, `window_end`, `calls`, `credits_spent`,
 `updated_at`; PK `(provider_id, window_start)`. Populated from `account` before a
-live run and from `meta.spend` after each call. Advisory only; the provider
+live run and from `meta.spend` after each call. The two sources can overlap, so a
+reader takes the latest snapshot and never sums them. Advisory only; the provider
 enforces the real cap.
 
 #### `shared_audit`
 
 `sequence`, `id`, `actor_id`, `action`, `decision`, `entity_type`, `entity_id`,
 `import_run_id`, `request_id`, `timestamp`, `detail_code`. Append-only triggers;
-no titles, summaries, rule text or keys.
+no titles, summaries, rule text or keys. M3 writes only `allow` decisions;
+`deny` events are M4.
 
 ### Normalization and dedup
 
 Identity:
 
-- threats: the stable `TL-YYYY-NNNN` id, lowercased as supplied but not altered;
+- threats: the stable `TL-YYYY-NNNN` id, matched case-insensitively and stored uppercase; input case never changes identity;
 - actors/entities/campaigns: the provider's canonical name or id as returned by
   `resolve_entity`/`get_actor`/`get_entity`;
 - CVEs: uppercase `CVE-YYYY-NNNN`;
@@ -286,9 +293,15 @@ Outcomes:
   `supersedes_id` set, `UPDATED`;
 - duplicate claim key → ignored, not duplicated;
 - `title`, `summary` or `body` longer than its bound is truncated, and the record
-  is flagged `truncated=true`; truncation is not treated as complete content;
+  is flagged `truncated=true`; `truncated=true` means the content is incomplete
+  for any reason, our bound or the provider's own metadata, and the details
+  stay in `freshness_json`; truncation is not treated as complete content;
 - locked object → `LOCKED` evidence row with no claims; never treated as
   `MISSING` or empty;
+- `records_accepted` includes `CREATED`, `UPDATED`, `UNCHANGED` and `LOCKED`;
+  `SUCCEEDED` with a `LOCKED` row is a successful read, not an absence of the
+  object; a completed run where `accepted=0` and `rejected>0`, with no contract
+  or transport error, ends `PARTIAL`;
 - tombstoned identity → skipped with outcome `TOMBSTONED`; M3 has no clear or
   restore path, so a later import cannot resurrect it;
 - invalid or restricted input → `REJECTED` with a reason code and no evidence:
@@ -445,10 +458,13 @@ is 1–20 and `max_records` is 1–200; larger values are `422`, not clamped
 silently.
 
 Run status semantics: `REFUSED` means no record was accepted (auth, tier, plan,
-budget or disabled live mode); `PARTIAL` means at least one record was accepted
-and the run later stopped on a limit, refusal, truncation or schema mismatch;
-`FAILED` means no usable result and an unexpected contract or transport error.
-`SUCCEEDED` requires a complete, non-truncated result set within the limits.
+budget or disabled live mode). `PARTIAL` means the run stopped on a limit,
+refusal, truncation or metadata flag after storing at least one record, or
+completed with `accepted=0` and `rejected>0` without a contract error. `FAILED`
+means no usable result: an unexpected contract or transport error, including a
+schema mismatch, or a limit or deadline hit before any record was stored.
+`SUCCEEDED` requires a complete, non-truncated result set within the limits and
+at least one accepted record, or an empty selection result.
 
 There is no API that flips `live_enabled`; it is a deliberate server-side
 configuration change, separate from any request. There is also no clear/restore
@@ -552,8 +568,9 @@ Feed text is data, never instruction or authorization:
     outbound connection.
 21. The database has no credential column, and the configured key value never
     appears in any stored row, log line or error response.
-22. An import run that reaches its record or call limit stops with `PARTIAL` and
-    a machine-readable `reason_code`.
+22. An import run that reaches its record or call limit stops with a
+    machine-readable `reason_code`: `PARTIAL` if it already stored a record,
+    otherwise `FAILED`.
 23. A tombstoned identity is not recreated by a later import; the text stays
     empty and the audit keeps the identifier.
 24. A selection with a URL, a tool name, a key, 17 threat ids or an oversized

@@ -1,0 +1,50 @@
+{
+  "fixture": "threat-minimal",
+  "description": "Hand-authored minimal threat dossier with one source-label attribution. Not a corpus copy.",
+  "selection": {"threat_ids": ["TL-2026-0001"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "content": [{"type": "text", "text": "Synthetic minimal threat fixture."}],
+        "structuredContent": {
+          "threats": [
+            {
+              "id": "TL-2026-0001",
+              "title": "Synthetic ransomware intrusion",
+              "summary": "Synthetic summary used to verify bounded ingestion and provenance.",
+              "severity": "high",
+              "category": "RANSOMWARE",
+              "published_at": "2026-11-20T10:00:00Z",
+              "updated_at": "2026-11-21T10:00:00Z",
+              "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0001",
+              "license_class": "QUOTE_CITE_ATTRIBUTION",
+              "attribution": {
+                "actor": {
+                  "name": "Synthetic Bear",
+                  "basis": "source_label",
+                  "assessment": {"state": "unassessed"}
+                }
+              },
+              "locked": false
+            }
+          ],
+          "missing": [],
+          "page": {"returned": 1, "has_more": false},
+          "meta": {
+            "as_of": "2026-11-26T12:00:00Z",
+            "freshness": [{"source": "threats", "status": "ok"}],
+            "truncated": [],
+            "partial": [],
+            "notes": [],
+            "spend": []
+          }
+        }
+      }
+    ]
+  }
+}

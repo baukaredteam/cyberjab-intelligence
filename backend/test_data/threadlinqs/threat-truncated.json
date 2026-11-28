@@ -1,0 +1,41 @@
+{
+  "fixture": "threat-truncated",
+  "description": "Hand-authored threat whose provider metadata reports truncated and partial content.",
+  "selection": {"threat_ids": ["TL-2026-0004"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "content": [{"type": "text", "text": "Synthetic truncated threat fixture."}],
+        "structuredContent": {
+          "threats": [
+            {
+              "id": "TL-2026-0004",
+              "title": "Synthetic partially available threat",
+              "summary": "Synthetic summary that the provider marked as cut.",
+              "severity": "low",
+              "category": "VULNERABILITY",
+              "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0004",
+              "license_class": "QUOTE_CITE_ATTRIBUTION",
+              "locked": false
+            }
+          ],
+          "missing": [],
+          "page": {"returned": 1, "has_more": false},
+          "meta": {
+            "as_of": "2026-11-26T11:00:00Z",
+            "freshness": [{"source": "threats", "status": "stale", "age_h": 18}],
+            "truncated": ["threats[0].summary"],
+            "partial": ["description"],
+            "notes": ["Synthetic provider-side truncation."],
+            "spend": []
+          }
+        }
+      }
+    ]
+  }
+}

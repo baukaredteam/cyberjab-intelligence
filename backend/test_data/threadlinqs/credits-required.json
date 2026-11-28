@@ -1,0 +1,26 @@
+{
+  "fixture": "credits-required",
+  "description": "Hand-authored credits_required refusal with a reset time; never retried.",
+  "selection": {"threat_ids": ["TL-2026-0006"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "isError": true,
+        "content": [{"type": "text", "text": "Not enough TL Creds for this call."}],
+        "structuredContent": {
+          "error": {
+            "code": "credits_required",
+            "message": "Not enough TL Creds.",
+            "retryable": false,
+            "details": {"cost": 5, "reset_at": "2026-11-27T05:00:00Z"}
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "fixture": "threat-techniques-iocs",
+  "description": "Hand-authored threat with ATT&CK techniques, indicators and a source-label actor.",
+  "selection": {"threat_ids": ["TL-2026-0002"]},
+  "responses": {
+    "initialize": {
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {"name": "threadlinqs-intelligence", "version": "9.0.0"},
+      "capabilities": {"tools": {"listChanged": false}}
+    },
+    "get_threat": [
+      {
+        "content": [{"type": "text", "text": "Synthetic threat fixture with techniques and indicators."}],
+        "structuredContent": {
+          "threats": [
+            {
+              "id": "TL-2026-0002",
+              "title": "Synthetic loader campaign",
+              "summary": "Synthetic loader activity used for mapping tests.",
+              "severity": "critical",
+              "category": "APT",
+              "published_at": "2026-11-18T08:00:00Z",
+              "updated_at": "2026-11-24T09:30:00Z",
+              "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0002",
+              "license_class": "QUOTE_CITE_ATTRIBUTION",
+              "attribution": {
+                "actor": {
+                  "name": "Synthetic Bear",
+                  "basis": "source_label",
+                  "assessment": {"state": "researched"}
+                }
+              },
+              "techniques": [
+                {"id": "T1486", "name": "Data Encrypted for Impact"},
+                {"id": "T1059.001", "name": "PowerShell"}
+              ],
+              "iocs": [
+                {"type": "domain", "value": "Evil.Example.COM."},
+                {"type": "ip", "value": "2001:0db8:0000:0000:0000:0000:0000:0001"},
+                {"type": "sha256", "value": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"}
+              ],
+              "locked": false
+            }
+          ],
+          "missing": [],
+          "page": {"returned": 1, "has_more": false},
+          "meta": {
+            "as_of": "2026-11-26T12:00:00Z",
+            "freshness": [{"source": "threats", "status": "ok"}],
+            "truncated": [],
+            "partial": [],
+            "notes": [],
+            "spend": []
+          }
+        }
+      }
+    ]
+  }
+}
