@@ -558,10 +558,13 @@ Feed text is data, never instruction or authorization:
 ## Customer relevance for evidence
 
 The shared intel store and the customer context store stay separate; there is no
-foreign key across them. An imported record is connected to a customer only
-through a resolved lookup performed by the customer context service, and the
+foreign key across them. The evidence routes below resolve an imported record
+through the customer context service before an assessment is written, and the
 relevance row lives in `relevance_assessments` exactly as in M2 (append-only,
-inventory revision recorded, M2 arithmetic reused).
+inventory revision recorded, M2 arithmetic reused). The M2 PIR route is
+unchanged: it still accepts `claim_id` or `evidence_record_id` as an opaque
+pointer and does not resolve it against the shared store; validating that
+pointer there is a separate M2 follow-up.
 
 1. `GET /api/mssp/customers/{customer_id}/evidence/{evidence_id}/relevance`
    requires a workforce session and the customer grant. It returns
@@ -569,7 +572,8 @@ inventory revision recorded, M2 arithmetic reused).
    only `id`, `provider_id`, `tool_name`, `object_type`, `external_id`,
    `version`, `title`, `state`, `content_hash`, `as_of`, `retrieved_at`,
    `freshness`, `source_url`, `license_class`, `attribution`, `truncated` and
-   `supersedes_id` — never summary, body, fields, claims or provider text — and
+   `supersedes_id` — never summary, body, fields or claims; `title` and
+   `attribution` are provider text and are returned as data only — and
    `items` use the M2 relevance view. A missing or `TOMBSTONED` record returns
    `404 Evidence record not found`; a foreign customer returns the uniform
    customer `404`.

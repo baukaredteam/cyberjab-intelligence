@@ -790,6 +790,54 @@ def scenario_unknown_version():
     print("Unknown context.db schema version: 503, no schema write: PASS")
 
 
+def scenario_evidence_unavailable():
+    from unittest.mock import patch
+    import auth_service as auth
+    from fastapi.testclient import TestClient
+    from customer_registry import CustomerRegistry
+    from customer_context import CustomerContext
+
+    private = Path("customer_private")
+    private.mkdir(exist_ok=True)
+    registry = CustomerRegistry(private / "registry.db", auth.get_user_by_id)
+
+    def unavailable(evidence_id):
+        raise RuntimeError("fixture shared evidence unavailable")
+
+    context = CustomerContext(private / "context.db", auth.get_user_by_id, registry.open,
+                              now=lambda: FIXED_NOW, grant_lookup=registry.administration,
+                              evidence_lookup=unavailable)
+    password = os.environ["CTI24_FIXTURE_PASSWORD"]
+
+    def login(client, name):
+        response = client.post("/api/auth/login", json={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        token = response.json()["token"]
+        client.cookies.clear()
+        return {"Authorization": "Bearer " + token}
+
+    with patch("socket.getaddrinfo", side_effect=AssertionError("External DNS forbidden")):
+        with TestClient(app_for(registry, context)) as client:
+            auth.create_user("alpha", password)
+            ids = {name: auth.get_user_by_username(name)["id"]
+                   for name in ["admin", "alpha"]}
+            admin = login(client, "admin")
+            alpha = login(client, "alpha")
+            assert client.put("/api/mssp/admin/create-permissions/" + ids["alpha"], headers=admin,
+                              json={"enabled": True}).status_code == 200
+            customer = client.post("/api/mssp/customers", headers=alpha,
+                                   json={"display_name": "Synthetic Evidence Failure"}).json()["id"]
+            response = client.get(
+                "/api/mssp/customers/%s/evidence/%s/relevance" % (customer, uuid4()),
+                headers={**alpha, "X-Request-ID": "cti31-evidence-503"})
+            assert response.status_code == 503, response.text
+            assert response.json() == {"detail": "Customer context unavailable"}
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["x-request-id"] == "cti31-evidence-503"
+            assert "fixture shared evidence unavailable" not in response.text
+    print("Evidence lookup RuntimeError: fixed 503 without exception text: PASS")
+
+
 def scenario_legacy():
     from unittest.mock import patch
     import auth_service as auth
@@ -931,6 +979,9 @@ class ContextHTTPTests(unittest.TestCase):
     def test_unknown_schema_version_returns_503(self):
         self.run_scenario("--unknown-version")
 
+    def test_evidence_lookup_failure_returns_fixed_503(self):
+        self.run_scenario("--evidence-unavailable")
+
     def test_version_one_store_without_relevance_upgrades_over_http(self):
         self.run_scenario("--legacy")
 
@@ -940,6 +991,8 @@ if __name__ == "__main__":
         scenario("--reopen" in sys.argv)
     elif "--unknown-version" in sys.argv:
         scenario_unknown_version()
+    elif "--evidence-unavailable" in sys.argv:
+        scenario_evidence_unavailable()
     elif "--legacy" in sys.argv:
         scenario_legacy()
     else:
