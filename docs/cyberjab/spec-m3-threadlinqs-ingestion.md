@@ -257,7 +257,8 @@ becoming trusted knowledge.
 
 `provider_id`, `window_start`, `window_end`, `calls`, `credits_spent`,
 `updated_at`; PK `(provider_id, window_start)`. Populated from `account` before a
-live run and from `meta.spend` after each call. Advisory only; the provider
+live run and from `meta.spend` after each call. The two sources can overlap, so a
+reader takes the latest snapshot and never sums them. Advisory only; the provider
 enforces the real cap.
 
 #### `shared_audit`
@@ -457,10 +458,13 @@ is 1–20 and `max_records` is 1–200; larger values are `422`, not clamped
 silently.
 
 Run status semantics: `REFUSED` means no record was accepted (auth, tier, plan,
-budget or disabled live mode); `PARTIAL` means at least one record was accepted
-and the run later stopped on a limit, refusal, truncation or schema mismatch;
-`FAILED` means no usable result and an unexpected contract or transport error.
-`SUCCEEDED` requires a complete, non-truncated result set within the limits.
+budget or disabled live mode). `PARTIAL` means the run stopped on a limit,
+refusal, truncation or metadata flag after storing at least one record, or
+completed with `accepted=0` and `rejected>0` without a contract error. `FAILED`
+means no usable result: an unexpected contract or transport error, including a
+schema mismatch, or a limit or deadline hit before any record was stored.
+`SUCCEEDED` requires a complete, non-truncated result set within the limits and
+at least one accepted record, or an empty selection result.
 
 There is no API that flips `live_enabled`; it is a deliberate server-side
 configuration change, separate from any request. There is also no clear/restore
@@ -564,8 +568,9 @@ Feed text is data, never instruction or authorization:
     outbound connection.
 21. The database has no credential column, and the configured key value never
     appears in any stored row, log line or error response.
-22. An import run that reaches its record or call limit stops with `PARTIAL` and
-    a machine-readable `reason_code`.
+22. An import run that reaches its record or call limit stops with a
+    machine-readable `reason_code`: `PARTIAL` if it already stored a record,
+    otherwise `FAILED`.
 23. A tombstoned identity is not recreated by a later import; the text stays
     empty and the audit keeps the identifier.
 24. A selection with a URL, a tool name, a key, 17 threat ids or an oversized
