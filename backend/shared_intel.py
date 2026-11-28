@@ -1333,6 +1333,29 @@ class SharedIntel:
                     "WHERE evidence_id=? ORDER BY rowid", (canonical,))]
             return self._evidence_dict(row, claims)
 
+    def list_evidence_versions(self, actor, evidence_id, request_id=None):
+        canonical = self._uuid(evidence_id)
+        if canonical is None:
+            raise SharedIntelError(404, "Evidence record not found", "NOT_FOUND")
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT provider_id, object_type, external_id FROM evidence_records "
+                "WHERE id=? AND provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+            if row is None:
+                raise SharedIntelError(404, "Evidence record not found", "NOT_FOUND")
+            rows = db.execute(
+                "SELECT id, version, is_current, state, content_hash, retrieved_at, as_of, "
+                "truncated, supersedes_id, import_run_id, created_at FROM evidence_records "
+                "WHERE provider_id=? AND object_type=? AND external_id=? ORDER BY version DESC",
+                (row["provider_id"], row["object_type"], row["external_id"])).fetchall()
+            items = []
+            for item in rows:
+                record = dict(item)
+                record["is_current"] = bool(record["is_current"])
+                record["truncated"] = bool(record["truncated"])
+                items.append(record)
+            return {"items": items, "total": len(items)}
+
     def tombstone(self, actor, evidence_id, request_id=None):
         canonical = self._uuid(evidence_id)
         if canonical is None:
