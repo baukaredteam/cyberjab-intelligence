@@ -28,6 +28,9 @@ APPLICABILITY_VALUES = ("MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN"
 ALIGNMENT_VALUES = ("ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN")
 SCOPE_COLUMNS = ("telemetry_instance_id", "telemetry_domain_id",
                  "telemetry_log_source_type_id", "telemetry_event_category_id")
+EVIDENCE_FIELDS = ("id", "provider_id", "tool_name", "object_type", "external_id", "version",
+                   "title", "state", "content_hash", "as_of", "retrieved_at", "freshness",
+                   "source_url", "license_class", "attribution", "truncated", "supersedes_id")
 
 
 class ContextError(Exception):
@@ -187,11 +190,13 @@ for _table in ("revision_bindings", "revision_log_sources", "revision_categories
 
 
 class CustomerContext:
-    def __init__(self, path, user_lookup, registry_open, max_age_days=90, now=None, grant_lookup=None):
+    def __init__(self, path, user_lookup, registry_open, max_age_days=90, now=None, grant_lookup=None,
+                 evidence_lookup=None):
         self.path = Path(path)
         self.user_lookup = user_lookup
         self.registry_open = registry_open
         self.grant_lookup = grant_lookup
+        self.evidence_lookup = evidence_lookup
         self.max_age_days = int(max_age_days)
         self._now = now or (lambda: datetime.now(timezone.utc))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -1228,11 +1233,7 @@ class CustomerContext:
                 "event_category_id": row["telemetry_event_category_id"]}
 
     @staticmethod
-    def _relevance_payload(body):
-        body = _mapping(body, "relevance assessment", {
-            "claim_id", "evidence_record_id", "pir_revision_id", "applicability", "pir_alignment",
-            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
-
+    def _relevance_dimensions(body):
         def identifier(value, label):
             canonical = _canonical_uuid(value)
             if canonical is None:
@@ -1242,10 +1243,6 @@ class CustomerContext:
         def optional(value, label):
             return None if value is None else identifier(value, label)
 
-        claim = optional(body.get("claim_id"), "claim_id")
-        evidence = optional(body.get("evidence_record_id"), "evidence_record_id")
-        if (claim is None) == (evidence is None):
-            raise ContextError(422, "Exactly one of claim_id and evidence_record_id is required", "VALIDATION")
         applicability = body.get("applicability")
         alignment = body.get("pir_alignment")
         feasibility = body.get("telemetry_feasibility")
@@ -1264,11 +1261,32 @@ class CustomerContext:
                 scope_fields[column] = identifier(scope.get(key), "telemetry_scope." + key)
             scope_fields["telemetry_event_category_id"] = optional(
                 scope.get("event_category_id"), "telemetry_scope.event_category_id")
-        return {"claim_id": claim, "evidence_record_id": evidence,
-                "pir_revision_id": body.get("pir_revision_id"), "applicability": applicability,
-                "pir_alignment": alignment, "telemetry_feasibility": feasibility,
+        return {"applicability": applicability, "pir_alignment": alignment,
+                "telemetry_feasibility": feasibility,
                 "rationale": _text(body.get("rationale"), "rationale", 2000),
                 "supersedes_id": optional(body.get("supersedes_id"), "supersedes_id"), **scope_fields}
+
+    @staticmethod
+    def _relevance_payload(body):
+        body = _mapping(body, "relevance assessment", {
+            "claim_id", "evidence_record_id", "pir_revision_id", "applicability", "pir_alignment",
+            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
+
+        def reference(value, label):
+            if value is None:
+                return None
+            canonical = _canonical_uuid(value)
+            if canonical is None:
+                raise ContextError(422, "Invalid " + label, "VALIDATION")
+            return canonical
+
+        claim = reference(body.get("claim_id"), "claim_id")
+        evidence = reference(body.get("evidence_record_id"), "evidence_record_id")
+        if (claim is None) == (evidence is None):
+            raise ContextError(422, "Exactly one of claim_id and evidence_record_id is required", "VALIDATION")
+        return {"claim_id": claim, "evidence_record_id": evidence,
+                "pir_revision_id": body.get("pir_revision_id"),
+                **CustomerContext._relevance_dimensions(body)}
 
     @staticmethod
     def _current_verified(db, customer_id):
@@ -1373,6 +1391,48 @@ class CustomerContext:
                 "created_at": row["created_at"], "created_by": row["created_by"]})
         return items
 
+    def _store_relevance(self, db, assessment_id, customer, pir, fields, actor, audit_fields):
+        if fields["pir_revision_id"] is None:
+            if pir["active_revision_id"] is None:
+                raise ContextError(409, "PIR has no active revision", "CONFLICT")
+            revision_id = pir["active_revision_id"]
+        else:
+            revision_id = _canonical_uuid(fields["pir_revision_id"])
+            if revision_id is None:
+                raise ContextError(422, "Invalid pir_revision_id", "VALIDATION")
+        revision = db.execute("SELECT * FROM pir_revisions WHERE id=? AND pir_id=?",
+                              (revision_id, pir["id"])).fetchone()
+        if revision is None:
+            raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
+        if fields["supersedes_id"] is not None:
+            prior = db.execute(
+                "SELECT r.pir_id FROM relevance_assessments s JOIN pir_revisions r ON r.id=s.pir_revision_id "
+                "WHERE s.id=? AND s.customer_id=?", (fields["supersedes_id"], customer)).fetchone()
+            if prior is None or prior["pir_id"] != pir["id"]:
+                raise ContextError(422, "Unknown superseded assessment", "VALIDATION")
+        current = self._current_verified(db, customer)
+        if current is not None:
+            self._validate_telemetry_scope(db, current["id"], fields)
+        recorded = dict(fields, inventory_revision_id=current["id"] if current is not None else None)
+        active = (pir["active_revision_id"] == revision["id"]
+                  and self._pir_status(pir, revision) == "ACTIVE")
+        codes = self._relevance_effective(db, recorded, current, active)[2]
+        db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
+                   "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
+                   "inventory_revision_id,reason_code,supersedes_id,telemetry_instance_id,"
+                   "telemetry_domain_id,telemetry_log_source_type_id,telemetry_event_category_id,"
+                   "created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (assessment_id, customer, revision["id"], fields["evidence_record_id"],
+                    fields["claim_id"], fields["applicability"], fields["pir_alignment"],
+                    fields["telemetry_feasibility"], fields["rationale"],
+                    current["id"] if current is not None else None, codes[0] if codes else None,
+                    fields["supersedes_id"], fields["telemetry_instance_id"],
+                    fields["telemetry_domain_id"], fields["telemetry_log_source_type_id"],
+                    fields["telemetry_event_category_id"], self.now(), actor))
+        audit_fields.update(entity_id=assessment_id, revision=revision["revision"])
+        row = db.execute("SELECT * FROM relevance_assessments WHERE id=?", (assessment_id,)).fetchone()
+        return self._relevance_views(db, [row], pir)[0]
+
     def create_relevance_assessment(self, actor, customer_id, pir_id, body, request_id=None):
         assessment_id = str(uuid4())
         audit_fields = {}
@@ -1383,46 +1443,80 @@ class CustomerContext:
             fields = self._relevance_payload(body)
             customer = _canonical_uuid(customer_id)
             pir = self._pir_row(db, customer, pir_id)
-            if fields["pir_revision_id"] is None:
-                if pir["active_revision_id"] is None:
-                    raise ContextError(409, "PIR has no active revision", "CONFLICT")
-                revision_id = pir["active_revision_id"]
-            else:
-                revision_id = _canonical_uuid(fields["pir_revision_id"])
-                if revision_id is None:
-                    raise ContextError(422, "Invalid pir_revision_id", "VALIDATION")
-            revision = db.execute("SELECT * FROM pir_revisions WHERE id=? AND pir_id=?",
-                                  (revision_id, pir["id"])).fetchone()
-            if revision is None:
-                raise ContextError(409, "PIR revision not found in this PIR", "CONFLICT")
-            if fields["supersedes_id"] is not None:
-                prior = db.execute(
-                    "SELECT r.pir_id FROM relevance_assessments s JOIN pir_revisions r ON r.id=s.pir_revision_id "
-                    "WHERE s.id=? AND s.customer_id=?", (fields["supersedes_id"], customer)).fetchone()
-                if prior is None or prior["pir_id"] != pir["id"]:
-                    raise ContextError(422, "Unknown superseded assessment", "VALIDATION")
-            current = self._current_verified(db, customer)
-            if current is not None:
-                self._validate_telemetry_scope(db, current["id"], fields)
-            recorded = dict(fields, inventory_revision_id=current["id"] if current is not None else None)
-            active = (pir["active_revision_id"] == revision["id"]
-                      and self._pir_status(pir, revision) == "ACTIVE")
-            codes = self._relevance_effective(db, recorded, current, active)[2]
-            db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
-                       "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
-                       "inventory_revision_id,reason_code,supersedes_id,telemetry_instance_id,"
-                       "telemetry_domain_id,telemetry_log_source_type_id,telemetry_event_category_id,"
-                       "created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       (assessment_id, customer, revision["id"], fields["evidence_record_id"],
-                        fields["claim_id"], fields["applicability"], fields["pir_alignment"],
-                        fields["telemetry_feasibility"], fields["rationale"],
-                        current["id"] if current is not None else None, codes[0] if codes else None,
-                        fields["supersedes_id"], fields["telemetry_instance_id"],
-                        fields["telemetry_domain_id"], fields["telemetry_log_source_type_id"],
-                        fields["telemetry_event_category_id"], self.now(), actor))
-            audit_fields.update(entity_id=assessment_id, revision=revision["revision"])
-            row = db.execute("SELECT * FROM relevance_assessments WHERE id=?", (assessment_id,)).fetchone()
-            return self._relevance_views(db, [row], pir)[0]
+            return self._store_relevance(db, assessment_id, customer, pir, fields, actor, audit_fields)
+        return self.run(actor, "relevance.create", write, customer_id=customer_id,
+                        entity_type="relevance_assessment", request_id=request_id,
+                        audit_fields=audit_fields)
+
+    def _evidence(self, evidence_id):
+        if self.evidence_lookup is None:
+            raise ContextError(503, "Evidence library unavailable", "EVIDENCE_UNAVAILABLE")
+        canonical = _canonical_uuid(evidence_id)
+        if canonical is None:
+            raise ContextError(404, "Evidence record not found", "NOT_FOUND")
+        evidence = self.evidence_lookup(canonical)
+        if not evidence or evidence.get("state") == "TOMBSTONED":
+            raise ContextError(404, "Evidence record not found", "NOT_FOUND")
+        return {key: evidence.get(key) for key in EVIDENCE_FIELDS}
+
+    @staticmethod
+    def _evidence_relevance_payload(body):
+        body = _mapping(body, "evidence relevance assessment", {
+            "pir_id", "pir_revision_id", "applicability", "pir_alignment",
+            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
+        pir_id = _canonical_uuid(body.get("pir_id"))
+        if pir_id is None:
+            raise ContextError(422, "Invalid pir_id", "VALIDATION")
+        return {"pir_id": pir_id, "pir_revision_id": body.get("pir_revision_id"),
+                **CustomerContext._relevance_dimensions(body)}
+
+    def list_evidence_relevance(self, actor, customer_id, evidence_id, limit=50, offset=0,
+                                request_id=None):
+        if (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100
+                or not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+        audit_fields = {}
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            evidence = self._evidence(evidence_id)
+            scope = ("FROM relevance_assessments s JOIN pir_revisions r ON r.id=s.pir_revision_id "
+                     "JOIN pirs p ON p.id=r.pir_id WHERE p.customer_id=? AND s.evidence_record_id=?")
+            total = db.execute("SELECT count(*) " + scope,
+                               (customer, evidence["id"])).fetchone()[0]
+            rows = db.execute("SELECT s.* " + scope + " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
+                              (customer, evidence["id"], limit, offset)).fetchall()
+            revision_pirs = {row["id"]: row["pir_id"] for row in db.execute(
+                "SELECT r.id,r.pir_id FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id "
+                "WHERE p.customer_id=?", (customer,))}
+            pirs = {row["id"]: row for row in db.execute(
+                "SELECT * FROM pirs WHERE customer_id=?", (customer,))}
+            items = []
+            for row in rows:
+                pir = pirs.get(revision_pirs.get(row["pir_revision_id"]))
+                if pir is not None:
+                    items.append(self._relevance_views(db, [row], pir)[0])
+            audit_fields.update(entity_id=evidence["id"])
+            return {"evidence": evidence, "items": items, "total": total}
+        return self.run(actor, "relevance.list", read, customer_id=customer_id,
+                        entity_type="evidence_record", request_id=request_id,
+                        audit_fields=audit_fields)
+
+    def create_evidence_relevance_assessment(self, actor, customer_id, evidence_id, body,
+                                             request_id=None):
+        assessment_id = str(uuid4())
+        audit_fields = {}
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._require_capability(db, actor, "PIR_MANAGE")
+            evidence = self._evidence(evidence_id)
+            fields = self._evidence_relevance_payload(body)
+            customer = _canonical_uuid(customer_id)
+            pir = self._pir_row(db, customer, fields["pir_id"])
+            fields.update(claim_id=None, evidence_record_id=evidence["id"])
+            return self._store_relevance(db, assessment_id, customer, pir, fields, actor, audit_fields)
         return self.run(actor, "relevance.create", write, customer_id=customer_id,
                         entity_type="relevance_assessment", request_id=request_id,
                         audit_fields=audit_fields)

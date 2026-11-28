@@ -37,6 +37,11 @@ from shared_intel import (
 FIXED_NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 FIXTURES = Path(__file__).resolve().parent / "test_data" / "threadlinqs"
 KEY = "tl_synthetic_9f8e7d6c5b4a3210"
+PROVENANCE_FIELDS = {
+    "id", "provider_id", "tool_name", "object_type", "external_id", "version", "title",
+    "state", "content_hash", "as_of", "retrieved_at", "freshness", "source_url",
+    "license_class", "attribution", "truncated", "supersedes_id",
+}
 
 
 def init_result(protocol="2025-11-25"):
@@ -632,6 +637,38 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(claim["predicate"], "associated_with_actor_label")
         self.assertEqual(claim["provider_basis"], "source_label")
         self.assertEqual(claim["review_state"], "PROPOSED")
+
+    def test_evidence_provenance_is_bounded_read_only_and_audit_free(self):
+        self.import_fixture("threat-minimal")
+        evidence = self.evidence("THREAT")[0]
+        with sqlite3.connect(self.store.path) as db:
+            before = db.execute("SELECT count(*) FROM shared_audit").fetchone()[0]
+        record = self.store.evidence_provenance(evidence["id"])
+        with sqlite3.connect(self.store.path) as db:
+            after = db.execute("SELECT count(*) FROM shared_audit").fetchone()[0]
+        self.assertEqual(set(record), PROVENANCE_FIELDS)
+        self.assertEqual(record["id"], evidence["id"])
+        self.assertEqual(record["provider_id"], "threadlinqs")
+        self.assertEqual(record["tool_name"], "get_threat")
+        self.assertEqual(record["object_type"], "THREAT")
+        self.assertEqual(record["external_id"], "TL-2026-0001")
+        self.assertEqual(record["version"], 1)
+        self.assertEqual(record["state"], "ACTIVE")
+        self.assertEqual(len(record["content_hash"]), 64)
+        self.assertEqual(record["retrieved_at"], FIXED_NOW.isoformat())
+        self.assertIsInstance(record["freshness"], dict)
+        self.assertIs(record["truncated"], False)
+        self.assertEqual(after, before)
+
+    def test_evidence_provenance_returns_none_for_missing_tombstoned_and_foreign(self):
+        self.import_fixture("threat-locked")
+        locked = next(item for item in self.evidence("THREAT")
+                      if item["external_id"] == "TL-2026-0003")
+        self.store.tombstone("admin-user", locked["id"], request_id="req-tombstone")
+        self.assertIsNone(self.store.evidence_provenance(locked["id"]))
+        self.assertIsNone(self.store.evidence_provenance(str(uuid4())))
+        self.assertIsNone(self.store.evidence_provenance("not-a-uuid"))
+        self.assertIsNone(self.store.evidence_provenance(self._seed_foreign_record()))
 
     def test_scenario_4_reimport_is_unchanged_with_no_new_rows_or_claims(self):
         first = self.import_fixture("threat-minimal")
