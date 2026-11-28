@@ -313,6 +313,32 @@ class HttpTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 1)
 
+    def test_run_detail_items_have_no_provider_detail_field(self):
+        run = self.import_fixture().json()
+        detail = self.client.get("/api/mssp/intel/imports/" + run["id"], headers=self.admin)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(set(detail.json()["items"][0]),
+                         {"id", "external_id", "object_type", "outcome", "reason_code"})
+        self.assertNotIn('"detail"', detail.text)
+
+    def test_refused_run_detail_has_no_provider_text_or_key(self):
+        with patch.dict(os.environ, {"THREADLINQS_API_KEY": KEY}):
+            response = self.import_fixture("credits-required")
+        self.assertEqual(response.status_code, 201, response.text)
+        run = response.json()
+        self.assertEqual(run["status"], "REFUSED")
+        self.assertEqual(run["error_code"], "REFUSED_BUDGET")
+        self.assertEqual(run["retry_after_at"], "2026-11-27T05:00:00Z")
+        detail = self.client.get("/api/mssp/intel/imports/" + run["id"], headers=self.admin)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        for payload in (response.text, detail.text):
+            self.assertNotIn('"error_message"', payload)
+            self.assertNotIn('"detail"', payload)
+            self.assertNotIn("Not enough TL Creds", payload)
+            self.assertNotIn(KEY, payload)
+        self.assertEqual(detail.json()["error_code"], "REFUSED_BUDGET")
+        self.assertEqual(detail.json()["retry_after_at"], "2026-11-27T05:00:00Z")
+
     def test_missing_session_is_401_with_headers(self):
         evidence_id = "00000000-0000-0000-0000-000000000000"
         detail = self.client.get("/api/mssp/intel/evidence/" + evidence_id)

@@ -1249,6 +1249,7 @@ class SharedIntel:
 
     def _run_dict(self, row, items=None):
         result = dict(row)
+        result.pop("error_message", None)
         result["selection"] = json.loads(result.pop("selection_json") or "{}")
         result["spend"] = json.loads(result.pop("spend_json") or "{}")
         result["freshness"] = json.loads(result.pop("freshness_json") or "{}")
@@ -1275,7 +1276,7 @@ class SharedIntel:
             if row is None:
                 raise SharedIntelError(404, "Import run not found", "NOT_FOUND")
             items = [dict(item) for item in db.execute(
-                "SELECT id,external_id,object_type,outcome,reason_code,detail FROM import_items "
+                "SELECT id,external_id,object_type,outcome,reason_code FROM import_items "
                 "WHERE import_run_id=? ORDER BY rowid", (canonical,))]
             return self._run_dict(row, items)
 
