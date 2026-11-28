@@ -299,7 +299,8 @@ Outcomes:
   `MISSING` or empty;
 - `records_accepted` includes `CREATED`, `UPDATED`, `UNCHANGED` and `LOCKED`;
   `SUCCEEDED` with a `LOCKED` row is a successful read, not an absence of the
-  object; a run where `accepted=0` and `rejected>0` ends `PARTIAL`;
+  object; a completed run where `accepted=0` and `rejected>0`, with no contract
+  or transport error, ends `PARTIAL`;
 - tombstoned identity → skipped with outcome `TOMBSTONED`; M3 has no clear or
   restore path, so a later import cannot resurrect it;
 - invalid or restricted input → `REJECTED` with a reason code and no evidence:
