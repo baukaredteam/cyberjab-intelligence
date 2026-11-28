@@ -16,8 +16,12 @@ M3 adds authorized ingestion of Threadlinqs Intelligence material into CyberJab'
 - a fixture-only test mode that cannot open a socket;
 - structural isolation of untrusted feed text from prompts and agents.
 
-M3 does not add customer scoping, relevance, Admiralty ratings, hypotheses,
-detection deployment, report export or scheduled imports. Those are M4–M6.
+M3 does not add customer scoping, Admiralty ratings, hypotheses, detection
+deployment, report export or scheduled imports. Those are M4–M6. M3 adds one
+narrow relevance slice (CTI-31): an assessment that links an imported
+evidence_record to a customer's PIR using the M2 relevance contract and the
+customer's recorded inventory revision. It stores no event counts and does not
+judge source credibility.
 
 ## Verified provider contract
 
@@ -551,6 +555,41 @@ Feed text is data, never instruction or authorization:
 7. Detection rule text is stored for human reading. It is never executed,
    converted or deployed by M3.
 
+## Customer relevance for evidence
+
+The shared intel store and the customer context store stay separate; there is no
+foreign key across them. The evidence routes below resolve an imported record
+through the customer context service before an assessment is written, and the
+relevance row lives in `relevance_assessments` exactly as in M2 (append-only,
+inventory revision recorded, M2 arithmetic reused). The M2 PIR route is
+unchanged: it still accepts `claim_id` or `evidence_record_id` as an opaque
+pointer and does not resolve it against the shared store; validating that
+pointer there is a separate M2 follow-up.
+
+1. `GET /api/mssp/customers/{customer_id}/evidence/{evidence_id}/relevance`
+   requires a workforce session and the customer grant. It returns
+   `{"evidence": {...}, "items": [...], "total": n}` where `evidence` carries
+   only `id`, `provider_id`, `tool_name`, `object_type`, `external_id`,
+   `version`, `title`, `state`, `content_hash`, `as_of`, `retrieved_at`,
+   `freshness`, `source_url`, `license_class`, `attribution`, `truncated` and
+   `supersedes_id` — never summary, body, fields or claims; `title` and
+   `attribution` are provider text and are returned as data only — and
+   `items` use the M2 relevance view. A missing or `TOMBSTONED` record returns
+   `404 Evidence record not found`; a foreign customer returns the uniform
+   customer `404`.
+2. `POST /api/mssp/customers/{customer_id}/evidence/{evidence_id}/relevance`
+   additionally requires `PIR_MANAGE` and returns `201` with the M2 relevance
+   view. The body carries `pir_id` (required, same customer), optional
+   `pir_revision_id` (must belong to that PIR), the three relevance dimensions,
+   rationale, optional `supersedes_id` and optional `telemetry_scope`.
+   `evidence_record_id` and `claim_id` are forbidden body keys (`422`); the
+   evidence id comes from the path. Missing or `TOMBSTONED` evidence is `404`,
+   another customer's PIR is `404`, and a revision from another PIR is `409`.
+   Without a verified inventory both applicability and telemetry feasibility are
+   forced to `UNKNOWN` with `INVENTORY_MISSING`.
+3. Both reads and writes are audited as `relevance.list` and
+   `relevance.create` with the customer id, identifiers only.
+
 ## Test scenarios
 
 1. `initialize` parses an SSE response, records the negotiated version and
@@ -636,9 +675,9 @@ Feed text is data, never instruction or authorization:
 
 ## Non-goals
 
-No customer relevance, no Admiralty rating, no hypothesis generation, no
-detection deployment, no QRadar write, no provider export download, no OAuth
-browser flow, no scheduled import, no corpus mirror and no model call.
+No Admiralty rating, no hypothesis generation, no detection deployment, no
+QRadar write, no provider export download, no OAuth browser flow, no scheduled
+import, no corpus mirror and no model call.
 
 ## Acceptance
 

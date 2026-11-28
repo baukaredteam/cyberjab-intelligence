@@ -1334,6 +1334,31 @@ class SharedIntel:
                     "WHERE evidence_id=? ORDER BY rowid", (canonical,))]
             return self._evidence_dict(row, claims)
 
+    def evidence_provenance(self, evidence_id):
+        """Bounded provenance for customer relevance; no audit and no provider text."""
+        canonical = self._uuid(evidence_id)
+        if canonical is None:
+            return None
+        try:
+            with self.connect() as db:
+                row = db.execute(
+                    "SELECT id,provider_id,tool_name,object_type,external_id,version,title,state,"
+                    "content_hash,as_of,retrieved_at,freshness_json,source_url,license_class,"
+                    "attribution,truncated,supersedes_id FROM evidence_records "
+                    "WHERE id=? AND provider_id=? AND state!='TOMBSTONED'",
+                    (canonical, PROVIDER_ID)).fetchone()
+        except (sqlite3.Error, OSError) as error:
+            raise RuntimeError("Shared evidence storage unavailable") from error
+        if row is None:
+            return None
+        record = dict(row)
+        try:
+            record["freshness"] = json.loads(record.pop("freshness_json") or "{}")
+        except ValueError as error:
+            raise RuntimeError("Shared evidence storage unavailable") from error
+        record["truncated"] = bool(record["truncated"])
+        return record
+
     def list_evidence_versions(self, actor, evidence_id, request_id=None):
         canonical = self._uuid(evidence_id)
         if canonical is None:

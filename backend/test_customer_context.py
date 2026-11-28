@@ -996,9 +996,37 @@ class RelevanceTests(unittest.TestCase):
         self.now = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
         self.registry = CustomerRegistry(self.root / "registry.db", USERS.get)
         self.context_path = self.root / "context.db"
+        self.evidence_id = str(uuid4())
+        self.tombstoned_evidence_id = str(uuid4())
+        self.evidence_records = {
+            self.evidence_id: {
+                "id": self.evidence_id, "provider_id": "threadlinqs", "tool_name": "get_threat",
+                "object_type": "THREAT", "external_id": "TL-2026-0001", "version": 1,
+                "title": "Synthetic shared threat", "state": "ACTIVE",
+                "content_hash": "a" * 64, "as_of": "2026-11-26T12:00:00Z",
+                "retrieved_at": self.now.isoformat(), "freshness": {"freshness": []},
+                "source_url": "https://intel.threadlinqs.com/threat/TL-2026-0001",
+                "license_class": "QUOTE_CITE_ATTRIBUTION",
+                "attribution": "Threadlinqs Intelligence; https://intel.threadlinqs.com/threat/TL-2026-0001",
+                "truncated": False, "supersedes_id": None,
+                "body": "private body", "summary": "private summary",
+                "fields_json": "{}", "claims": [{"id": str(uuid4())}],
+            },
+            self.tombstoned_evidence_id: {
+                "id": self.tombstoned_evidence_id, "provider_id": "threadlinqs",
+                "tool_name": "get_threat", "object_type": "THREAT",
+                "external_id": "TL-2026-0003", "version": 1, "title": "",
+                "state": "TOMBSTONED", "content_hash": "b" * 64, "as_of": None,
+                "retrieved_at": self.now.isoformat(), "freshness": {},
+                "source_url": None, "license_class": "QUOTE_CITE_ATTRIBUTION",
+                "attribution": "Threadlinqs Intelligence", "truncated": False,
+                "supersedes_id": None,
+            },
+        }
         self.context = CustomerContext(self.context_path, USERS.get, self.registry.open,
                                        now=lambda: self.now,
-                                       grant_lookup=self.registry.administration)
+                                       grant_lookup=self.registry.administration,
+                                       evidence_lookup=self.lookup_evidence)
         self.registry.set_create_permission("admin", "analyst_a", True)
         self.registry.set_create_permission("admin", "analyst_b", True)
         self.a = self.registry.create("analyst_a", "Synthetic A", "private fixture A")["id"]
@@ -1103,6 +1131,159 @@ class RelevanceTests(unittest.TestCase):
 
     def history(self, pir, customer=None, **kwargs):
         return self.context.list_relevance_assessments("analyst_a", customer or self.a, pir["id"], **kwargs)
+
+    def lookup_evidence(self, evidence_id):
+        record = self.evidence_records.get(evidence_id)
+        return None if record is None or record["state"] == "TOMBSTONED" else record
+
+    def evidence_body(self, pir, **changes):
+        values = {"pir_id": pir["id"], "applicability": "MATCHED", "pir_alignment": "ALIGNED",
+                  "telemetry_feasibility": "AVAILABLE", "rationale": "evidence matches the PIR",
+                  "telemetry_scope": self.scope()}
+        values.update(changes)
+        return values
+
+    def assess_evidence(self, pir, evidence=None, customer=None, actor="analyst_a", **changes):
+        return self.context.create_evidence_relevance_assessment(
+            actor, customer or self.a, evidence or self.evidence_id,
+            self.evidence_body(pir, **changes))
+
+    def evidence_history(self, evidence=None, customer=None, **kwargs):
+        return self.context.list_evidence_relevance(
+            "analyst_a", customer or self.a, evidence or self.evidence_id, **kwargs)
+
+    def test_evidence_relevance_covers_every_overall_state(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        matched = self.assess_evidence(pir)
+        self.assertEqual(matched["overall"], "MATCHED")
+        self.assertEqual(matched["evidence_record_id"], self.evidence_id)
+        self.assertEqual(matched["inventory_revision_state"], "VERIFIED")
+        partial = self.assess_evidence(pir, pir_alignment="PARTIAL", telemetry_feasibility="PARTIAL")
+        self.assertEqual(partial["overall"], "PARTIALLY_MATCHED")
+        not_matched = self.assess_evidence(pir, applicability="NOT_MATCHED",
+                                           pir_alignment="NOT_ALIGNED")
+        self.assertEqual(not_matched["overall"], "NOT_MATCHED")
+
+        customer, empty_pir = self.empty_customer_pir()
+        unknown = self.assess_evidence(empty_pir, customer=customer, applicability="NOT_MATCHED",
+                                       pir_alignment="NOT_ALIGNED",
+                                       telemetry_feasibility="UNAVAILABLE", telemetry_scope=None)
+        self.assertEqual(unknown["overall"], "UNKNOWN")
+        self.assertEqual(unknown["reason_code"], "INVENTORY_MISSING")
+        self.assertNotEqual(unknown["overall"], "NOT_MATCHED")
+
+        listing = self.evidence_history()
+        self.assertEqual(listing["total"], 3)
+        self.assertEqual(set(listing["evidence"]), {
+            "id", "provider_id", "tool_name", "object_type", "external_id", "version",
+            "title", "state", "content_hash", "as_of", "retrieved_at", "freshness",
+            "source_url", "license_class", "attribution", "truncated", "supersedes_id"})
+        self.assertEqual(listing["evidence"]["id"], self.evidence_id)
+        self.assertNotIn("body", listing["evidence"])
+        self.assertNotIn("summary", listing["evidence"])
+        self.assertNotIn("fields_json", listing["evidence"])
+        self.assertNotIn("claims", listing["evidence"])
+
+    def test_evidence_relevance_rejects_missing_tombstoned_and_invalid_requests(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        for evidence in (str(uuid4()), self.tombstoned_evidence_id, "not-a-uuid"):
+            with self.assertRaises(ContextError) as missing:
+                self.evidence_history(evidence=evidence)
+            self.assertEqual((missing.exception.status, missing.exception.detail),
+                             (404, "Evidence record not found"))
+        for field in ("evidence_record_id", "claim_id", "unknown"):
+            with self.assertRaises(ContextError) as invalid:
+                self.assess_evidence(pir, **{field: str(uuid4())})
+            self.assertEqual(invalid.exception.status, 422)
+        with self.assertRaises(ContextError) as no_pir:
+            self.assess_evidence(pir, pir_id=None)
+        self.assertEqual(no_pir.exception.status, 422)
+
+        self.context.set_capability("admin", "analyst_b", "PIR_MANAGE", True)
+        foreign_pir = self.context.create_pir("analyst_b", self.b, self.pir_body(decision="B PIR"))
+        with self.assertRaises(ContextError) as foreign:
+            self.assess_evidence(foreign_pir)
+        self.assertEqual((foreign.exception.status, foreign.exception.detail), (404, "PIR not found"))
+        other = self.create_pir(decision="Other PIR")
+        with self.assertRaises(ContextError) as wrong_revision:
+            self.assess_evidence(pir, pir_revision_id=other["revision"]["id"])
+        self.assertEqual(wrong_revision.exception.status, 409)
+
+    def test_evidence_relevance_isolates_customers_and_supersedes(self):
+        self.verified_inventory()
+        second_evidence = str(uuid4())
+        self.evidence_records[second_evidence] = dict(
+            self.evidence_records[self.evidence_id], id=second_evidence,
+            external_id="TL-2026-0002")
+        a_pir = self.create_pir()
+        a_view = self.assess_evidence(a_pir)
+
+        self.context.set_capability("admin", "analyst_b", "PIR_MANAGE", True)
+        self.registry.set_grant("admin", self.b, "verifier", True)
+        b_pir = self.context.create_pir("analyst_b", self.b, self.pir_body(decision="B PIR"))
+        self.context.activate_pir_revision("verifier", self.b, b_pir["id"], b_pir["revision"]["id"])
+        b_pir = self.context.get_pir("analyst_b", self.b, b_pir["id"])
+        b_view = self.context.create_evidence_relevance_assessment(
+            "analyst_b", self.b, self.evidence_id,
+            self.evidence_body(b_pir, rationale="B assessment", telemetry_scope=None))
+
+        self.assertEqual([item["id"] for item in self.evidence_history()["items"]], [a_view["id"]])
+        b_listing = self.context.list_evidence_relevance("analyst_b", self.b, self.evidence_id)
+        self.assertEqual([item["id"] for item in b_listing["items"]], [b_view["id"]])
+        self.assertEqual(self.evidence_history(evidence=second_evidence)["items"], [])
+        with self.assertRaises(ContextError) as cross_customer:
+            self.context.create_evidence_relevance_assessment(
+                "analyst_b", self.b, self.evidence_id,
+                self.evidence_body(b_pir, supersedes_id=a_view["id"], telemetry_scope=None))
+        self.assertEqual(cross_customer.exception.status, 422)
+
+    def test_evidence_relevance_requires_pir_manage_and_audits_identifiers_only(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        self.registry.set_grant("admin", self.a, "analyst_b", True)
+        with self.assertRaises(ContextError) as denied:
+            self.context.create_evidence_relevance_assessment(
+                "analyst_b", self.a, self.evidence_id,
+                self.evidence_body(pir, rationale="sensitive evidence rationale"))
+        self.assertEqual(denied.exception.status, 403)
+        created = self.context.create_evidence_relevance_assessment(
+            "analyst_a", self.a, self.evidence_id,
+            self.evidence_body(pir, rationale="sensitive evidence rationale"),
+            request_id="cti31-evidence-create")
+        self.context.list_evidence_relevance(
+            "analyst_a", self.a, self.evidence_id, request_id="cti31-evidence-list")
+        events = self.context.audit_events("admin", customer_id=self.a)["items"]
+        serialized = json.dumps(events)
+        self.assertNotIn("sensitive evidence rationale", serialized)
+        allowed = [event for event in events if event["action"] == "relevance.create"
+                   and event["decision"] == "allow"
+                   and event["request_id"] == "cti31-evidence-create"]
+        self.assertEqual({(event["entity_type"], event["entity_id"]) for event in allowed},
+                         {("relevance_assessment", created["id"])})
+        reads = [event for event in events if event["action"] == "relevance.list"
+                 and event["decision"] == "allow"
+                 and event["request_id"] == "cti31-evidence-list"]
+        self.assertEqual({(event["entity_type"], event["entity_id"]) for event in reads},
+                         {("evidence_record", self.evidence_id)})
+        self.assertTrue(all(event["customer_id"] == self.a for event in allowed + reads))
+
+    def test_evidence_relevance_without_shared_library_returns_503(self):
+        self.verified_inventory()
+        pir = self.create_pir()
+        isolated = CustomerContext(self.root / "isolated.db", USERS.get, self.registry.open,
+                                   now=lambda: self.now,
+                                   grant_lookup=self.registry.administration)
+        with self.assertRaises(ContextError) as unavailable:
+            isolated.list_evidence_relevance("analyst_a", self.a, self.evidence_id)
+        self.assertEqual((unavailable.exception.status, unavailable.exception.detail),
+                         (503, "Evidence library unavailable"))
+        isolated.set_capability("admin", "analyst_a", "PIR_MANAGE", True)
+        with self.assertRaises(ContextError) as write_unavailable:
+            isolated.create_evidence_relevance_assessment(
+                "analyst_a", self.a, self.evidence_id, self.evidence_body(pir))
+        self.assertEqual(write_unavailable.exception.status, 503)
 
     def test_no_inventory_downgrades_not_matched_and_orders_reason_codes(self):
         draft = self.create_pir(active=False)

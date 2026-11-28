@@ -62,11 +62,25 @@ def scenario(reopen=False):
     from fastapi.testclient import TestClient
     from customer_registry import CustomerRegistry
     from customer_context import CustomerContext
+    from shared_intel import SharedIntel
 
     path = Path("customer_private/registry.db")
     registry = CustomerRegistry(path, auth.get_user_by_id)
+    intel = SharedIntel(Path("customer_private/intel.db"), fixture_dir=Path("test_data/threadlinqs"),
+                        now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
+    if not reopen:
+        intel.import_run("admin", "FIXTURE", {"fixture": "threat-minimal"}, request_id="cti31-seed")
+        intel.import_run("admin", "FIXTURE", {"fixture": "threat-locked"}, request_id="cti31-seed-locked")
+        evidence_id = next(
+            item["id"] for item in intel.list_evidence("admin", "THREAT", None, 100, 0)["items"]
+            if item["external_id"] == "TL-2026-0001")
+        tombstoned_evidence_id = next(
+            item["id"] for item in intel.list_evidence("admin", "THREAT", None, 100, 0)["items"]
+            if item["external_id"] == "TL-2026-0003")
+        intel.tombstone("admin", tombstoned_evidence_id, request_id="cti31-seed-tombstone")
     context = CustomerContext(Path("customer_private/context.db"), auth.get_user_by_id, registry.open,
-                              now=lambda: FIXED_NOW, grant_lookup=registry.administration)
+                              now=lambda: FIXED_NOW, grant_lookup=registry.administration,
+                              evidence_lookup=intel.evidence_provenance)
     password = os.environ["CTI24_FIXTURE_PASSWORD"]
     original_connect = socket.socket.connect
 
@@ -598,6 +612,83 @@ def scenario(reopen=False):
         assert denied_relevance.status_code == 403
         assert denied_relevance.json() == {"detail": "Context capability required"}
 
+        # CTI-31 evidence relevance over the real HTTP boundary.
+        evidence_url = "/api/mssp/customers/%s/evidence/%s/relevance" % (a, evidence_id)
+        evidence_body = {"pir_id": active_pir["id"], "applicability": "MATCHED",
+                         "pir_alignment": "ALIGNED", "telemetry_feasibility": "AVAILABLE",
+                         "rationale": "shared evidence matches P1 scope",
+                         "telemetry_scope": relevance_body["telemetry_scope"]}
+        assert client.get(evidence_url).status_code == 401
+        assert client.post(evidence_url, json=evidence_body).status_code == 401
+        assert client.get("/api/mssp/customers/%s/evidence/%s/relevance"
+                          % (a, tombstoned_evidence_id), headers=alpha).status_code == 404
+        missing_evidence = client.get("/api/mssp/customers/%s/evidence/%s/relevance"
+                                      % (a, str(uuid4())), headers=alpha)
+        assert missing_evidence.status_code == 404
+        assert missing_evidence.json() == {"detail": "Evidence record not found"}
+        assert client.post("/api/mssp/customers/%s/evidence/%s/relevance"
+                           % (a, tombstoned_evidence_id), headers=alpha,
+                           json=evidence_body).status_code == 404
+        for invalid in ({"evidence_record_id": evidence_id}, {"claim_id": str(uuid4())},
+                        {"unknown": "value"}):
+            assert client.post(evidence_url, headers=alpha,
+                               json={**evidence_body, **invalid}).status_code == 422
+        assert client.get(evidence_url + "?limit=0", headers=alpha).status_code == 422
+        denied_evidence = client.post(evidence_url, headers=bravo, json=evidence_body)
+        assert denied_evidence.status_code == 403
+        assert denied_evidence.json() == {"detail": "Context capability required"}
+
+        assert client.put("/api/mssp/admin/context-permissions/%s/PIR_MANAGE" % ids["bravo"],
+                          headers=admin, json={"enabled": True}).status_code == 200
+        assert client.put("/api/mssp/admin/customers/%s/grants/%s" % (b, ids["verifier"]),
+                          headers=admin).status_code == 200
+        b_pir = client.post("/api/mssp/customers/%s/pirs" % b, headers=bravo,
+                            json={**pir_body, "decision": "B evidence PIR"}).json()
+        assert client.post("/api/mssp/customers/%s/pirs/%s/revisions/%s/activate"
+                           % (b, b_pir["id"], b_pir["revision"]["id"]),
+                           headers=verifier, json={}).status_code == 200
+        b_evidence = client.post("/api/mssp/customers/%s/evidence/%s/relevance" % (b, evidence_id),
+                                 headers=bravo,
+                                 json={"pir_id": b_pir["id"], "applicability": "MATCHED",
+                                       "pir_alignment": "ALIGNED",
+                                       "telemetry_feasibility": "AVAILABLE",
+                                       "rationale": "B sees the same shared evidence"})
+        assert b_evidence.status_code == 201, b_evidence.text
+        b_view = b_evidence.json()
+        assert b_view["overall"] == "UNKNOWN" and b_view["reason_code"] == "INVENTORY_MISSING"
+        assert client.post(evidence_url, headers=alpha,
+                           json={**evidence_body, "pir_id": b_pir["id"]}).status_code == 404
+
+        created_evidence = client.post(evidence_url,
+                                       headers={**alpha, "X-Request-ID": "cti31-http-evidence"},
+                                       json=evidence_body)
+        assert created_evidence.status_code == 201, created_evidence.text
+        assert created_evidence.headers["cache-control"] == "no-store"
+        assert created_evidence.headers["x-request-id"] == "cti31-http-evidence"
+        created_view = created_evidence.json()
+        assert created_view["evidence_record_id"] == evidence_id
+        assert created_view["overall"] == "MATCHED"
+        assert created_view["inventory_revision_state"] == "VERIFIED"
+
+        a_history = client.get(evidence_url,
+                               headers={**alpha, "X-Request-ID": "cti31-http-evidence-list"})
+        assert a_history.status_code == 200, a_history.text
+        assert a_history.headers["cache-control"] == "no-store"
+        assert a_history.headers["x-request-id"] == "cti31-http-evidence-list"
+        a_listing = a_history.json()
+        assert a_listing["total"] == 1
+        assert [item["id"] for item in a_listing["items"]] == [created_view["id"]]
+        assert set(a_listing["evidence"]) == {
+            "id", "provider_id", "tool_name", "object_type", "external_id", "version",
+            "title", "state", "content_hash", "as_of", "retrieved_at", "freshness",
+            "source_url", "license_class", "attribution", "truncated", "supersedes_id"}
+        for private in ("body", "summary", "fields_json", "claims"):
+            assert private not in a_listing["evidence"]
+        b_history = client.get("/api/mssp/customers/%s/evidence/%s/relevance" % (b, evidence_id),
+                               headers=bravo)
+        assert b_history.status_code == 200, b_history.text
+        assert [item["id"] for item in b_history.json()["items"]] == [b_view["id"]]
+
         empty_customer = client.post("/api/mssp/customers", headers=alpha,
                                      json={"display_name": "Synthetic C"}).json()["id"]
         assert client.put("/api/mssp/admin/customers/%s/grants/%s" % (empty_customer, ids["verifier"]),
@@ -647,6 +738,7 @@ def scenario(reopen=False):
 
         with patch.dict(os.environ, {"MANTIS_MODE": "workstation"}):
             assert client.get("/api/mssp/qradar/instances", headers=admin).status_code == 403
+            assert client.get(evidence_url, headers=alpha).status_code == 403
 
         final_audit = client.get("/api/mssp/admin/context-audit?limit=100", headers=admin).json()
         Path("scenario.json").write_text(json.dumps({
@@ -696,6 +788,54 @@ def scenario_unknown_version():
         assert db.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('pirs','pir_revisions')").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM sqlite_master WHERE name='relevance_assessments'").fetchone()[0] == 0
     print("Unknown context.db schema version: 503, no schema write: PASS")
+
+
+def scenario_evidence_unavailable():
+    from unittest.mock import patch
+    import auth_service as auth
+    from fastapi.testclient import TestClient
+    from customer_registry import CustomerRegistry
+    from customer_context import CustomerContext
+
+    private = Path("customer_private")
+    private.mkdir(exist_ok=True)
+    registry = CustomerRegistry(private / "registry.db", auth.get_user_by_id)
+
+    def unavailable(evidence_id):
+        raise RuntimeError("fixture shared evidence unavailable")
+
+    context = CustomerContext(private / "context.db", auth.get_user_by_id, registry.open,
+                              now=lambda: FIXED_NOW, grant_lookup=registry.administration,
+                              evidence_lookup=unavailable)
+    password = os.environ["CTI24_FIXTURE_PASSWORD"]
+
+    def login(client, name):
+        response = client.post("/api/auth/login", json={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        token = response.json()["token"]
+        client.cookies.clear()
+        return {"Authorization": "Bearer " + token}
+
+    with patch("socket.getaddrinfo", side_effect=AssertionError("External DNS forbidden")):
+        with TestClient(app_for(registry, context)) as client:
+            auth.create_user("alpha", password)
+            ids = {name: auth.get_user_by_username(name)["id"]
+                   for name in ["admin", "alpha"]}
+            admin = login(client, "admin")
+            alpha = login(client, "alpha")
+            assert client.put("/api/mssp/admin/create-permissions/" + ids["alpha"], headers=admin,
+                              json={"enabled": True}).status_code == 200
+            customer = client.post("/api/mssp/customers", headers=alpha,
+                                   json={"display_name": "Synthetic Evidence Failure"}).json()["id"]
+            response = client.get(
+                "/api/mssp/customers/%s/evidence/%s/relevance" % (customer, uuid4()),
+                headers={**alpha, "X-Request-ID": "cti31-evidence-503"})
+            assert response.status_code == 503, response.text
+            assert response.json() == {"detail": "Customer context unavailable"}
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["x-request-id"] == "cti31-evidence-503"
+            assert "fixture shared evidence unavailable" not in response.text
+    print("Evidence lookup RuntimeError: fixed 503 without exception text: PASS")
 
 
 def scenario_legacy():
@@ -803,8 +943,10 @@ def make_backend(folder):
     source = Path(__file__).resolve().parent
     for name in ["auth_service.py", "deployment_config.py", "login_throttle.py", "workforce_auth.py",
                  "main.py", "customer_registry.py", "customer_registry_routes.py",
-                 "customer_context.py", "customer_context_routes.py", Path(__file__).name]:
+                 "customer_context.py", "customer_context_routes.py", "shared_intel.py",
+                 "threadlinqs_client.py", Path(__file__).name]:
         shutil.copyfile(source / name, backend / name)
+    shutil.copytree(source / "test_data" / "threadlinqs", backend / "test_data" / "threadlinqs")
     (backend / "data").mkdir()
     with contextlib.closing(sqlite3.connect(backend / "data" / "mantis_ai.db")) as db, db:
         db.execute("CREATE TABLE ai_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -837,6 +979,9 @@ class ContextHTTPTests(unittest.TestCase):
     def test_unknown_schema_version_returns_503(self):
         self.run_scenario("--unknown-version")
 
+    def test_evidence_lookup_failure_returns_fixed_503(self):
+        self.run_scenario("--evidence-unavailable")
+
     def test_version_one_store_without_relevance_upgrades_over_http(self):
         self.run_scenario("--legacy")
 
@@ -846,6 +991,8 @@ if __name__ == "__main__":
         scenario("--reopen" in sys.argv)
     elif "--unknown-version" in sys.argv:
         scenario_unknown_version()
+    elif "--evidence-unavailable" in sys.argv:
+        scenario_evidence_unavailable()
     elif "--legacy" in sys.argv:
         scenario_legacy()
     else:

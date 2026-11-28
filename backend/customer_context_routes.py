@@ -12,6 +12,7 @@ import auth_service
 import deployment_config
 from customer_context import CustomerContext, ContextError
 from customer_registry import CustomerRegistry, RegistryError
+from shared_intel import SharedIntel
 
 logger = logging.getLogger("cyberjab.context")
 
@@ -202,6 +203,18 @@ class RelevanceIn(BaseModel):
     telemetry_scope: Optional[TelemetryScopeIn] = None
 
 
+class EvidenceRelevanceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pir_id: StrictStr
+    pir_revision_id: Optional[StrictStr] = None
+    applicability: Literal["MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN"]
+    pir_alignment: Literal["ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN"]
+    telemetry_feasibility: Literal["AVAILABLE", "PARTIAL", "UNAVAILABLE", "UNKNOWN"]
+    rationale: StrictStr = Field(min_length=1, max_length=2000)
+    supersedes_id: Optional[StrictStr] = None
+    telemetry_scope: Optional[TelemetryScopeIn] = None
+
+
 Capability = Literal["INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE"]
 PIRStatus = Literal["DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED"]
 
@@ -209,6 +222,15 @@ PIRStatus = Literal["DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED"]
 def build_router(get_current_user, context=None, registry=None):
     router = APIRouter(prefix="/api/mssp", tags=["Customer Context"])
     store, registry_store = context, registry
+    intel = None
+
+    def shared_evidence(evidence_id):
+        nonlocal intel
+        if intel is None:
+            backend = Path(__file__).resolve().parent
+            intel = SharedIntel(backend / "cyberjab_shared" / "intel.db",
+                                fixture_dir=backend / "test_data" / "threadlinqs")
+        return intel.evidence_provenance(evidence_id)
 
     def workforce(request: Request, user=Depends(get_current_user)):
         if not deployment_config.is_server_mode():
@@ -226,7 +248,8 @@ def build_router(get_current_user, context=None, registry=None):
                 if registry_store is None:
                     registry_store = CustomerRegistry(private / "registry.db", auth_service.get_user_by_id)
                 store = CustomerContext(private / "context.db", auth_service.get_user_by_id,
-                                        registry_store.open, grant_lookup=registry_store.administration)
+                                        registry_store.open, grant_lookup=registry_store.administration,
+                                        evidence_lookup=shared_evidence)
             return getattr(store, method)(*args, request_id=getattr(request.state, "registry_request_id", None))
         except (ContextError, RegistryError) as error:
             raise HTTPException(error.status, error.detail) from error
@@ -366,6 +389,18 @@ def build_router(get_current_user, context=None, registry=None):
                        limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
                        actor=Depends(workforce)):
         return invoke(request, "list_relevance_assessments", actor, customer_id, pir_id, limit, offset)
+
+    @router.get("/customers/{customer_id}/evidence/{evidence_id}/relevance")
+    def list_evidence_relevance(customer_id: str, evidence_id: str, request: Request,
+                                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                                actor=Depends(workforce)):
+        return invoke(request, "list_evidence_relevance", actor, customer_id, evidence_id, limit, offset)
+
+    @router.post("/customers/{customer_id}/evidence/{evidence_id}/relevance", status_code=201)
+    def create_evidence_relevance(customer_id: str, evidence_id: str, request: Request,
+                                  body: EvidenceRelevanceIn, actor=Depends(workforce)):
+        return invoke(request, "create_evidence_relevance_assessment", actor, customer_id,
+                      evidence_id, body.model_dump())
 
     @router.put("/admin/context-permissions/{user_id}/{capability}")
     def set_capability(user_id: str, capability: Capability, request: Request, body: PermissionIn,
