@@ -111,6 +111,10 @@ def build_router(get_current_user, require_admin_user, store=None, fixture_dir=N
     def read_evidence(evidence_id: str, request: Request, actor=Depends(workforce)):
         return invoke(request, "get_evidence", actor, evidence_id)
 
+    @router.get("/intel/evidence/{evidence_id}/versions")
+    def read_evidence_versions(evidence_id: str, request: Request, actor=Depends(workforce)):
+        return invoke(request, "list_evidence_versions", actor, evidence_id)
+
     @router.delete("/intel/evidence/{evidence_id}")
     def delete_evidence(evidence_id: str, request: Request, actor=Depends(admin_actor)):
         return invoke(request, "tombstone", actor, evidence_id)

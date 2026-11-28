@@ -284,7 +284,12 @@ Identity:
 
 Content hash covers mapped semantic fields only, sorted by key, UTF-8, with
 retrieval time, `as_of` and run id excluded. `retrieved_at`, `as_of` and
-`freshness_json` are refreshed on the current row when the hash is unchanged.
+`freshness_json` are refreshed on the current row when the hash is unchanged;
+`version`, `content_hash` and claims do not change and no new row is written.
+
+Identity is scoped by `provider_id`: the same `object_type` and `external_id`
+under two providers are distinct objects with independent version chains and
+current rows. Read paths expose only this installation's provider.
 
 Outcomes:
 
@@ -435,8 +440,17 @@ response.
 | `GET /api/mssp/intel/imports/{id}` | Admin | Counts, outcomes, error code |
 | `GET /api/mssp/intel/evidence?type=&q=&limit=&offset=` | Active workforce session | Shared read; no customer scope |
 | `GET /api/mssp/intel/evidence/{id}` | Active workforce session | Full record with provenance |
+| `GET /api/mssp/intel/evidence/{id}/versions` | Active workforce session | Version history metadata only; accepts any version id, newest first |
 | `DELETE /api/mssp/intel/evidence/{id}` | Admin | Tombstone the object identity and purge all version text |
 | `GET /api/mssp/admin/intel-audit?limit=&offset=` | Admin | Identifier-only audit |
+
+The versions read accepts any version id, including a non-current or tombstoned
+one, resolves its `(provider_id, object_type, external_id)` identity and returns
+every version of that identity, newest first. It returns only `id`, `version`,
+`is_current`, `state`, `content_hash`, `retrieved_at`, `as_of`, `truncated`,
+`supersedes_id`, `import_run_id` and `created_at`, never `title`, `summary`,
+`body` or claims, so a tombstone cannot be bypassed through history. An invalid,
+unknown or other-provider id returns the same 404 body as evidence detail.
 
 Request:
 

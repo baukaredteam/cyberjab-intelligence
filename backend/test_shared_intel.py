@@ -19,6 +19,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from threadlinqs_client import (
     ALLOWED_TOOLS,
@@ -429,6 +430,112 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM evidence_claims WHERE evidence_id=?",
                 (current["id"],)).fetchone()[0], 1)
+
+    def test_unchanged_refresh_updates_retrieval_metadata_on_same_version(self):
+        folder = Path(self.temp.name) / "refresh"
+        shutil.copytree(FIXTURES, folder)
+        clock = [FIXED_NOW]
+        store = SharedIntel(Path(self.temp.name) / "refresh.db", fixture_dir=folder,
+                            now=lambda: clock[0], sleeper=lambda seconds: None)
+        store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        evidence_id = store.list_evidence("analyst-user", "THREAT", None, 100, 0)["items"][0]["id"]
+        before = store.get_evidence("analyst-user", evidence_id)
+        path = folder / "threat-minimal.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        meta = data["responses"]["get_threat"][0]["structuredContent"]["meta"]
+        meta["as_of"] = "2026-11-26T13:00:00Z"
+        meta["freshness"] = [{"source": "threats", "status": "stale"}]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        clock[0] = FIXED_NOW + timedelta(hours=1)
+        second = store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        self.assertEqual(second["items"][0]["outcome"], "UNCHANGED")
+        self.assertEqual(second["records_unchanged"], 1)
+        after = store.get_evidence("analyst-user", evidence_id)
+        self.assertEqual(after["id"], evidence_id)
+        self.assertEqual(after["version"], 1)
+        self.assertEqual(after["content_hash"], before["content_hash"])
+        self.assertEqual(after["retrieved_at"], (FIXED_NOW + timedelta(hours=1)).isoformat())
+        self.assertEqual(after["as_of"], "2026-11-26T13:00:00Z")
+        self.assertEqual(after["freshness"]["freshness"], [{"source": "threats", "status": "stale"}])
+        self.assertEqual(len(after["claims"]), len(before["claims"]))
+        with sqlite3.connect(store.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_records").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims").fetchone()[0], 1)
+
+    def test_same_external_id_is_provider_scoped_and_invisible_to_reads(self):
+        self.import_fixture("threat-minimal")
+        own_id = self.evidence("THREAT")[0]["id"]
+        foreign_id = self._seed_foreign_record()
+        with sqlite3.connect(self.store.path) as db:
+            rows = db.execute(
+                "SELECT provider_id, is_current FROM evidence_records "
+                "WHERE object_type='THREAT' AND external_id='TL-2026-0001' ORDER BY provider_id"
+            ).fetchall()
+        self.assertEqual(rows, [("other-provider", 1), ("threadlinqs", 1)])
+        listing = self.store.list_evidence("analyst-user", "THREAT", None, 100, 0)
+        self.assertEqual(listing["total"], 1)
+        self.assertEqual([item["id"] for item in listing["items"]], [own_id])
+        with self.assertRaises(SharedIntelError) as caught:
+            self.store.get_evidence("analyst-user", foreign_id)
+        self.assertEqual((caught.exception.status, caught.exception.reason), (404, "NOT_FOUND"))
+
+    def _seed_foreign_record(self):
+        now = FIXED_NOW.isoformat()
+        record_id = str(uuid4())
+        run_id = str(uuid4())
+        with sqlite3.connect(self.store.path) as db:
+            db.execute(
+                "INSERT INTO providers(id,name,endpoint,contract_version,protocol_version,"
+                "live_enabled,updated_at) VALUES(?,?,?,?,?,?,?)",
+                ("other-provider", "Other Provider", "https://other.example/mcp",
+                 "1.0.0", "2025-11-25", 0, now))
+            db.execute(
+                "INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,"
+                "status,selection_json,max_calls,max_records,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, "other-provider", "FIXTURE", "admin", now, now, "SUCCEEDED",
+                 "{}", 20, 200, "req-foreign"))
+            db.execute(
+                "INSERT INTO evidence_records(id,provider_id,tool_name,object_type,external_id,"
+                "version,is_current,content_hash,title,summary,body,fields_json,source_url,"
+                "attribution,published_at,provider_updated_at,retrieved_at,as_of,freshness_json,"
+                "license_class,retention_until,truncated,trust_level,state,import_run_id,"
+                "supersedes_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (record_id, "other-provider", "get_threat", "THREAT", "TL-2026-0001", 1, 1,
+                 "0" * 64, "Synthetic foreign title", "Synthetic foreign summary", None, "{}",
+                 None, "Other Provider; foreign", None, None, now, now, "{}",
+                 "QUOTE_CITE_ATTRIBUTION", None, 0, "UNTRUSTED_EXTERNAL", "ACTIVE", run_id,
+                 None, now))
+        return record_id
+
+    def test_version_history_lists_every_version_newest_first_without_text(self):
+        folder = Path(self.temp.name) / "history"
+        shutil.copytree(FIXTURES, folder)
+        store = SharedIntel(Path(self.temp.name) / "history.db", fixture_dir=folder,
+                            now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
+        store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        old_id = store.list_evidence("analyst-user", "THREAT", None, 100, 0)["items"][0]["id"]
+        path = folder / "threat-minimal.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["responses"]["get_threat"][0]["structuredContent"]["threats"][0]["summary"] = "Changed synthetic summary."
+        path.write_text(json.dumps(data), encoding="utf-8")
+        store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        current_id = store.list_evidence("analyst-user", "THREAT", None, 100, 0)["items"][0]["id"]
+        history = store.list_evidence_versions("analyst-user", old_id)
+        self.assertEqual(history["total"], 2)
+        self.assertEqual([item["version"] for item in history["items"]], [2, 1])
+        self.assertEqual([item["id"] for item in history["items"]], [current_id, old_id])
+        self.assertEqual([item["is_current"] for item in history["items"]], [True, False])
+        allowed = {"id", "version", "is_current", "state", "content_hash", "retrieved_at",
+                   "as_of", "truncated", "supersedes_id", "import_run_id", "created_at"}
+        for item in history["items"]:
+            self.assertEqual(set(item), allowed)
+        store.tombstone("admin-user", current_id)
+        history = store.list_evidence_versions("analyst-user", old_id)
+        self.assertEqual({item["state"] for item in history["items"]}, {"TOMBSTONED"})
+        self.assertNotIn("summary", json.dumps(history))
+        with self.assertRaises(SharedIntelError) as caught:
+            store.list_evidence_versions("analyst-user", "not-a-uuid")
+        self.assertEqual((caught.exception.status, caught.exception.reason), (404, "NOT_FOUND"))
 
     def test_scenario_6_locked_threat_is_locked_not_missing(self):
         run = self.import_fixture("threat-locked")

@@ -6,12 +6,15 @@ external sockets and DNS are refused.
 """
 import os
 from pathlib import Path
+import json
+import shutil
 import socket
 import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
@@ -54,7 +57,9 @@ class HttpTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "intel.db"
-        self.store = SharedIntel(self.path, fixture_dir=FIXTURES)
+        self.fixtures = Path(self.temp.name) / "fixtures"
+        shutil.copytree(FIXTURES, self.fixtures)
+        self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
         self.env = patch.dict(os.environ, {"MANTIS_MODE": "server"}, clear=False)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -83,6 +88,189 @@ class HttpTests(unittest.TestCase):
         return self.client.post("/api/mssp/intel/imports", headers=headers or self.admin,
                                 json={"mode": "FIXTURE", "selection": {"fixture": name},
                                       "max_calls": 20, "max_records": 200})
+
+    def evidence_ids(self):
+        return [item["id"] for item in self.client.get(
+            "/api/mssp/intel/evidence", headers=self.analyst).json()["items"]]
+
+    def change_summary(self, summary):
+        path = self.fixtures / "threat-minimal.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["responses"]["get_threat"][0]["structuredContent"]["threats"][0]["summary"] = summary
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def seed_foreign_record(self):
+        now = datetime.now(timezone.utc).isoformat()
+        record_id = str(uuid4())
+        run_id = str(uuid4())
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "INSERT INTO providers(id,name,endpoint,contract_version,protocol_version,"
+                "live_enabled,updated_at) VALUES(?,?,?,?,?,?,?)",
+                ("other-provider", "Other Provider", "https://other.example/mcp",
+                 "1.0.0", "2025-11-25", 0, now))
+            db.execute(
+                "INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,"
+                "status,selection_json,max_calls,max_records,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, "other-provider", "FIXTURE", "admin", now, now, "SUCCEEDED",
+                 "{}", 20, 200, "req-foreign"))
+            db.execute(
+                "INSERT INTO evidence_records(id,provider_id,tool_name,object_type,external_id,"
+                "version,is_current,content_hash,title,summary,body,fields_json,source_url,"
+                "attribution,published_at,provider_updated_at,retrieved_at,as_of,freshness_json,"
+                "license_class,retention_until,truncated,trust_level,state,import_run_id,"
+                "supersedes_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (record_id, "other-provider", "get_threat", "THREAT", "TL-2026-0001", 1, 1,
+                 "0" * 64, "Synthetic foreign title", "Synthetic foreign summary", None, "{}",
+                 None, "Other Provider; foreign", None, None, now, now, "{}",
+                 "QUOTE_CITE_ATTRIBUTION", None, 0, "UNTRUSTED_EXTERNAL", "ACTIVE", run_id,
+                 None, now))
+            db.execute(
+                "INSERT INTO evidence_claims(id,evidence_id,subject_type,subject_value,predicate,"
+                "object_type,object_value,provider_basis,extraction_method,review_state,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid4()), record_id, "THREAT", "TL-2026-0001", "uses_technique",
+                 "TECHNIQUE", "T1486", None, "ADAPTER_DIRECT", "PROPOSED", now))
+        return record_id
+
+    def test_foreign_provider_record_is_invisible_over_http(self):
+        self.import_fixture()
+        own_id = self.evidence_ids()[0]
+        foreign_id = self.seed_foreign_record()
+        listing = self.client.get("/api/mssp/intel/evidence", headers=self.analyst)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json()["total"], 1)
+        self.assertEqual([item["id"] for item in listing.json()["items"]], [own_id])
+        detail = self.client.get("/api/mssp/intel/evidence/" + foreign_id, headers=self.analyst)
+        self.assertEqual(detail.status_code, 404)
+        self.assertEqual(detail.json(), {"detail": "NOT_FOUND"})
+        versions = self.client.get("/api/mssp/intel/evidence/" + foreign_id + "/versions",
+                                   headers=self.analyst)
+        self.assertEqual(versions.status_code, 404)
+        self.assertEqual(versions.json(), detail.json())
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM evidence_records WHERE is_current=1").fetchone()[0], 2)
+
+    def test_tombstone_is_provider_scoped(self):
+        self.import_fixture()
+        own_id = self.evidence_ids()[0]
+        foreign_id = self.seed_foreign_record()
+        denied = self.client.delete("/api/mssp/intel/evidence/" + foreign_id, headers=self.admin)
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(denied.json(), {"detail": "NOT_FOUND"})
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT state,title,summary FROM evidence_records WHERE id=?",
+                             (foreign_id,)).fetchone()
+            claims = db.execute("SELECT COUNT(*) FROM evidence_claims WHERE evidence_id=?",
+                                (foreign_id,)).fetchone()[0]
+        self.assertEqual(row[0], "ACTIVE")
+        self.assertEqual(row[1], "Synthetic foreign title")
+        self.assertTrue(row[2])
+        self.assertEqual(claims, 1)
+        own = self.client.delete("/api/mssp/intel/evidence/" + own_id, headers=self.admin)
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json()["state"], "TOMBSTONED")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims WHERE evidence_id=?",
+                                        (own_id,)).fetchone()[0], 0)
+
+    def test_versions_endpoint_returns_metadata_only_newest_first(self):
+        self.import_fixture()
+        old_id = self.evidence_ids()[0]
+        self.change_summary("Changed synthetic summary.")
+        self.import_fixture()
+        new_id = self.evidence_ids()[0]
+        self.assertNotEqual(old_id, new_id)
+        response = self.client.get("/api/mssp/intel/evidence/" + old_id + "/versions",
+                                   headers=self.analyst)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertTrue(response.headers["X-Request-ID"])
+        payload = response.json()
+        self.assertEqual(payload["total"], 2)
+        self.assertEqual([item["version"] for item in payload["items"]], [2, 1])
+        self.assertEqual([item["id"] for item in payload["items"]], [new_id, old_id])
+        self.assertEqual([item["is_current"] for item in payload["items"]], [True, False])
+        allowed = {"id", "version", "is_current", "state", "content_hash", "retrieved_at",
+                   "as_of", "truncated", "supersedes_id", "import_run_id", "created_at"}
+        for item in payload["items"]:
+            self.assertEqual(set(item), allowed)
+        for field in ("title", "summary", "body", "claims", "fields"):
+            self.assertNotIn('"' + field + '"', response.text)
+        by_current = self.client.get("/api/mssp/intel/evidence/" + new_id + "/versions",
+                                     headers=self.analyst)
+        self.assertEqual(by_current.json(), payload)
+        missing = self.client.get("/api/mssp/intel/evidence/not-a-uuid/versions",
+                                  headers=self.analyst)
+        unknown = self.client.get(
+            "/api/mssp/intel/evidence/00000000-0000-0000-0000-000000000000/versions",
+            headers=self.analyst)
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(missing.json(), {"detail": "NOT_FOUND"})
+        self.assertEqual(unknown.json(), missing.json())
+
+    def test_versions_of_a_tombstoned_object_stay_metadata_only(self):
+        self.import_fixture()
+        record_id = self.evidence_ids()[0]
+        deleted = self.client.delete("/api/mssp/intel/evidence/" + record_id, headers=self.admin)
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        response = self.client.get("/api/mssp/intel/evidence/" + record_id + "/versions",
+                                   headers=self.analyst)
+        self.assertEqual(response.status_code, 200, response.text)
+        items = response.json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["state"], "TOMBSTONED")
+        for field in ("title", "summary", "body", "claims"):
+            self.assertNotIn('"' + field + '"', response.text)
+
+    def test_repeat_then_changed_import_outcomes_in_run_detail(self):
+        self.import_fixture()
+        second = self.import_fixture().json()
+        detail = self.client.get("/api/mssp/intel/imports/" + second["id"], headers=self.admin)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["records_unchanged"], 1)
+        self.assertEqual(detail.json()["items"][0]["outcome"], "UNCHANGED")
+        self.change_summary("Changed synthetic summary.")
+        third = self.import_fixture().json()
+        changed = self.client.get("/api/mssp/intel/imports/" + third["id"], headers=self.admin)
+        self.assertEqual(changed.json()["records_accepted"], 1)
+        self.assertEqual(changed.json()["items"][0]["outcome"], "UPDATED")
+        self.assertEqual(len(self.evidence_ids()), 1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM evidence_records WHERE is_current=1").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_records").fetchone()[0], 2)
+            self.assertEqual(db.execute(
+                "SELECT MAX(version) FROM evidence_records WHERE is_current=1").fetchone()[0], 2)
+
+    def test_shared_intel_responses_have_no_customer_keys(self):
+        run = self.import_fixture("threat-techniques-iocs").json()
+        payloads = [run,
+                    self.client.get("/api/mssp/intel/imports/" + run["id"],
+                                    headers=self.admin).json()]
+        listing = self.client.get("/api/mssp/intel/evidence", headers=self.analyst).json()
+        payloads.append(listing)
+        for evidence_id in [item["id"] for item in listing["items"]]:
+            payloads.append(self.client.get("/api/mssp/intel/evidence/" + evidence_id,
+                                            headers=self.analyst).json())
+            versions = self.client.get("/api/mssp/intel/evidence/" + evidence_id + "/versions",
+                                       headers=self.analyst)
+            self.assertEqual(versions.status_code, 200, versions.text)
+            payloads.append(versions.json())
+
+        def keys(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield key
+                    yield from keys(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from keys(item)
+
+        forbidden = {"customer_id", "customer", "tenant", "registry"}
+        self.assertEqual(forbidden & set(keys(payloads)), set())
 
     def test_import_read_and_headers(self):
         response = self.import_fixture()
@@ -114,6 +302,8 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/mssp/intel/evidence", headers=self.analyst).status_code, 200)
         self.assertEqual(self.client.get("/api/mssp/intel/evidence/" + record_id,
                                          headers=self.analyst).status_code, 200)
+        self.assertEqual(self.client.get("/api/mssp/intel/evidence/" + record_id + "/versions",
+                                         headers=self.analyst).status_code, 200)
         denied = self.import_fixture(headers=self.analyst)
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.client.delete("/api/mssp/intel/evidence/" + record_id,
@@ -124,6 +314,15 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 1)
 
     def test_missing_session_is_401_with_headers(self):
+        evidence_id = "00000000-0000-0000-0000-000000000000"
+        detail = self.client.get("/api/mssp/intel/evidence/" + evidence_id)
+        versions = self.client.get("/api/mssp/intel/evidence/" + evidence_id + "/versions")
+        self.assertEqual(detail.status_code, 401)
+        self.assertEqual(versions.status_code, 401)
+        self.assertEqual(versions.json(), detail.json())
+        for response in (detail, versions):
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertTrue(response.headers["X-Request-ID"])
         for method, path in (("get", "/api/mssp/intel/evidence"),
                              ("post", "/api/mssp/intel/imports"),
                              ("get", "/api/mssp/admin/intel-audit")):
@@ -148,6 +347,7 @@ class HttpTests(unittest.TestCase):
     def test_second_import_while_one_runs_is_409(self):
         started = datetime.now(timezone.utc).isoformat()
         with sqlite3.connect(self.path) as db:
+            evidence_before = db.execute("SELECT COUNT(*) FROM evidence_records").fetchone()[0]
             db.execute(
                 "INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,"
                 "status,selection_json,max_calls,max_records,request_id) "
@@ -160,6 +360,8 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM evidence_records").fetchone()[0], evidence_before)
 
     def test_scenario_18_live_flag_on_without_key_is_503_before_network(self):
         self.store.set_live_enabled(True)
