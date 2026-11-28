@@ -5,7 +5,7 @@ No key column exists. Provider text is stored as UNTRUSTED_EXTERNAL and is never
 used for control flow, URLs, claims or logs.
 """
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
 import json
@@ -58,7 +58,10 @@ QUERY_FILTERS = frozenset({
     "cve", "technique", "sector", "region", "product", "tag", "status", "motivation",
     "os", "since", "until", "mode", "limit", "cursor",
 })
-IOC_TYPES = ("domain", "ip", "url", "md5", "sha1", "sha256")
+IOC_TYPES = ("domain", "ip", "ipv4", "ipv6", "url", "md5", "sha1", "sha256")
+FIELDS_JSON_LIMIT = 20000
+METADATA_JSON_LIMIT = 4096
+RUN_STALE_MINUTES = 15
 
 
 class SharedIntelError(Exception):
@@ -85,6 +88,48 @@ def content_hash(payload):
     canonical = json.dumps(_clean(payload), sort_keys=True, separators=(",", ":"),
                            ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _json_size(value):
+    return len(json.dumps(value, sort_keys=True).encode("utf-8"))
+
+
+def _bounded_fields(fields):
+    bounded = dict(fields)
+    dropped = False
+    while bounded and _json_size(bounded) > FIELDS_JSON_LIMIT:
+        heaviest = max(bounded, key=lambda name: _json_size(bounded[name]))
+        bounded.pop(heaviest)
+        dropped = True
+    return bounded, dropped or _json_size(bounded) > FIELDS_JSON_LIMIT
+
+
+def _bounded_json(value, limit):
+    text = json.dumps(value, sort_keys=True)
+    if len(text.encode("utf-8")) <= limit:
+        return text, False
+    if isinstance(value, dict):
+        trimmed = {name: ([] if isinstance(item, list) else item)
+                   for name, item in value.items()}
+        trimmed["bounded"] = True
+        text = json.dumps(trimmed, sort_keys=True)
+        if len(text.encode("utf-8")) <= limit:
+            return text, True
+    return json.dumps({"bounded": True}), True
+
+
+def _iso_or_none(value):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not 1 <= len(text) <= 40:
+        return None
+    candidate = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+    try:
+        datetime.fromisoformat(candidate)
+    except ValueError:
+        return None
+    return text
 
 
 def normalize_ioc(ioc_type, value):
@@ -274,14 +319,24 @@ def _ioc_claims(subject_value, indicators):
 
 def _meta(structured):
     meta = structured.get("meta") if isinstance(structured.get("meta"), dict) else {}
+    for name in ("truncated", "partial"):
+        if meta.get(name) is not None and not isinstance(meta.get(name), list):
+            raise MappingError("SCHEMA_MISMATCH")
     return {
         "as_of": meta.get("as_of") if isinstance(meta.get("as_of"), str) else None,
         "freshness": meta.get("freshness") if isinstance(meta.get("freshness"), list) else [],
-        "truncated": meta.get("truncated") if isinstance(meta.get("truncated"), list) else [],
-        "partial": meta.get("partial") if isinstance(meta.get("partial"), list) else [],
+        "truncated": meta.get("truncated") or [],
+        "partial": meta.get("partial") or [],
         "notes": meta.get("notes") if isinstance(meta.get("notes"), list) else [],
         "spend": meta.get("spend") if isinstance(meta.get("spend"), list) else [],
     }
+
+
+def _source_url(container):
+    value = container.get("source_url")
+    if value is not None and not isinstance(value, str):
+        raise MappingError("SCHEMA_MISMATCH")
+    return value
 
 
 def map_threat(structured, external_id):
@@ -299,10 +354,12 @@ def map_threat(structured, external_id):
             break
     if threat is None:
         raise MappingError("NOT_FOUND")
-    if not isinstance(threat.get("locked"), bool):
-        locked = False
-    else:
+    if "locked" in threat:
+        if not isinstance(threat["locked"], bool):
+            raise MappingError("SCHEMA_MISMATCH")
         locked = threat["locked"]
+    else:
+        locked = False
     meta = _meta(structured)
     title, cut = _truncate(_required_text(threat.get("title"), "SCHEMA_MISMATCH", TITLE_LIMIT),
                            TITLE_LIMIT)
@@ -331,9 +388,7 @@ def map_threat(structured, external_id):
             assessment = actor.get("assessment")
             if isinstance(assessment, dict) and isinstance(assessment.get("state"), str):
                 fields["assessment_state"] = assessment["state"]
-    source_url = threat.get("source_url")
-    if source_url is not None and not isinstance(source_url, str):
-        raise MappingError("SCHEMA_MISMATCH")
+    source_url = _source_url(threat)
     license_class = threat.get("license_class", LICENSE_CLASS)
     if not isinstance(license_class, str):
         raise MappingError("LICENSE_UNKNOWN")
@@ -389,7 +444,7 @@ def map_ioc(structured):
         "title": title,
         "summary": summary,
         "body": None, "fields": fields,
-        "source_url": indicator.get("source_url") if isinstance(indicator.get("source_url"), str) else None,
+        "source_url": _source_url(indicator),
         "published_at": None, "provider_updated_at": None,
         "license_class": indicator.get("license_class", LICENSE_CLASS),
         "state": "ACTIVE", "truncated": 1 if (title_cut or summary_cut) else 0, "claims": claims,
@@ -420,7 +475,7 @@ def map_detection(structured):
         "object_type": "DETECTION", "external_id": external_id, "title": title,
         "summary": summary,
         "body": body, "fields": fields,
-        "source_url": detection.get("source_url") if isinstance(detection.get("source_url"), str) else None,
+        "source_url": _source_url(detection),
         "published_at": None, "provider_updated_at": None,
         "license_class": detection.get("license_class", LICENSE_CLASS),
         "state": "ACTIVE", "truncated": 1 if (cut or title_cut or summary_cut) else 0, "claims": claims,
@@ -443,7 +498,7 @@ def map_actor(structured):
         "object_type": "ACTOR", "external_id": name, "title": name,
         "summary": summary,
         "body": None, "fields": fields,
-        "source_url": actor.get("source_url") if isinstance(actor.get("source_url"), str) else None,
+        "source_url": _source_url(actor),
         "published_at": None, "provider_updated_at": None,
         "license_class": actor.get("license_class", LICENSE_CLASS),
         "state": "ACTIVE", "truncated": 1 if summary_cut else 0, "claims": [],
@@ -473,7 +528,7 @@ def map_entity(structured):
         "summary": summary,
         "body": None,
         "fields": fields,
-        "source_url": entity.get("source_url") if isinstance(entity.get("source_url"), str) else None,
+        "source_url": _source_url(entity),
         "published_at": None, "provider_updated_at": None,
         "license_class": entity.get("license_class", LICENSE_CLASS),
         "state": "ACTIVE", "truncated": 1 if summary_cut else 0, "claims": claims,
@@ -511,7 +566,7 @@ def map_cve(structured):
         "object_type": "CVE", "external_id": external_id, "title": external_id,
         "summary": summary,
         "body": None, "fields": fields,
-        "source_url": cve.get("source_url") if isinstance(cve.get("source_url"), str) else None,
+        "source_url": _source_url(cve),
         "published_at": None, "provider_updated_at": None,
         "license_class": cve.get("license_class", LICENSE_CLASS),
         "state": "ACTIVE", "truncated": 1 if summary_cut else 0, "claims": claims,
@@ -654,6 +709,8 @@ class SharedIntel:
                 if not isinstance(item, str) or not THREAT_ID.fullmatch(item.strip()):
                     raise SharedIntelError(422, "Invalid threat id", "VALIDATION")
                 ids.append(item.strip().upper())
+            if len(ids) != len(set(ids)):
+                raise SharedIntelError(422, "Duplicate threat ids", "VALIDATION")
             return {"threat_ids": ids}
         value = selection[key]
         if not isinstance(value, dict):
@@ -719,12 +776,22 @@ class SharedIntel:
                                        "PROVIDER_CREDENTIAL_MISSING")
         run_id = str(uuid4())
         started = self.now()
+        stale_before = (self._now() - timedelta(minutes=RUN_STALE_MINUTES)).isoformat()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,status,selection_json,max_calls,max_records,request_id) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                       (run_id, PROVIDER_ID, mode, actor, started, started, "RUNNING",
-                        json.dumps(run_selection, sort_keys=True), max_calls, max_records, request_id))
+            db.execute("UPDATE import_runs SET finished_at=?, status='FAILED', error_code='RUN_ABANDONED', "
+                       "error_message='Import run abandoned' "
+                       "WHERE provider_id=? AND status='RUNNING' AND started_at < ?",
+                       (started, PROVIDER_ID, stale_before))
+            inserted = db.execute(
+                "INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,status,selection_json,max_calls,max_records,request_id) "
+                "SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS "
+                "(SELECT 1 FROM import_runs WHERE provider_id=? AND status='RUNNING')",
+                (run_id, PROVIDER_ID, mode, actor, started, started, "RUNNING",
+                 json.dumps(run_selection, sort_keys=True), max_calls, max_records, request_id,
+                 PROVIDER_ID))
+            if inserted.rowcount != 1:
+                raise SharedIntelError(409, "RUN_ALREADY_RUNNING", "RUN_ALREADY_RUNNING")
             self._audit(db, actor, "intel.import", "allow", "import_run", run_id, run_id, request_id)
         counts = {"calls": 0, "seen": 0, "accepted": 0, "rejected": 0, "unchanged": 0, "locked": 0}
         status = "SUCCEEDED"
@@ -741,10 +808,12 @@ class SharedIntel:
                 if mode == "FIXTURE":
                     active_client = ThreadlinqsClient(DEFAULT_ENDPOINT, None,
                                                       transport=FixtureTransport(fixture),
-                                                      sleeper=self._sleeper)
+                                                      sleeper=self._sleeper, clock=self._now,
+                                                      max_calls=max_calls)
                 else:
                     active_client = ThreadlinqsClient(DEFAULT_ENDPOINT, api_key,
-                                                      sleeper=self._sleeper)
+                                                      sleeper=self._sleeper, clock=self._now,
+                                                      max_calls=max_calls)
             contract = active_client.initialize()
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -754,7 +823,7 @@ class SharedIntel:
                 counts["calls"] += 1
                 account = active_client.call_tool("account", {})
                 self._record_usage(account.structured)
-                self._check_account(account.structured)
+                self._check_account(account.structured, self._planned_calls(selection))
                 spend.update(self._spend_snapshot(account.structured))
             effective = fixture["selection"] if mode == "FIXTURE" else selection
             effective = self.validate_selection("FIXTURE" if mode == "FIXTURE" else "LIVE", effective)
@@ -777,7 +846,7 @@ class SharedIntel:
             run_error["message"] = (error.message or "")[:500]
             error_code = error.code
             error_message = (error.message or "")[:500]
-            retry_after_at = error.reset_at
+            retry_after_at = _iso_or_none(error.reset_at)
             if error.code == "NOT_FOUND":
                 status = "PARTIAL"
             elif error.code.startswith("REFUSED_"):
@@ -807,6 +876,13 @@ class SharedIntel:
                 status = "PARTIAL"
             if status == "SUCCEEDED" and partial:
                 status = "PARTIAL"
+            if status == "SUCCEEDED" and counts["accepted"] == 0 and counts["rejected"] > 0:
+                status = "PARTIAL"
+            spent = getattr(active_client, "calls_made", None)
+            if isinstance(spent, int):
+                counts["calls"] = spent
+            spend_json, _ = _bounded_json(spend, METADATA_JSON_LIMIT)
+            freshness_json, _ = _bounded_json(freshness, METADATA_JSON_LIMIT)
             finished = self.now()
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -816,8 +892,8 @@ class SharedIntel:
                            "retry_after_at=? WHERE id=?",
                            (finished, status, counts["calls"], counts["seen"], counts["accepted"],
                             counts["rejected"], counts["unchanged"], counts["locked"],
-                            getattr(active_client, "bytes_received", 0), json.dumps(spend),
-                            json.dumps(freshness, sort_keys=True), error_code, error_message,
+                            getattr(active_client, "bytes_received", 0), spend_json,
+                            freshness_json, error_code, error_message,
                             retry_after_at, run_id))
         return self.get_run(actor, run_id, request_id)
 
@@ -836,7 +912,13 @@ class SharedIntel:
                        (PROVIDER_ID, start, end, calls, spent, self.now()))
 
     @staticmethod
-    def _check_account(structured):
+    def _planned_calls(selection):
+        if "threat_ids" in selection:
+            return 1 + len(selection["threat_ids"])
+        return 2 + selection.get("query", {}).get("limit", 10)
+
+    @staticmethod
+    def _check_account(structured, planned_calls=0):
         plan = structured.get("plan") if isinstance(structured.get("plan"), dict) else {}
         tier = str(plan.get("tier") or plan.get("name") or "").strip().lower()
         if tier not in ("purple", "gold"):
@@ -844,8 +926,10 @@ class SharedIntel:
         usage = structured.get("usage") if isinstance(structured.get("usage"), dict) else {}
         remaining = usage.get("remaining")
         reset_at = usage.get("reset_at") if isinstance(usage.get("reset_at"), str) else None
-        if isinstance(remaining, int) and remaining <= 0:
-            raise ThreadlinqsError("REFUSED_BUDGET", "Daily API cap reached", reset_at=reset_at)
+        if (isinstance(remaining, int) and not isinstance(remaining, bool) and
+                (remaining <= 0 or remaining < planned_calls)):
+            raise ThreadlinqsError("REFUSED_BUDGET", "Daily API cap is below the planned calls",
+                                   reset_at=reset_at)
         creds = structured.get("creds") if isinstance(structured.get("creds"), dict) else {}
         balance = creds.get("balance")
         if isinstance(balance, (int, float)) and not isinstance(balance, bool) and balance <= 0:
@@ -863,11 +947,32 @@ class SharedIntel:
             snapshot["credits_balance"] = creds["balance"]
         return {"account": snapshot} if snapshot else {}
 
-    @staticmethod
-    def _record_spend(spend, meta):
+    def _record_spend(self, spend, meta):
         items = meta.get("spend") if isinstance(meta, dict) else None
-        if isinstance(items, list) and items:
-            spend.setdefault("calls", []).extend(items[:20])
+        if not isinstance(items, list) or not items:
+            return
+        spend.setdefault("calls", []).extend(items[:20])
+        calls = 0
+        credits = 0
+        for item in items[:20]:
+            if not isinstance(item, dict):
+                continue
+            count = item.get("calls", 1)
+            if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                calls += count
+            amount = item.get("credits", item.get("credits_spent", item.get("cost")))
+            if isinstance(amount, int) and not isinstance(amount, bool) and amount > 0:
+                credits += amount
+        if not calls and not credits:
+            return
+        start = str(self._now().date()) + "T00:00:00+00:00"
+        with self.connect() as db:
+            db.execute("INSERT INTO provider_usage(provider_id,window_start,window_end,calls,credits_spent,updated_at) "
+                       "VALUES(?,?,?,?,?,?) ON CONFLICT(provider_id,window_start) DO UPDATE SET "
+                       "calls=provider_usage.calls+excluded.calls, "
+                       "credits_spent=provider_usage.credits_spent+excluded.credits_spent, "
+                       "updated_at=excluded.updated_at",
+                       (PROVIDER_ID, start, start, calls, credits, self.now()))
 
     def _import_threat_ids(self, client, run_id, counts, max_calls, max_records, threat_ids,
                            actor, run_error, freshness, spend):
@@ -916,12 +1021,17 @@ class SharedIntel:
             return self._stop_limit(run_id, run_error, "MAX_CALLS", "Tool call limit reached")
         counts["calls"] += 1
         result = client.call_tool("search_threats", query)
-        meta = _meta(result.structured)
+        try:
+            meta = _meta(result.structured)
+        except MappingError as error:
+            raise SharedIntelError(422, error.detail, error.reason) from error
         freshness.update(meta)
         self._record_spend(spend, meta)
         rows = result.structured.get("threats")
         if not isinstance(rows, list):
             raise SharedIntelError(422, "Provider search result is malformed", "SCHEMA_MISMATCH")
+        counts["seen"] += len(rows)
+        page = result.structured.get("page") if isinstance(result.structured.get("page"), dict) else {}
         threat_ids = []
         for row in rows[:10]:
             if not isinstance(row, dict) or not isinstance(row.get("id"), str):
@@ -933,9 +1043,9 @@ class SharedIntel:
                                        "NORMALIZATION_FAILED") from error
         partial = self._import_threat_ids(client, run_id, counts, max_calls, max_records, threat_ids,
                                          actor, run_error, freshness, spend)
-        if meta["truncated"] or meta["partial"]:
+        if meta["truncated"] or meta["partial"] or page.get("has_more") is True:
             self._set_run_error(run_id, run_error, "PARTIAL_METADATA",
-                                "Provider reported truncated or partial search content", meta)
+                                "Provider reported truncated, partial or paged search content", meta)
             return True
         return partial
 
@@ -1003,12 +1113,17 @@ class SharedIntel:
         if len(title) > TITLE_LIMIT or len(summary) > SUMMARY_LIMIT or (body and len(body) > BODY_LIMIT):
             raise SharedIntelError(422, "Bounded text exceeded", "TRUNCATION_INVALID")
         fields = draft.get("fields") if isinstance(draft.get("fields"), dict) else {}
+        fields, fields_cut = _bounded_fields(fields)
         claims = self._validate_claims(object_type, external_id, draft.get("claims") or [])
         state = draft.get("state", "ACTIVE")
         if state not in ("ACTIVE", "LOCKED"):
             raise SharedIntelError(422, "Invalid evidence state", "STATE_INVALID")
         if state == "LOCKED":
             claims = []
+        meta = meta or {}
+        freshness = {key: meta.get(key) for key in ("freshness", "truncated", "partial", "notes")}
+        freshness_json, freshness_cut = _bounded_json(freshness, METADATA_JSON_LIMIT)
+        truncated = 1 if (draft.get("truncated") or fields_cut or freshness_cut) else 0
         attribution = PROVIDER_NAME + "; " + (source_url or external_id)
         payload = {
             "object_type": object_type, "external_id": external_id, "title": title,
@@ -1016,11 +1131,10 @@ class SharedIntel:
             "published_at": draft.get("published_at"),
             "provider_updated_at": draft.get("provider_updated_at"),
             "license_class": license_class, "state": state,
-            "truncated": 1 if draft.get("truncated") else 0, "claims": claims,
+            "truncated": truncated, "claims": claims,
         }
         digest = content_hash(payload)
-        meta = meta or {}
-        freshness = {key: meta.get(key) for key in ("freshness", "truncated", "partial", "notes")}
+        fields_json = json.dumps(fields, sort_keys=True)
         now = self.now()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1041,7 +1155,7 @@ class SharedIntel:
                 "AND is_current=1", (PROVIDER_ID, object_type, external_id)).fetchone()
             if current is not None and current["content_hash"] == digest:
                 db.execute("UPDATE evidence_records SET retrieved_at=?, as_of=?, freshness_json=? WHERE id=?",
-                           (now, meta.get("as_of"), json.dumps(freshness, sort_keys=True), current["id"]))
+                           (now, meta.get("as_of"), freshness_json, current["id"]))
                 self._insert_item(db, run_id, external_id, object_type, "UNCHANGED", None, None)
                 db.commit()
                 return {"evidence_id": current["id"], "outcome": "UNCHANGED", "reason_code": None}
@@ -1059,10 +1173,10 @@ class SharedIntel:
                 "truncated,trust_level,state,import_run_id,supersedes_id,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (evidence_id, PROVIDER_ID, tool_name, object_type, external_id, version, 1,
-                 digest, title, summary, body, json.dumps(fields, sort_keys=True), source_url,
+                 digest, title, summary, body, fields_json, source_url,
                  attribution, draft.get("published_at"), draft.get("provider_updated_at"), now,
-                 meta.get("as_of"), json.dumps(freshness, sort_keys=True), license_class, None,
-                 1 if draft.get("truncated") else 0, TRUST_LEVEL, state, run_id, supersedes, now))
+                 meta.get("as_of"), freshness_json, license_class, None,
+                 truncated, TRUST_LEVEL, state, run_id, supersedes, now))
             for claim in claims:
                 db.execute("INSERT OR IGNORE INTO evidence_claims(id,evidence_id,subject_type,subject_value,"
                            "predicate,object_type,object_value,provider_basis,extraction_method,"
@@ -1211,10 +1325,12 @@ class SharedIntel:
                              (canonical, PROVIDER_ID)).fetchone()
             if row is None:
                 raise SharedIntelError(404, "Evidence record not found", "NOT_FOUND")
-            claims = [dict(claim) for claim in db.execute(
-                "SELECT id,subject_type,subject_value,predicate,object_type,object_value,"
-                "provider_basis,extraction_method,review_state,created_at FROM evidence_claims "
-                "WHERE evidence_id=? ORDER BY rowid", (canonical,))]
+            claims = []
+            if row["state"] != "TOMBSTONED":
+                claims = [dict(claim) for claim in db.execute(
+                    "SELECT id,subject_type,subject_value,predicate,object_type,object_value,"
+                    "provider_basis,extraction_method,review_state,created_at FROM evidence_claims "
+                    "WHERE evidence_id=? ORDER BY rowid", (canonical,))]
             return self._evidence_dict(row, claims)
 
     def tombstone(self, actor, evidence_id, request_id=None):
@@ -1236,6 +1352,9 @@ class SharedIntel:
                            "state='TOMBSTONED', deleted_at=?, deleted_by=? "
                            "WHERE provider_id=? AND object_type=? AND external_id=?",
                            (now, actor, *identity))
+                db.execute("DELETE FROM evidence_claims WHERE evidence_id IN "
+                           "(SELECT id FROM evidence_records WHERE provider_id=? AND object_type=? "
+                           "AND external_id=?)", identity)
                 self._audit(db, actor, "intel.evidence.tombstone", "allow", "evidence_record",
                             canonical, None, request_id, "TOMBSTONED")
             current = db.execute(

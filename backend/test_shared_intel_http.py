@@ -10,6 +10,7 @@ import socket
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -144,6 +145,22 @@ class HttpTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 0)
 
+    def test_second_import_while_one_runs_is_409(self):
+        started = datetime.now(timezone.utc).isoformat()
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "INSERT INTO import_runs(id,provider_id,mode,requested_by,requested_at,started_at,"
+                "status,selection_json,max_calls,max_records,request_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                ("11111111-1111-1111-1111-111111111111", "threadlinqs", "FIXTURE", "admin",
+                 started, started, "RUNNING", "{}", 20, 200, "req-running"))
+        response = self.import_fixture()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"], "RUN_ALREADY_RUNNING")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 1)
+
     def test_scenario_18_live_flag_on_without_key_is_503_before_network(self):
         self.store.set_live_enabled(True)
         response = self.client.post("/api/mssp/intel/imports", headers=self.admin,
@@ -176,6 +193,8 @@ class HttpTests(unittest.TestCase):
             {"mode": "FIXTURE", "selection": {"api_key": KEY}},
             {"mode": "FIXTURE", "selection": {"fixture": "threat-minimal",
                                               "threat_ids": ["TL-2026-0001"]}},
+            {"mode": "LIVE", "confirm_live": True,
+             "selection": {"threat_ids": ["TL-2026-0001", "tl-2026-0001"]}},
             {"mode": "LIVE", "selection": {"fixture": "threat-minimal"}, "confirm_live": True},
             {"mode": "FIXTURE", "selection": {"query": {"q": "x", "limit": 11}}},
             {"mode": "FIXTURE", "selection": {"query": {"q": {"nested": "object"}}}},
@@ -189,8 +208,10 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 0)
 
     def test_tombstone_via_http_and_reimport(self):
-        self.import_fixture()
+        self.import_fixture("threat-techniques-iocs")
         record_id = self.client.get("/api/mssp/intel/evidence", headers=self.analyst).json()["items"][0]["id"]
+        self.assertGreater(len(self.client.get("/api/mssp/intel/evidence/" + record_id,
+                                               headers=self.analyst).json()["claims"]), 0)
         deleted = self.client.delete("/api/mssp/intel/evidence/" + record_id, headers=self.admin)
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertEqual(deleted.json()["state"], "TOMBSTONED")
@@ -198,10 +219,14 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json()["title"], "")
         self.assertEqual(detail.json()["summary"], "")
-        again = self.import_fixture().json()
+        self.assertEqual(detail.json()["claims"], [])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims").fetchone()[0], 0)
+        again = self.import_fixture("threat-techniques-iocs").json()
         self.assertEqual(again["items"][0]["outcome"], "TOMBSTONED")
         detail = self.client.get("/api/mssp/intel/evidence/" + record_id, headers=self.analyst)
         self.assertEqual(detail.json()["summary"], "")
+        self.assertEqual(detail.json()["claims"], [])
 
     def test_audit_is_identifier_only_and_admin_only(self):
         self.import_fixture()

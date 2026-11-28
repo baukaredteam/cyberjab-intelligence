@@ -10,6 +10,7 @@ foreign hosts and oversized bodies. No secret is logged or written.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import http.client
 import json
 import re
 import ssl
@@ -23,6 +24,9 @@ DEFAULT_ENDPOINT = "https://intel.threadlinqs.com/mcp"
 PINNED_HOST = "intel.threadlinqs.com"
 PINNED_PATH = "/mcp"
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+MAX_RUN_BYTES = 5 * 1024 * 1024
+MAX_RUN_SECONDS = 300.0
+RETRY_PAUSE_LIMIT = 30.0
 CALL_TIMEOUT_SECONDS = 30.0
 REQUESTED_PROTOCOL = "2026-07-28"
 SUPPORTED_PROTOCOLS = (
@@ -101,6 +105,18 @@ def _redact(value, key):
     if key and key in text:
         text = text.replace(key, "[redacted]")
     return text
+
+
+def _redact_value(value, key):
+    if not key:
+        return value
+    if isinstance(value, str):
+        return _redact(value, key)
+    if isinstance(value, dict):
+        return {name: _redact_value(item, key) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(item, key) for item in value]
+    return value
 
 
 def _require_string(arguments, name, maximum=500, required=True):
@@ -182,38 +198,57 @@ def _check_unknown(arguments, allowed):
 
 class ThreadlinqsClient:
     def __init__(self, endpoint=DEFAULT_ENDPOINT, api_key=None, transport=None,
-                 clock=None, sleeper=None):
+                 clock=None, sleeper=None, max_calls=None,
+                 max_run_seconds=MAX_RUN_SECONDS, max_run_bytes=MAX_RUN_BYTES):
         self.endpoint = endpoint
         self._api_key = api_key or None
         self._transport = transport or UrllibTransport()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._sleeper = sleeper or time.sleep
+        self.max_calls = max_calls
+        self.max_run_seconds = max_run_seconds
+        self.max_run_bytes = max_run_bytes
         self._request_id = 0
+        self._started = None
         self.protocol_version = None
         self.server_info = {}
+        self.calls_made = 0
         self.bytes_received = 0
 
     def now(self):
         return self._clock()
 
+    def _redact_error(self, error):
+        error.message = _redact(error.message, self._api_key)
+        if error.challenge is not None:
+            error.challenge = _redact(error.challenge, self._api_key)
+        error.details = _redact_value(error.details, self._api_key)
+        return error
+
     def initialize(self):
-        result = self._request("initialize", {
-            "protocolVersion": REQUESTED_PROTOCOL,
-            "capabilities": {},
-            "clientInfo": {"name": "cyberjab-m3", "version": "1.0"},
-        }, authenticate=False)
-        if not isinstance(result, dict):
-            raise ThreadlinqsError("FAILED_CONTRACT", "Initialize result is not an object")
-        protocol = result.get("protocolVersion")
-        if protocol not in SUPPORTED_PROTOCOLS:
-            raise ThreadlinqsError("FAILED_CONTRACT", "Unsupported protocol version")
+        try:
+            result = self._request("initialize", {
+                "protocolVersion": REQUESTED_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": {"name": "cyberjab-m3", "version": "1.0"},
+            }, authenticate=False)
+            if not isinstance(result, dict):
+                raise ThreadlinqsError("FAILED_CONTRACT", "Initialize result is not an object")
+            protocol = result.get("protocolVersion")
+            if protocol not in SUPPORTED_PROTOCOLS:
+                raise ThreadlinqsError("FAILED_CONTRACT", "Unsupported protocol version")
+        except ThreadlinqsError as error:
+            raise self._redact_error(error) from None
         server = result.get("serverInfo") if isinstance(result.get("serverInfo"), dict) else {}
         self.protocol_version = protocol
         self.server_info = server
         return ContractInfo(protocol, server.get("name"), server.get("version"), result)
 
     def list_tools(self):
-        return self._request("tools/list", {}, authenticate=True)
+        try:
+            return self._request("tools/list", {}, authenticate=True)
+        except ThreadlinqsError as error:
+            raise self._redact_error(error) from None
 
     def call_tool(self, name, arguments=None):
         if name not in ALLOWED_TOOLS:
@@ -238,11 +273,15 @@ class ThreadlinqsClient:
                     raise _tool_error(error, result)
                 break
             except ThreadlinqsError as error:
-                if self._api_key:
-                    error.message = _redact(error.message, self._api_key)
+                self._redact_error(error)
                 if attempt == 0 and error.retryable:
                     attempt = 1
-                    self._sleeper(float(error.retry_after_s if error.retry_after_s is not None else 1.0))
+                    delay = float(error.retry_after_s if error.retry_after_s is not None else 1.0)
+                    delay = min(max(delay, 0.0), RETRY_PAUSE_LIMIT)
+                    if self._remaining_seconds() <= delay:
+                        raise ThreadlinqsError(
+                            "RUN_DEADLINE_EXCEEDED", "Import run deadline exceeded") from None
+                    self._sleeper(delay)
                     continue
                 raise
         content = result.get("content") if isinstance(result.get("content"), list) else []
@@ -266,8 +305,30 @@ class ThreadlinqsClient:
                 parts.query or parts.fragment or port not in (None, 443)):
             raise ThreadlinqsError("FAILED_CONTRACT", "Provider endpoint is not pinned")
 
+    def _remaining_seconds(self):
+        if self._started is None:
+            return self.max_run_seconds
+        return self.max_run_seconds - (self._clock() - self._started).total_seconds()
+
+    def _check_run_limits(self, counted):
+        now = self._clock()
+        if self._started is None:
+            self._started = now
+        elif (now - self._started).total_seconds() >= self.max_run_seconds:
+            raise ThreadlinqsError("RUN_DEADLINE_EXCEEDED", "Import run deadline exceeded")
+        if counted and self.max_calls is not None and self.calls_made >= self.max_calls:
+            raise ThreadlinqsError("MAX_CALLS", "Tool call limit reached")
+
     def _request(self, method, params, authenticate):
+        try:
+            return self._request_impl(method, params, authenticate)
+        except ThreadlinqsError as error:
+            raise self._redact_error(error) from None
+
+    def _request_impl(self, method, params, authenticate):
         self._validate_endpoint()
+        counted = method == "tools/call"
+        self._check_run_limits(counted)
         self._request_id += 1
         request_id = self._request_id
         body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method,
@@ -279,19 +340,22 @@ class ThreadlinqsClient:
         }
         if authenticate and self._api_key:
             headers["Authorization"] = "Bearer " + self._api_key
+        if counted:
+            self.calls_made += 1
         try:
             status, response_headers, payload = self._transport(
                 self.endpoint, body, headers, CALL_TIMEOUT_SECONDS)
         except ThreadlinqsError:
             raise
-        except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as error:
-            raise ThreadlinqsError("TRANSPORT_ERROR", "Provider connection failed",
-                                   retryable=True) from None
-        except Exception:
+        except (TimeoutError, urllib.error.URLError, ConnectionError, OSError,
+                http.client.HTTPException) as error:
             raise ThreadlinqsError("TRANSPORT_ERROR", "Provider connection failed",
                                    retryable=True) from None
         response_headers = {str(key).lower(): value for key, value in dict(response_headers).items()}
-        self.bytes_received += len(payload or b"")
+        payload = payload or b""
+        self.bytes_received += len(payload)
+        if self.bytes_received > self.max_run_bytes:
+            raise ThreadlinqsError("FAILED_RESPONSE_TOO_LARGE", "Run response budget exceeded")
         if status == 401:
             raise ThreadlinqsError("REFUSED_AUTH", "Authentication refused", status=status,
                                    challenge=response_headers.get("www-authenticate"))
@@ -399,7 +463,10 @@ def _tool_error(error, result):
 
 
 def _parse_body(payload, content_type, request_id):
-    text = payload.decode("utf-8", "strict")
+    try:
+        text = payload.decode("utf-8", "strict")
+    except UnicodeDecodeError as error:
+        raise ThreadlinqsError("FAILED_CONTRACT", "Malformed response encoding") from error
     if content_type == "application/json":
         try:
             return json.loads(text)

@@ -16,7 +16,8 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from threadlinqs_client import (
@@ -25,10 +26,11 @@ from threadlinqs_client import (
     SUPPORTED_PROTOCOLS,
     ThreadlinqsClient,
     ThreadlinqsError,
+    _NoRedirect,
 )
 from shared_intel import (
-    SharedIntel, SharedIntelError, content_hash, identity_for, normalize_ioc,
-    map_actor, map_cve, map_detection, map_entity, map_ioc, map_threat,
+    MappingError, SharedIntel, SharedIntelError, content_hash, identity_for,
+    normalize_ioc, map_actor, map_cve, map_detection, map_entity, map_ioc, map_threat,
 )
 
 FIXED_NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
@@ -236,6 +238,116 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn(KEY, json.dumps(transport.calls[0]["request"]))
         self.assertEqual(transport.calls[0]["headers"]["Authorization"], "Bearer " + KEY)
 
+    def test_retry_pause_is_capped_at_thirty_seconds(self):
+        transport = FakeTransport(lambda request: (429, {"Retry-After": "86400"}, b""))
+        sleeps = []
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport,
+                                   sleeper=sleeps.append)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "RATE_LIMITED")
+        self.assertEqual(sleeps, [30.0])
+        self.assertEqual(len(transport.calls), 2)
+
+    def test_retry_counts_toward_the_call_budget(self):
+        responses = [budget_error("upstream_overloaded", retry_after_s=1), tool_result(threats=[])]
+        transport = FakeTransport(lambda request: jsonrpc(request, responses.pop(0)))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport,
+                                   sleeper=lambda seconds: None, max_calls=1)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "MAX_CALLS")
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(client.calls_made, 1)
+
+    def test_call_budget_blocks_the_twenty_first_tool_call(self):
+        transport = FakeTransport(lambda request: jsonrpc(
+            request, init_result() if request["method"] == "initialize"
+            else tool_result(threats=[])))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport, max_calls=20)
+        client.initialize()
+        for _ in range(20):
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "MAX_CALLS")
+        calls = [call["request"]["method"] for call in transport.calls]
+        self.assertEqual(calls.count("tools/call"), 20)
+        self.assertEqual(client.calls_made, 20)
+
+    def test_run_deadline_stops_before_the_next_call(self):
+        base = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
+        stamps = iter([base + timedelta(seconds=offset) for offset in (0, 150, 300)])
+        transport = FakeTransport(lambda request: jsonrpc(
+            request, init_result() if request["method"] == "initialize"
+            else tool_result(threats=[])))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport,
+                                   clock=lambda: next(stamps))
+        client.initialize()
+        client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "RUN_DEADLINE_EXCEEDED")
+        self.assertEqual(len(transport.calls), 2)
+
+    def test_run_byte_budget_stops_the_run(self):
+        padding = "x" * (2600 * 1024)
+        transport = FakeTransport(lambda request: jsonrpc(
+            request, init_result() if request["method"] == "initialize"
+            else tool_result(threats=[], padding=padding)))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport)
+        client.initialize()
+        client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "FAILED_RESPONSE_TOO_LARGE")
+        self.assertGreater(client.bytes_received, 5 * 1024 * 1024)
+
+    def test_key_is_redacted_from_message_details_and_challenge(self):
+        challenge = 'Bearer realm="threadlinqs-mcp", error="invalid ' + KEY + '"'
+        transport = FakeTransport(lambda request: (401, {"WWW-Authenticate": challenge}, b""))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.list_tools()
+        self.assertNotIn(KEY, caught.exception.challenge)
+        error = {"code": "rate_limited", "message": "quota for " + KEY,
+                 "retryable": True, "details": {"echo": KEY, "nested": [KEY]}}
+        transport = FakeTransport(lambda request: jsonrpc(
+            request, {"isError": True, "structuredContent": {"error": error}}))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport,
+                                   sleeper=lambda seconds: None)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertNotIn(KEY, str(caught.exception))
+        self.assertNotIn(KEY, json.dumps(caught.exception.details))
+
+    def test_302_is_not_followed_and_key_is_not_leaked(self):
+        transport = FakeTransport(
+            lambda request: (302, {"Location": "https://intel.threadlinqs.com/mcp?key=" + KEY}, b""))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "FAILED_CONTRACT")
+        self.assertEqual(len(transport.calls), 1)
+        self.assertNotIn(KEY, str(caught.exception))
+        self.assertIsNone(_NoRedirect().redirect_request(None, None, 302, "", {}, "https://evil.example"))
+
+    def test_malformed_encoding_is_failed_contract_without_retry(self):
+        transport = FakeTransport(
+            lambda request: (200, {"Content-Type": "application/json"}, b"\xff\xfe{"))
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=transport)
+        with self.assertRaises(ThreadlinqsError) as caught:
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+        self.assertEqual(caught.exception.code, "FAILED_CONTRACT")
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_unexpected_transport_exception_is_not_masked(self):
+        def explode(request):
+            raise ValueError("synthetic bug")
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=FakeTransport(explode))
+        with self.assertRaises(ValueError):
+            client.call_tool("get_threat", {"id": "TL-2026-0001"})
+
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
@@ -390,6 +502,10 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(labels[0]["object_value"], "Synthetic Bear")
         self.assertEqual(labels[0]["provider_basis"], "source_label")
 
+    def test_ipv4_and_ipv6_ioc_types_are_supported(self):
+        self.assertEqual(normalize_ioc("ipv4", "192.0.2.10"), "ip:192.0.2.10")
+        self.assertEqual(normalize_ioc("ipv6", "2001:0db8::1"), "ip:2001:db8::1")
+
     def test_scenario_15_ioc_normalization_is_deterministic(self):
         self.assertEqual(normalize_ioc("domain", "Evil.Example.COM."), "domain:evil.example.com")
         self.assertEqual(normalize_ioc("ip", "2001:0db8::1"), "ip:2001:db8::1")
@@ -402,29 +518,70 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(identity_for("CVE", "cve-2025-53770"), "CVE-2025-53770")
         self.assertEqual(identity_for("IOC", "domain:Evil.Example.COM."), "domain:evil.example.com")
 
-    def test_scenario_16_concurrent_imports_leave_one_current_row(self):
+    def test_scenario_16_second_concurrent_import_is_refused(self):
+        entered = threading.Event()
+        release = threading.Event()
         errors = []
+
+        class BlockingClient:
+            bytes_received = 0
+
+            def initialize(self):
+                entered.set()
+                release.wait(10)
+                raise ThreadlinqsError("TRANSPORT_ERROR", "synthetic stop", retryable=False)
+
+            def call_tool(self, name, arguments):  # pragma: no cover - never reached
+                raise AssertionError("No tool call expected")
 
         def worker():
             try:
                 store = SharedIntel(Path(self.temp.name) / "intel.db", fixture_dir=FIXTURES,
                                     now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
-                store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+                store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"},
+                                 20, 200, client=BlockingClient())
             except Exception as error:  # pragma: no cover - reported below
                 errors.append(error)
 
-        threads = [threading.Thread(target=worker) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
+        thread = threading.Thread(target=worker)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(10))
+            with self.assertRaises(SharedIntelError) as caught:
+                self.import_fixture("threat-minimal")
+            self.assertEqual(caught.exception.status, 409)
+            self.assertEqual(caught.exception.reason, "RUN_ALREADY_RUNNING")
+        finally:
+            release.set()
             thread.join(timeout=20)
         self.assertEqual(errors, [])
+        with sqlite3.connect(self.store.path) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM import_runs WHERE status='RUNNING'").fetchone()[0], 0)
+        abandoned = [item for item in self.store.list_runs("admin-user", 10, 0)["items"]
+                     if item["status"] == "FAILED"]
+        self.assertEqual(len(abandoned), 1)
+        self.assertEqual(abandoned[0]["error_code"], "TRANSPORT_ERROR")
+        run = self.import_fixture("threat-minimal")
+        self.assertEqual(run["status"], "SUCCEEDED")
         with sqlite3.connect(self.store.path) as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM evidence_records WHERE provider_id='threadlinqs' "
                 "AND object_type='THREAT' AND external_id='TL-2026-0001' AND is_current=1"
             ).fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_records").fetchone()[0], 1)
+
+    def test_stale_running_run_is_abandoned_and_new_import_proceeds(self):
+        old = self.import_fixture("threat-minimal")
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE import_runs SET status='RUNNING', finished_at=NULL, started_at=? "
+                       "WHERE id=?",
+                       ((FIXED_NOW - timedelta(minutes=16)).isoformat(), old["id"]))
+        run = self.import_fixture("threat-minimal")
+        self.assertEqual(run["status"], "SUCCEEDED")
+        abandoned = self.store.get_run("admin-user", old["id"])
+        self.assertEqual(abandoned["status"], "FAILED")
+        self.assertEqual(abandoned["error_code"], "RUN_ABANDONED")
 
     def test_scenario_19_tombstone_purges_text_keeps_hash_and_blocks_reread(self):
         run = self.import_fixture("threat-minimal")
@@ -635,6 +792,201 @@ class StoreTests(unittest.TestCase):
         changed = dict(base, retrieved_at="2026-11-27T00:00:00Z", as_of="2026-11-27",
                        import_run_id="run-2", freshness={})
         self.assertEqual(content_hash(base), content_hash(changed))
+
+    def test_locked_flag_of_wrong_type_is_rejected_and_never_stored(self):
+        run = self.import_fixture("threat-locked-string")
+        self.assertEqual(run["status"], "FAILED")
+        self.assertEqual(run["items"][0]["outcome"], "REJECTED")
+        self.assertEqual(run["items"][0]["reason_code"], "SCHEMA_MISMATCH")
+        self.assertEqual(self.evidence(), [])
+        with sqlite3.connect(self.store.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_records").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims").fetchone()[0], 0)
+        with self.assertRaises(MappingError) as caught:
+            map_threat({"threats": [{"id": "TL-2026-0001", "title": "Synthetic",
+                                     "locked": 1}]}, "TL-2026-0001")
+        self.assertEqual(caught.exception.reason, "SCHEMA_MISMATCH")
+
+    def test_tombstone_purges_claims_for_every_version(self):
+        self.import_fixture("threat-techniques-iocs")
+        evidence_id = self.evidence("THREAT")[0]["id"]
+        self.assertGreater(len(self.store.get_evidence("analyst-user", evidence_id)["claims"]), 0)
+        self.store.tombstone("admin-user", evidence_id, request_id="req-claims")
+        self.assertEqual(self.store.get_evidence("analyst-user", evidence_id)["claims"], [])
+        with sqlite3.connect(self.store.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims").fetchone()[0], 0)
+
+    def test_search_has_more_is_partial_and_counts_seen_rows(self):
+        folder = Path(self.temp.name) / "has-more"
+        shutil.copytree(FIXTURES, folder)
+        source = json.loads((folder / "search-empty.json").read_text(encoding="utf-8"))
+        source["fixture"] = "search-has-more"
+        source["selection"] = {"query": {"q": "synthetic", "limit": 10}}
+        search = source["responses"]["search_threats"][0]
+        search["structuredContent"]["threats"] = [{"id": "TL-2026-0002"}]
+        search["structuredContent"]["page"] = {"returned": 1, "has_more": True,
+                                               "next_cursor": "synthetic-cursor"}
+        minimal = json.loads((folder / "threat-minimal.json").read_text(encoding="utf-8"))
+        dossier = copy.deepcopy(minimal["responses"]["get_threat"][0])
+        dossier["structuredContent"]["threats"][0]["id"] = "TL-2026-0002"
+        source["responses"]["get_threat"] = [dossier]
+        (folder / "search-has-more.json").write_text(json.dumps(source), encoding="utf-8")
+        store = SharedIntel(Path(self.temp.name) / "has-more.db", fixture_dir=folder,
+                            now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
+        run = store.import_run("admin-user", "FIXTURE", {"fixture": "search-has-more"}, 20, 200)
+        self.assertEqual(run["status"], "PARTIAL")
+        self.assertEqual(run["error_code"], "PARTIAL_METADATA")
+        self.assertEqual(run["records_seen"], 2)
+        self.assertEqual(run["records_accepted"], 1)
+
+    def test_remaining_daily_cap_below_planned_calls_refuses_before_work(self):
+        class AccountClient:
+            bytes_received = 0
+
+            def __init__(self):
+                self.calls = []
+
+            def initialize(self):
+                return SimpleNamespace(protocol_version="2025-11-25")
+
+            def call_tool(self, name, arguments):
+                self.calls.append(name)
+                if name != "account":
+                    raise AssertionError("No work call expected")
+                return SimpleNamespace(structured={
+                    "plan": {"tier": "purple"},
+                    "usage": {"remaining": 2, "reset_at": "2026-11-27T00:00:00Z"},
+                })
+
+        client = AccountClient()
+        self.store.set_live_enabled(True)
+        with patch.dict(os.environ, {"THREADLINQS_API_KEY": KEY}):
+            run = self.store.import_run("admin-user", "LIVE",
+                                        {"threat_ids": ["TL-2026-0001", "TL-2026-0002"]},
+                                        20, 200, client=client)
+        self.assertEqual(run["status"], "REFUSED")
+        self.assertEqual(run["error_code"], "REFUSED_BUDGET")
+        self.assertEqual(client.calls, ["account"])
+
+    def test_provider_usage_is_recorded_from_meta_spend(self):
+        folder = Path(self.temp.name) / "spend"
+        shutil.copytree(FIXTURES, folder)
+        path = folder / "threat-minimal.json"
+        source = json.loads(path.read_text(encoding="utf-8"))
+        source["responses"]["get_threat"][0]["structuredContent"]["meta"]["spend"] = [
+            {"calls": 1, "credits": 3},
+        ]
+        path.write_text(json.dumps(source), encoding="utf-8")
+        store = SharedIntel(Path(self.temp.name) / "spend.db", fixture_dir=folder,
+                            now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
+        store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        with sqlite3.connect(store.path) as db:
+            row = db.execute("SELECT calls, credits_spent FROM provider_usage").fetchone()
+        self.assertEqual(row, (1, 3))
+
+    def test_duplicate_threat_ids_are_rejected(self):
+        with self.assertRaises(SharedIntelError) as caught:
+            SharedIntel.validate_selection(
+                "FIXTURE", {"threat_ids": ["TL-2026-0001", "tl-2026-0001"]})
+        self.assertEqual(caught.exception.status, 422)
+        self.assertEqual(caught.exception.reason, "VALIDATION")
+
+    def test_provider_json_fields_freshness_and_spend_are_bounded(self):
+        folder = Path(self.temp.name) / "bounded"
+        shutil.copytree(FIXTURES, folder)
+        path = folder / "threat-minimal.json"
+        source = json.loads(path.read_text(encoding="utf-8"))
+        content = source["responses"]["get_threat"][0]["structuredContent"]
+        content["meta"]["spend"] = [{"note": "s" * 9000, "calls": 1}]
+        path.write_text(json.dumps(source), encoding="utf-8")
+        store = SharedIntel(Path(self.temp.name) / "bounded.db", fixture_dir=folder,
+                            now=lambda: FIXED_NOW, sleeper=lambda seconds: None)
+        run = store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"}, 20, 200)
+        draft = {
+            "object_type": "THREAT", "external_id": "TL-2026-0001", "title": "Synthetic",
+            "summary": "Synthetic", "body": None,
+            "fields": {"big": "f" * 25000, "kept": "value"},
+            "source_url": None, "license_class": "QUOTE_CITE_ATTRIBUTION", "claims": [],
+        }
+        outcome = store.store_draft("admin-user", run["id"], draft,
+                                    {"freshness": [{"note": "n" * 9000}]}, "get_threat")
+        record = store.get_evidence("analyst-user", outcome["evidence_id"])
+        self.assertNotIn("big", record["fields"])
+        self.assertEqual(record["fields"]["kept"], "value")
+        self.assertTrue(record["truncated"])
+        with sqlite3.connect(store.path) as db:
+            fields_json, freshness_json = db.execute(
+                "SELECT fields_json, freshness_json FROM evidence_records WHERE id=?",
+                (outcome["evidence_id"],)).fetchone()
+            stored = db.execute("SELECT spend_json FROM import_runs WHERE id=?",
+                                (run["id"],)).fetchone()[0]
+        self.assertLessEqual(len(fields_json.encode("utf-8")), 20000)
+        self.assertLessEqual(len(freshness_json.encode("utf-8")), 4096)
+        self.assertLessEqual(len(stored.encode("utf-8")), 4096)
+
+    def test_invalid_retry_after_is_not_stored(self):
+        class ErrorClient:
+            bytes_received = 0
+
+            def __init__(self, reset_at):
+                self.reset_at = reset_at
+
+            def initialize(self):
+                return SimpleNamespace(protocol_version="2025-11-25")
+
+            def call_tool(self, name, arguments):
+                raise ThreadlinqsError("RATE_LIMITED", "Synthetic rate limit", retryable=True,
+                                       retry_after_s=0, reset_at=self.reset_at)
+
+        invalid = self.store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"},
+                                        20, 200, client=ErrorClient("tomorrow"))
+        self.assertIsNone(invalid["retry_after_at"])
+        valid = self.store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"},
+                                      20, 200,
+                                      client=ErrorClient("2026-11-27T00:00:00Z"))
+        self.assertEqual(valid["retry_after_at"], "2026-11-27T00:00:00Z")
+
+    def test_meta_and_source_url_types_are_not_coerced(self):
+        with self.assertRaises(MappingError) as caught:
+            map_threat({"meta": {"truncated": True},
+                        "threats": [{"id": "TL-2026-0001", "title": "Synthetic"}]},
+                       "TL-2026-0001")
+        self.assertEqual(caught.exception.reason, "SCHEMA_MISMATCH")
+        with self.assertRaises(MappingError) as caught:
+            map_ioc({"indicator": {"type": "domain", "value": "synthetic.example",
+                                   "source_url": 7}})
+        self.assertEqual(caught.exception.reason, "SCHEMA_MISMATCH")
+        with self.assertRaises(MappingError):
+            map_cve({"cves": [{"id": "CVE-2025-53770", "source_url": ["x"]}]})
+
+    def test_provider_key_never_echoed_into_run_database_or_log(self):
+        messages = []
+
+        class Capture(logging.Handler):
+            def emit(self, record):
+                messages.append(record.getMessage())
+
+        def handler(request):
+            if request["method"] == "initialize":
+                return jsonrpc(request, init_result())
+            error = {"code": "credits_required", "message": "rejected key " + KEY,
+                     "details": {"hint": KEY, "reset_at": KEY}}
+            return jsonrpc(request, {"isError": True,
+                                     "structuredContent": {"error": error}})
+
+        client = ThreadlinqsClient(DEFAULT_ENDPOINT, KEY, transport=FakeTransport(handler))
+        logger = logging.getLogger("cyberjab.intel")
+        capture = Capture()
+        logger.addHandler(capture)
+        try:
+            run = self.store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"},
+                                        20, 200, client=client)
+        finally:
+            logger.removeHandler(capture)
+        self.assertEqual(run["status"], "REFUSED")
+        self.assertNotIn(KEY, json.dumps(run))
+        self.assertNotIn(KEY.encode(), Path(self.store.path).read_bytes())
+        self.assertNotIn(KEY, "\n".join(messages))
 
 
 class GuardedTests(unittest.TestCase):
