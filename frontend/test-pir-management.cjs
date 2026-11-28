@@ -1,0 +1,145 @@
+// Run with jsdom@26.1.0 in NODE_PATH; no browser storage or network is used.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { JSDOM } = require('jsdom');
+
+const NOT_FOUND = 'Customer context is not available.';
+
+async function run() {
+    const dom = new JSDOM('<!doctype html><body><button id="customer-inventory-nav" hidden>Customer Inventory</button>' +
+        '<button id="pir-management-nav" hidden>PIR Management</button></body>',
+    { runScripts: 'outside-only', url: 'http://localhost' });
+    const { window } = dom;
+    let user = { id: 'alpha' };
+    const calls = [];
+    let customerPage = { items: [{ id: 'cust-a', display_name: 'Synthetic A', revision: 1 },
+        { id: 'cust-b', display_name: 'Synthetic B', revision: 1 }, { id: 'cust-foreign', display_name: 'Foreign', revision: 1 }], total: 3 };
+    let holdDetail = false;
+    let releaseDetail = null;
+    for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
+        Object.defineProperty(window, name, { get() { throw new Error('PIR UI must not access browser persistence: ' + name); } });
+    }
+    window.MantisAuth = { getUser: () => user };
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+    const response = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    const revisionOne = {
+        id: 'pr-1', pir_id: 'pir-a', revision: 1, decision: 'Fund EDR coverage for finance',
+        question: 'Which finance hosts lack process lineage?', owner_user_id: 'analyst_a', priority: 'P1',
+        valid_from: '2026-10-01', valid_until: '2027-03-01', review_interval_days: 30,
+        rationale: 'Budget decision in Q1', approval_state: 'APPROVED', created_at: '2026-10-01T08:00:00Z',
+        created_by: 'analyst_a', approved_at: '2026-10-02T09:30:00Z', approved_by: 'verifier', approval_note: 'scope agreed',
+    };
+    const revisionTwo = { ...revisionOne, id: 'pr-2', revision: 2, approval_state: 'DRAFT',
+        decision: 'Fund EDR coverage for finance (revised)', approved_at: null, approved_by: null, approval_note: null };
+    const pirView = {
+        id: 'pir-a', customer_id: 'cust-a', status: 'ACTIVE', next_review_at: '2026-11-01',
+        review_overdue: true, active_revision_id: 'pr-1', latest_revision: revisionTwo,
+        active_revision: revisionOne, revisions_total: 2, created_at: '2026-10-01T08:00:00Z', created_by: 'analyst_a',
+    };
+    const pirRevisions = { items: [revisionTwo, revisionOne], total: 2 };
+    window.fetch = async (path, options = {}) => {
+        assert(path.startsWith('/api/mssp/'), 'unexpected origin: ' + path);
+        assert.equal(options.cache, 'no-store');
+        calls.push(path);
+        const actor = user?.id;
+        if (!actor) return response(401, { detail: 'Authentication required' });
+        if (path.endsWith('registry/context')) return response(200, { user_id: actor, can_create: true, can_administer: false });
+        if (path.includes('customers?')) return response(200, customerPage);
+        const list = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\?/);
+        if (list) {
+            const id = decodeURIComponent(list[1]);
+            if (id === 'cust-a') return response(200, { items: [pirView], total: 1 });
+            if (id === 'cust-b') return response(200, { items: [], total: 0 });
+            return response(404, { detail: 'Customer not found' });
+        }
+        const revisions = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\/([^/?]+)\/revisions\?/);
+        if (revisions) {
+            const id = decodeURIComponent(revisions[2]);
+            if (id === 'pir-a') return response(200, pirRevisions);
+            return response(404, { detail: 'PIR not found' });
+        }
+        const detail = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\/([^/?]+)$/);
+        if (detail) {
+            const id = decodeURIComponent(detail[2]);
+            if (id === 'pir-a' && holdDetail) {
+                holdDetail = false;
+                return new Promise(resolve => { releaseDetail = () => resolve(response(200, pirView)); });
+            }
+            if (id === 'pir-a') return response(200, pirView);
+            return response(404, { detail: 'PIR not found' });
+        }
+        return response(404, { detail: 'Not found' });
+    };
+    const waitFor = async predicate => {
+        for (let attempt = 0; attempt < 150; attempt++) {
+            if (predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 2));
+        }
+        throw new Error('UI condition was not reached');
+    };
+    const get = id => window.document.getElementById(id);
+    const button = text => [...window.document.querySelectorAll('button')].find(node => node.textContent.includes(text));
+    window.eval(fs.readFileSync(require.resolve('./customer-context.js'), 'utf8'));
+    await waitFor(() => !get('pir-management-nav').hidden);
+
+    await window.CustomerContextUI.openPirs();
+    await waitFor(() => get('pir-customers').textContent.includes('Synthetic A'));
+    get('pir-customers').querySelector('button').click();
+    await waitFor(() => get('pir-message').textContent === '' && !get('pir-list').hidden);
+    assert(get('pir-list').textContent.includes('Fund EDR coverage'));
+    assert(get('pir-list').textContent.includes('P1'));
+    assert(get('pir-list').textContent.includes('Review overdue'));
+    assert(get('pir-list').textContent.includes('2026-11-01'));
+    assert(get('pir-list').textContent.includes('2'));
+    assert.equal(window.document.querySelectorAll('dialog[open]').length, 1, 'overdue must not open a modal');
+
+    get('pir-status').value = 'ACTIVE';
+    get('pir-status').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => calls.some(path => path.includes('status=ACTIVE')));
+    assert(calls.some(path => path.includes('/pirs?') && path.includes('status=ACTIVE')));
+    await waitFor(() => get('pir-list').textContent.includes('Fund EDR coverage'));
+
+    button('Fund EDR coverage').click();
+    await waitFor(() => get('pir-detail').textContent.includes('Which finance hosts'));
+    const detail = get('pir-detail').textContent;
+    assert(detail.includes('P1'));
+    assert(detail.includes('2026-10-01'));
+    assert(detail.includes('2027-03-01'));
+    assert(detail.includes('30'));
+    assert(detail.includes('APPROVED'));
+    assert(detail.includes('2026-10-02'));
+    assert(detail.includes('verifier'));
+    assert(detail.includes('revised'), 'revision history must be shown');
+
+    button('Synthetic B').click();
+    await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
+
+    const before = calls.length;
+    button('Foreign').click();
+    await waitFor(() => calls.length > before && get('pir-message').textContent === NOT_FOUND);
+    const foreign = get('pir-message').textContent;
+    assert(!foreign.includes('cust-'));
+
+    holdDetail = true;
+    button('Synthetic A').click();
+    await waitFor(() => get('pir-list').textContent.includes('Fund EDR coverage'));
+    get('pir-list').querySelector('button').click();
+    await waitFor(() => get('pir-detail').textContent.includes('Loading'));
+    button('Synthetic B').click();
+    releaseDetail();
+    await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
+    assert(!get('pir-detail').textContent.includes('Which finance hosts'));
+    assert(!get('pir-detail').textContent.includes('Fund EDR coverage'));
+
+    user = { id: 'bravo' };
+    window.dispatchEvent(new window.CustomEvent('mantis:identity', { detail: { id: user.id } }));
+    await waitFor(() => !get('pir-management-nav').hidden);
+    assert.equal(get('pir-list').textContent, '');
+    assert.equal(get('pir-detail').textContent, '');
+
+    console.log(`PIR UI: PASS (${calls.length} scoped requests; loading, empty, uniform 404, overdue flag, status filter, revision history, late detail response, no persistence)`);
+    dom.window.close();
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });
