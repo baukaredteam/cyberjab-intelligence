@@ -1,0 +1,24 @@
+#evidence-library-dialog { width: min(1100px, 94vw); max-height: 88vh; overflow: auto; color: var(--text-color, #eee); background: var(--bg-color, #17202c); border: 1px solid #65758a; border-radius: 10px; padding: 24px; }
+#evidence-library-dialog::backdrop { background: #0009; }
+#evidence-library-dialog [hidden] { display: none; }
+#evidence-library-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#evidence-library-dialog button, #evidence-library-dialog input, #evidence-library-dialog select { cursor: pointer; padding: 8px 12px; margin: 4px 4px 4px 0; color: inherit; background: #0003; border: 1px solid #65758a; }
+#evidence-library-dialog input { cursor: text; min-width: 240px; }
+.evidence-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 8px 0; }
+.evidence-filters label { display: flex; flex-direction: column; gap: 4px; font-size: .9em; }
+.evidence-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: .92em; }
+.evidence-table th, .evidence-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid #65758a55; overflow-wrap: anywhere; }
+.evidence-title-cell { min-width: 200px; }
+.evidence-open { padding: 0; margin: 0; background: none; border: none; color: #9fd0ff; text-align: left; text-decoration: underline; }
+.evidence-id { font-family: ui-monospace, monospace; }
+.evidence-note, .evidence-empty { opacity: .75; }
+.evidence-state { padding: 8px; border-radius: 6px; font-weight: 600; }
+.evidence-locked { border: 1px solid #d9a441; background: #d9a44122; }
+.evidence-tombstoned { border: 1px solid #9aa5b1; background: #9aa5b122; }
+.evidence-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0; }
+.evidence-facts dd { margin: 0; overflow-wrap: anywhere; }
+.evidence-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.evidence-json { white-space: pre-wrap; overflow-wrap: anywhere; background: #0003; padding: 8px; border-radius: 6px; }
+.evidence-source a { color: #9fd0ff; overflow-wrap: anywhere; }
+.evidence-error { color: #ffb4a2; }
+#evidence-library-dialog code { overflow-wrap: anywhere; }
