@@ -4,8 +4,8 @@
     const inventoryNav = document.getElementById('customer-inventory-nav');
     const pirNav = document.getElementById('pir-management-nav');
     const views = {
-        inventory: { dialog: null, token: 0, listToken: 0, customerOffset: 0, customers: [] },
-        pir: { dialog: null, token: 0, listToken: 0, customerOffset: 0, contentOffset: 0, status: '', customers: [] },
+        inventory: { dialog: null, token: 0, listToken: 0, customerOffset: 0, contentOffset: 0, status: '' },
+        pir: { dialog: null, token: 0, listToken: 0, customerOffset: 0, contentOffset: 0, status: '' },
     };
     const STATE_TEXT = {
         NONE: 'No inventory revision has been recorded for this customer.',
@@ -77,7 +77,12 @@
             const view = views[kind];
             view.token += 1;
             view.listToken += 1;
+            view.customerOffset = 0;
+            view.contentOffset = 0;
+            view.status = '';
             if (!view.dialog) continue;
+            const select = view.dialog.querySelector('#pir-status');
+            if (select) select.value = '';
             clearContent(kind);
             if (view.dialog.open) { suppressedClose += 1; view.dialog.close(); }
         }
@@ -94,15 +99,20 @@
         return body;
     }
 
+    function errorText(error) {
+        if (error.status === 404) return NOT_FOUND;
+        if (error.status === 403) return 'You do not have access to this customer context.';
+        if (error.status === 422) return 'The request was rejected.';
+        if (!error.status || error.status >= 500) return 'Customer context is unavailable.';
+        return error.message || 'Request failed.';
+    }
+
     function fail(kind, error, version, scope) {
         if (!current(version)) return;
         if (error.status === 401) { reset(); return; }
         const dialog = views[kind].dialog;
         const message = dialog.querySelector('#' + kind + (scope === 'customers' ? '-customers-message' : '-message'));
-        const text = error.status === 404 ? NOT_FOUND
-            : (!error.status || error.status >= 500) ? 'Customer context is unavailable.'
-            : (error.message || 'Request failed.');
-        setStatus(message, text, 'error');
+        setStatus(message, errorText(error), 'error');
         if (scope === 'customers') {
             dialog.querySelector('#' + kind + '-customers').replaceChildren();
             return;
@@ -143,6 +153,7 @@
     }
 
     function updatePager(prefix, offset, count, total, dialog) {
+        dialog.querySelector('#' + prefix + '-pager').hidden = total === 0;
         dialog.querySelector('#' + prefix + '-page').textContent = `${offset + 1}–${offset + count} / ${total}`;
         dialog.querySelector('#' + prefix + '-previous').disabled = offset === 0;
         dialog.querySelector('#' + prefix + '-next').disabled = offset + count >= total;
@@ -157,7 +168,6 @@
         try {
             const result = await request(`customers?limit=50&offset=${view.customerOffset}`);
             if (!current(version) || token !== view.listToken) return;
-            view.customers = result.items;
             const mount = dialog.querySelector('#' + kind + '-customers');
             mount.replaceChildren();
             for (const customer of result.items) {
@@ -200,7 +210,14 @@
         mount.append(element('p', 'mssp-facts', verified
             ? `Verified revision ${verified.revision}; verified ${data.verified_age_days} days ago; maximum age ${data.max_age_days} days.`
             : `No verified revision; maximum age ${data.max_age_days} days.`));
-        mount.append(element('p', 'mssp-counts-note', 'Counts are recorded in one revision, not a coverage percentage.'));
+        const counted = data.verified_revision_id
+            ? data.revisions.find(revision => revision.id === data.verified_revision_id) || data.revisions[0]
+            : data.revisions[0];
+        const source = !counted ? 'No revision recorded; counts are zero.'
+            : counted.status === 'VERIFIED' ? `Counts recorded in revision ${counted.revision}.`
+            : counted.status === 'DRAFT' ? `Counts recorded in unverified draft revision ${counted.revision}.`
+            : `Counts recorded in unverified revision ${counted.revision}.`;
+        mount.append(element('p', 'mssp-counts-note', `${source} This is not a coverage percentage.`));
         const counts = element('dl', 'mssp-counts');
         const add = (label, value) => counts.append(element('dt', null, label), element('dd', null, String(value)));
         add('Bindings', data.counts.bindings);
@@ -255,10 +272,7 @@
             renderRevision(detail, data);
         } catch (error) {
             if (!current(version) || token !== view.token) return;
-            const text = error.status === 404 ? NOT_FOUND
-                : (!error.status || error.status >= 500) ? 'Customer context is unavailable.'
-                : (error.message || 'Request failed.');
-            const node = element('p', 'mssp-error', text);
+            const node = element('p', 'mssp-error', errorText(error));
             node.setAttribute('role', 'alert');
             detail.replaceChildren(node);
         }
@@ -327,6 +341,9 @@
             block.append(fields(revision));
             mount.append(block);
         }
+        if (revisions.total > revisions.items.length) {
+            mount.append(element('p', 'mssp-note', `Showing ${revisions.items.length} of ${revisions.total} revisions.`));
+        }
     }
 
     async function openPir(pirId) {
@@ -343,10 +360,7 @@
             renderPirDetail(detail, pir, revisions);
         } catch (error) {
             if (!current(version) || token !== view.token) return;
-            const text = error.status === 404 ? NOT_FOUND
-                : (!error.status || error.status >= 500) ? 'Customer context is unavailable.'
-                : (error.message || 'Request failed.');
-            const node = element('p', 'mssp-error', text);
+            const node = element('p', 'mssp-error', errorText(error));
             node.setAttribute('role', 'alert');
             detail.replaceChildren(node);
         }
@@ -358,12 +372,10 @@
         const list = dialog.querySelector('#pir-list');
         const detail = dialog.querySelector('#pir-detail');
         const message = dialog.querySelector('#pir-message');
-        const pager = dialog.querySelector('#pir-results-pager');
         list.hidden = true;
         list.replaceChildren();
         detail.hidden = true;
         detail.replaceChildren();
-        pager.hidden = true;
         setStatus(message, 'Loading PIRs…', 'loading');
         const query = `customers/${encodeURIComponent(selected.id)}/pirs?limit=50&offset=${view.contentOffset}`
             + (view.status ? `&status=${encodeURIComponent(view.status)}` : '');
@@ -371,7 +383,6 @@
             const result = await request(query);
             if (!current(version) || token !== view.token) return;
             updatePager('pir-results', view.contentOffset, result.items.length, result.total, dialog);
-            pager.hidden = !result.items.length;
             if (!result.items.length) {
                 setStatus(message, 'No PIRs recorded for this customer.', 'empty');
                 return;
@@ -388,8 +399,9 @@
     function inventoryShell() {
         return `<header><h2 id="inventory-title">Customer Inventory</h2><button id="inventory-close" type="button">Close</button></header>
             <section aria-label="Customer selection"><h3>Customer</h3><p id="inventory-customers-message" role="status"></p>
-            <div id="inventory-customers"></div><div class="mssp-pager"><button id="inventory-previous" type="button">Previous</button>
-            <span id="inventory-page"></span><button id="inventory-next" type="button">Next</button></div></section>
+            <div id="inventory-customers"></div><div class="mssp-pager" id="inventory-pager">
+            <button id="inventory-previous" type="button" aria-label="Previous customers">Previous</button>
+            <span id="inventory-page"></span><button id="inventory-next" type="button" aria-label="Next customers">Next</button></div></section>
             <p id="inventory-message" role="status"></p>
             <section id="inventory-summary" aria-label="Inventory state" hidden></section>
             <section id="inventory-detail" aria-label="Revision detail" hidden></section>`;
@@ -398,14 +410,15 @@
     function pirShell() {
         return `<header><h2 id="pir-title">PIR Management</h2><button id="pir-close" type="button">Close</button></header>
             <section aria-label="Customer selection"><h3>Customer</h3><p id="pir-customers-message" role="status"></p>
-            <div id="pir-customers"></div><div class="mssp-pager"><button id="pir-previous" type="button">Previous</button>
-            <span id="pir-page"></span><button id="pir-next" type="button">Next</button></div></section>
+            <div id="pir-customers"></div><div class="mssp-pager" id="pir-pager">
+            <button id="pir-previous" type="button" aria-label="Previous customers">Previous</button>
+            <span id="pir-page"></span><button id="pir-next" type="button" aria-label="Next customers">Next</button></div></section>
             <section aria-label="PIR filters"><label>Status<select id="pir-status"><option value="">All</option>
             <option value="DRAFT">DRAFT</option><option value="SCHEDULED">SCHEDULED</option><option value="ACTIVE">ACTIVE</option>
             <option value="EXPIRED">EXPIRED</option><option value="RETIRED">RETIRED</option></select></label></section>
             <p id="pir-message" role="status"></p><section id="pir-list" aria-label="PIRs" hidden></section>
-            <div class="mssp-pager" id="pir-results-pager" hidden><button id="pir-results-previous" type="button">Previous</button>
-            <span id="pir-results-page"></span><button id="pir-results-next" type="button">Next</button></div>
+            <div class="mssp-pager" id="pir-results-pager" hidden><button id="pir-results-previous" type="button" aria-label="Previous PIRs">Previous</button>
+            <span id="pir-results-page"></span><button id="pir-results-next" type="button" aria-label="Next PIRs">Next</button></div>
             <section id="pir-detail" aria-label="PIR detail" hidden></section>`;
     }
 

@@ -4,6 +4,7 @@
 // keep working without changes.
 (function () {
     const GROUPS = [
+        { id: 'mssp', label: 'MSSP Center', icon: 'fa-building', elements: ['customer-registry-nav', 'customer-inventory-nav', 'pir-management-nav'] },
         { id: 'ioc', label: 'IOC Search', icon: 'fa-magnifying-glass-chart', tabs: ['ioc-search', 'history'] },
         { id: 'threat-intel', label: 'Threat Intelligence', icon: 'fa-sun', tabs: ['todays-intel', 'ransom-overview', 'cti', 'intel-reports', 'poc-index', 'osv-malicious'] },
         { id: 'threat', label: 'Threat Knowledge', icon: 'fa-user-secret', tabs: ['ta', 'mwtools'] },
@@ -97,9 +98,13 @@
 
         const panel = document.createElement('div');
         panel.className = 'top-menu-panel';
-        g.tabs.forEach((tab) => {
+        (g.tabs || []).forEach((tab) => {
             const holder = holderFor(tab);
             if (holder) panel.appendChild(holder);
+        });
+        (g.elements || []).forEach((id) => {
+            const element = document.getElementById(id);
+            if (element) panel.appendChild(element);
         });
         panel.querySelectorAll('.nav-parent[role="button"]').forEach(parent => {
             parent.addEventListener('keydown', event => {
