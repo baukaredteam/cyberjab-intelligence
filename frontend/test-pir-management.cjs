@@ -46,6 +46,13 @@ async function run() {
         if (!actor) return response(401, { detail: 'Authentication required' });
         if (path.endsWith('registry/context')) return response(200, { user_id: actor, can_create: true, can_administer: false });
         if (path.includes('customers?')) return response(200, customerPage);
+        if (/\/customers\/cust-a\/inventory$/.test(path)) {
+            return response(200, {
+                customer_id: 'cust-a', state: 'NONE', verified_revision_id: null, verified_age_days: null,
+                max_age_days: 90, counts: { bindings: 0, log_sources: 0, field_mappings: 0, verified_field_mappings: 0 },
+                revisions: [],
+            });
+        }
         const list = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\?/);
         if (list) {
             const id = decodeURIComponent(list[1]);
@@ -83,9 +90,13 @@ async function run() {
     window.eval(fs.readFileSync(require.resolve('./customer-context.js'), 'utf8'));
     await waitFor(() => !get('pir-management-nav').hidden);
 
+    await window.CustomerContextUI.openInventory();
+    await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
+    get('inventory-customers').querySelector('button').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: NONE'));
+    button('Close').click();
     await window.CustomerContextUI.openPirs();
     await waitFor(() => get('pir-customers').textContent.includes('Synthetic A'));
-    get('pir-customers').querySelector('button').click();
     await waitFor(() => get('pir-message').textContent === '' && !get('pir-list').hidden);
     assert(get('pir-list').textContent.includes('Fund EDR coverage'));
     assert(get('pir-list').textContent.includes('P1'));
