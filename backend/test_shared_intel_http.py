@@ -125,6 +125,12 @@ class HttpTests(unittest.TestCase):
                  None, "Other Provider; foreign", None, None, now, now, "{}",
                  "QUOTE_CITE_ATTRIBUTION", None, 0, "UNTRUSTED_EXTERNAL", "ACTIVE", run_id,
                  None, now))
+            db.execute(
+                "INSERT INTO evidence_claims(id,evidence_id,subject_type,subject_value,predicate,"
+                "object_type,object_value,provider_basis,extraction_method,review_state,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid4()), record_id, "THREAT", "TL-2026-0001", "uses_technique",
+                 "TECHNIQUE", "T1486", None, "ADAPTER_DIRECT", "PROPOSED", now))
         return record_id
 
     def test_foreign_provider_record_is_invisible_over_http(self):
@@ -145,6 +151,29 @@ class HttpTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM evidence_records WHERE is_current=1").fetchone()[0], 2)
+
+    def test_tombstone_is_provider_scoped(self):
+        self.import_fixture()
+        own_id = self.evidence_ids()[0]
+        foreign_id = self.seed_foreign_record()
+        denied = self.client.delete("/api/mssp/intel/evidence/" + foreign_id, headers=self.admin)
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(denied.json(), {"detail": "NOT_FOUND"})
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT state,title,summary FROM evidence_records WHERE id=?",
+                             (foreign_id,)).fetchone()
+            claims = db.execute("SELECT COUNT(*) FROM evidence_claims WHERE evidence_id=?",
+                                (foreign_id,)).fetchone()[0]
+        self.assertEqual(row[0], "ACTIVE")
+        self.assertEqual(row[1], "Synthetic foreign title")
+        self.assertTrue(row[2])
+        self.assertEqual(claims, 1)
+        own = self.client.delete("/api/mssp/intel/evidence/" + own_id, headers=self.admin)
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json()["state"], "TOMBSTONED")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_claims WHERE evidence_id=?",
+                                        (own_id,)).fetchone()[0], 0)
 
     def test_versions_endpoint_returns_metadata_only_newest_first(self):
         self.import_fixture()
@@ -273,6 +302,8 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/mssp/intel/evidence", headers=self.analyst).status_code, 200)
         self.assertEqual(self.client.get("/api/mssp/intel/evidence/" + record_id,
                                          headers=self.analyst).status_code, 200)
+        self.assertEqual(self.client.get("/api/mssp/intel/evidence/" + record_id + "/versions",
+                                         headers=self.analyst).status_code, 200)
         denied = self.import_fixture(headers=self.analyst)
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.client.delete("/api/mssp/intel/evidence/" + record_id,
@@ -283,6 +314,15 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM import_runs").fetchone()[0], 1)
 
     def test_missing_session_is_401_with_headers(self):
+        evidence_id = "00000000-0000-0000-0000-000000000000"
+        detail = self.client.get("/api/mssp/intel/evidence/" + evidence_id)
+        versions = self.client.get("/api/mssp/intel/evidence/" + evidence_id + "/versions")
+        self.assertEqual(detail.status_code, 401)
+        self.assertEqual(versions.status_code, 401)
+        self.assertEqual(versions.json(), detail.json())
+        for response in (detail, versions):
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertTrue(response.headers["X-Request-ID"])
         for method, path in (("get", "/api/mssp/intel/evidence"),
                              ("post", "/api/mssp/intel/imports"),
                              ("get", "/api/mssp/admin/intel-audit")):

@@ -1362,7 +1362,8 @@ class SharedIntel:
             raise SharedIntelError(404, "Evidence record not found", "NOT_FOUND")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM evidence_records WHERE id=?", (canonical,)).fetchone()
+            row = db.execute("SELECT * FROM evidence_records WHERE id=? AND provider_id=?",
+                             (canonical, PROVIDER_ID)).fetchone()
             if row is None:
                 raise SharedIntelError(404, "Evidence record not found", "NOT_FOUND")
             identity = (row["provider_id"], row["object_type"], row["external_id"])
