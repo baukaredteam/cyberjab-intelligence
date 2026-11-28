@@ -17,8 +17,9 @@ async function run() {
     let customerPage = { items: [], total: 0 };
     let holdA = false;
     let releaseA = null;
-    let holdCustomers = false;
-    let releaseCustomers = null;
+    const customerHold = new Set();
+    const customerReleases = new Map();
+    let pageFiftySerial = 0;
     for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
         Object.defineProperty(window, name, { get() { throw new Error('Inventory UI must not access browser persistence: ' + name); } });
     }
@@ -84,10 +85,11 @@ async function run() {
         if (path.includes('customers?')) {
             const offset = Number(path.match(/[?&]offset=(\d+)/)[1] || 0);
             const body = offset === 0 ? customerPage
-                : { items: [{ id: 'cust-page2', display_name: 'Page Two', revision: 1 }], total: customerPage.total };
-            if (holdCustomers) {
-                holdCustomers = false;
-                return new Promise(resolve => { releaseCustomers = () => resolve(response(200, body)); });
+                : offset === 50 ? { items: [{ id: 'cust-page2', display_name: 'Page Two ' + (++pageFiftySerial), revision: 1 }], total: customerPage.total }
+                : { items: [{ id: 'cust-page3', display_name: 'Page Three', revision: 1 }], total: customerPage.total };
+            if (customerHold.has(offset)) {
+                customerHold.delete(offset);
+                return new Promise(resolve => { customerReleases.set(offset, () => resolve(response(200, body))); });
             }
             return response(200, body);
         }
@@ -129,6 +131,7 @@ async function run() {
     await window.CustomerContextUI.openInventory();
     await waitFor(() => get('inventory-customers-message').textContent.includes('No assigned customers'));
     assert(get('inventory-summary').hidden);
+    assert(get('inventory-pager').hidden);
     button('Close').click();
 
     customerPage = {
@@ -143,7 +146,7 @@ async function run() {
             { id: 'cust-forbidden', display_name: 'Forbidden', revision: 1 },
             { id: 'cust-invalid', display_name: 'Invalid', revision: 1 },
         ],
-        total: 60,
+        total: 120,
     };
     await window.CustomerContextUI.openInventory();
     await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
@@ -220,15 +223,23 @@ async function run() {
     await waitFor(() => get('inventory-message').textContent === REJECTED);
     assert(!get('inventory-message').textContent.includes('Raw validation detail'));
 
-    holdCustomers = true;
     get('inventory-next').click();
-    await waitFor(() => releaseCustomers !== null);
+    await waitFor(() => get('inventory-page').textContent.includes('51–51 / 120'));
+    assert(get('inventory-customers').textContent.includes('Page Two'));
+
+    customerHold.add(100);
+    const beforeHold = calls.length;
+    get('inventory-next').click();
+    await waitFor(() => calls.length === beforeHold + 1 && customerReleases.has(100));
+    const beforeBack = calls.length;
+    get('inventory-previous').click();
+    await waitFor(() => calls.length === beforeBack + 1 && get('inventory-customers').textContent.includes('Page Two 2'));
+    customerReleases.get(100)();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert(!get('inventory-customers').textContent.includes('Page Three'), 'a late customer page must not repaint');
+    assert(get('inventory-customers').textContent.includes('Page Two 2'));
     get('inventory-previous').click();
     await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
-    releaseCustomers();
-    await new Promise(resolve => setTimeout(resolve, 10));
-    assert(!get('inventory-customers').textContent.includes('Page Two'), 'a late customer page must not repaint');
-    assert(get('inventory-page').textContent.includes('1–9 / 60'));
 
     holdA = true;
     button('Synthetic A').click();

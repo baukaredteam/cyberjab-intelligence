@@ -167,7 +167,7 @@ async function run() {
     customerButton('pir', 'Empty').click();
     await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
     assert(get('pir-list').hidden);
-    assert(get('pir-pager').hidden);
+    assert.equal(get('pir-pager').hidden, false, 'customer pager stays visible while customers exist');
     assert(get('pir-results-pager').hidden);
 
     const before = calls.length;
