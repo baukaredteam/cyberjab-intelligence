@@ -755,16 +755,17 @@ class SharedIntel:
                 account = active_client.call_tool("account", {})
                 self._record_usage(account.structured)
                 self._check_account(account.structured)
+                spend.update(self._spend_snapshot(account.structured))
             effective = fixture["selection"] if mode == "FIXTURE" else selection
             effective = self.validate_selection("FIXTURE" if mode == "FIXTURE" else "LIVE", effective)
             if "threat_ids" in effective:
                 partial = self._import_threat_ids(active_client, run_id, counts, max_calls,
                                                   max_records, effective["threat_ids"], actor,
-                                                  run_error, freshness)
+                                                  run_error, freshness, spend)
             else:
                 partial = self._import_query(active_client, run_id, counts, max_calls,
                                              max_records, effective["query"], freshness,
-                                             actor, run_error)
+                                             actor, run_error, spend)
             if counts["accepted"] + counts["rejected"] == 0:
                 status = "SUCCEEDED"
             elif partial:
@@ -850,8 +851,26 @@ class SharedIntel:
         if isinstance(balance, (int, float)) and not isinstance(balance, bool) and balance <= 0:
             raise ThreadlinqsError("REFUSED_BUDGET", "TL Creds balance is empty", reset_at=reset_at)
 
+    @staticmethod
+    def _spend_snapshot(structured):
+        usage = structured.get("usage") if isinstance(structured.get("usage"), dict) else {}
+        creds = structured.get("creds") if isinstance(structured.get("creds"), dict) else {}
+        snapshot = {}
+        for key in ("calls_today", "remaining", "reset_at"):
+            if usage.get(key) is not None:
+                snapshot[key] = usage[key]
+        if creds.get("balance") is not None:
+            snapshot["credits_balance"] = creds["balance"]
+        return {"account": snapshot} if snapshot else {}
+
+    @staticmethod
+    def _record_spend(spend, meta):
+        items = meta.get("spend") if isinstance(meta, dict) else None
+        if isinstance(items, list) and items:
+            spend.setdefault("calls", []).extend(items[:20])
+
     def _import_threat_ids(self, client, run_id, counts, max_calls, max_records, threat_ids,
-                           actor, run_error, freshness):
+                           actor, run_error, freshness, spend):
         partial = False
         for threat_id in threat_ids:
             if counts["calls"] >= max_calls:
@@ -882,6 +901,7 @@ class SharedIntel:
                     raise SharedIntelError(422, error.detail, error.reason) from error
                 continue
             freshness.update(meta)
+            self._record_spend(spend, meta)
             outcome = self.store_draft(actor, run_id, draft, meta, "get_threat")
             self._count_outcome(counts, outcome)
             if draft["truncated"] or meta["partial"] or meta["truncated"]:
@@ -891,13 +911,14 @@ class SharedIntel:
         return partial
 
     def _import_query(self, client, run_id, counts, max_calls, max_records, query, freshness,
-                      actor, run_error):
+                      actor, run_error, spend):
         if counts["calls"] >= max_calls:
             return self._stop_limit(run_id, run_error, "MAX_CALLS", "Tool call limit reached")
         counts["calls"] += 1
         result = client.call_tool("search_threats", query)
         meta = _meta(result.structured)
         freshness.update(meta)
+        self._record_spend(spend, meta)
         rows = result.structured.get("threats")
         if not isinstance(rows, list):
             raise SharedIntelError(422, "Provider search result is malformed", "SCHEMA_MISMATCH")
@@ -911,7 +932,7 @@ class SharedIntel:
                 raise SharedIntelError(422, "Provider search row id is invalid",
                                        "NORMALIZATION_FAILED") from error
         partial = self._import_threat_ids(client, run_id, counts, max_calls, max_records, threat_ids,
-                                         actor, run_error, freshness)
+                                         actor, run_error, freshness, spend)
         if meta["truncated"] or meta["partial"]:
             self._set_run_error(run_id, run_error, "PARTIAL_METADATA",
                                 "Provider reported truncated or partial search content", meta)
