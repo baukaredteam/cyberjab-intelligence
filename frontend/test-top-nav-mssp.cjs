@@ -9,7 +9,8 @@ async function run() {
     const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost' });
     const { window } = dom;
     const response = (status, body) => ({ ok: status < 400, status, json: async () => body });
-    window.MantisAuth = { getUser: () => ({ id: 'alpha' }) };
+    let user = null;
+    window.MantisAuth = { getUser: () => user };
     window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
     window.fetch = async path => {
@@ -30,12 +31,17 @@ async function run() {
     evalFile('./customer-registry.js');
     evalFile('./customer-context.js');
     evalFile('./top-nav.js');
-    await waitFor(() => !get('customer-inventory-nav').hidden && !get('pir-management-nav').hidden);
+    await new Promise(resolve => setTimeout(resolve, 10));
 
     const menu = get('main-navigation');
     assert(menu, 'top navigation menu must exist');
     const mssp = menu.querySelector('[data-top-menu="mssp"]');
     assert(mssp, 'top menu must contain an MSSP Center group');
+    assert.equal(mssp.hidden, true, 'MSSP Center must be hidden until a screen is available');
+    user = { id: 'alpha' };
+    window.dispatchEvent(new window.CustomEvent('mantis:identity', { detail: { id: user.id } }));
+    await waitFor(() => !get('customer-inventory-nav').hidden && !get('pir-management-nav').hidden);
+    assert.equal(mssp.hidden, false, 'MSSP Center must appear after identity');
     assert(mssp.textContent.includes('MSSP Center'));
     const panel = mssp.querySelector('.top-menu-panel');
     assert.equal(panel.querySelectorAll('button').length, 3);

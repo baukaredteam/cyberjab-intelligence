@@ -20,6 +20,7 @@ async function run() {
     const customerHold = new Set();
     const customerReleases = new Map();
     let pageFiftySerial = 0;
+    let listForbidden = false;
     for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
         Object.defineProperty(window, name, { get() { throw new Error('Inventory UI must not access browser persistence: ' + name); } });
     }
@@ -61,6 +62,21 @@ async function run() {
         counts: { bindings: 1, log_sources: 1, field_mappings: 1, verified_field_mappings: 1 },
         revisions: [{ id: 'rev-s', revision: 1, status: 'VERIFIED', created_at: '2026-07-01T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-07-02T09:00:00Z' }],
     };
+    const inventoryRejected = {
+        customer_id: 'cust-rejected', state: 'NONE', verified_revision_id: null, verified_age_days: null,
+        max_age_days: 90,
+        counts: { bindings: 0, log_sources: 0, field_mappings: 0, verified_field_mappings: 0 },
+        revisions: [{ id: 'rev-r1', revision: 1, status: 'REJECTED', created_at: '2026-11-20T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-11-21T09:00:00Z' }],
+    };
+    const inventoryRejectedNewer = {
+        customer_id: 'cust-rejected-newer', state: 'DRAFT_ONLY', verified_revision_id: null, verified_age_days: null,
+        max_age_days: 90,
+        counts: { bindings: 2, log_sources: 1, field_mappings: 3, verified_field_mappings: 1 },
+        revisions: [
+            { id: 'rev-r3', revision: 3, status: 'REJECTED', created_at: '2026-11-25T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-11-26T09:00:00Z' },
+            { id: 'rev-r2', revision: 2, status: 'DRAFT', created_at: '2026-11-24T10:00:00Z', created_by: 'analyst_a', verified_at: null },
+        ],
+    };
     const revisionA = {
         id: 'rev-2', revision: 2, status: 'VERIFIED', created_at: '2026-11-20T10:00:00Z',
         created_by: 'analyst_a', verified_at: '2026-11-21T09:00:00Z', verified_by: 'verifier',
@@ -83,6 +99,10 @@ async function run() {
         if (!actor) return response(401, { detail: 'Authentication required' });
         if (path.endsWith('registry/context')) return response(200, { user_id: actor, can_create: true, can_administer: false });
         if (path.includes('customers?')) {
+            if (listForbidden) {
+                listForbidden = false;
+                return response(403, { detail: 'List detail must not be shown' });
+            }
             const offset = Number(path.match(/[?&]offset=(\d+)/)[1] || 0);
             const body = offset === 0 ? customerPage
                 : offset === 50 ? { items: [{ id: 'cust-page2', display_name: 'Page Two ' + (++pageFiftySerial), revision: 1 }], total: customerPage.total }
@@ -105,6 +125,8 @@ async function run() {
             if (id === 'cust-draft') return response(200, inventoryDraft);
             if (id === 'cust-mixed') return response(200, inventoryMixed);
             if (id === 'cust-stale') return response(200, inventoryStale);
+            if (id === 'cust-rejected') return response(200, inventoryRejected);
+            if (id === 'cust-rejected-newer') return response(200, inventoryRejectedNewer);
             if (id === 'cust-forbidden') return response(403, { detail: 'Internal grant detail' });
             if (id === 'cust-invalid') return response(422, { detail: 'Raw validation detail' });
             return response(404, { detail: 'Customer not found' });
@@ -143,6 +165,8 @@ async function run() {
             { id: 'cust-draft', display_name: 'Draft Only', revision: 1 },
             { id: 'cust-mixed', display_name: 'Mixed Draft', revision: 1 },
             { id: 'cust-stale', display_name: 'Stale', revision: 1 },
+            { id: 'cust-rejected', display_name: 'Rejected Only', revision: 1 },
+            { id: 'cust-rejected-newer', display_name: 'Rejected Newer', revision: 1 },
             { id: 'cust-forbidden', display_name: 'Forbidden', revision: 1 },
             { id: 'cust-invalid', display_name: 'Invalid', revision: 1 },
         ],
@@ -216,6 +240,19 @@ async function run() {
     assert(stale.includes('verified 120 days ago; maximum age 90 days'));
     assert(stale.includes('Counts recorded in revision 1.'));
 
+    button('Rejected Only').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: NONE'));
+    const rejected = get('inventory-summary').textContent;
+    assert(rejected.includes('No inventory revision has been recorded'));
+    assert(rejected.includes('No revision recorded; counts are zero.'));
+    assert(!rejected.includes('Counts recorded in'), 'a rejected revision must not be named as the counts source');
+
+    button('Rejected Newer').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: DRAFT_ONLY'));
+    const rejectedNewer = get('inventory-summary').textContent;
+    assert(rejectedNewer.includes('Counts recorded in unverified draft revision 2.'));
+    assert(!rejectedNewer.includes('revision 3'), 'the newer rejected revision is not the counts source');
+
     button('Forbidden').click();
     await waitFor(() => get('inventory-message').textContent === NO_ACCESS);
     assert(!get('inventory-message').textContent.includes('Internal grant detail'));
@@ -257,6 +294,12 @@ async function run() {
     const lastCustomers = calls.filter(path => path.includes('customers?')).at(-1);
     assert(lastCustomers.includes('offset=0'), 'identity change must reset the customer page offset');
     assert.equal(get('inventory-pager').hidden, false);
+
+    listForbidden = true;
+    get('inventory-next').click();
+    await waitFor(() => get('inventory-customers-message').textContent === NO_ACCESS);
+    assert(!get('inventory-customers-message').textContent.includes('List detail must not be shown'));
+    assert(get('inventory-pager').hidden, 'a list error must hide the stale pager');
 
     console.log(`Inventory UI: PASS (${calls.length} scoped requests; empty, loading, counts, revision detail, uniform 404, NONE, late identity response, no persistence)`);
     dom.window.close();
