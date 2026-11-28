@@ -115,11 +115,84 @@ async function run() {
         ['id-versions-401', 401]]);
     const heldVersions = new Set();
     const versionReleases = new Map();
+    const CUSTOMERS = [
+        { id: 'cust-alpha', display_name: 'Alpha Bank' },
+        { id: 'cust-bravo', display_name: 'Bravo Retail' },
+        { id: 'cust-denied', display_name: 'Denied Customer' },
+        { id: 'cust-invalid', display_name: 'Invalid Customer' },
+        { id: 'cust-down', display_name: 'Unavailable Customer' },
+        { id: 'cust-expired', display_name: 'Expired Session' },
+    ];
+    const PIRS = {
+        'cust-alpha': [{ id: 'pir-alpha', status: 'ACTIVE',
+            active_revision: { id: 'rev-alpha', decision: 'Alpha ransomware access', priority: 'HIGH' } }],
+        'cust-bravo': [{ id: 'pir-bravo', status: 'ACTIVE',
+            active_revision: { id: 'rev-bravo', decision: 'Bravo phishing campaign', priority: 'MEDIUM' } }],
+        'cust-denied': [], 'cust-invalid': [], 'cust-down': [], 'cust-expired': [],
+    };
+    const INSTANCES = [
+        { id: 'inst-one', display_name: 'Synthetic Console 1', status: 'ACTIVE',
+            domains: [{ id: 'dom-one', name: 'Events', status: 'ACTIVE' },
+                { id: 'dom-retired', name: 'Old domain', status: 'RETIRED' }],
+            log_sources: [{ id: 'ls-one', name: 'Windows Security', status: 'ACTIVE' }],
+            event_categories: [{ id: 'cat-one', name: 'Authentication', status: 'ACTIVE' }],
+            custom_properties: [] },
+        { id: 'inst-retired', display_name: 'Retired Console', status: 'RETIRED',
+            domains: [], log_sources: [], event_categories: [], custom_properties: [] },
+    ];
+    const assessment = (overrides) => ({
+        id: 'rel-1', customer_id: 'cust-alpha', pir_revision_id: 'rev-alpha',
+        evidence_record_id: 'id-active', claim_id: null, supersedes_id: null,
+        rationale: 'ALPHA-ONLY rationale for the tagged source.', inventory_revision_id: 'inv-alpha',
+        inventory_revision_state: 'VERIFIED', telemetry_scope: null,
+        recorded: { applicability: 'MATCHED', pir_alignment: 'ALIGNED', telemetry_feasibility: 'AVAILABLE' },
+        effective: { applicability: 'MATCHED', pir_alignment: 'ALIGNED', telemetry_feasibility: 'UNKNOWN' },
+        overall: 'PARTIALLY_MATCHED', reason_code: 'TELEMETRY_UNOBSERVED',
+        reason_codes: ['TELEMETRY_UNOBSERVED'], created_at: '2026-11-27T10:00:00Z',
+        created_by: 'alpha-analyst', ...overrides,
+    });
+    const ASSESSMENTS = {
+        'cust-alpha': [
+            assessment({}),
+            assessment({ id: 'rel-2', customer_id: 'cust-alpha',
+                rationale: '<script>window.__pwned=1</script>Provider rationale',
+                overall: 'UNKNOWN', inventory_revision_state: 'STALE',
+                reason_codes: ['INVENTORY_STALE', 'PIR_NOT_ACTIVE'] }),
+        ],
+        'cust-bravo': [assessment({ id: 'rel-bravo', customer_id: 'cust-bravo',
+            pir_revision_id: 'rev-bravo', evidence_record_id: 'id-active',
+            rationale: 'BRAVO-ONLY rationale: no telemetry observed.',
+            recorded: { applicability: 'NOT_MATCHED', pir_alignment: 'NOT_ALIGNED', telemetry_feasibility: 'UNKNOWN' },
+            effective: { applicability: 'NOT_MATCHED', pir_alignment: 'NOT_ALIGNED', telemetry_feasibility: 'UNKNOWN' },
+            overall: 'NOT_MATCHED', reason_codes: ['TELEMETRY_UNOBSERVED'] })],
+    };
+    const relevanceBody = (customerId, evidence) => ({
+        evidence: {
+            id: evidence.id, provider_id: evidence.provider_id, tool_name: evidence.tool_name,
+            object_type: evidence.object_type, external_id: evidence.external_id,
+            version: evidence.version, title: evidence.title, state: evidence.state,
+            content_hash: evidence.content_hash, as_of: evidence.as_of,
+            retrieved_at: evidence.retrieved_at, freshness: evidence.freshness,
+            source_url: evidence.source_url, license_class: evidence.license_class,
+            attribution: evidence.attribution, truncated: evidence.truncated,
+            supersedes_id: evidence.supersedes_id ?? null,
+        },
+        items: evidence.id === 'id-active' ? (ASSESSMENTS[customerId] || []) : [],
+        total: evidence.id === 'id-active' ? (ASSESSMENTS[customerId] || []).length : 0,
+    });
+    const heldRelevance = new Set();
+    const relevanceReleases = new Map();
+    const posts = [];
+    const heldPost = new Set();
+    const postReleases = new Map();
 
     window.fetch = async (path, options = {}) => {
         assert(path.startsWith('/api/mssp/'), 'unexpected origin: ' + path);
         assert.equal(options.cache, 'no-store');
-        assert(!options.method, 'the evidence UI is read-only');
+        if (options.method) {
+            assert.equal(options.method, 'POST');
+            assert.equal(options.headers['Content-Type'], 'application/json');
+        }
         calls.push(path);
         const actor = user?.id;
         if (!actor) return response(401, { detail: 'Authentication required' });
@@ -136,6 +209,59 @@ async function run() {
             if (held.has(offset)) {
                 held.delete(offset);
                 return new Promise(resolve => { releases.set(offset, () => resolve(response(200, body))); });
+            }
+            return response(200, body);
+        }
+        if (path === '/api/mssp/customers?limit=100&offset=0') {
+            return response(200, { items: CUSTOMERS, total: CUSTOMERS.length });
+        }
+        const pirsMatch = path.match(/^\/api\/mssp\/customers\/([^/?]+)\/pirs\?limit=50&offset=0$/);
+        if (pirsMatch) {
+            const customerId = decodeURIComponent(pirsMatch[1]);
+            if (!CUSTOMERS.some(customer => customer.id === customerId)) {
+                return response(404, { detail: 'Customer not found' });
+            }
+            const items = PIRS[customerId] || [];
+            return response(200, { items, total: items.length });
+        }
+        if (path === '/api/mssp/qradar/instances') {
+            return response(200, { items: INSTANCES, total: INSTANCES.length });
+        }
+        const relevanceMatch = path.match(
+            /^\/api\/mssp\/customers\/([^/?]+)\/evidence\/([^/?]+)\/relevance\?limit=50&offset=0$/);
+        const relevancePost = path.match(
+            /^\/api\/mssp\/customers\/([^/?]+)\/evidence\/([^/?]+)\/relevance$/);
+        if (relevanceMatch || (relevancePost && options.method === 'POST')) {
+            const customerId = decodeURIComponent((relevanceMatch || relevancePost)[1]);
+            const evidenceId = decodeURIComponent((relevanceMatch || relevancePost)[2]);
+            if (customerId === 'cust-expired') return response(401, { detail: 'SESSION_SECRET_IN_BODY' });
+            if (customerId === 'cust-denied') return response(403, { detail: 'Internal grant detail' });
+            if (customerId === 'cust-invalid') return response(422, { detail: 'VALIDATION_SECRET_IN_BODY' });
+            if (customerId === 'cust-down') return response(503, { detail: 'STORAGE_SECRET_IN_BODY' });
+            const evidence = records[evidenceId];
+            if (!evidence) return response(404, { detail: 'Evidence record not found' });
+            if (options.method === 'POST') {
+                const body = JSON.parse(options.body);
+                posts.push({ path, body });
+                if (body.rationale.startsWith('REJECT')) return response(422, { detail: 'REJECT_SECRET_IN_BODY' });
+                if (heldPost.has(customerId)) {
+                    heldPost.delete(customerId);
+                    return new Promise(resolve => {
+                        postReleases.set(customerId, () => resolve(response(201, assessment({
+                            id: 'rel-created', customer_id: customerId,
+                            rationale: body.rationale }))));
+                    });
+                }
+                return response(201, assessment({ id: 'rel-created', customer_id: customerId,
+                    rationale: body.rationale }));
+            }
+            const key = customerId + ':' + evidenceId;
+            const body = relevanceBody(customerId, evidence);
+            if (heldRelevance.has(key)) {
+                heldRelevance.delete(key);
+                return new Promise(resolve => {
+                    relevanceReleases.set(key, () => resolve(response(200, body)));
+                });
             }
             return response(200, body);
         }
@@ -445,7 +571,157 @@ async function run() {
     get('evidence-library-nav').click();
     await waitFor(() => get('evidence-list').textContent.includes('Synthetic threat 0.'));
 
-    console.log(`Evidence UI: PASS (${calls.length} requests; list, filters, search, pager, card, locked, tombstone, escaped text, 404 vs error, late response, no persistence)`);
+    // --- CTI-33: customer relevance panel -----------------------------------
+    const relevance = () => get('evidence-detail').querySelector('.evidence-relevance');
+    const relevanceStatus = () => relevance()?.querySelector('.evidence-relevance-status');
+    const pickCustomer = id => {
+        const select = get('evidence-relevance-customer');
+        select.value = id;
+        select.dispatchEvent(new window.Event('change'));
+    };
+
+    openRow('Synthetic threat 0.');
+    await waitFor(() => get('evidence-detail-body').textContent.includes('Synthetic loader campaign'));
+    assert(relevance(), 'the card must carry a customer relevance section');
+    await waitFor(() => get('evidence-relevance-customer')?.options.length === CUSTOMERS.length + 1);
+    assert(relevance().textContent.includes('Select a customer to view relevance.'),
+        'the panel must ask for a customer before showing anything customer-scoped');
+    assert.equal(relevance().querySelector('form'), null, 'a form cannot be shown without a customer');
+
+    pickCustomer('cust-alpha');
+    await waitFor(() => relevance()?.textContent.includes('ALPHA-ONLY'));
+    const alphaText = relevance().textContent;
+    for (const value of ['threadlinqs', 'get_threat', 'THREAT', 'TL-2026-0002', 'abc123',
+        'QUOTE_CITE_ATTRIBUTION', '2026-11-26T12:00:00Z', 'threats', 'ok',
+        'MATCHED / ALIGNED / AVAILABLE', 'MATCHED / ALIGNED / UNKNOWN', 'PARTIALLY_MATCHED',
+        'VERIFIED', 'TELEMETRY_UNOBSERVED', 'INVENTORY_STALE', 'PIR_NOT_ACTIVE',
+        '2026-11-27T10:00:00Z']) {
+        assert(alphaText.includes(value), 'the relevance panel must show ' + value);
+    }
+    assert(alphaText.includes('<script>window.__pwned=1</script>'), 'assessment text must stay text');
+    assert.equal(relevance().querySelector('script, img'), null);
+    assert.equal(relevance().querySelector('a'), null, 'relevance data must not become links');
+    assert.equal(window.__pwned, undefined);
+    assert(relevance().querySelector('form'), 'a customer with assessments still offers the form');
+    assert.equal(get('evidence-relevance-pir').options.length, 2, 'PIR options come from the customer');
+    for (const key of ['applicability', 'pir_alignment', 'telemetry_feasibility']) {
+        assert.equal(get('evidence-relevance-' + key).options.length, 5, key + ' must offer four values');
+    }
+    assert.equal([...relevance().querySelectorAll('input, select, textarea')]
+        .filter(node => !node.closest('label')).length, 0, 'every control needs a label');
+
+    pickCustomer('cust-bravo');
+    assert(relevance().textContent.includes('Loading relevance assessments…'),
+        'a customer switch repaints the section immediately');
+    assert(!relevance().textContent.includes('ALPHA-ONLY'),
+        'switching the customer must clear the previous assessments at once');
+    await waitFor(() => relevance()?.textContent.includes('BRAVO-ONLY'));
+    assert(!relevance().textContent.includes('ALPHA-ONLY'));
+    assert.equal(get('evidence-relevance-pir').options.length, 2);
+
+    heldRelevance.add('cust-alpha:id-active');
+    pickCustomer('cust-alpha');
+    await waitFor(() => relevanceReleases.has('cust-alpha:id-active'));
+    pickCustomer('cust-bravo');
+    await waitFor(() => relevance()?.textContent.includes('BRAVO-ONLY'));
+    relevanceReleases.get('cust-alpha:id-active')();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert(!relevance().textContent.includes('ALPHA-ONLY'),
+        'a late relevance response must not repaint another customer');
+
+    heldPost.add('cust-bravo');
+    get('evidence-relevance-pir').value = 'pir-bravo';
+    get('evidence-relevance-applicability').value = 'MATCHED';
+    get('evidence-relevance-pir_alignment').value = 'ALIGNED';
+    get('evidence-relevance-telemetry_feasibility').value = 'AVAILABLE';
+    get('evidence-relevance-rationale').value = '  Synthetic rationale recorded by analyst.  ';
+    get('evidence-relevance-instance').value = 'inst-one';
+    get('evidence-relevance-instance').dispatchEvent(new window.Event('change'));
+    assert.equal(get('evidence-relevance-domain').options.length, 2,
+        'domains are offered from the chosen instance');
+    assert([...get('evidence-relevance-domain').options].every(option => option.value !== 'dom-retired'),
+        'retired domains are not offered');
+    get('evidence-relevance-domain').value = 'dom-one';
+    get('evidence-relevance-log-source').value = 'ls-one';
+    get('evidence-relevance-category').value = 'cat-one';
+    const reloadsBefore = calls.filter(path => /\/relevance\?/.test(path)).length;
+    get('evidence-relevance-submit').click();
+    await waitFor(() => postReleases.has('cust-bravo'));
+    assert.equal(get('evidence-relevance-submit').disabled, true,
+        'the form must be disabled while recording');
+    assert.equal(get('evidence-relevance-submit').textContent, 'Recording…');
+    assert.equal(relevanceStatus().textContent, 'Recording assessment…');
+    assert.equal(relevanceStatus().dataset.state, 'loading');
+    postReleases.get('cust-bravo')();
+    await waitFor(() => relevanceStatus()?.textContent === 'Assessment recorded.');
+    assert(calls.filter(path => /\/relevance\?/.test(path)).length > reloadsBefore,
+        'a recorded assessment reloads the list');
+    assert.deepEqual(posts[0].body, {
+        pir_id: 'pir-bravo', applicability: 'MATCHED', pir_alignment: 'ALIGNED',
+        telemetry_feasibility: 'AVAILABLE',
+        rationale: 'Synthetic rationale recorded by analyst.',
+        telemetry_scope: { instance_id: 'inst-one', domain_id: 'dom-one',
+            log_source_type_id: 'ls-one', event_category_id: 'cat-one' },
+    }, 'the POST payload must match the contract');
+    assert.equal(posts[0].path, '/api/mssp/customers/cust-bravo/evidence/id-active/relevance');
+
+    get('evidence-relevance-pir').value = 'pir-bravo';
+    get('evidence-relevance-applicability').value = 'PARTIALLY_MATCHED';
+    get('evidence-relevance-pir_alignment').value = 'PARTIAL';
+    get('evidence-relevance-telemetry_feasibility').value = 'UNKNOWN';
+    get('evidence-relevance-rationale').value = 'Scope-free rationale.';
+    get('evidence-relevance-submit').click();
+    await waitFor(() => posts.length === 2);
+    assert.equal('telemetry_scope' in posts[1].body, false,
+        'an unselected telemetry scope is omitted from the payload');
+    await waitFor(() => relevanceStatus()?.textContent === 'Assessment recorded.');
+
+    get('evidence-relevance-pir').value = 'pir-bravo';
+    get('evidence-relevance-applicability').value = 'MATCHED';
+    get('evidence-relevance-pir_alignment').value = 'ALIGNED';
+    get('evidence-relevance-telemetry_feasibility').value = 'AVAILABLE';
+    get('evidence-relevance-rationale').value = 'REJECT this assessment';
+    get('evidence-relevance-submit').click();
+    await waitFor(() => relevanceStatus()?.textContent === REJECTED);
+    assert(!relevance().textContent.includes('REJECT_SECRET_IN_BODY'),
+        'a rejected POST body must never reach the DOM');
+    assert.equal(get('evidence-relevance-submit').disabled, false,
+        'a rejected POST re-enables the form');
+    assert.equal(get('evidence-relevance-submit').textContent, 'Record assessment');
+
+    pickCustomer('cust-down');
+    await waitFor(() => relevanceStatus()?.textContent === UNAVAILABLE);
+    assert.equal(relevance().querySelector('form'), null, 'an error must not offer the form');
+    assert(!relevance().textContent.includes('STORAGE_SECRET_IN_BODY'));
+
+    pickCustomer('cust-denied');
+    await waitFor(() => relevanceStatus()?.textContent === NO_ACCESS);
+    assert(!relevance().textContent.includes('Internal grant detail'));
+
+    pickCustomer('cust-invalid');
+    await waitFor(() => relevanceStatus()?.textContent === REJECTED);
+    assert(!relevance().textContent.includes('VALIDATION_SECRET_IN_BODY'));
+
+    pickCustomer('cust-alpha');
+    await waitFor(() => relevance()?.textContent.includes('ALPHA-ONLY'));
+    openRow('Synthetic threat 9.');
+    await waitFor(() => get('evidence-detail-body').textContent.includes('Https source'));
+    await waitFor(() => relevance()?.textContent.includes('No relevance assessment recorded.'));
+    assert(relevance().querySelector('form'), 'an empty list still offers the form');
+
+    openRow('Synthetic threat 3.');
+    await waitFor(() => get('evidence-detail-body').textContent.includes('Provider title'));
+    await waitFor(() => relevance()?.textContent
+        .includes('<img src=x onerror="window.__pwned=1">Provider title'));
+    assert.equal(window.__pwned, undefined, 'relevance provenance must never execute');
+    assert.equal(relevance().querySelector('img, script'), null);
+
+    pickCustomer('cust-expired');
+    await waitFor(() => !get('evidence-library-dialog').open && get('evidence-library-nav').hidden);
+    assert(!window.document.body.textContent.includes('SESSION_SECRET_IN_BODY'),
+        'a relevance 401 body must never reach the DOM');
+
+    console.log(`Evidence UI: PASS (${calls.length} requests; list, filters, search, pager, card, locked, tombstone, escaped text, 404 vs error, late response, no persistence; relevance panel, payload, customer switch, errors)`);
     dom.window.close();
 }
 
