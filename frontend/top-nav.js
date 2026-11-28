@@ -4,7 +4,7 @@
 // keep working without changes.
 (function () {
     const GROUPS = [
-        { id: 'mssp', label: 'MSSP Center', icon: 'fa-building', elements: ['customer-registry-nav', 'customer-inventory-nav', 'pir-management-nav'] },
+        { id: 'mssp', label: 'MSSP Center', icon: 'fa-building', elements: ['customer-registry-nav', 'customer-inventory-nav', 'pir-management-nav', 'evidence-library-nav'] },
         { id: 'ioc', label: 'IOC Search', icon: 'fa-magnifying-glass-chart', tabs: ['ioc-search', 'history'] },
         { id: 'threat-intel', label: 'Threat Intelligence', icon: 'fa-sun', tabs: ['todays-intel', 'ransom-overview', 'cti', 'intel-reports', 'poc-index', 'osv-malicious'] },
         { id: 'threat', label: 'Threat Knowledge', icon: 'fa-user-secret', tabs: ['ta', 'mwtools'] },

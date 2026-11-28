@@ -30,6 +30,7 @@ async function run() {
     const evalFile = name => window.eval(fs.readFileSync(require.resolve(name), 'utf8'));
     evalFile('./customer-registry.js');
     evalFile('./customer-context.js');
+    evalFile('./evidence-library.js');
     evalFile('./top-nav.js');
     await new Promise(resolve => setTimeout(resolve, 10));
 
@@ -44,8 +45,8 @@ async function run() {
     assert.equal(mssp.hidden, false, 'MSSP Center must appear after identity');
     assert(mssp.textContent.includes('MSSP Center'));
     const panel = mssp.querySelector('.top-menu-panel');
-    assert.equal(panel.querySelectorAll('button').length, 3);
-    for (const id of ['customer-registry-nav', 'customer-inventory-nav', 'pir-management-nav']) {
+    assert.equal(panel.querySelectorAll('button').length, 4);
+    for (const id of ['customer-registry-nav', 'customer-inventory-nav', 'pir-management-nav', 'evidence-library-nav']) {
         assert.equal(panel.querySelector('#' + id)?.id, id, id + ' must be moved into the MSSP panel');
         assert.equal(get(id).hidden, false, id + ' must be visible after identity');
     }
@@ -60,6 +61,10 @@ async function run() {
     await waitFor(() => get('pir-dialog')?.open);
     assert.equal(get('pir-title').textContent, 'PIR Management');
     get('pir-close').click();
+    get('evidence-library-nav').click();
+    await waitFor(() => get('evidence-library-dialog')?.open);
+    assert.equal(get('evidence-title').textContent, 'Evidence Library');
+    get('evidence-close').click();
     get('customer-registry-nav').click();
     await waitFor(() => get('customer-registry-dialog')?.open);
     assert.equal(get('registry-title').textContent, 'Customer Registry');
@@ -77,7 +82,7 @@ async function run() {
     assert(menu.querySelector('[data-tab="ioc-search"]'), 'IOC item must stay in the top menu');
     assert(menu.querySelector('[data-tab="binary-lab"]'), 'Malware Lab item must stay in the top menu');
 
-    console.log('Top navigation: PASS (MSSP Center lists and opens all three screens; existing groups still render and open)');
+    console.log('Top navigation: PASS (MSSP Center lists and opens all four screens; existing groups still render and open)');
     dom.window.close();
 }
 
