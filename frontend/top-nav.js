@@ -118,6 +118,22 @@
         wrap.append(trigger, panel);
         menu.appendChild(wrap);
         wraps.push(wrap);
+
+        // A group whose entries are all hidden (for example before identity) must not open an empty panel.
+        if (g.elements) {
+            const syncVisibility = () => {
+                wrap.hidden = g.elements.every(id => {
+                    const element = document.getElementById(id);
+                    return !element || element.hidden;
+                });
+            };
+            const visibility = new MutationObserver(syncVisibility);
+            g.elements.forEach((id) => {
+                const element = document.getElementById(id);
+                if (element) visibility.observe(element, { attributes: true, attributeFilter: ['hidden'] });
+            });
+            syncVisibility();
+        }
     });
 
     // Settings: the existing sidebar footer (gear button + settings list) becomes the last top item.

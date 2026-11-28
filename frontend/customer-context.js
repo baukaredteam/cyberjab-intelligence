@@ -115,6 +115,7 @@
         setStatus(message, errorText(error), 'error');
         if (scope === 'customers') {
             dialog.querySelector('#' + kind + '-customers').replaceChildren();
+            dialog.querySelector('#' + kind + '-pager').hidden = true;
             return;
         }
         const ids = kind === 'inventory' ? ['inventory-summary', 'inventory-detail'] : ['pir-list', 'pir-detail'];
@@ -211,12 +212,11 @@
             ? `Verified revision ${verified.revision}; verified ${data.verified_age_days} days ago; maximum age ${data.max_age_days} days.`
             : `No verified revision; maximum age ${data.max_age_days} days.`));
         const counted = data.verified_revision_id
-            ? data.revisions.find(revision => revision.id === data.verified_revision_id) || data.revisions[0]
-            : data.revisions[0];
+            ? data.revisions.find(revision => revision.id === data.verified_revision_id) || null
+            : data.revisions.find(revision => revision.status === 'DRAFT') || null;
         const source = !counted ? 'No revision recorded; counts are zero.'
             : counted.status === 'VERIFIED' ? `Counts recorded in revision ${counted.revision}.`
-            : counted.status === 'DRAFT' ? `Counts recorded in unverified draft revision ${counted.revision}.`
-            : `Counts recorded in unverified revision ${counted.revision}.`;
+            : `Counts recorded in unverified draft revision ${counted.revision}.`;
         mount.append(element('p', 'mssp-counts-note', `${source} This is not a coverage percentage.`));
         const counts = element('dl', 'mssp-counts');
         const add = (label, value) => counts.append(element('dt', null, label), element('dd', null, String(value)));
