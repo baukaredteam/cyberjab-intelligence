@@ -227,8 +227,10 @@ Constraints:
 
 Credibility is text, not an integer, so a value can never be summed or compared
 numerically by accident. `author_kind` is server-set: M4 requests can only
-produce `ANALYST`; a body that sends the field is `422`. Automation proposals
-belong to M5 and will reuse this column and the same lifecycle.
+produce `ANALYST`; a body that sends the field is `422`. `AUTOMATION` stays
+reserved and unused: M5's generator consumes assessments and writes hypotheses,
+not ratings
+([AI-facing read contract](#ai-facing-read-contract-forward-compatibility-with-m5)).
 
 #### `reviews`
 
@@ -480,8 +482,9 @@ Additional rules:
 3. Two concurrent reviews of one `PROPOSED` subject: exactly one `201`, the
    other `409`, because the transition is checked under `BEGIN IMMEDIATE`.
 4. `AUTOMATION` authors cannot review anything; only an active workforce actor
-   can. M4 cannot create an `AUTOMATION` proposal, so this is a forward
-   invariant with a test.
+   can. Neither M4 nor M5 creates an `AUTOMATION` rating, so this is a forward
+   invariant with a test. Enabling machine-authored ratings needs a separate
+   approved spec.
 5. A review never changes the recorded rating values, the claim text or the
    evidence row. It only appends a journal row.
 6. For a claim subject, "current" means the claim's evidence record is
@@ -491,6 +494,10 @@ Additional rules:
    including refusals (`deny`), which M3 left unwritten
    (`docs/cyberjab/spec-m3-threadlinqs-ingestion.md:280-284`). A request rejected
    by body validation before the service is not audited, as in M2/M3.
+8. No Admiralty code value blocks `ACCEPT`. `F`, `6`, low reliability and a
+   contradicting claim are reviewable like any other value; the reviewer records
+   the decision. Automatic rejection by code value is not modelled, and absent
+   data is never treated as `E` or `5`.
 
 ### Review queue and filters
 
@@ -544,6 +551,7 @@ list needs the M2 grant and returns the uniform customer `404`.
 | `POST /intel/evidence/{id}/origins` | Active workforce | Assign the effective origin of one evidence record |
 | `GET /intel/evidence/{id}/origins` | Active workforce | Effective origin and assignment history |
 | `GET /intel/claims/{id}/corroboration` | Active workforce | Independent lines for the claim's proposition |
+| `GET /intel/assessment-bundles?claim_id=…` | Active workforce | Accepted assessment snapshot with schema version and digest, 1–50 claims |
 | `POST /customers/{customer_id}/evidence/{evidence_id}/relevance` | Grant + `PIR_MANAGE` (existing) | Unchanged route; optional business impact fields |
 | `GET /customers/{customer_id}/assessments?since=&until=&business_impact=&limit=&offset=` | Grant | Customer assessment list |
 
@@ -643,6 +651,74 @@ customer returns the uniform customer `404`.
 | pagination | `limit` 1–100 default 50, `offset` ≥ 0 |
 | versions per target | unbounded, one reviewed at a time |
 
+## AI-facing read contract (forward compatibility with M5)
+
+M5's generator consumes assessments; it never writes them. To keep that boundary
+one-directional and to stop M5 from stitching its own view, M4 adds one read-only
+projection and three invariants.
+
+### `GET /intel/assessment-bundles`
+
+`GET /api/mssp/intel/assessment-bundles?claim_id=…&claim_id=…` accepts 1–50 claim
+ids and returns one machine-readable snapshot per claim:
+
+```json
+{"schema_version": "m4.assessment-bundle.v1",
+ "generated_at": "2026-11-28T12:00:00Z",
+ "items": [{"claim_id": "…", "evidence_record_id": "…",
+            "proposition": {"subject_type": "THREAT", "subject_value": "TL-2026-0001",
+                            "predicate": "uses_technique", "object_type": "TECHNIQUE",
+                            "object_value": "T1059"},
+            "assessment": {"id": "…", "version": 2, "source_reliability": "B",
+                           "information_credibility": "3",
+                           "analyst_confidence": "MODERATE",
+                           "review_state": "ACCEPTED"},
+            "assessment_state": "RATED",
+            "origin": {"origin_id": "…", "origin_key": "provider:threadlinqs",
+                       "origin_kind": "PROVIDER"},
+            "independent_lines": 1, "basis": "DISTINCT_ORIGINS",
+            "excluded": {"not_accepted": 0, "superseded": 0, "tombstoned": 0},
+            "truncated": false,
+            "digest": "sha256:…"}],
+ "missing": ["claim-id-without-accepted-assessment"]}
+```
+
+Rules:
+
+1. Only `ACCEPTED`, current, non-tombstoned claims are included. A claim with an
+   `ACCEPTED` rating carries it and `assessment_state=RATED`; a claim with no
+   accepted rating is included with `assessment=null` and
+   `assessment_state=UNRATED`. Unknown credibility is an input, not an
+   exclusion. `PROPOSED` and `REJECTED` ratings never appear. Claims that are
+   `PROPOSED`, `REJECTED`, tombstoned, superseded or unknown appear in `missing`
+   as identifiers only. Absence is never reported as a zero rating.
+2. The bundle carries no `rationale`, `note`, provider title, summary, body or
+   `fields_json`. Free analyst text is excluded by construction, so an M5 prompt
+   builder cannot forward it by accident.
+3. `digest` is SHA-256 over a canonical JSON of the item without `digest` (sorted
+   keys, UTF-8, no whitespace): claim id, proposition, assessment id and version
+   (or `null` when unrated), origin id and independent line count. It binds an AI
+   proposal to the exact inputs it saw; a later M4 change produces a different
+   digest and is detectable as `STALE_INPUT`.
+4. `schema_version` is a constant. Any change to the item shape increments it,
+   and M5 refuses an unknown value instead of guessing.
+5. Unknown or malformed claim ids are omitted from `items`, listed in `missing`
+   and return the same body whether the id exists elsewhere or not. Evidence is
+   shared, so this route exposes no customer existence.
+6. The route reads only `intel.db`, writes nothing, calls no model, opens no
+   socket, returns `Cache-Control: no-store` and is capped at 50 ids (`422`
+   above the cap).
+
+### Invariants M5 relies on
+
+1. Every reliability and credibility value, including `F` and `6`, is a valid
+   input to a hypothesis. No code value blocks acceptance and none triggers an
+   automatic rejection; a low or unknown code changes wording and caveats only.
+2. `NEEDS_EVIDENCE` is a real state, not an absence. M5 maps it to
+   `NEEDS_EVIDENCE`, never to `REJECTED`.
+3. `author_kind=AUTOMATION` remains unused. M5's generator writes hypotheses, not
+   ratings; machine-authored ratings need a separate approved spec.
+
 ## Untrusted content isolation
 
 M4 adds no new channel for provider text:
@@ -740,6 +816,15 @@ M4 adds no new channel for provider text:
 28. The full M2 and M3 suites pass unchanged, including reason-code order,
     inventory forcing, tombstone behaviour, import dedup and the M3 relevance
     route.
+29. Two bundle requests for the same accepted inputs return the same `digest`;
+    a new accepted assessment version changes it; a `PROPOSED` rating leaves the
+    accepted claim in `items` as `UNRATED` with `assessment=null`, and a
+    non-accepted claim appears only in `missing`.
+30. A bundle response contains no `rationale`, `note`, `title`, `summary`,
+    `body` or `fields_json` keys, carries `schema_version` and at most 50 ids,
+    and returns `422` for 51 ids.
+31. An `AUTOMATION` rating cannot be created through any M4 route, and M5 keeps
+    that invariant; a request that sets `author_kind` is `422`.
 
 ## Acceptance criteria
 
@@ -785,6 +870,10 @@ relevance or counts through any new route, and shared ratings expose no customer
 identifier.
 
 A12. The M1, M2 and M3 test suites pass unchanged with M4 in place.
+
+A13. The assessment bundle returns accepted inputs only, excludes free text,
+carries a stable `schema_version` and a digest that changes when an accepted
+version changes, and is capped at 50 claims.
 
 ## Security and isolation
 
@@ -842,10 +931,11 @@ Each slice is one PR with its own tests and no merge before green.
 | M4.3 | Business impact on customer relevance and assessment list (backend) | backend | merged M2/M3; parallel to M4.1/M4.2 |
 | M4.4 | Evidence rating panel and review queue (frontend) | frontend | M4.1 |
 | M4.5 | Origin, corroboration and customer assessment views (frontend) | frontend | M4.2 and M4.3 |
+| M4.6 | AI-facing assessment bundle with digest and schema version (backend) | backend | M4.2 |
 
-Order: M4.1 → M4.2 → M4.4, with M4.3 running in parallel and M4.5 last. M4.4
-and M4.5 touch different frontend files and can run in parallel once their
-backends land.
+Order: M4.1 → M4.2 → M4.4, with M4.3 running in parallel, M4.6 after M4.2 and
+M4.5 last. M4.4, M4.5 and M4.6 touch different files and can run in parallel once
+their backends land. M4.6 blocks M5.4.
 
 ## Open questions
 
@@ -878,6 +968,14 @@ backends land.
    (b) show the origin's newest accepted pair as an unsaved suggestion in the
    rating form, still requiring a human to submit and a second human to accept.
    Recommendation: (a), (b) as an M5 UI behaviour with no stored default.
+
+Decisions taken for the M4 gate, which the owner may override: 1(a) role-only
+review in M4, shared review capability when M5 needs it; 2(a) one provider origin
+by default; 3(a) accept the claim-review reset in M4, detect the resulting digest
+change in M5 as `STALE_INPUT`; 4(a) evidence-linked relevance only; 5(a) keep the
+rating and its audit after a tombstone, with the retention reading still awaiting
+owner confirmation; 6(a) no stored inheritance, with (b) an unsaved M5 suggestion
+only. Only item 5 remains open for the owner.
 
 ## Non-goals
 
