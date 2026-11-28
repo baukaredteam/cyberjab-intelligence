@@ -1,0 +1,16 @@
+#customer-inventory-dialog, #pir-dialog { width: min(900px, 92vw); max-height: 85vh; overflow: auto; color: var(--text-color, #eee); background: var(--bg-color, #17202c); border: 1px solid #65758a; border-radius: 10px; padding: 24px; }
+#customer-inventory-dialog::backdrop, #pir-dialog::backdrop { background: #0009; }
+#customer-inventory-dialog [hidden], #pir-dialog [hidden] { display: none; }
+#customer-inventory-dialog header, #pir-dialog header { display: flex; justify-content: space-between; align-items: center; }
+#customer-inventory-dialog button, #pir-dialog button { cursor: pointer; padding: 8px 12px; margin: 4px 4px 4px 0; }
+#customer-inventory-dialog select, #pir-dialog select { color: inherit; background: #0003; border: 1px solid #65758a; padding: 6px; margin-left: 8px; }
+.mssp-pager { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.mssp-customer[aria-pressed="true"] { border: 1px solid #7fd1b9; }
+.mssp-counts, .mssp-fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+.mssp-counts dd, .mssp-fields dd { margin: 0; overflow-wrap: anywhere; }
+.mssp-counts-note, .mssp-note { opacity: .8; }
+.mssp-state { font-weight: 600; }
+.mssp-overdue { color: #ffb4a2; font-weight: 600; }
+.mssp-pir { border-top: 1px solid #65758a55; padding: 8px 0; }
+#customer-inventory-dialog details, #pir-dialog details { margin: 6px 0; }
+.mssp-error { color: #ffb4a2; }
