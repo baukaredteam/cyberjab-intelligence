@@ -62,6 +62,7 @@
         }
         dialog.querySelector('#evidence-detail').hidden = true;
         dialog.querySelector('#evidence-claims-message').textContent = '';
+        clearStatus(dialog.querySelector('#evidence-message'));
         dialog.querySelector('#evidence-pager').hidden = true;
         dialog.querySelector('#evidence-page').textContent = '';
     }
@@ -93,9 +94,8 @@
     function errorText(error) {
         if (error.status === 404) return NOT_FOUND;
         if (error.status === 403) return NO_ACCESS;
-        if (error.status === 422) return REFUSED;
-        if (!error.status || error.status >= 500) return UNAVAILABLE;
-        return error.message || 'Request failed.';
+        if (error.status >= 400 && error.status < 500 && error.status !== 401) return REFUSED;
+        return UNAVAILABLE;
     }
 
     function fail(error, version) {
@@ -320,6 +320,8 @@
             addFacts(mount, data, PROVENANCE.concat([['Deleted at', 'deleted_at'], ['Deleted by', 'deleted_by']]));
             textBlock(mount, 'Summary', 'Text was removed.');
             textBlock(mount, 'Body', 'Text was removed.');
+        } else if (data.state === 'LOCKED') {
+            addFacts(mount, data, PROVENANCE.concat([['Truncated', 'truncated']]));
         } else {
             addFacts(mount, data, PROVENANCE.concat([['Truncated', 'truncated']]));
             textBlock(mount, 'Summary', data.summary);
@@ -327,14 +329,21 @@
         }
         const source = element('p', 'evidence-source');
         source.append(document.createTextNode('Source URL: '));
+        let sourceHref = null;
         if (data.source_url) {
+            try {
+                const parsed = new URL(data.source_url);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') sourceHref = parsed.href;
+            } catch (_) { sourceHref = null; }
+        }
+        if (sourceHref) {
             const link = element('a', null, data.source_url);
-            link.href = data.source_url;
+            link.href = sourceHref;
             link.rel = 'noopener noreferrer';
             link.target = '_blank';
             source.append(link);
         } else {
-            source.append(document.createTextNode('—'));
+            source.append(document.createTextNode(data.source_url || '—'));
         }
         mount.append(source);
         renderFields(data.fields);
@@ -361,6 +370,7 @@
             renderDetail(data);
         } catch (error) {
             if (!current(version) || token !== detailToken) return;
+            if (error.status === 401) { reset(); return; }
             dialog.querySelector('#evidence-claims').hidden = true;
             dialog.querySelector('#evidence-fields').hidden = true;
             dialog.querySelector('#evidence-freshness').hidden = true;
