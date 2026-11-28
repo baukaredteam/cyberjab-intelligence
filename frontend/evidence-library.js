@@ -10,6 +10,23 @@
     const VERSIONS_LOADING = 'Loading version history…';
     const VERSIONS_ONLY = 'Only this version';
     const VERSIONS_NONE = 'No version history was returned.';
+    const RELEVANCE_EMPTY = 'No relevance assessment recorded.';
+    const RELEVANCE_PICK = 'Select a customer to view relevance.';
+    const RELEVANCE_INCOMPLETE = 'Select a PIR, a value for every dimension and a rationale.';
+    const RELEVANCE_DIMENSIONS = [
+        ['applicability', 'Applicability', ['MATCHED', 'PARTIALLY_MATCHED', 'NOT_MATCHED', 'UNKNOWN']],
+        ['pir_alignment', 'PIR alignment', ['ALIGNED', 'PARTIAL', 'NOT_ALIGNED', 'UNKNOWN']],
+        ['telemetry_feasibility', 'Telemetry feasibility',
+            ['AVAILABLE', 'PARTIAL', 'UNAVAILABLE', 'UNKNOWN']],
+    ];
+    const RELEVANCE_EVIDENCE = [
+        ['Provider', 'provider_id'], ['Tool', 'tool_name'], ['Type', 'object_type'],
+        ['External ID', 'external_id'], ['Version', 'version'], ['Title', 'title'],
+        ['State', 'state'], ['Content hash', 'content_hash'], ['As of', 'as_of'],
+        ['Retrieved at', 'retrieved_at'], ['Licence class', 'license_class'],
+        ['Attribution', 'attribution'], ['Truncated', 'truncated'],
+        ['Supersedes', 'supersedes_id'],
+    ];
     const PROVENANCE = [
         ['Type', 'object_type'], ['External ID', 'external_id'], ['Version', 'version'],
         ['State', 'state'], ['Trust level', 'trust_level'], ['Provider', 'provider_id'],
@@ -31,6 +48,13 @@
     let detailToken = 0;
     let versionsHost = null;
     let versionsData = null;
+    let relevanceToken = 0;
+    let relevanceHost = null;
+    let relevanceEvidenceId = null;
+    let relevanceCustomer = null;
+    let relevanceCustomers = null;
+    let relevanceCustomersStatus = null;
+    let relevanceData = null;
     let suppressedClose = 0;
     const current = version => version === generation && userId === window.MantisAuth?.getUser()?.id;
 
@@ -81,13 +105,20 @@
         detailToken += 1;
         versionsHost = null;
         versionsData = null;
+        relevanceToken += 1;
+        relevanceHost = null;
+        relevanceEvidenceId = null;
+        relevanceCustomer = null;
+        relevanceCustomers = null;
+        relevanceCustomersStatus = null;
+        relevanceData = null;
         nav.hidden = true;
         clearView();
         if (dialog?.open) { suppressedClose += 1; dialog.close(); }
     }
 
-    async function request(path) {
-        const response = await fetch('/api/mssp/' + path, { cache: 'no-store' });
+    async function request(path, options = {}) {
+        const response = await fetch('/api/mssp/' + path, { cache: 'no-store', ...options });
         let body = null;
         try { body = await response.json(); } catch (_) { body = null; }
         if (!response.ok) {
@@ -373,6 +404,339 @@
         paintVersions();
     }
 
+    function relevancePath() {
+        return 'customers/' + encodeURIComponent(relevanceCustomer) + '/evidence/'
+            + encodeURIComponent(relevanceEvidenceId) + '/relevance';
+    }
+
+    function relevanceTriple(values) {
+        if (!values) return '—';
+        return [values.applicability, values.pir_alignment, values.telemetry_feasibility]
+            .map(value => value || '—').join(' / ');
+    }
+
+    function paintRelevance() {
+        const host = relevanceHost;
+        if (!host || !host.isConnected) return;
+        host.replaceChildren();
+        host.append(element('h4', null, 'Customer relevance'));
+        const label = element('label', null, 'Customer');
+        const select = element('select');
+        select.id = 'evidence-relevance-customer';
+        const placeholder = element('option', null, 'Select a customer');
+        placeholder.value = '';
+        select.append(placeholder);
+        for (const customer of relevanceCustomers || []) {
+            const option = element('option', null, customer.display_name);
+            option.value = customer.id;
+            select.append(option);
+        }
+        select.value = relevanceCustomer || '';
+        select.disabled = !relevanceCustomers;
+        select.addEventListener('change', event => pickRelevanceCustomer(event.currentTarget.value));
+        label.append(select);
+        host.append(label);
+        if (relevanceCustomersStatus) {
+            const note = element('p', 'evidence-note');
+            setStatus(note, relevanceCustomersStatus.message, relevanceCustomersStatus.state);
+            host.append(note);
+        }
+        const status = element('p', 'evidence-relevance-status');
+        host.append(status);
+        const data = relevanceData;
+        if (!relevanceCustomer) {
+            setStatus(status, RELEVANCE_PICK, 'empty');
+            return;
+        }
+        if (!data || data.status === 'loading') {
+            setStatus(status, 'Loading relevance assessments…', 'loading');
+            return;
+        }
+        if (data.status === 'error') {
+            setStatus(status, data.message, 'error');
+            return;
+        }
+        if (data.notice) setStatus(status, data.notice, 'ready');
+        else clearStatus(status);
+        relevanceProvenance(host, data.evidence || {});
+        relevanceList(host, data.items, data.total);
+        relevanceForm(host, status);
+    }
+
+    function relevanceProvenance(host, evidence) {
+        const block = element('section', 'evidence-relevance-provenance');
+        block.append(element('h5', null, 'Provenance'));
+        addFacts(block, evidence, RELEVANCE_EVIDENCE);
+        const freshness = evidence.freshness;
+        const entries = freshness && typeof freshness === 'object' && !Array.isArray(freshness)
+            ? Object.entries(freshness) : [];
+        block.append(element('h5', null, 'Freshness'));
+        if (!entries.length) {
+            block.append(element('p', 'evidence-empty', 'No freshness was returned.'));
+        } else {
+            const list = element('dl', 'evidence-facts');
+            for (const [key, value] of entries) {
+                list.append(element('dt', null, key));
+                list.append(element('dd', null, typeof value === 'string' ? value
+                    : value === null || value === undefined ? '—' : JSON.stringify(value)));
+            }
+            block.append(list);
+        }
+        host.append(block);
+    }
+
+    function relevanceList(host, items, total) {
+        const block = element('section', 'evidence-relevance-list');
+        block.append(element('h5', null, 'Assessments'));
+        if (!items.length) {
+            block.append(element('p', 'evidence-empty', RELEVANCE_EMPTY));
+            host.append(block);
+            return;
+        }
+        const table = element('table', 'evidence-table');
+        const head = element('thead');
+        const headRow = element('tr');
+        for (const title of ['Recorded (applicability / PIR / telemetry)',
+            'Effective (applicability / PIR / telemetry)', 'Overall', 'Inventory state',
+            'Reason codes', 'Rationale', 'Created at']) {
+            const th = element('th', null, title);
+            th.scope = 'col';
+            headRow.append(th);
+        }
+        head.append(headRow);
+        const body = element('tbody');
+        for (const item of items) {
+            const row = element('tr');
+            cell(row, relevanceTriple(item.recorded));
+            cell(row, relevanceTriple(item.effective));
+            cell(row, item.overall || '—');
+            cell(row, item.inventory_revision_state || '—');
+            cell(row, Array.isArray(item.reason_codes) && item.reason_codes.length
+                ? item.reason_codes.join(', ') : '—');
+            cell(row, item.rationale || '—');
+            cell(row, item.created_at || '—');
+            body.append(row);
+        }
+        table.append(head, body);
+        block.append(table);
+        if (total > items.length) {
+            block.append(element('p', 'evidence-note',
+                `Showing ${items.length} of ${total} assessments.`));
+        }
+        host.append(block);
+    }
+
+    function optionSelect(id, labelText) {
+        const label = element('label', null, labelText);
+        const select = element('select');
+        select.id = id;
+        label.append(select);
+        return { label, select };
+    }
+
+    function fillSelect(select, rows, placeholder, labelOf) {
+        select.replaceChildren();
+        const blank = element('option', null, placeholder);
+        blank.value = '';
+        select.append(blank);
+        for (const row of rows) {
+            const option = element('option', null, labelOf(row));
+            option.value = row.id;
+            select.append(option);
+        }
+    }
+
+    function relevanceForm(host, status) {
+        const data = relevanceData;
+        const form = element('form', 'evidence-relevance-form');
+        form.append(element('h5', null, 'Record an assessment'));
+        const fields = element('fieldset');
+        fields.append(element('legend', null, 'Assessment'));
+
+        const pir = optionSelect('evidence-relevance-pir', 'PIR');
+        fillSelect(pir.select, [], '', 'Select a PIR');
+        for (const item of data.pirs) {
+            const revision = item.active_revision || item.latest_revision || null;
+            const option = element('option', null,
+                (revision ? revision.decision : 'PIR without a revision') + ' · ' + item.status);
+            option.value = item.id;
+            pir.select.append(option);
+        }
+        fields.append(pir.label);
+        if (!data.pirs.length) {
+            fields.append(element('p', 'evidence-note',
+                data.pirsMessage || 'No PIRs recorded for this customer.'));
+        }
+
+        const dimensions = {};
+        for (const [key, labelText, values] of RELEVANCE_DIMENSIONS) {
+            const control = optionSelect('evidence-relevance-' + key, labelText);
+            fillSelect(control.select, values.map(value => ({ id: value })), 'Select a value', row => row.id);
+            fields.append(control.label);
+            dimensions[key] = control.select;
+        }
+
+        const rationaleLabel = element('label', null, 'Rationale');
+        const rationale = element('textarea');
+        rationale.id = 'evidence-relevance-rationale';
+        rationale.maxLength = 2000;
+        rationale.rows = 3;
+        rationaleLabel.append(rationale);
+        fields.append(rationaleLabel);
+
+        const scope = element('fieldset');
+        scope.append(element('legend', null, 'Telemetry scope (optional)'));
+        const instances = (data.instances || []).filter(row => row.status === 'ACTIVE');
+        const instance = optionSelect('evidence-relevance-instance', 'Instance');
+        const domain = optionSelect('evidence-relevance-domain', 'Domain');
+        const source = optionSelect('evidence-relevance-log-source', 'Log source');
+        const category = optionSelect('evidence-relevance-category', 'Event category');
+        const refreshScope = () => {
+            const row = instances.find(item => item.id === instance.select.value) || null;
+            const active = key => (row && Array.isArray(row[key]) ? row[key] : [])
+                .filter(item => item.status === 'ACTIVE');
+            fillSelect(domain.select, active('domains'), 'Not observed', item => item.name || item.id);
+            fillSelect(source.select, active('log_sources'), 'Not observed', item => item.name || item.id);
+            fillSelect(category.select, active('event_categories'), 'No event category',
+                item => item.name || item.category_key || item.id);
+        };
+        instance.select.addEventListener('change', refreshScope);
+        fillSelect(instance.select, instances, 'Not observed', row => row.display_name || row.id);
+        refreshScope();
+        scope.append(instance.label, domain.label, source.label, category.label);
+        if (data.instancesMessage) scope.append(element('p', 'evidence-note', data.instancesMessage));
+
+        const submit = element('button', null, 'Record assessment');
+        submit.type = 'submit';
+        submit.id = 'evidence-relevance-submit';
+        form.append(fields, scope, submit);
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (submit.disabled) return;
+            const pirId = pir.select.value;
+            const payload = {
+                pir_id: pirId,
+                applicability: dimensions.applicability.value,
+                pir_alignment: dimensions.pir_alignment.value,
+                telemetry_feasibility: dimensions.telemetry_feasibility.value,
+                rationale: rationale.value.trim(),
+            };
+            if (!pirId || !payload.applicability || !payload.pir_alignment
+                || !payload.telemetry_feasibility || !payload.rationale) {
+                setStatus(status, RELEVANCE_INCOMPLETE, 'error');
+                return;
+            }
+            if (instance.select.value && domain.select.value && source.select.value) {
+                payload.telemetry_scope = {
+                    instance_id: instance.select.value,
+                    domain_id: domain.select.value,
+                    log_source_type_id: source.select.value,
+                };
+                if (category.select.value) payload.telemetry_scope.event_category_id = category.select.value;
+            }
+            const version = generation;
+            const token = relevanceToken;
+            fields.disabled = true;
+            scope.disabled = true;
+            submit.disabled = true;
+            submit.textContent = 'Recording…';
+            setStatus(status, 'Recording assessment…', 'loading');
+            try {
+                await request(relevancePath(), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                if (!current(version) || token !== relevanceToken) return;
+                loadRelevance(version, 'Assessment recorded.');
+            } catch (error) {
+                if (!current(version) || token !== relevanceToken) return;
+                if (error.status === 401) { reset(); return; }
+                fields.disabled = false;
+                scope.disabled = false;
+                submit.disabled = false;
+                submit.textContent = 'Record assessment';
+                setStatus(status, errorText(error), 'error');
+            }
+        });
+        host.append(form);
+    }
+
+    function pickRelevanceCustomer(id) {
+        relevanceCustomer = id || null;
+        relevanceToken += 1;
+        relevanceData = null;
+        paintRelevance();
+        if (relevanceCustomer) loadRelevance(generation);
+    }
+
+    async function loadRelevanceCustomers(version) {
+        relevanceCustomersStatus = { message: 'Loading customers…', state: 'loading' };
+        try {
+            const result = await request('customers?limit=100&offset=0');
+            if (!current(version)) return;
+            relevanceCustomers = Array.isArray(result.items) ? result.items : [];
+            relevanceCustomersStatus = !relevanceCustomers.length
+                ? { message: 'No assigned customers.', state: 'empty' }
+                : result.total > relevanceCustomers.length
+                    ? { message: `Showing ${relevanceCustomers.length} of ${result.total} customers.`, state: 'ready' }
+                    : null;
+        } catch (error) {
+            if (!current(version)) return;
+            if (error.status === 401) { reset(); return; }
+            relevanceCustomers = [];
+            relevanceCustomersStatus = { message: errorText(error), state: 'error' };
+        }
+        paintRelevance();
+    }
+
+    async function loadRelevance(version, notice) {
+        const token = ++relevanceToken;
+        relevanceData = { status: 'loading' };
+        paintRelevance();
+        const customerPath = 'customers/' + encodeURIComponent(relevanceCustomer);
+        const [main, pirs, instances] = await Promise.allSettled([
+            request(relevancePath() + '?limit=50&offset=0'),
+            request(customerPath + '/pirs?limit=50&offset=0'),
+            request('qradar/instances'),
+        ]);
+        if (!current(version) || token !== relevanceToken) return;
+        if (main.status === 'rejected') {
+            if (main.reason?.status === 401) { reset(); return; }
+            relevanceData = { status: 'error', message: errorText(main.reason) };
+            paintRelevance();
+            return;
+        }
+        if ([pirs, instances].some(outcome => outcome.status === 'rejected'
+            && outcome.reason?.status === 401)) { reset(); return; }
+        const payload = main.value || {};
+        relevanceData = {
+            status: 'ready',
+            notice: notice || '',
+            evidence: payload.evidence || {},
+            items: Array.isArray(payload.items) ? payload.items : [],
+            total: Number.isInteger(payload.total) ? payload.total : 0,
+            pirs: pirs.status === 'fulfilled' && Array.isArray(pirs.value?.items) ? pirs.value.items : [],
+            pirsMessage: pirs.status === 'rejected' ? errorText(pirs.reason) : '',
+            instances: instances.status === 'fulfilled' && Array.isArray(instances.value?.items)
+                ? instances.value.items : [],
+            instancesMessage: instances.status === 'rejected' ? errorText(instances.reason) : '',
+        };
+        paintRelevance();
+    }
+
+    function relevanceSection(mount, evidenceId) {
+        const host = element('section', 'evidence-relevance');
+        host.setAttribute('aria-label', 'Customer relevance');
+        mount.append(host);
+        relevanceHost = host;
+        relevanceEvidenceId = evidenceId;
+        const version = generation;
+        if (!relevanceCustomers) loadRelevanceCustomers(version);
+        paintRelevance();
+        if (relevanceCustomer) loadRelevance(version);
+    }
+
     function stateNotice(mount, data) {
         if (data.state === 'LOCKED') {
             mount.append(element('p', 'evidence-state evidence-locked',
@@ -427,6 +791,7 @@
         renderFields(data.fields);
         renderFreshness(data.freshness);
         renderClaims(Array.isArray(data.claims) ? data.claims : []);
+        relevanceSection(mount, data.id);
     }
 
     async function openRecord(id) {

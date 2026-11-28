@@ -21,4 +21,13 @@
 .evidence-json { white-space: pre-wrap; overflow-wrap: anywhere; background: #0003; padding: 8px; border-radius: 6px; }
 .evidence-source a { color: #9fd0ff; overflow-wrap: anywhere; }
 .evidence-error { color: #ffb4a2; }
+.evidence-relevance { margin-top: 16px; border-top: 1px solid #65758a55; padding-top: 8px; }
+.evidence-relevance h5 { margin: 12px 0 4px; font-size: .95em; }
+.evidence-relevance form { display: grid; gap: 8px; max-width: 720px; }
+.evidence-relevance form label { display: flex; flex-direction: column; gap: 4px; font-size: .9em; }
+.evidence-relevance fieldset { display: grid; gap: 8px; border: 1px solid #65758a55; border-radius: 6px; padding: 8px; margin: 0; }
+.evidence-relevance textarea { min-height: 72px; padding: 8px; color: inherit; background: #0003; border: 1px solid #65758a; font: inherit; }
+.evidence-relevance-status { min-height: 1em; }
+.evidence-relevance-status[data-state="error"] { color: #ffb4a2; }
+.evidence-relevance-status[data-state="loading"] { opacity: .75; }
 #evidence-library-dialog code { overflow-wrap: anywhere; }
