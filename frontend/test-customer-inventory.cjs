@@ -37,6 +37,12 @@ async function run() {
         counts: { bindings: 0, log_sources: 0, field_mappings: 0, verified_field_mappings: 0 },
         revisions: [],
     };
+    const inventoryDraft = {
+        customer_id: 'cust-draft', state: 'DRAFT_ONLY', verified_revision_id: null, verified_age_days: null,
+        max_age_days: 90,
+        counts: { bindings: 1, log_sources: 2, field_mappings: 1, verified_field_mappings: 0 },
+        revisions: [{ id: 'rev-draft', revision: 1, status: 'DRAFT', created_at: '2026-11-24T10:00:00Z', created_by: 'analyst_a', verified_at: null }],
+    };
     const revisionA = {
         id: 'rev-2', revision: 2, status: 'VERIFIED', created_at: '2026-11-20T10:00:00Z',
         created_by: 'analyst_a', verified_at: '2026-11-21T09:00:00Z', verified_by: 'verifier',
@@ -68,6 +74,7 @@ async function run() {
             }
             if (id === 'cust-a') return response(200, inventoryA);
             if (id === 'cust-b') return response(200, inventoryB);
+            if (id === 'cust-draft') return response(200, inventoryDraft);
             return response(404, { detail: 'Customer not found' });
         }
         const revision = path.match(/\/inventory\/revisions\/([^/?]+)/);
@@ -100,8 +107,9 @@ async function run() {
             { id: 'cust-b', display_name: 'Synthetic B', revision: 1 },
             { id: 'cust-foreign', display_name: 'Foreign', revision: 1 },
             { id: 'cust-missing', display_name: 'Missing', revision: 1 },
+            { id: 'cust-draft', display_name: 'Draft Only', revision: 1 },
         ],
-        total: 4,
+        total: 5,
     };
     await window.CustomerContextUI.openInventory();
     await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
@@ -146,6 +154,16 @@ async function run() {
     await waitFor(() => get('inventory-summary').textContent.includes('State: NONE'));
     assert(get('inventory-summary').textContent.includes('No inventory revision has been recorded'));
     assert(get('inventory-summary').textContent.includes('0 of 0'));
+
+    button('Draft Only').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: DRAFT_ONLY'));
+    const draft = get('inventory-summary').textContent;
+    assert(draft.includes('Only a draft revision exists; no revision is verified.'));
+    assert(!draft.includes('No inventory revision has been recorded'));
+    assert(draft.includes('No verified revision'));
+    assert(draft.includes('Bindings'));
+    assert(draft.includes('0 of 1'));
+    assert(draft.includes('Revision 1 · DRAFT'));
 
     holdA = true;
     button('Synthetic A').click();

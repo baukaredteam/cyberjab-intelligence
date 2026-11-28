@@ -13,7 +13,8 @@ async function run() {
     let user = { id: 'alpha' };
     const calls = [];
     let customerPage = { items: [{ id: 'cust-a', display_name: 'Synthetic A', revision: 1 },
-        { id: 'cust-b', display_name: 'Synthetic B', revision: 1 }, { id: 'cust-foreign', display_name: 'Foreign', revision: 1 }], total: 3 };
+        { id: 'cust-b', display_name: 'Synthetic B', revision: 1 }, { id: 'cust-foreign', display_name: 'Foreign', revision: 1 },
+        { id: 'cust-empty', display_name: 'Empty', revision: 1 }], total: 4 };
     let holdDetail = false;
     let releaseDetail = null;
     for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
@@ -38,6 +39,16 @@ async function run() {
         active_revision: revisionOne, revisions_total: 2, created_at: '2026-10-01T08:00:00Z', created_by: 'analyst_a',
     };
     const pirRevisions = { items: [revisionTwo, revisionOne], total: 2 };
+    const auxPir = number => ({ ...pirView, id: 'pir-a-' + number, status: 'DRAFT', active_revision_id: null,
+        active_revision: null, review_overdue: false,
+        latest_revision: { ...revisionOne, id: 'pr-a-' + number, decision: 'Auxiliary PIR ' + number,
+            approval_state: 'DRAFT', approved_at: null, approved_by: null, approval_note: null } });
+    const pageOne = [pirView, ...Array.from({ length: 49 }, (_, index) => auxPir(index + 1))];
+    const pageTwo = [{ ...auxPir(51), latest_revision: { ...revisionOne, id: 'pr-a-51', decision: 'Archived A PIR',
+        approval_state: 'DRAFT', approved_at: null, approved_by: null, approval_note: null } }];
+    const pirB = { ...auxPir(1), id: 'pir-b', customer_id: 'cust-b', status: 'DRAFT',
+        latest_revision: { ...revisionOne, id: 'pr-b-1', decision: 'Synthetic B PIR', approval_state: 'DRAFT',
+            approved_at: null, approved_by: null, approval_note: null } };
     window.fetch = async (path, options = {}) => {
         assert(path.startsWith('/api/mssp/'), 'unexpected origin: ' + path);
         assert.equal(options.cache, 'no-store');
@@ -46,9 +57,10 @@ async function run() {
         if (!actor) return response(401, { detail: 'Authentication required' });
         if (path.endsWith('registry/context')) return response(200, { user_id: actor, can_create: true, can_administer: false });
         if (path.includes('customers?')) return response(200, customerPage);
-        if (/\/customers\/cust-a\/inventory$/.test(path)) {
+        if (/\/customers\/(cust-a|cust-b)\/inventory$/.test(path)) {
+            const id = path.match(/\/customers\/([^/]+)\/inventory$/)[1];
             return response(200, {
-                customer_id: 'cust-a', state: 'NONE', verified_revision_id: null, verified_age_days: null,
+                customer_id: id, state: 'NONE', verified_revision_id: null, verified_age_days: null,
                 max_age_days: 90, counts: { bindings: 0, log_sources: 0, field_mappings: 0, verified_field_mappings: 0 },
                 revisions: [],
             });
@@ -56,8 +68,10 @@ async function run() {
         const list = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\?/);
         if (list) {
             const id = decodeURIComponent(list[1]);
-            if (id === 'cust-a') return response(200, { items: [pirView], total: 1 });
-            if (id === 'cust-b') return response(200, { items: [], total: 0 });
+            const offset = Number((path.match(/[?&]offset=(\d+)/) || [0, '0'])[1]);
+            if (id === 'cust-a') return response(200, offset >= 50 ? { items: pageTwo, total: 51 } : { items: pageOne, total: 51 });
+            if (id === 'cust-b') return response(200, offset >= 50 ? { items: [], total: 1 } : { items: [pirB], total: 1 });
+            if (id === 'cust-empty') return response(200, { items: [], total: 0 });
             return response(404, { detail: 'Customer not found' });
         }
         const revisions = path.match(/^\/api\/mssp\/customers\/([^/]+)\/pirs\/([^/?]+)\/revisions\?/);
@@ -87,6 +101,8 @@ async function run() {
     };
     const get = id => window.document.getElementById(id);
     const button = text => [...window.document.querySelectorAll('button')].find(node => node.textContent.includes(text));
+    const customerButton = (kind, name) => [...get(kind + '-customers').querySelectorAll('button')]
+        .find(node => node.textContent === name);
     window.eval(fs.readFileSync(require.resolve('./customer-context.js'), 'utf8'));
     await waitFor(() => !get('pir-management-nav').hidden);
 
@@ -123,21 +139,38 @@ async function run() {
     assert(detail.includes('verifier'));
     assert(detail.includes('revised'), 'revision history must be shown');
 
-    button('Synthetic B').click();
+    // D1: the PIR page offset must reset when the shared customer selection changes on another screen.
+    get('pir-results-next').click();
+    await waitFor(() => get('pir-results-page').textContent.includes('51–51 / 51'));
+    assert(calls.some(path => path.includes('/customers/cust-a/pirs?') && path.includes('offset=50')));
+    get('pir-close').click();
+    await window.CustomerContextUI.openInventory();
+    await waitFor(() => get('inventory-customers').textContent.includes('Synthetic B'));
+    customerButton('inventory', 'Synthetic B').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: NONE'));
+    get('inventory-close').click();
+    await window.CustomerContextUI.openPirs();
+    await waitFor(() => get('pir-list').textContent.includes('Synthetic B PIR'));
+    const bRequests = calls.filter(path => path.includes('/customers/cust-b/pirs?'));
+    assert(bRequests.at(-1).includes('offset=0'), 'customer change must reset the PIR page offset');
+    assert(!get('pir-message').textContent.includes('No PIRs recorded'));
+
+    customerButton('pir', 'Empty').click();
     await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
+    assert(get('pir-list').hidden);
 
     const before = calls.length;
-    button('Foreign').click();
+    customerButton('pir', 'Foreign').click();
     await waitFor(() => calls.length > before && get('pir-message').textContent === NOT_FOUND);
     const foreign = get('pir-message').textContent;
     assert(!foreign.includes('cust-'));
 
     holdDetail = true;
-    button('Synthetic A').click();
+    customerButton('pir', 'Synthetic A').click();
     await waitFor(() => get('pir-list').textContent.includes('Fund EDR coverage'));
     get('pir-list').querySelector('button').click();
     await waitFor(() => get('pir-detail').textContent.includes('Loading'));
-    button('Synthetic B').click();
+    customerButton('pir', 'Empty').click();
     releaseDetail();
     await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
     assert(!get('pir-detail').textContent.includes('Which finance hosts'));
