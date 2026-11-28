@@ -38,7 +38,11 @@ async function run() {
         review_overdue: true, active_revision_id: 'pr-1', latest_revision: revisionTwo,
         active_revision: revisionOne, revisions_total: 2, created_at: '2026-10-01T08:00:00Z', created_by: 'analyst_a',
     };
-    const pirRevisions = { items: [revisionTwo, revisionOne], total: 2 };
+    const historyItem = number => ({ ...revisionOne, id: 'pr-h-' + number, revision: number, approval_state: 'DRAFT' });
+    const pirRevisions = {
+        items: [revisionTwo, revisionOne, ...Array.from({ length: 48 }, (_, index) => historyItem(index + 3))],
+        total: 51,
+    };
     const auxPir = number => ({ ...pirView, id: 'pir-a-' + number, status: 'DRAFT', active_revision_id: null,
         active_revision: null, review_overdue: false,
         latest_revision: { ...revisionOne, id: 'pr-a-' + number, decision: 'Auxiliary PIR ' + number,
@@ -118,8 +122,12 @@ async function run() {
     assert(get('pir-list').textContent.includes('P1'));
     assert(get('pir-list').textContent.includes('Review overdue'));
     assert(get('pir-list').textContent.includes('2026-11-01'));
-    assert(get('pir-list').textContent.includes('2'));
+    assert(get('pir-list').textContent.includes('Revisions 2'));
     assert.equal(window.document.querySelectorAll('dialog[open]').length, 1, 'overdue must not open a modal');
+    assert.equal(get('pir-previous').getAttribute('aria-label'), 'Previous customers');
+    assert.equal(get('pir-next').getAttribute('aria-label'), 'Next customers');
+    assert.equal(get('pir-results-previous').getAttribute('aria-label'), 'Previous PIRs');
+    assert.equal(get('pir-results-next').getAttribute('aria-label'), 'Next PIRs');
 
     get('pir-status').value = 'ACTIVE';
     get('pir-status').dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -138,6 +146,7 @@ async function run() {
     assert(detail.includes('2026-10-02'));
     assert(detail.includes('verifier'));
     assert(detail.includes('revised'), 'revision history must be shown');
+    assert(detail.includes('Showing 50 of 51 revisions.'));
 
     // D1: the PIR page offset must reset when the shared customer selection changes on another screen.
     get('pir-results-next').click();
@@ -158,6 +167,8 @@ async function run() {
     customerButton('pir', 'Empty').click();
     await waitFor(() => get('pir-message').textContent.includes('No PIRs recorded'));
     assert(get('pir-list').hidden);
+    assert(get('pir-pager').hidden);
+    assert(get('pir-results-pager').hidden);
 
     const before = calls.length;
     customerButton('pir', 'Foreign').click();
@@ -181,6 +192,14 @@ async function run() {
     await waitFor(() => !get('pir-management-nav').hidden);
     assert.equal(get('pir-list').textContent, '');
     assert.equal(get('pir-detail').textContent, '');
+    assert.equal(get('pir-status').value, '', 'identity change must reset the status filter');
+    await window.CustomerContextUI.openPirs();
+    await waitFor(() => get('pir-customers').textContent.includes('Synthetic A'));
+    customerButton('pir', 'Synthetic A').click();
+    await waitFor(() => get('pir-list').textContent.includes('Fund EDR coverage'));
+    const lastList = calls.filter(path => path.includes('/pirs?')).at(-1);
+    assert(lastList.includes('offset=0'), 'identity change must reset the PIR page offset');
+    assert(!lastList.includes('status='), 'identity change must reset the status filter');
 
     console.log(`PIR UI: PASS (${calls.length} scoped requests; loading, empty, uniform 404, overdue flag, status filter, revision history, late detail response, no persistence)`);
     dom.window.close();

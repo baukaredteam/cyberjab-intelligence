@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 
 const NOT_FOUND = 'Customer context is not available.';
+const NO_ACCESS = 'You do not have access to this customer context.';
+const REJECTED = 'The request was rejected.';
 
 async function run() {
     const dom = new JSDOM('<!doctype html><body><button id="customer-inventory-nav" hidden>Customer Inventory</button>' +
@@ -15,6 +17,8 @@ async function run() {
     let customerPage = { items: [], total: 0 };
     let holdA = false;
     let releaseA = null;
+    let holdCustomers = false;
+    let releaseCustomers = null;
     for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
         Object.defineProperty(window, name, { get() { throw new Error('Inventory UI must not access browser persistence: ' + name); } });
     }
@@ -27,6 +31,7 @@ async function run() {
         verified_age_days: 4, max_age_days: 90,
         counts: { bindings: 2, log_sources: 7, field_mappings: 5, verified_field_mappings: 2 },
         revisions: [
+            { id: 'rev-3', revision: 3, status: 'DRAFT', created_at: '2026-11-25T10:00:00Z', created_by: 'analyst_a', verified_at: null },
             { id: 'rev-2', revision: 2, status: 'VERIFIED', created_at: '2026-11-20T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-11-21T09:00:00Z' },
             { id: 'rev-1', revision: 1, status: 'REJECTED', created_at: '2026-11-19T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-11-20T09:00:00Z' },
         ],
@@ -42,6 +47,18 @@ async function run() {
         max_age_days: 90,
         counts: { bindings: 1, log_sources: 2, field_mappings: 1, verified_field_mappings: 0 },
         revisions: [{ id: 'rev-draft', revision: 1, status: 'DRAFT', created_at: '2026-11-24T10:00:00Z', created_by: 'analyst_a', verified_at: null }],
+    };
+    const inventoryMixed = {
+        customer_id: 'cust-mixed', state: 'DRAFT_ONLY', verified_revision_id: null, verified_age_days: null,
+        max_age_days: 90,
+        counts: { bindings: 1, log_sources: 1, field_mappings: 4, verified_field_mappings: 1 },
+        revisions: [{ id: 'rev-m2', revision: 2, status: 'DRAFT', created_at: '2026-11-25T10:00:00Z', created_by: 'analyst_a', verified_at: null }],
+    };
+    const inventoryStale = {
+        customer_id: 'cust-stale', state: 'STALE', verified_revision_id: 'rev-s', verified_age_days: 120,
+        max_age_days: 90,
+        counts: { bindings: 1, log_sources: 1, field_mappings: 1, verified_field_mappings: 1 },
+        revisions: [{ id: 'rev-s', revision: 1, status: 'VERIFIED', created_at: '2026-07-01T10:00:00Z', created_by: 'analyst_a', verified_at: '2026-07-02T09:00:00Z' }],
     };
     const revisionA = {
         id: 'rev-2', revision: 2, status: 'VERIFIED', created_at: '2026-11-20T10:00:00Z',
@@ -64,7 +81,16 @@ async function run() {
         const actor = user?.id;
         if (!actor) return response(401, { detail: 'Authentication required' });
         if (path.endsWith('registry/context')) return response(200, { user_id: actor, can_create: true, can_administer: false });
-        if (path.includes('customers?')) return response(200, customerPage);
+        if (path.includes('customers?')) {
+            const offset = Number(path.match(/[?&]offset=(\d+)/)[1] || 0);
+            const body = offset === 0 ? customerPage
+                : { items: [{ id: 'cust-page2', display_name: 'Page Two', revision: 1 }], total: customerPage.total };
+            if (holdCustomers) {
+                holdCustomers = false;
+                return new Promise(resolve => { releaseCustomers = () => resolve(response(200, body)); });
+            }
+            return response(200, body);
+        }
         const inventory = path.match(/^\/api\/mssp\/customers\/([^/]+)\/inventory$/);
         if (inventory) {
             const id = decodeURIComponent(inventory[1]);
@@ -75,6 +101,10 @@ async function run() {
             if (id === 'cust-a') return response(200, inventoryA);
             if (id === 'cust-b') return response(200, inventoryB);
             if (id === 'cust-draft') return response(200, inventoryDraft);
+            if (id === 'cust-mixed') return response(200, inventoryMixed);
+            if (id === 'cust-stale') return response(200, inventoryStale);
+            if (id === 'cust-forbidden') return response(403, { detail: 'Internal grant detail' });
+            if (id === 'cust-invalid') return response(422, { detail: 'Raw validation detail' });
             return response(404, { detail: 'Customer not found' });
         }
         const revision = path.match(/\/inventory\/revisions\/([^/?]+)/);
@@ -108,8 +138,12 @@ async function run() {
             { id: 'cust-foreign', display_name: 'Foreign', revision: 1 },
             { id: 'cust-missing', display_name: 'Missing', revision: 1 },
             { id: 'cust-draft', display_name: 'Draft Only', revision: 1 },
+            { id: 'cust-mixed', display_name: 'Mixed Draft', revision: 1 },
+            { id: 'cust-stale', display_name: 'Stale', revision: 1 },
+            { id: 'cust-forbidden', display_name: 'Forbidden', revision: 1 },
+            { id: 'cust-invalid', display_name: 'Invalid', revision: 1 },
         ],
-        total: 5,
+        total: 60,
     };
     await window.CustomerContextUI.openInventory();
     await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
@@ -127,6 +161,8 @@ async function run() {
     assert(summary.includes('not a coverage percentage'));
     assert(get('inventory-summary').textContent.includes('verified 4 days ago'));
     assert(get('inventory-summary').textContent.includes('maximum age 90 days'));
+    assert(get('inventory-summary').textContent.includes('Counts recorded in revision 2.'), 'counts must name the verified revision');
+    assert(!get('inventory-summary').textContent.includes('unverified draft'));
 
     const revisionButton = [...get('inventory-summary').querySelectorAll('button')]
         .find(node => node.textContent.startsWith('Revision 2'));
@@ -164,17 +200,52 @@ async function run() {
     assert(draft.includes('Bindings'));
     assert(draft.includes('0 of 1'));
     assert(draft.includes('Revision 1 · DRAFT'));
+    assert(draft.includes('Counts recorded in unverified draft revision 1.'));
+
+    button('Mixed Draft').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: DRAFT_ONLY'));
+    assert(get('inventory-summary').textContent.includes('Counts recorded in unverified draft revision 2.'));
+
+    button('Stale').click();
+    await waitFor(() => get('inventory-summary').textContent.includes('State: STALE'));
+    const stale = get('inventory-summary').textContent;
+    assert(stale.includes('older than the maximum age'));
+    assert(stale.includes('verified 120 days ago; maximum age 90 days'));
+    assert(stale.includes('Counts recorded in revision 1.'));
+
+    button('Forbidden').click();
+    await waitFor(() => get('inventory-message').textContent === NO_ACCESS);
+    assert(!get('inventory-message').textContent.includes('Internal grant detail'));
+    button('Invalid').click();
+    await waitFor(() => get('inventory-message').textContent === REJECTED);
+    assert(!get('inventory-message').textContent.includes('Raw validation detail'));
+
+    holdCustomers = true;
+    get('inventory-next').click();
+    await waitFor(() => releaseCustomers !== null);
+    get('inventory-previous').click();
+    await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
+    releaseCustomers();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert(!get('inventory-customers').textContent.includes('Page Two'), 'a late customer page must not repaint');
+    assert(get('inventory-page').textContent.includes('1–9 / 60'));
 
     holdA = true;
     button('Synthetic A').click();
     await waitFor(() => get('inventory-message').textContent.includes('Loading'));
+    get('inventory-next').click();
+    releaseA();
     user = { id: 'bravo' };
     window.dispatchEvent(new window.CustomEvent('mantis:identity', { detail: { id: user.id } }));
-    releaseA();
     await waitFor(() => !get('customer-inventory-nav').hidden);
     assert.equal(get('inventory-summary').textContent, '');
     assert(!window.document.body.textContent.includes('State: VERIFIED'));
     assert(!window.document.body.textContent.includes('Synthetic A'));
+    await window.CustomerContextUI.openInventory();
+    await waitFor(() => get('inventory-customers').textContent.includes('Synthetic A'));
+    const lastCustomers = calls.filter(path => path.includes('customers?')).at(-1);
+    assert(lastCustomers.includes('offset=0'), 'identity change must reset the customer page offset');
+    assert.equal(get('inventory-pager').hidden, false);
 
     console.log(`Inventory UI: PASS (${calls.length} scoped requests; empty, loading, counts, revision detail, uniform 404, NONE, late identity response, no persistence)`);
     dom.window.close();
