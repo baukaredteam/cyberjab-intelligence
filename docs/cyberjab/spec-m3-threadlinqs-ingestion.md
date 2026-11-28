@@ -111,8 +111,8 @@ every run must name ids, an explicit query or a fixture.
 | Unknown id | `error.code=not_found` | item `REJECTED`; run `PARTIAL`, no retry |
 | Spend confirmation | `error.code=confirmation_required` | `REFUSED_CONFIRMATION`, no retry; never auto-send `confirm=true` |
 | Tier / credential | `error.code=tier_required` or `unauthenticated` | `REFUSED_TIER` / `REFUSED_AUTH`, no retry |
-| Rate limit | HTTP 429; or `error.code=rate_limited` with `retryable` | retry once after `Retry-After` / `retry_after_s`, then `PARTIAL` |
-| Upstream overload | `error.code=upstream_overloaded` | retry once after `retry_after_s`, then `FAILED` |
+| Rate limit | HTTP 429; or `error.code=rate_limited` with `retryable` | retry once after `Retry-After` / `retry_after_s`, then `PARTIAL` when any record was accepted, otherwise `FAILED` |
+| Upstream overload | `error.code=upstream_overloaded` | retry once after `retry_after_s`, then `PARTIAL` when any record was accepted, otherwise `FAILED` |
 | Transient tool error | `error.retryable=true`, optional `retry_after_s` | retry once after the delay, then `FAILED` |
 | Non-retryable tool error | `error.retryable=false` | `FAILED`, no retry |
 | 5xx / timeout / connection reset | transport | retry once with bounded backoff, then `FAILED` |
@@ -123,7 +123,17 @@ every run must name ids, an explicit query or a fixture.
 `retryable`, optional `retry_after_s`, `reset_at`, `hint` and `details`. For
 free-plan refusals it can be a bare string code with a message and `upgrade_url`.
 The adapter normalizes both shapes before mapping; an unrecognized shape is
-`FAILED_CONTRACT`, never guessed.
+`FAILED_CONTRACT`, never guessed. A non-boolean `retryable` is not guessed
+either: with an unrecognized error code it is `FAILED_CONTRACT` and is not
+retried. A documented code keeps its own rule regardless of the flag:
+`credits_required` and `api_cap_reached` refuse without retry,
+`tier_required` and `unauthenticated` refuse without retry, and `rate_limited`
+and `upstream_overloaded` retry once.
+
+Run read responses expose `status`, `error_code`, `retry_after_at` and per-item
+`outcome`/`reason_code`. The bounded `error_message` and item `detail` stay in
+the store and are not returned, so untrusted provider error text is not returned
+to a client.
 
 The provider is authoritative for caps. M3's local limits are a second, lower
 ceiling so a bug cannot spend a plan:
@@ -473,12 +483,13 @@ silently.
 
 Run status semantics: `REFUSED` means no record was accepted (auth, tier, plan,
 budget or disabled live mode). `PARTIAL` means the run stopped on a limit,
-refusal, truncation or metadata flag after storing at least one record, or
-completed with `accepted=0` and `rejected>0` without a contract error. `FAILED`
-means no usable result: an unexpected contract or transport error, including a
-schema mismatch, or a limit or deadline hit before any record was stored.
-`SUCCEEDED` requires a complete, non-truncated result set within the limits and
-at least one accepted record, or an empty selection result.
+overload, refusal, truncation or metadata flag after storing at least one
+record, or completed with `accepted=0` and `rejected>0` without a contract
+error. `FAILED` means no usable result: an unexpected contract or transport
+error, including a schema mismatch, or a limit, overload or deadline hit before
+any record was stored. `SUCCEEDED` requires a complete, non-truncated result
+set within the limits and at least one accepted record, or an empty selection
+result.
 
 There is no API that flips `live_enabled`; it is a deliberate server-side
 configuration change, separate from any request. There is also no clear/restore

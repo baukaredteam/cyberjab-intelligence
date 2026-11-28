@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import http.client
 import json
+import math
 import re
 import ssl
 import time
@@ -276,8 +277,7 @@ class ThreadlinqsClient:
                 self._redact_error(error)
                 if attempt == 0 and error.retryable:
                     attempt = 1
-                    delay = float(error.retry_after_s if error.retry_after_s is not None else 1.0)
-                    delay = min(max(delay, 0.0), RETRY_PAUSE_LIMIT)
+                    delay = min(max(_retry_delay(error.retry_after_s), 0.0), RETRY_PAUSE_LIMIT)
                     if self._remaining_seconds() <= delay:
                         raise ThreadlinqsError(
                             "RUN_DEADLINE_EXCEEDED", "Import run deadline exceeded") from None
@@ -396,6 +396,24 @@ def _retry_after(value):
         return None
 
 
+def _retry_delay(value):
+    """Bounded delay from an untrusted provider value; unusable means 1 s."""
+    if isinstance(value, bool) or value is None:
+        return 1.0
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return 1.0
+    if not isinstance(value, (int, float)):
+        return 1.0
+    try:
+        delay = float(value)
+    except OverflowError:
+        return 1.0
+    return delay if math.isfinite(delay) else 1.0
+
+
 def _jsonrpc_error(error):
     if not isinstance(error, dict):
         return ThreadlinqsError("FAILED_CONTRACT", "Invalid JSON-RPC error")
@@ -420,7 +438,13 @@ def _tool_error(error, result):
         code = error.get("code")
         message = _redact(error.get("message", ""), None)[:300]
         details = error.get("details") if isinstance(error.get("details"), dict) else {}
-        retryable = bool(error.get("retryable"))
+        raw_retryable = error.get("retryable")
+        if raw_retryable is None:
+            retryable = False
+        elif isinstance(raw_retryable, bool):
+            retryable = raw_retryable
+        else:
+            retryable = None
         retry_after = error.get("retry_after_s")
         reset_at = error.get("reset_at") or details.get("reset_at")
     else:
@@ -455,6 +479,8 @@ def _tool_error(error, result):
     if code == "upstream_overloaded":
         return ThreadlinqsError("UPSTREAM_OVERLOADED", message or "Provider overloaded",
                                 retryable=True, retry_after_s=retry_after, details=details)
+    if retryable is None:
+        return ThreadlinqsError("FAILED_CONTRACT", "Invalid retryable flag", details=details)
     if retryable:
         return ThreadlinqsError("TRANSIENT_ERROR", message or "Transient provider error",
                                 retryable=True, retry_after_s=retry_after, details=details)
