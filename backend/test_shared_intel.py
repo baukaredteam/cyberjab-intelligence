@@ -476,6 +476,18 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 2)
         self.assertEqual(sleeps, [3.0])
 
+    def test_retry_delay_is_bounded_for_hostile_provider_values(self):
+        cases = ((float("nan"), 1.0), (float("inf"), 1.0), (float("-inf"), 1.0),
+                 ("nan", 1.0), ("1e400", 1.0), (-5, 0.0), (1e12, 30.0),
+                 (10 ** 400, 1.0), ("1" + "0" * 400, 1.0))
+        for retry_after_s, expected in cases:
+            response = tool_error("upstream_overloaded", retryable=True,
+                                  retry_after_s=retry_after_s)
+            error, transport, sleeps = self.call_error(response)
+            self.assertEqual(error.code, "UPSTREAM_OVERLOADED", retry_after_s)
+            self.assertEqual(len(transport.calls), 2, retry_after_s)
+            self.assertEqual(sleeps, [expected], retry_after_s)
+
     def test_transient_retryable_error_retries_once_with_default_delay(self):
         error, transport, sleeps = self.call_error(tool_error("provider_busy", retryable=True))
         self.assertEqual(error.code, "TRANSIENT_ERROR")
@@ -841,6 +853,45 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(run["items"][0]["reason_code"], "NOT_FOUND")
         self.assertEqual(client.calls, 1)
         self.assertEqual(self.evidence(), [])
+
+    def test_rate_limit_and_overload_final_status_follows_accepted_count(self):
+        folder = Path(self.temp.name) / "status"
+        shutil.copytree(FIXTURES, folder)
+        path = folder / "threat-minimal.json"
+        source = json.loads(path.read_text(encoding="utf-8"))
+        source["selection"] = {"threat_ids": ["TL-2026-0001", "TL-2026-0002"]}
+        path.write_text(json.dumps(source), encoding="utf-8")
+        structured = source["responses"]["get_threat"][0]["structuredContent"]
+
+        class StatusClient:
+            bytes_received = 0
+
+            def __init__(self, code, accepted):
+                self.code = code
+                self.accepted = accepted
+                self.calls = 0
+
+            def initialize(self):
+                return SimpleNamespace(protocol_version="2025-11-25")
+
+            def call_tool(self, name, arguments):
+                self.calls += 1
+                if self.calls <= self.accepted:
+                    return SimpleNamespace(structured=structured)
+                raise ThreadlinqsError(self.code, "synthetic limit")
+
+        for code in ("RATE_LIMITED", "UPSTREAM_OVERLOADED"):
+            for accepted, expected in ((0, "FAILED"), (1, "PARTIAL")):
+                store = SharedIntel(Path(self.temp.name) /
+                                    ("status-" + code + "-" + str(accepted) + ".db"),
+                                    fixture_dir=folder, now=lambda: FIXED_NOW,
+                                    sleeper=lambda seconds: None)
+                run = store.import_run("admin-user", "FIXTURE", {"fixture": "threat-minimal"},
+                                       20, 200, client=StatusClient(code, accepted))
+                self.assertEqual(run["status"], expected, (code, accepted))
+                self.assertEqual(run["error_code"], code, (code, accepted))
+                self.assertEqual(run["records_accepted"], accepted, (code, accepted))
+                self.assertEqual(run["calls_made"], accepted + 1, (code, accepted))
 
     def test_scenario_10_truncated_metadata_yields_partial_and_flags(self):
         run = self.import_fixture("threat-truncated")

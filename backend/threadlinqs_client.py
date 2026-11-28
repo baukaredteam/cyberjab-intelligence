@@ -407,7 +407,10 @@ def _retry_delay(value):
             return 1.0
     if not isinstance(value, (int, float)):
         return 1.0
-    delay = float(value)
+    try:
+        delay = float(value)
+    except OverflowError:
+        return 1.0
     return delay if math.isfinite(delay) else 1.0
 
 

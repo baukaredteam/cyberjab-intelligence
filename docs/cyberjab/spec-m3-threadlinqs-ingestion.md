@@ -124,12 +124,16 @@ every run must name ids, an explicit query or a fixture.
 free-plan refusals it can be a bare string code with a message and `upgrade_url`.
 The adapter normalizes both shapes before mapping; an unrecognized shape is
 `FAILED_CONTRACT`, never guessed. A non-boolean `retryable` is not guessed
-either: it is `FAILED_CONTRACT` and is not retried.
+either: with an unrecognized error code it is `FAILED_CONTRACT` and is not
+retried. A documented code keeps its own rule regardless of the flag:
+`credits_required` and `api_cap_reached` refuse without retry,
+`tier_required` and `unauthenticated` refuse without retry, and `rate_limited`
+and `upstream_overloaded` retry once.
 
 Run read responses expose `status`, `error_code`, `retry_after_at` and per-item
 `outcome`/`reason_code`. The bounded `error_message` and item `detail` stay in
-the store; they are not returned, so an untrusted provider message cannot reach
-a client.
+the store and are not returned, so untrusted provider error text is not returned
+to a client.
 
 The provider is authoritative for caps. M3's local limits are a second, lower
 ceiling so a bug cannot spend a plan:
