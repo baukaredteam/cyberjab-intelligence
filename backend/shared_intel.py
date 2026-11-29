@@ -30,6 +30,7 @@ logger = logging.getLogger("cyberjab.intel")
 
 PROVIDER_ID = "threadlinqs"
 PROVIDER_NAME = "Threadlinqs Intelligence"
+PROVIDER_ORIGIN_KEY = "provider:threadlinqs"
 CONTRACT_VERSION = "9.0.0"
 LICENSE_CLASS = "QUOTE_CITE_ATTRIBUTION"
 TRUST_LEVEL = "UNTRUSTED_EXTERNAL"
@@ -62,6 +63,15 @@ IOC_TYPES = ("domain", "ip", "ipv4", "ipv6", "url", "md5", "sha1", "sha256")
 FIELDS_JSON_LIMIT = 20000
 METADATA_JSON_LIMIT = 4096
 RUN_STALE_MINUTES = 15
+REVIEW_DECISIONS = {"ACCEPT": "ACCEPTED", "REJECT": "REJECTED",
+                    "REQUEST_EVIDENCE": "NEEDS_EVIDENCE"}
+REFUSAL_CODES = frozenset({
+    "DEPLOYMENT_MODE", "SEPARATION_OF_DUTIES", "NOT_FOUND", "SUBJECT_NOT_CURRENT",
+    "NOT_LATEST_VERSION",
+    "NEW_VERSION_REQUIRED", "ILLEGAL_TRANSITION", "CONFLICT", "VERSION_LIMIT",
+    "ASSIGNMENT_LIMIT", "ORIGIN_KEY_CONFLICT", "ORIGIN_SEED_MISSING",
+    "BUSINESS_ELEMENT_REQUIRED", "VALIDATION", "STORE_UNAVAILABLE",
+})
 
 
 class SharedIntelError(Exception):
@@ -203,6 +213,23 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS shared_audit_sequence ON shared_audit(sequence DESC)",
     "CREATE TRIGGER IF NOT EXISTS shared_audit_update BEFORE UPDATE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS shared_audit_delete BEFORE DELETE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
+    "CREATE TABLE IF NOT EXISTS evidence_origins (id TEXT PRIMARY KEY, origin_key TEXT NOT NULL UNIQUE CHECK(length(origin_key) BETWEEN 3 AND 200), origin_kind TEXT NOT NULL CHECK(origin_kind IN ('PROVIDER','PRIMARY_SOURCE','VENDOR_REPORT','COMMUNITY','UNKNOWN')), label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 300), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS admiralty_assessments (id TEXT PRIMARY KEY, evidence_record_id TEXT REFERENCES evidence_records(id), claim_id TEXT, origin_id TEXT NOT NULL REFERENCES evidence_origins(id), version INTEGER NOT NULL CHECK(version >= 1), source_reliability TEXT NOT NULL CHECK(source_reliability IN ('A','B','C','D','E','F')), information_credibility TEXT NOT NULL CHECK(information_credibility IN ('1','2','3','4','5','6')), analyst_confidence TEXT NOT NULL CHECK(analyst_confidence IN ('LOW','MODERATE','HIGH')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), author_kind TEXT NOT NULL DEFAULT 'ANALYST' CHECK(author_kind IN ('ANALYST','AUTOMATION')), supersedes_id TEXT REFERENCES admiralty_assessments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)))",
+    "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_evidence_version ON admiralty_assessments(evidence_record_id, version) WHERE evidence_record_id IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_claim_version ON admiralty_assessments(claim_id, version) WHERE claim_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS admiralty_assessments_evidence_newest ON admiralty_assessments(evidence_record_id, version DESC)",
+    "CREATE INDEX IF NOT EXISTS admiralty_assessments_claim_newest ON admiralty_assessments(claim_id, version DESC)",
+    "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_update BEFORE UPDATE ON admiralty_assessments BEGIN SELECT RAISE(ABORT,'Admiralty assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_delete BEFORE DELETE ON admiralty_assessments BEGIN SELECT RAISE(ABORT,'Admiralty assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_duplicate BEFORE INSERT ON admiralty_assessments WHEN EXISTS(SELECT 1 FROM admiralty_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Duplicate assessment id'); END",
+    "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_supersedes BEFORE INSERT ON admiralty_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM admiralty_assessments s WHERE s.id=NEW.supersedes_id AND ((NEW.evidence_record_id IS NOT NULL AND s.evidence_record_id=NEW.evidence_record_id) OR (NEW.claim_id IS NOT NULL AND s.claim_id=NEW.claim_id))) BEGIN SELECT RAISE(ABORT,'Assessment supersedes another target'); END",
+    "CREATE TABLE IF NOT EXISTS reviews (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, assessment_id TEXT REFERENCES admiralty_assessments(id), claim_id TEXT, assignment_id TEXT, from_state TEXT NOT NULL CHECK(from_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), to_state TEXT NOT NULL CHECK(to_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), reason_code TEXT CHECK(reason_code IS NULL OR reason_code IN ('INSUFFICIENT_SOURCE','SINGLE_ORIGIN','CONTRADICTED','OUTDATED','NOT_RELEVANT')), note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 2000), actor_id TEXT NOT NULL, request_id TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((assessment_id IS NOT NULL) + (claim_id IS NOT NULL) + (assignment_id IS NOT NULL) = 1), CHECK(from_state != to_state))",
+    "CREATE INDEX IF NOT EXISTS reviews_assessment ON reviews(assessment_id)",
+    "CREATE INDEX IF NOT EXISTS reviews_claim ON reviews(claim_id)",
+    "CREATE INDEX IF NOT EXISTS reviews_assignment ON reviews(assignment_id)",
+    "CREATE TRIGGER IF NOT EXISTS reviews_update BEFORE UPDATE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS reviews_delete BEFORE DELETE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS reviews_same_state BEFORE INSERT ON reviews WHEN NEW.from_state = NEW.to_state BEGIN SELECT RAISE(ABORT,'Review state must change'); END",
 ]
 
 
@@ -613,6 +640,7 @@ class SharedIntel:
                     db.execute("INSERT OR IGNORE INTO providers(id,name,endpoint,contract_version,protocol_version,live_enabled,updated_at) VALUES(?,?,?,?,?,?,?)",
                                (PROVIDER_ID, PROVIDER_NAME, DEFAULT_ENDPOINT, CONTRACT_VERSION,
                                 None, 0, self.now()))
+                    self._seed_origin(db, self.now())
                     db.execute("PRAGMA user_version=1")
                     db.commit()
                 except Exception:
@@ -625,6 +653,7 @@ class SharedIntel:
                     db.execute("INSERT OR IGNORE INTO providers(id,name,endpoint,contract_version,protocol_version,live_enabled,updated_at) VALUES(?,?,?,?,?,?,?)",
                                (PROVIDER_ID, PROVIDER_NAME, DEFAULT_ENDPOINT, CONTRACT_VERSION,
                                 None, 0, self.now()))
+                    self._seed_origin(db, self.now())
                     db.commit()
                 except Exception:
                     db.rollback()
@@ -636,6 +665,12 @@ class SharedIntel:
     def _apply_schema(db):
         for statement in SCHEMA:
             db.execute(statement)
+
+    @staticmethod
+    def _seed_origin(db, now):
+        db.execute("INSERT OR IGNORE INTO evidence_origins(id,origin_key,origin_kind,label,"
+                   "created_at,created_by) VALUES(?,?,?,?,?,?)",
+                   (str(uuid4()), PROVIDER_ORIGIN_KEY, "PROVIDER", PROVIDER_NAME, now, "system"))
 
     @contextmanager
     def connect(self):
@@ -1423,3 +1458,404 @@ class SharedIntel:
                               (limit, offset)).fetchall()
             return {"items": [dict(row) for row in rows], "total": total,
                     "limit": limit, "offset": offset}
+
+    # -- M4 Admiralty assessments and review journal ------------------------
+
+    def _origin_seed(self, db):
+        row = db.execute("SELECT * FROM evidence_origins WHERE origin_key=?",
+                         (PROVIDER_ORIGIN_KEY,)).fetchone()
+        if row is None:
+            raise SharedIntelError(503, "Seeded origin missing", "ORIGIN_SEED_MISSING")
+        return row
+
+    def _assessment_target(self, db, evidence_record_id, claim_id, write):
+        if evidence_record_id is not None:
+            canonical = self._uuid(evidence_record_id)
+            if canonical is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            record = db.execute("SELECT * FROM evidence_records WHERE id=? AND provider_id=?",
+                                (canonical, PROVIDER_ID)).fetchone()
+            if record is None or record["state"] == "TOMBSTONED":
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            if write and (record["state"] != "ACTIVE" or not record["is_current"]):
+                raise SharedIntelError(409, "Assessment target is not current",
+                                       "SUBJECT_NOT_CURRENT")
+            return {"evidence_record_id": canonical, "claim_id": None, "record": record,
+                    "claim": None,
+                    "identity": (record["provider_id"], record["object_type"],
+                                 record["external_id"])}
+        canonical = self._uuid(claim_id)
+        if canonical is None:
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        claim = db.execute(
+            "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
+            "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
+            "c.predicate AS claim_predicate, c.object_type AS claim_object_type, "
+            "c.object_value AS claim_object_value, c.review_state AS recorded_review_state, "
+            "c.created_at AS claim_created_at, e.* "
+            "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+            "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+        if claim is None or claim["state"] == "TOMBSTONED":
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        if write and (claim["state"] != "ACTIVE" or not claim["is_current"]):
+            raise SharedIntelError(409, "Assessment target is not current",
+                                   "SUBJECT_NOT_CURRENT")
+        return {"evidence_record_id": None, "claim_id": canonical, "record": claim,
+                "claim": claim,
+                "identity": (claim["provider_id"], claim["object_type"], claim["external_id"])}
+
+    @staticmethod
+    def _newest_assessment(db, target):
+        if target["evidence_record_id"] is not None:
+            return db.execute("SELECT * FROM admiralty_assessments WHERE evidence_record_id=? "
+                              "ORDER BY version DESC LIMIT 1",
+                              (target["evidence_record_id"],)).fetchone()
+        return db.execute("SELECT * FROM admiralty_assessments WHERE claim_id=? "
+                          "ORDER BY version DESC LIMIT 1", (target["claim_id"],)).fetchone()
+
+    @staticmethod
+    def _review_state(db, column, subject_id):
+        row = db.execute("SELECT to_state FROM reviews WHERE " + column +
+                         "=? ORDER BY sequence DESC LIMIT 1", (subject_id,)).fetchone()
+        return row["to_state"] if row else "PROPOSED"
+
+    @staticmethod
+    def _last_from_state(db, column, subject_id):
+        row = db.execute("SELECT from_state FROM reviews WHERE " + column +
+                         "=? ORDER BY sequence DESC LIMIT 1", (subject_id,)).fetchone()
+        return row["from_state"] if row else "PROPOSED"
+
+    @staticmethod
+    def _proposition(target):
+        claim = target["claim"]
+        if claim is None:
+            return None
+        return {"subject_type": claim["claim_subject_type"],
+                "subject_value": claim["claim_subject_value"],
+                "predicate": claim["claim_predicate"],
+                "object_type": claim["claim_object_type"],
+                "object_value": claim["claim_object_value"]}
+
+    def _assessment_dict(self, db, row, target):
+        origin = db.execute("SELECT origin_key FROM evidence_origins WHERE id=?",
+                            (row["origin_id"],)).fetchone()
+        current = self._origin_seed(db)
+        item = {
+            "id": row["id"], "version": row["version"],
+            "source_reliability": row["source_reliability"],
+            "information_credibility": row["information_credibility"],
+            "analyst_confidence": row["analyst_confidence"],
+            "rationale": row["rationale"], "author_kind": row["author_kind"],
+            "review_state": self._review_state(db, "assessment_id", row["id"]),
+            "latest_version": row["version"] == self._newest_assessment(db, target)["version"],
+            "evidence_current": bool(target["record"]["state"] == "ACTIVE"
+                                     and target["record"]["is_current"]),
+            "origin_changed": row["origin_id"] != current["id"],
+            "origin_key": origin["origin_key"] if origin else None,
+            "current_origin_key": current["origin_key"],
+            "target_state": target["record"]["state"],
+            "created_at": row["created_at"], "created_by": row["created_by"],
+        }
+        if target["claim_id"] is not None:
+            item["claim_id"] = target["claim_id"]
+            item["recorded_review_state"] = target["claim"]["recorded_review_state"]
+        else:
+            item["evidence_record_id"] = target["evidence_record_id"]
+        return item
+
+    @staticmethod
+    def _same_assessment(row, data):
+        return (row["source_reliability"] == data["source_reliability"]
+                and row["information_credibility"] == data["information_credibility"]
+                and row["analyst_confidence"] == data["analyst_confidence"]
+                and row["rationale"] == data["rationale"])
+
+    def _audit_denial(self, actor, action, entity_type, entity_id, error, request_id,
+                      not_found_id=None):
+        if error.status == 404 and not_found_id is not None:
+            entity_id = not_found_id
+        code = error.reason if error.reason in REFUSAL_CODES else None
+        try:
+            with self.connect() as db:
+                self._audit(db, actor, action, "deny", entity_type, entity_id, None,
+                            request_id, code)
+        except (sqlite3.Error, OSError):
+            logger.error("Shared intel denial audit unavailable type=%s", type(error).__name__)
+
+    def create_assessment(self, actor, data, request_id=None):
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                target = self._assessment_target(db, data["evidence_record_id"],
+                                                 data["claim_id"], write=True)
+                newest = self._newest_assessment(db, target)
+                if newest is not None and self._same_assessment(newest, data):
+                    return self._assessment_dict(db, newest, target), False
+                supersedes = data.get("supersedes_id")
+                if newest is None:
+                    if supersedes is not None:
+                        raise SharedIntelError(409, "Supersedes is not the latest version",
+                                               "NOT_LATEST_VERSION")
+                    version = 1
+                else:
+                    if supersedes != newest["id"]:
+                        raise SharedIntelError(409, "Supersedes is not the latest version",
+                                               "NOT_LATEST_VERSION")
+                    if newest["version"] >= 100:
+                        raise SharedIntelError(409, "Version limit reached", "VERSION_LIMIT")
+                    version = newest["version"] + 1
+                origin = self._origin_seed(db)
+                assessment_id = str(uuid4())
+                db.execute(
+                    "INSERT INTO admiralty_assessments(id,evidence_record_id,claim_id,origin_id,"
+                    "version,source_reliability,information_credibility,analyst_confidence,"
+                    "rationale,author_kind,supersedes_id,created_at,created_by) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (assessment_id, target["evidence_record_id"], target["claim_id"],
+                     origin["id"], version, data["source_reliability"],
+                     data["information_credibility"], data["analyst_confidence"],
+                     data["rationale"], "ANALYST", newest["id"] if newest else None,
+                     self.now(), actor))
+                self._audit(db, actor, "admiralty.create", "allow",
+                            "ADMIRALTY_ASSESSMENT", assessment_id, None, request_id, None)
+                row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
+                                 (assessment_id,)).fetchone()
+                return self._assessment_dict(db, row, target), True
+        except SharedIntelError as error:
+            self._audit_denial(actor, "admiralty.create", "ADMIRALTY_ASSESSMENT", None,
+                               error, request_id,
+                               data.get("evidence_record_id") or data.get("claim_id"))
+            raise
+
+    def list_assessments(self, actor, filters, request_id=None):
+        with self.connect() as db:
+            target = self._assessment_target(db, filters["evidence_record_id"],
+                                             filters["claim_id"], write=False)
+            if target["evidence_record_id"] is not None:
+                rows = db.execute("SELECT * FROM admiralty_assessments WHERE evidence_record_id=? "
+                                  "ORDER BY version DESC",
+                                  (target["evidence_record_id"],)).fetchall()
+            else:
+                rows = db.execute("SELECT * FROM admiralty_assessments WHERE claim_id=? "
+                                  "ORDER BY version DESC", (target["claim_id"],)).fetchall()
+            items = [self._assessment_dict(db, row, target) for row in rows]
+            if filters["state"] is not None:
+                items = [item for item in items if item["review_state"] == filters["state"]]
+            total = len(items)
+            offset, limit = filters["offset"], filters["limit"]
+            page = items[offset:offset + limit]
+            return {"items": page, "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + len(page) < total}
+
+    def get_assessment(self, actor, assessment_id, request_id=None):
+        canonical = self._uuid(assessment_id)
+        if canonical is None:
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
+                             (canonical,)).fetchone()
+            if row is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
+                                             write=False)
+            return self._assessment_dict(db, row, target)
+
+    def _review_snapshot(self, db, subject_type, subject_id):
+        canonical = self._uuid(subject_id)
+        if canonical is None:
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        if subject_type == "ADMIRALTY":
+            row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
+                             (canonical,)).fetchone()
+            if row is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
+                                             write=False)
+            newest = self._newest_assessment(db, target)
+            if newest is None or newest["id"] != row["id"]:
+                raise SharedIntelError(409, "Assessment is not the latest version",
+                                       "NOT_LATEST_VERSION")
+            if target["record"]["state"] != "ACTIVE" or not target["record"]["is_current"]:
+                raise SharedIntelError(409, "Assessment target is not current",
+                                       "SUBJECT_NOT_CURRENT")
+            return {"subject_type": "ADMIRALTY", "subject_id": canonical,
+                    "state": self._review_state(db, "assessment_id", canonical),
+                    "author_id": row["created_by"], "author_kind": row["author_kind"],
+                    "action": "admiralty.review", "row": row}
+        row = db.execute(
+            "SELECT c.id AS claim_id_value, c.review_state AS recorded_review_state, "
+            "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
+            "c.predicate AS claim_predicate, c.object_type AS claim_object_type, "
+            "c.object_value AS claim_object_value, e.* "
+            "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+            "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+        if row is None or row["state"] == "TOMBSTONED":
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        if row["state"] != "ACTIVE" or not row["is_current"]:
+            raise SharedIntelError(409, "Claim evidence is not current", "SUBJECT_NOT_CURRENT")
+        return {"subject_type": "CLAIM", "subject_id": canonical,
+                "state": self._review_state(db, "claim_id", canonical),
+                "author_id": None, "author_kind": None, "action": "claim.review", "row": row}
+
+    @staticmethod
+    def _check_reviewer(snapshot, actor):
+        if snapshot["author_kind"] == "AUTOMATION":
+            raise SharedIntelError(403, "Automation authors cannot be reviewed",
+                                   "SEPARATION_OF_DUTIES")
+        if snapshot["author_id"] is not None and snapshot["author_id"] == actor:
+            raise SharedIntelError(403, "Authors cannot review their own proposal",
+                                   "SEPARATION_OF_DUTIES")
+
+    @staticmethod
+    def _next_state(current, decision):
+        if current in ("ACCEPTED", "REJECTED"):
+            raise SharedIntelError(409, "A new version is required", "NEW_VERSION_REQUIRED")
+        if current == "NEEDS_EVIDENCE" and decision == "REQUEST_EVIDENCE":
+            raise SharedIntelError(409, "Illegal review transition", "ILLEGAL_TRANSITION")
+        if current == "PROPOSED" or (current == "NEEDS_EVIDENCE" and decision in
+                                     ("ACCEPT", "REJECT")):
+            return REVIEW_DECISIONS[decision]
+        raise SharedIntelError(409, "Illegal review transition", "ILLEGAL_TRANSITION")
+
+    def review_subject(self, actor, data, request_id=None):
+        review_id = str(uuid4())
+        action = "admiralty.review" if data["subject_type"] == "ADMIRALTY" else "claim.review"
+        try:
+            with self.connect() as db:
+                observed = self._review_snapshot(db, data["subject_type"], data["subject_id"])
+            self._check_reviewer(observed, actor)
+            self._next_state(observed["state"], data["decision"])
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = self._review_snapshot(db, data["subject_type"], data["subject_id"])
+                if current["state"] != observed["state"]:
+                    raise SharedIntelError(409, "Review conflict", "CONFLICT")
+                self._check_reviewer(current, actor)
+                to_state = self._next_state(current["state"], data["decision"])
+                db.execute(
+                    "INSERT INTO reviews(id,assessment_id,claim_id,assignment_id,from_state,"
+                    "to_state,reason_code,note,actor_id,request_id,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (review_id,
+                     current["subject_id"] if current["subject_type"] == "ADMIRALTY" else None,
+                     current["subject_id"] if current["subject_type"] == "CLAIM" else None,
+                     None, current["state"], to_state, data["reason_code"], data["note"],
+                     actor, request_id or str(uuid4()), self.now()))
+                self._audit(db, actor, current["action"], "allow", "REVIEW", review_id,
+                            None, request_id, None)
+                row = db.execute("SELECT * FROM reviews WHERE id=?", (review_id,)).fetchone()
+                result = dict(row)
+                result["review_state"] = to_state
+                if current["subject_type"] == "CLAIM":
+                    result["recorded_review_state"] = current["row"]["recorded_review_state"]
+                return result
+        except SharedIntelError as error:
+            self._audit_denial(actor, action, "REVIEW", review_id, error, request_id,
+                               data["subject_id"])
+            raise
+
+    def _assessment_queue(self, db):
+        rows = db.execute(
+            "SELECT a.* FROM admiralty_assessments a WHERE a.version = "
+            "(SELECT MAX(x.version) FROM admiralty_assessments x WHERE "
+            "(a.evidence_record_id IS NOT NULL AND x.evidence_record_id = a.evidence_record_id) "
+            "OR (a.claim_id IS NOT NULL AND x.claim_id = a.claim_id))").fetchall()
+        items = []
+        for row in rows:
+            try:
+                target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
+                                                 write=False)
+            except SharedIntelError:
+                continue
+            origin = self._origin_seed(db)
+            item = {
+                "subject_type": "ADMIRALTY", "subject_id": row["id"],
+                "evidence_record_id": target["evidence_record_id"]
+                or target["claim"]["claim_evidence_id"],
+                "claim_id": target["claim_id"], "assignment_id": None,
+                "state": self._review_state(db, "assessment_id", row["id"]),
+                "from_state": self._last_from_state(db, "assessment_id", row["id"]),
+                "source_reliability": row["source_reliability"],
+                "information_credibility": row["information_credibility"],
+                "analyst_confidence": row["analyst_confidence"],
+                "rationale": row["rationale"], "proposition": self._proposition(target),
+                "author_id": row["created_by"], "author_kind": row["author_kind"],
+                "version": row["version"], "origin_key": origin["origin_key"],
+                "created_at": row["created_at"],
+            }
+            items.append(item)
+        return items
+
+    def _claim_queue(self, db):
+        rows = db.execute(
+            "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
+            "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
+            "c.predicate AS claim_predicate, c.object_type AS claim_object_type, "
+            "c.object_value AS claim_object_value, c.review_state AS recorded_review_state, "
+            "c.created_at AS claim_created_at, e.id AS evidence_id_value "
+            "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+            "WHERE e.provider_id=? AND e.state='ACTIVE' AND e.is_current=1",
+            (PROVIDER_ID,)).fetchall()
+        origin = self._origin_seed(db)
+        items = []
+        for row in rows:
+            rating = db.execute("SELECT * FROM admiralty_assessments WHERE claim_id=? "
+                                "ORDER BY version DESC LIMIT 1",
+                                (row["claim_id_value"],)).fetchone()
+            item = {
+                "subject_type": "CLAIM", "subject_id": row["claim_id_value"],
+                "evidence_record_id": row["claim_evidence_id"], "claim_id": row["claim_id_value"],
+                "assignment_id": None,
+                "state": self._review_state(db, "claim_id", row["claim_id_value"]),
+                "from_state": self._last_from_state(db, "claim_id", row["claim_id_value"]),
+                "proposition": {
+                    "subject_type": row["claim_subject_type"],
+                    "subject_value": row["claim_subject_value"],
+                    "predicate": row["claim_predicate"],
+                    "object_type": row["claim_object_type"],
+                    "object_value": row["claim_object_value"],
+                },
+                "author_id": None, "author_kind": None, "origin_key": origin["origin_key"],
+                "created_at": row["claim_created_at"],
+            }
+            if rating is not None:
+                item.update(source_reliability=rating["source_reliability"],
+                            information_credibility=rating["information_credibility"],
+                            analyst_confidence=rating["analyst_confidence"],
+                            rationale=rating["rationale"], version=rating["version"])
+            items.append(item)
+        return items
+
+    def list_reviews(self, actor, filters, request_id=None):
+        if filters["evidence_record_id"] is not None:
+            canonical = self._uuid(filters["evidence_record_id"])
+            if canonical is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            filters["evidence_record_id"] = canonical
+        with self.connect() as db:
+            items = []
+            if filters["subject_type"] in (None, "ADMIRALTY"):
+                items.extend(self._assessment_queue(db))
+            if filters["subject_type"] in (None, "CLAIM"):
+                items.extend(self._claim_queue(db))
+            selected = []
+            for item in items:
+                if item["state"] != filters["state"]:
+                    continue
+                if filters["evidence_record_id"] and item["evidence_record_id"] != \
+                        filters["evidence_record_id"]:
+                    continue
+                if filters["origin"] and item["origin_key"] != filters["origin"]:
+                    continue
+                if filters["since"] and item["created_at"][:10] < filters["since"]:
+                    continue
+                if filters["until"] and item["created_at"][:10] > filters["until"]:
+                    continue
+                selected.append(item)
+            selected.sort(key=lambda item: item["subject_id"])
+            selected.sort(key=lambda item: item["created_at"], reverse=True)
+            total = len(selected)
+            offset, limit = filters["offset"], filters["limit"]
+            page = selected[offset:offset + limit]
+            return {"items": page, "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + len(page) < total}
