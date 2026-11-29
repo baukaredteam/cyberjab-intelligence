@@ -382,6 +382,7 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
         self.import_fixture()
         with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER evidence_origins_delete")
             db.execute("DELETE FROM evidence_origins")
         with self.assertRaises(SharedIntelError) as missing:
             self.create()

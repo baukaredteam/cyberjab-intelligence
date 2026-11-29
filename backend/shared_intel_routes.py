@@ -13,7 +13,8 @@ from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictInt, Stric
                       StringConstraints, model_validator)
 
 import deployment_config
-from shared_intel import REFUSAL_CODES, SharedIntel, SharedIntelError
+from shared_intel import (ORIGIN_KEY_PATTERN, REFUSAL_CODES, SharedIntel,
+                          SharedIntelError)
 
 logger = logging.getLogger("cyberjab.intel")
 
@@ -54,7 +55,7 @@ class AssessmentIn(BaseModel):
 
 class ReviewIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    subject_type: Literal["ADMIRALTY", "CLAIM"]
+    subject_type: Literal["ADMIRALTY", "CLAIM", "ORIGIN"]
     subject_id: StrictStr = Field(min_length=1, max_length=36)
     decision: Literal["ACCEPT", "REJECT", "REQUEST_EVIDENCE"]
     reason_code: Optional[Literal["INSUFFICIENT_SOURCE", "SINGLE_ORIGIN", "CONTRADICTED",
@@ -66,6 +67,25 @@ class ReviewIn(BaseModel):
     def note_required(self):
         if self.decision in ("REJECT", "REQUEST_EVIDENCE") and self.note is None:
             raise ValueError("a note is required for this decision")
+        return self
+
+
+class OriginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    origin_key: StrictStr
+    origin_kind: Literal["PROVIDER", "PRIMARY_SOURCE", "VENDOR_REPORT", "COMMUNITY", "UNKNOWN"]
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                            max_length=300)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                           max_length=1000)]
+    supersedes_id: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def normalised_key(self):
+        key = self.origin_key.strip().lower()
+        if not ORIGIN_KEY_PATTERN.fullmatch(key):
+            raise ValueError("invalid origin key")
+        self.origin_key = key
         return self
 
 
@@ -277,5 +297,36 @@ def build_router(get_current_user, require_admin_user, store=None, fixture_dir=N
         if error is not None:
             return error
         return JSONResponse(status_code=201, content=result)
+
+    @router.post("/intel/evidence/{evidence_id}/origins")
+    def create_origin(evidence_id: str, request: Request, body: OriginIn,
+                      actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        data = body.model_dump()
+        if data["supersedes_id"] is not None:
+            data["supersedes_id"] = str(data["supersedes_id"])
+        result, error = m4_invoke(request, "create_origin_assignment", actor,
+                                  evidence_id, data)
+        if error is not None:
+            return error
+        return JSONResponse(status_code=201, content=result)
+
+    @router.get("/intel/evidence/{evidence_id}/origins")
+    def read_origins(evidence_id: str, request: Request, actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        result, error = m4_invoke(request, "list_evidence_origins", actor, evidence_id)
+        return error if error is not None else result
+
+    @router.get("/intel/claims/{claim_id}/corroboration")
+    def read_corroboration(claim_id: str, request: Request, actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        result, error = m4_invoke(request, "claim_corroboration", actor, claim_id)
+        return error if error is not None else result
 
     return router
