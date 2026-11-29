@@ -1656,95 +1656,105 @@ class SharedIntel:
             raise
 
     def list_evidence_origins(self, actor, evidence_id, request_id=None):
-        with self.connect() as db:
-            canonical, identity, _ = self._resolve_identity(db, evidence_id, write=False)
-            assignments = [self._assignment_payload(db, row)
-                           for row in self._identity_assignments(db, identity)]
-            return {
-                "identity": self._identity_dict(identity),
-                "evidence_record_id": canonical,
-                "counting_effective": self._counting_origin(db, identity),
-                "display_effective": self._display_origin(db, identity),
-                "assignments": assignments,
-            }
+        try:
+            with self.connect() as db:
+                canonical, identity, _ = self._resolve_identity(db, evidence_id, write=False)
+                assignments = [self._assignment_payload(db, row)
+                               for row in self._identity_assignments(db, identity)]
+                return {
+                    "identity": self._identity_dict(identity),
+                    "evidence_record_id": canonical,
+                    "counting_effective": self._counting_origin(db, identity),
+                    "display_effective": self._display_origin(db, identity),
+                    "assignments": assignments,
+                }
+        except SharedIntelError as error:
+            self._audit_denial(actor, "origin.read", "EVIDENCE_RECORD", None,
+                               error, request_id, evidence_id)
+            raise
 
     def claim_corroboration(self, actor, claim_id, request_id=None):
-        canonical = self._uuid(claim_id)
-        if canonical is None:
-            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-        with self.connect() as db:
-            self._origin_seed(db)
-            claim = db.execute(
-                "SELECT c.id AS claim_id_value, c.subject_type AS claim_subject_type, "
-                "c.subject_value AS claim_subject_value, c.predicate AS claim_predicate, "
-                "c.object_type AS claim_object_type, c.object_value AS claim_object_value, "
-                "e.state AS evidence_state FROM evidence_claims c "
-                "JOIN evidence_records e ON e.id=c.evidence_id "
-                "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
-            if claim is None or claim["evidence_state"] == "TOMBSTONED":
+        try:
+            canonical = self._uuid(claim_id)
+            if canonical is None:
                 raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-            proposition = {
-                "subject_type": claim["claim_subject_type"],
-                "subject_value": claim["claim_subject_value"],
-                "predicate": claim["claim_predicate"],
-                "object_type": claim["claim_object_type"],
-                "object_value": claim["claim_object_value"],
-            }
-            rows = db.execute(
-                "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
-                "e.state AS evidence_state, e.is_current AS evidence_is_current, "
-                "e.provider_id AS evidence_provider_id, "
-                "e.object_type AS evidence_object_type, e.external_id AS evidence_external_id "
-                "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
-                "WHERE e.provider_id=? AND c.subject_type=? AND c.subject_value=? "
-                "AND c.predicate=? AND c.object_type=? AND c.object_value=? "
-                "ORDER BY c.created_at, c.id",
-                (PROVIDER_ID, proposition["subject_type"], proposition["subject_value"],
-                 proposition["predicate"], proposition["object_type"],
-                 proposition["object_value"])).fetchall()
-            excluded_not_accepted = 0
-            excluded_superseded = 0
-            grouped = {}
-            for row in rows:
-                if row["evidence_state"] == "TOMBSTONED":
-                    continue
-                if row["evidence_is_current"] != 1 or row["evidence_state"] != "ACTIVE":
-                    excluded_superseded += 1
-                    continue
-                state = self._review_state(db, "claim_id", row["claim_id_value"])
-                if state != "ACCEPTED":
-                    excluded_not_accepted += 1
-                    continue
-                identity = (row["evidence_provider_id"], row["evidence_object_type"],
-                            row["evidence_external_id"])
-                origin = self._counting_origin(db, identity)
-                entry = grouped.setdefault(origin["origin_id"], {
-                    "origin_id": origin["origin_id"], "origin_key": origin["origin_key"],
-                    "origin_kind": origin["origin_kind"], "evidence_ids": set()})
-                entry["evidence_ids"].add(row["claim_evidence_id"])
-            origins = []
-            for entry in sorted(grouped.values(),
-                                key=lambda item: (item["origin_key"], item["origin_id"])):
-                evidence_ids = sorted(entry["evidence_ids"])
-                origins.append({
-                    "origin_id": entry["origin_id"],
-                    "origin_key": entry["origin_key"],
-                    "origin_kind": entry["origin_kind"],
-                    "evidence_ids": evidence_ids[:CORROBORATION_EVIDENCE_LIMIT],
-                    "truncated": len(evidence_ids) > CORROBORATION_EVIDENCE_LIMIT,
-                })
-            truncated = len(origins) > CORROBORATION_ORIGIN_LIMIT
-            origins = origins[:CORROBORATION_ORIGIN_LIMIT]
-            return {
-                "claim_id": canonical,
-                "basis": "DISTINCT_ORIGINS",
-                "independent_lines": len(origins),
-                "proposition": proposition,
-                "origins": origins,
-                "excluded": {"claims_not_accepted": excluded_not_accepted,
-                             "claims_on_superseded_records": excluded_superseded},
-                "truncated": truncated,
-            }
+            with self.connect() as db:
+                self._origin_seed(db)
+                claim = db.execute(
+                    "SELECT c.id AS claim_id_value, c.subject_type AS claim_subject_type, "
+                    "c.subject_value AS claim_subject_value, c.predicate AS claim_predicate, "
+                    "c.object_type AS claim_object_type, c.object_value AS claim_object_value, "
+                    "e.state AS evidence_state FROM evidence_claims c "
+                    "JOIN evidence_records e ON e.id=c.evidence_id "
+                    "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+                if claim is None or claim["evidence_state"] == "TOMBSTONED":
+                    raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+                proposition = {
+                    "subject_type": claim["claim_subject_type"],
+                    "subject_value": claim["claim_subject_value"],
+                    "predicate": claim["claim_predicate"],
+                    "object_type": claim["claim_object_type"],
+                    "object_value": claim["claim_object_value"],
+                }
+                rows = db.execute(
+                    "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
+                    "e.state AS evidence_state, e.is_current AS evidence_is_current, "
+                    "e.provider_id AS evidence_provider_id, "
+                    "e.object_type AS evidence_object_type, e.external_id AS evidence_external_id "
+                    "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+                    "WHERE e.provider_id=? AND c.subject_type=? AND c.subject_value=? "
+                    "AND c.predicate=? AND c.object_type=? AND c.object_value=? "
+                    "ORDER BY c.created_at, c.id",
+                    (PROVIDER_ID, proposition["subject_type"], proposition["subject_value"],
+                     proposition["predicate"], proposition["object_type"],
+                     proposition["object_value"])).fetchall()
+                excluded_not_accepted = 0
+                excluded_superseded = 0
+                grouped = {}
+                for row in rows:
+                    if row["evidence_state"] == "TOMBSTONED":
+                        continue
+                    if row["evidence_is_current"] != 1 or row["evidence_state"] != "ACTIVE":
+                        excluded_superseded += 1
+                        continue
+                    state = self._review_state(db, "claim_id", row["claim_id_value"])
+                    if state != "ACCEPTED":
+                        excluded_not_accepted += 1
+                        continue
+                    identity = (row["evidence_provider_id"], row["evidence_object_type"],
+                                row["evidence_external_id"])
+                    origin = self._counting_origin(db, identity)
+                    entry = grouped.setdefault(origin["origin_id"], {
+                        "origin_id": origin["origin_id"], "origin_key": origin["origin_key"],
+                        "origin_kind": origin["origin_kind"], "evidence_ids": set()})
+                    entry["evidence_ids"].add(row["claim_evidence_id"])
+                origins = []
+                for entry in sorted(grouped.values(),
+                                    key=lambda item: (item["origin_key"], item["origin_id"])):
+                    evidence_ids = sorted(entry["evidence_ids"])
+                    origins.append({
+                        "origin_id": entry["origin_id"],
+                        "origin_key": entry["origin_key"],
+                        "origin_kind": entry["origin_kind"],
+                        "evidence_ids": evidence_ids[:CORROBORATION_EVIDENCE_LIMIT],
+                        "truncated": len(evidence_ids) > CORROBORATION_EVIDENCE_LIMIT,
+                    })
+                truncated = len(origins) > CORROBORATION_ORIGIN_LIMIT
+                origins = origins[:CORROBORATION_ORIGIN_LIMIT]
+                return {
+                    "claim_id": canonical,
+                    "basis": "DISTINCT_ORIGINS",
+                    "independent_lines": len(origins),
+                    "proposition": proposition,
+                    "origins": origins,
+                    "excluded": {"claims_not_accepted": excluded_not_accepted,
+                                 "claims_on_superseded_records": excluded_superseded},
+                    "truncated": truncated,
+                }
+        except SharedIntelError as error:
+            self._audit_denial(actor, "claim.read", "CLAIM", None,
+                               error, request_id, claim_id)
+            raise
 
     def _assessment_target(self, db, evidence_record_id, claim_id, write):
         if evidence_record_id is not None:
@@ -1926,17 +1936,22 @@ class SharedIntel:
                     "has_more": offset + len(page) < total}
 
     def get_assessment(self, actor, assessment_id, request_id=None):
-        canonical = self._uuid(assessment_id)
-        if canonical is None:
-            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-        with self.connect() as db:
-            row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
-                             (canonical,)).fetchone()
-            if row is None:
+        try:
+            canonical = self._uuid(assessment_id)
+            if canonical is None:
                 raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-            target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
-                                             write=False)
-            return self._assessment_dict(db, row, target)
+            with self.connect() as db:
+                row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
+                                 (canonical,)).fetchone()
+                if row is None:
+                    raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+                target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
+                                                 write=False)
+                return self._assessment_dict(db, row, target)
+        except SharedIntelError as error:
+            self._audit_denial(actor, "admiralty.read", "ADMIRALTY_ASSESSMENT", None,
+                               error, request_id, assessment_id)
+            raise
 
     def _review_snapshot(self, db, subject_type, subject_id):
         canonical = self._uuid(subject_id)

@@ -1076,6 +1076,51 @@ class OriginHttpTests(StoreHarness):
             headers=self.author)
         self.assertEqual(accepted_queue.json()["total"], 1)
 
+    def test_read_404_writes_one_deny_audit_with_requested_id(self):
+        self.import_fixture()
+        evidence_id = self.evidence()["id"]
+        claim_id = self.claim(evidence_id)["id"]
+        before = self.audit_count()
+        self.assertEqual(self.client.get(
+            "/api/mssp/intel/evidence/" + evidence_id + "/origins",
+            headers=self.author).status_code, 200)
+        self.assertEqual(self.client.get(
+            "/api/mssp/intel/claims/" + claim_id + "/corroboration",
+            headers=self.author).status_code, 200)
+        self.assertEqual(self.audit_count(), before)
+
+        unknown = str(uuid4())
+        cases = [
+            ("/api/mssp/intel/evidence/" + unknown + "/origins",
+             unknown, "origin.read", "EVIDENCE_RECORD", "cti62-origin-unknown"),
+            ("/api/mssp/intel/evidence/not-a-uuid/origins",
+             "not-a-uuid", "origin.read", "EVIDENCE_RECORD", "cti62-origin-malformed"),
+            ("/api/mssp/intel/claims/" + unknown + "/corroboration",
+             unknown, "claim.read", "CLAIM", "cti62-claim-unknown"),
+            ("/api/mssp/intel/claims/not-a-uuid/corroboration",
+             "not-a-uuid", "claim.read", "CLAIM", "cti62-claim-malformed"),
+        ]
+        self.store.tombstone("admin", evidence_id)
+        cases.extend([
+            ("/api/mssp/intel/evidence/" + evidence_id + "/origins",
+             evidence_id, "origin.read", "EVIDENCE_RECORD", "cti62-origin-tombstoned"),
+            ("/api/mssp/intel/claims/" + claim_id + "/corroboration",
+             claim_id, "claim.read", "CLAIM", "cti62-claim-tombstoned"),
+        ])
+        for path, requested, action, entity_type, request_id in cases:
+            before = self.audit_count()
+            response = self.client.get(path, headers={**self.author, "X-Request-ID": request_id})
+            self.assertEqual(response.status_code, 404, path)
+            self.assertEqual(response.json(),
+                             {"detail": "NOT_FOUND", "reason_code": "NOT_FOUND"})
+            with sqlite3.connect(self.path) as db:
+                rows = db.execute(
+                    "SELECT action, decision, entity_type, entity_id, detail_code, request_id "
+                    "FROM shared_audit ORDER BY sequence LIMIT -1 OFFSET ?",
+                    (before,)).fetchall()
+            self.assertEqual(rows, [(action, "deny", entity_type, requested,
+                                     "NOT_FOUND", request_id)], path)
+
     def test_unknown_malformed_and_tombstoned_are_uniform_404(self):
         self.import_fixture()
         evidence_id = self.evidence()["id"]

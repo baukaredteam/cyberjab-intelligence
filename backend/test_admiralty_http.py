@@ -507,6 +507,33 @@ class AdmiraltyHttpTests(unittest.TestCase):
 
     # -- scenario 21: real server concurrency -----------------------------
 
+    def test_read_404_writes_one_deny_audit_with_requested_id(self):
+        self.import_fixture()
+        evidence_id = self.evidence_id()
+        rating = self.post_rating().json()
+        before = self.audit_count()
+        ok = self.client.get("/api/mssp/intel/assessments/" + rating["id"], headers=self.author)
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(self.audit_count(), before)
+        self.store.tombstone("admin", evidence_id)
+        for requested, request_id in [(str(uuid4()), "cti62-unknown"),
+                                      ("not-a-uuid", "cti62-malformed"),
+                                      (rating["id"], "cti62-tombstoned")]:
+            before = self.audit_count()
+            response = self.client.get(
+                "/api/mssp/intel/assessments/" + requested,
+                headers={**self.author, "X-Request-ID": request_id})
+            self.assertEqual(response.status_code, 404, requested)
+            self.assertEqual(response.json(),
+                             {"detail": "NOT_FOUND", "reason_code": "NOT_FOUND"})
+            with sqlite3.connect(self.path) as db:
+                rows = db.execute(
+                    "SELECT action, decision, entity_type, entity_id, detail_code, request_id "
+                    "FROM shared_audit ORDER BY sequence LIMIT -1 OFFSET ?",
+                    (before,)).fetchall()
+            self.assertEqual(rows, [("admiralty.read", "deny", "ADMIRALTY_ASSESSMENT",
+                                     requested, "NOT_FOUND", request_id)])
+
     def test_two_concurrent_reviews_on_a_live_server(self):
         self.import_fixture()
         rating = self.post_rating().json()
