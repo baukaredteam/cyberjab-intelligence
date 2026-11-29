@@ -476,6 +476,7 @@
                         ['Effective business impact', impact.effective], ['Business element', impact.business_element],
                         ['Reason', impact.reason_code], ['Assessment overall', item.assessment_overall],
                         ['Inventory revision', item.inventory_revision_id], ['Inventory state', item.inventory_revision_state],
+                        ['Relevance reason codes', Array.isArray(item.reason_codes) ? item.reason_codes.join(', ') : item.reason_code],
                         ['Recorded relevance', JSON.stringify(item.recorded || {})], ['Effective relevance', JSON.stringify(item.effective || {})]]) {
                         section.append(element('p', null, `${label}: ${value ?? '—'}`));
                     }

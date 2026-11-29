@@ -17,7 +17,7 @@ async function run() {
         if (path.includes('customers?')) return response({ items: [{ id: 'a', display_name: 'A' }, { id: 'b', display_name: 'B' }], total: 2 });
         if (path.includes('/assessments?')) return response({ items: [{ id: path.includes('/a/') ? '<img src=x>' : 'B-only',
             business_impact: { recorded: null, effective: 'UNKNOWN', reason_code: 'BUSINESS_IMPACT_UNRECORDED' },
-            assessment_overall: 'UNKNOWN', inventory_revision_state: 'NONE', recorded: {}, effective: {} }], total: 1 });
+            assessment_overall: 'UNKNOWN', inventory_revision_state: 'NONE', reason_codes: ['INVENTORY_MISSING'], recorded: {}, effective: {} }], total: path.includes('/a/') ? 51 : 1 });
         if (path.endsWith('/inventory')) return response({ state: 'NONE', revisions: [], max_age_days: 90,
             counts: { bindings: 0, log_sources: 0, field_mappings: 0, verified_field_mappings: 0 } });
         throw Error('Unexpected request ' + path);
@@ -29,11 +29,16 @@ async function run() {
     dialog.querySelector('[data-customer-id="a"]').click(); await tick();
     const host = dialog.querySelector('#customer-assessments');
     assert.match(host.textContent, /BUSINESS_IMPACT_UNRECORDED/);
+    assert.match(host.textContent, /INVENTORY_MISSING/);
     assert.match(host.textContent, /<img src=x>/);
     assert.equal(host.querySelector('img'), null);
     host.querySelector('[name="business_impact_effective"]').value = 'UNKNOWN';
+    host.querySelector('[name="business_impact_recorded"]').value = 'MATCHED';
     host.querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await tick();
     assert(calls.some(path => path.includes('business_impact_effective=UNKNOWN')));
+    assert(calls.some(path => path.includes('business_impact_recorded=MATCHED')));
+    [...host.querySelectorAll('button')].find(button => button.textContent === 'Next assessments').click(); await tick();
+    assert(calls.some(path => path.includes('/a/assessments?') && path.includes('offset=50')));
     dialog.querySelector('[data-customer-id="b"]').click(); await tick();
     assert.match(host.textContent, /B-only/);
     assert.doesNotMatch(host.textContent, /<img src=x>/);
@@ -51,6 +56,7 @@ async function testLineage() {
     const response = (status, data) => ({ ok: status < 400, status, json: async () => data });
     const origin = { origin_key: 'provider:threadlinqs', origin_kind: 'PROVIDER', label: '<img src=x>', review_state: 'ACCEPTED' };
     let expired = false;
+    let postedImpact = null;
     const detail = { id: 'ev1', title: 'Synthetic evidence', state: 'ACTIVE', claims: [{ id: 'c1', subject_value: 'Threat', predicate: 'uses', object_value: 'T1059' }], fields: {} };
     w.fetch = async (path, options = {}) => {
         if (path.endsWith('registry/context')) return response(200, { user_id: 'analyst' });
@@ -61,7 +67,12 @@ async function testLineage() {
             proposition: { subject_value: 'Threat' }, origins: [{ origin_key: 'provider:threadlinqs', origin_kind: 'PROVIDER', evidence_ids: ['ev1'], truncated: false }],
             excluded: { claims_not_accepted: 2, claims_on_superseded_records: 1 }, truncated: false });
         if (path.endsWith('/intel/evidence/ev1')) return response(200, detail);
-        if (path.includes('customers?')) return response(200, { items: [], total: 0 });
+        if (path.includes('customers?')) return response(200, { items: [{ id: 'a', display_name: 'Synthetic A' }], total: 1 });
+        if (path.includes('/pirs?')) return response(200, { items: [{ id: 'pir1', status: 'ACTIVE', active_revision: { decision: 'Synthetic PIR' } }] });
+        if (path.includes('/relevance')) {
+            if (options.method === 'POST') { postedImpact = JSON.parse(options.body); return response(201, {}); }
+            return response(200, { items: [], total: 0, evidence: {} });
+        }
         return response(200, { items: [], total: 0 });
     };
     w.eval(fs.readFileSync('frontend/evidence-library.js', 'utf8'));
@@ -69,6 +80,24 @@ async function testLineage() {
     await tick(); await w.EvidenceLibraryUI.open(); await tick();
     w.document.querySelector('.evidence-open').click(); await tick();
     const host = [...w.document.querySelectorAll('.evidence-relevance')].find(node => node.textContent.includes('Origin and corroboration'));
+    const customer = w.document.querySelector('#evidence-relevance-customer');
+    customer.value = 'a'; customer.dispatchEvent(new w.Event('change')); await tick();
+    const set = (id, value) => { w.document.querySelector('#' + id).value = value; };
+    set('evidence-relevance-pir', 'pir1');
+    set('evidence-relevance-applicability', 'MATCHED');
+    set('evidence-relevance-pir_alignment', 'ALIGNED');
+    set('evidence-relevance-telemetry_feasibility', 'AVAILABLE');
+    set('evidence-relevance-rationale', 'Synthetic relevance');
+    set('evidence-business-impact', 'NOT_MATCHED');
+    set('evidence-business-element', 'PROCESS');
+    const relevanceForm = w.document.querySelector('.evidence-relevance-form');
+    relevanceForm.dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
+    assert.equal(postedImpact, null, 'business rationale is required');
+    set('evidence-business-rationale', 'Synthetic impact');
+    relevanceForm.dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
+    assert.deepEqual(postedImpact, { pir_id: 'pir1', applicability: 'MATCHED', pir_alignment: 'ALIGNED',
+        telemetry_feasibility: 'AVAILABLE', rationale: 'Synthetic relevance', business_impact: 'NOT_MATCHED',
+        business_element: 'PROCESS', business_impact_rationale: 'Synthetic impact' });
     assert.match(host.textContent, /provider:threadlinqs/);
     assert.match(host.textContent, /No assignments recorded/);
     assert.match(host.textContent, /<img src=x>/);
