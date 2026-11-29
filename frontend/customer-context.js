@@ -25,6 +25,7 @@
     let context = null;
     let selected = null;
     let suppressedClose = 0;
+    let assessmentToken = 0;
     const current = version => version === generation && userId === window.MantisAuth?.getUser()?.id;
 
     function element(tag, className, text) {
@@ -54,6 +55,7 @@
             : ['pir-message', 'pir-customers', 'pir-customers-message', 'pir-list', 'pir-detail'];
         for (const id of ids) dialog.querySelector('#' + id).replaceChildren();
         if (kind === 'inventory') {
+            dialog.querySelector('#customer-assessments').replaceChildren();
             dialog.querySelector('#inventory-summary').hidden = true;
             dialog.querySelector('#inventory-detail').hidden = true;
             dialog.querySelector('#inventory-page').textContent = '';
@@ -67,6 +69,7 @@
     }
 
     function reset() {
+        assessmentToken += 1;
         generation += 1;
         userId = null;
         context = null;
@@ -186,12 +189,25 @@
     }
 
     function selectCustomer(kind, customer) {
+        assessmentToken += 1;
+        const assessments = views.inventory.dialog?.querySelector('#customer-assessments');
+        if (assessments) assessments.replaceChildren();
         selected = { id: customer.id, display_name: customer.display_name };
         for (const other of ['inventory', 'pir']) {
             markPressed(other);
             views[other].contentOffset = 0;
+            if (other !== kind && views[other].dialog) {
+                views[other].token += 1;
+                const ids = other === 'inventory' ? ['inventory-summary', 'inventory-detail'] : ['pir-list', 'pir-detail'];
+                for (const id of ids) {
+                    const node = views[other].dialog.querySelector('#' + id);
+                    node.replaceChildren();
+                    node.hidden = true;
+                }
+            }
         }
         reload(kind, generation);
+        if (kind === 'inventory') assessmentSection();
     }
 
     function reload(kind, version) {
@@ -404,7 +420,79 @@
             <span id="inventory-page"></span><button id="inventory-next" type="button" aria-label="Next customers">Next</button></div></section>
             <p id="inventory-message" role="status"></p>
             <section id="inventory-summary" aria-label="Inventory state" hidden></section>
-            <section id="inventory-detail" aria-label="Revision detail" hidden></section>`;
+            <section id="inventory-detail" aria-label="Revision detail" hidden></section>
+            <section id="customer-assessments" aria-label="Customer assessments"></section>`;
+    }
+
+    function assessmentSection() {
+        const host = views.inventory.dialog.querySelector('#customer-assessments');
+        host.replaceChildren();
+        if (!selected) return;
+        const customerId = selected.id;
+        const version = generation;
+        let offset = 0;
+        host.append(element('h3', null, 'Customer assessments'));
+        const form = element('form', 'mssp-block');
+        const filters = {};
+        for (const [key, labelText] of [['since', 'Since'], ['until', 'Until'],
+            ['business_impact_recorded', 'Recorded business impact'], ['business_impact_effective', 'Effective business impact']]) {
+            const label = element('label', null, labelText);
+            const control = element(key.startsWith('business_') ? 'select' : 'input');
+            control.name = key;
+            if (control.tagName === 'INPUT') control.type = 'datetime-local';
+            else for (const value of ['', 'MATCHED', 'PARTIALLY_MATCHED', 'NOT_MATCHED', 'UNKNOWN']) {
+                const option = element('option', null, value || 'All'); option.value = value; control.append(option);
+            }
+            label.append(control); form.append(label); filters[key] = control;
+        }
+        const apply = element('button', null, 'Apply filters'); apply.type = 'submit'; form.append(apply);
+        const message = element('p'); message.setAttribute('role', 'status');
+        const list = element('div');
+        const pager = element('div', 'mssp-pager');
+        const previous = element('button', null, 'Previous assessments'); previous.type = 'button';
+        const page = element('span');
+        const next = element('button', null, 'Next assessments'); next.type = 'button';
+        pager.append(previous, page, next);
+        host.append(form, message, list, pager);
+        async function load() {
+            const token = ++assessmentToken;
+            list.replaceChildren(); page.textContent = ''; previous.disabled = next.disabled = true;
+            setStatus(message, 'Loading assessments…', 'loading');
+            const params = new URLSearchParams({ limit: '50', offset: String(offset) });
+            for (const [key, control] of Object.entries(filters)) {
+                if (control.value) params.set(key, key === 'since' || key === 'until'
+                    ? new Date(control.value).toISOString() : control.value);
+            }
+            try {
+                const result = await request(`customers/${encodeURIComponent(customerId)}/assessments?${params}`);
+                if (!current(version) || token !== assessmentToken || selected?.id !== customerId) return;
+                const items = Array.isArray(result.items) ? result.items : [];
+                if (!items.length) setStatus(message, 'No assessments recorded.', 'empty'); else clearStatus(message);
+                for (const item of items) {
+                    const section = element('section', 'mssp-block');
+                    const impact = item.business_impact || {};
+                    section.append(element('h4', null, `Assessment ${item.id || '—'}`));
+                    for (const [label, value] of [['Recorded business impact', impact.recorded ?? 'Not recorded'],
+                        ['Effective business impact', impact.effective], ['Business element', impact.business_element],
+                        ['Reason', impact.reason_code], ['Assessment overall', item.assessment_overall],
+                        ['Inventory revision', item.inventory_revision_id], ['Inventory state', item.inventory_revision_state],
+                        ['Recorded relevance', JSON.stringify(item.recorded || {})], ['Effective relevance', JSON.stringify(item.effective || {})]]) {
+                        section.append(element('p', null, `${label}: ${value ?? '—'}`));
+                    }
+                    list.append(section);
+                }
+                page.textContent = `${items.length ? offset + 1 : 0}–${offset + items.length} / ${result.total}`;
+                previous.disabled = offset === 0; next.disabled = offset + items.length >= result.total;
+            } catch (error) {
+                if (!current(version) || token !== assessmentToken || selected?.id !== customerId) return;
+                if (error.status === 401) { reset(); return; }
+                setStatus(message, errorText(error), 'error');
+            }
+        }
+        form.addEventListener('submit', event => { event.preventDefault(); offset = 0; load(); });
+        previous.addEventListener('click', () => { offset = Math.max(0, offset - 50); load(); });
+        next.addEventListener('click', () => { offset += 50; load(); });
+        load();
     }
 
     function pirShell() {
@@ -472,6 +560,7 @@
         if (!dialog.open) dialog.showModal();
         loadCustomers(kind, version);
         if (selected) reload(kind, version);
+        if (selected && kind === 'inventory') assessmentSection();
     }
 
     inventoryNav.addEventListener('click', () => open('inventory'));

@@ -555,7 +555,8 @@
         const headRow = element('tr');
         for (const title of ['Recorded (applicability / PIR / telemetry)',
             'Effective (applicability / PIR / telemetry)', 'Overall', 'Inventory state',
-            'Reason codes', 'Rationale', 'Created at']) {
+            'Reason codes', 'Rationale', 'Created at', 'Business impact recorded',
+            'Business impact effective', 'Business impact reason', 'Assessment overall']) {
             const th = element('th', null, title);
             th.scope = 'col';
             headRow.append(th);
@@ -572,6 +573,10 @@
                 ? item.reason_codes.join(', ') : '—');
             cell(row, item.rationale || '—');
             cell(row, item.created_at || '—');
+            cell(row, item.business_impact?.recorded ?? 'Not recorded');
+            cell(row, item.business_impact?.effective ?? '—');
+            cell(row, item.business_impact?.reason_code ?? '—');
+            cell(row, item.assessment_overall ?? '—');
             body.append(row);
         }
         table.append(head, body);
@@ -647,6 +652,19 @@
         rationaleLabel.append(rationale);
         fields.append(rationaleLabel);
 
+        const impact = optionSelect('evidence-business-impact', 'Business impact (optional)');
+        fillSelect(impact.select, ['MATCHED', 'PARTIALLY_MATCHED', 'NOT_MATCHED', 'UNKNOWN']
+            .map(id => ({ id })), 'Not recorded', row => row.id);
+        const businessElement = optionSelect('evidence-business-element', 'Business element');
+        fillSelect(businessElement.select, ['ASSET_CLASS', 'PROCESS', 'REVENUE', 'OBLIGATION', 'SAFETY', 'NONE']
+            .map(id => ({ id })), 'Select an element', row => row.id);
+        const impactLabel = element('label', null, 'Business impact rationale');
+        const impactRationale = element('textarea');
+        impactRationale.id = 'evidence-business-rationale';
+        impactRationale.maxLength = 2000;
+        impactLabel.append(impactRationale);
+        fields.append(impact.label, businessElement.label, impactLabel);
+
         const scope = element('fieldset');
         scope.append(element('legend', null, 'Telemetry scope (optional)'));
         const instances = (data.instances || []).filter(row => row.status === 'ACTIVE');
@@ -688,6 +706,19 @@
                 || !payload.telemetry_feasibility || !payload.rationale) {
                 setStatus(status, RELEVANCE_INCOMPLETE, 'error');
                 return;
+            }
+            if (impact.select.value) {
+                if (!impactRationale.value.trim() || !businessElement.select.value) {
+                    setStatus(status, 'Choose a business element and provide a business impact rationale.', 'error');
+                    return;
+                }
+                if ((impact.select.value === 'UNKNOWN') !== (businessElement.select.value === 'NONE')) {
+                    setStatus(status, 'UNKNOWN requires NONE; other values require a named business element.', 'error');
+                    return;
+                }
+                payload.business_impact = impact.select.value;
+                payload.business_element = businessElement.select.value;
+                payload.business_impact_rationale = impactRationale.value.trim();
             }
             if (instance.select.value && domain.select.value && source.select.value) {
                 payload.telemetry_scope = {
@@ -1315,6 +1346,109 @@
         if (queueOpen) loadQueue(generation);
     }
 
+    function lineageSection(mount, data) {
+        const host = element('section', 'evidence-relevance');
+        host.append(element('h4', null, 'Origin and corroboration'));
+        host.append(element('p', 'evidence-note', 'Shared: visible to all workforce users.'));
+        const origin = element('div');
+        const status = element('p', 'evidence-note', 'Loading origin…');
+        status.setAttribute('role', 'status');
+        host.append(status, origin);
+        const path = 'intel/evidence/' + encodeURIComponent(data.id) + '/origins';
+        const version = generation;
+        const token = detailToken;
+        const valid = () => current(version) && token === detailToken && host.isConnected;
+        async function load() {
+            try {
+                const result = await request(path);
+                if (!valid()) return;
+                origin.replaceChildren();
+                clearStatus(status);
+                for (const [label, value] of [['Display-effective origin', result.display_effective],
+                    ['Counting-effective origin', result.counting_effective]]) {
+                    const item = value || {};
+                    origin.append(element('p', null, `${label}: ${item.origin_key || '—'} · ${item.origin_kind || '—'} · ${item.label || '—'} · ${item.review_state || '—'}`));
+                }
+                origin.append(element('h5', null, 'Assignment history'));
+                const assignments = Array.isArray(result.assignments) ? result.assignments : [];
+                if (!assignments.length) origin.append(element('p', 'evidence-note', 'No assignments recorded.'));
+                for (const item of assignments) {
+                    origin.append(element('p', null, `${item.id} · ${item.origin_key} · ${item.origin_kind} · ${item.label} · ${item.review_state} · ${item.note}`));
+                }
+                const form = element('form', 'evidence-relevance-form');
+                form.append(element('h5', null, 'Propose origin'));
+                const controls = {};
+                for (const [key, title] of [['origin_key', 'Origin key'], ['origin_kind', 'Origin kind'],
+                    ['label', 'Label (shared with all workforce users)'],
+                    ['note', 'Note (shared with all workforce users)'], ['supersedes_id', 'Supersedes assignment id']]) {
+                    const label = element('label', null, title);
+                    const input = element(key === 'note' ? 'textarea' : key === 'origin_kind' ? 'select' : 'input');
+                    if (key === 'origin_kind') for (const value of ['', 'PROVIDER', 'PRIMARY_SOURCE', 'VENDOR_REPORT', 'COMMUNITY', 'UNKNOWN']) {
+                        const option = element('option', null, value || 'Select a kind'); option.value = value; input.append(option);
+                    }
+                    input.name = key;
+                    input.required = key !== 'supersedes_id';
+                    if (key === 'supersedes_id' && assignments.length) input.value = assignments[0].id;
+                    label.append(input);
+                    form.append(label);
+                    controls[key] = input;
+                }
+                const submit = element('button', null, 'Propose origin');
+                submit.type = 'submit';
+                form.append(submit);
+                form.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const payload = {};
+                    for (const key of Object.keys(controls)) payload[key] = controls[key].value.trim();
+                    payload.supersedes_id = payload.supersedes_id || null;
+                    submit.disabled = true;
+                    try {
+                        await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                        if (valid()) await load();
+                    } catch (error) {
+                        if (valid() && error.status === 401) { reset(); return; }
+                        if (valid()) setStatus(status, error.status === 409 ? 'Origin conflict. Check the latest assignment and origin key.' : errorText(error), 'error');
+                    } finally { submit.disabled = false; }
+                });
+                origin.append(form);
+            } catch (error) {
+                if (valid() && error.status === 401) { reset(); return; }
+                if (valid()) setStatus(status, errorText(error), 'error');
+            }
+        }
+        const claims = Array.isArray(data.claims) ? data.claims.filter(item => item.id) : [];
+        if (claims.length) {
+            const select = optionSelect('evidence-corroboration-claim', 'Claim');
+            fillSelect(select.select, claims, 'Select a claim', item => `${item.subject_value || '—'} · ${item.predicate || '—'} · ${item.object_value || '—'}`);
+            const results = element('div');
+            let claimToken = 0;
+            select.select.addEventListener('change', async () => {
+                const selected = select.select.value;
+                const requestToken = ++claimToken;
+                results.replaceChildren();
+                if (!selected) return;
+                results.append(element('p', 'evidence-note', 'Loading corroboration…'));
+                try {
+                    const response = await request('intel/claims/' + encodeURIComponent(selected) + '/corroboration');
+                    if (!valid() || requestToken !== claimToken) return;
+                    results.replaceChildren();
+                    results.append(element('p', null, `Independent lines: ${response.independent_lines} · Basis: ${response.basis} · Truncated: ${response.truncated}`));
+                    propositionTable(results, response.proposition || {});
+                    for (const item of response.origins || []) results.append(element('p', null,
+                        `${item.origin_key} · ${item.origin_kind} · Evidence: ${(item.evidence_ids || []).join(', ')} · Truncated: ${item.truncated}`));
+                    const excluded = response.excluded || {};
+                    results.append(element('p', null, `Claims not accepted: ${excluded.claims_not_accepted} · Claims on superseded records: ${excluded.claims_on_superseded_records}`));
+                } catch (error) {
+                    if (valid() && requestToken === claimToken && error.status === 401) { reset(); return; }
+                    if (valid() && requestToken === claimToken) results.replaceChildren(element('p', 'evidence-error', errorText(error)));
+                }
+            });
+            host.append(select.label, results);
+        }
+        mount.append(host);
+        load();
+    }
+
     function stateNotice(mount, data) {
         if (data.state === 'LOCKED') {
             mount.append(element('p', 'evidence-state evidence-locked',
@@ -1370,7 +1504,7 @@
         renderFreshness(data.freshness);
         renderClaims(Array.isArray(data.claims) ? data.claims : []);
         relevanceSection(mount, data.id);
-        if (data.state !== 'TOMBSTONED') admiraltySection(mount, data);
+        if (data.state !== 'TOMBSTONED') { admiraltySection(mount, data); lineageSection(mount, data); }
     }
 
     async function openRecord(id) {
