@@ -209,9 +209,13 @@ def build_router(get_current_user, require_admin_user, store=None, fixture_dir=N
     def m4_invoke(request, method, *args):
         nonlocal store
         try:
-            if store is None:
-                store = SharedIntel(store_path, fixture_dir=fixtures)
-            return getattr(store, method)(
+            target_store = store
+            if target_store is None:
+                target_store = SharedIntel(store_path, fixture_dir=fixtures,
+                                           read_only=method == "assessment_bundle")
+                if method != "assessment_bundle":
+                    store = target_store
+            return getattr(target_store, method)(
                 *args, request_id=getattr(request.state, "registry_request_id", None)), None
         except SharedIntelError as error:
             return None, refusal(error)

@@ -708,14 +708,15 @@ class SharedIntel:
                           request_id=None):
         return assessment_bundle(self, claim_ids, schema_version)
 
-    def __init__(self, path, fixture_dir=None, now=None, sleeper=None):
+    def __init__(self, path, fixture_dir=None, now=None, sleeper=None, read_only=False):
         self.path = Path(path)
         self.fixture_dir = Path(fixture_dir) if fixture_dir else Path(__file__).resolve().parent / "test_data" / "threadlinqs"
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._sleeper = sleeper or time.sleep
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._restrict(self.path.parent, 0o700)
-        self._initialise()
+        if not read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._restrict(self.path.parent, 0o700)
+            self._initialise()
 
     @staticmethod
     def _restrict(path, mode):

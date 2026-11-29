@@ -7,11 +7,15 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import shared_intel
 from test_admiralty_origins import StoreHarness
 from test_admiralty_http import app_for
+from test_admiralty_http import get_user, require_admin_user
+from shared_intel_routes import build_router
+from customer_registry_routes import registry_response_policy
 
 
 class BundleTests(StoreHarness):
@@ -231,6 +235,26 @@ class BundleTests(StoreHarness):
                 response = client.get(url, params={"claim_id": cid}, headers={"x-test-user": "analyst"})
                 self.assertEqual(response.status_code, 503)
                 self.assertNotIn("synthetic outage", response.text)
+
+    def test_first_http_read_never_initializes_or_creates_a_store(self):
+        cid = self.accepted_claim()
+        actual_constructor = shared_intel.SharedIntel
+        def read_only_constructor(path, **kwargs):
+            self.assertTrue(kwargs.pop("read_only"))
+            return actual_constructor(self.path, **kwargs, read_only=True)
+        app = FastAPI()
+        app.middleware("http")(registry_response_policy)
+        app.include_router(build_router(get_user, require_admin_user))
+        with patch.dict("os.environ", {"MANTIS_MODE": "server"}), \
+             patch("shared_intel_routes.SharedIntel", side_effect=read_only_constructor), \
+             patch.object(actual_constructor, "_initialise", side_effect=AssertionError("read initialized store")), \
+             TestClient(app) as client:
+            response = client.get("/api/mssp/intel/assessment-bundles", params={"claim_id": cid}, headers={"x-test-user": "analyst"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.path = self.path.parent / "absent" / "intel.db"
+            response = client.get("/api/mssp/intel/assessment-bundles", params={"claim_id": cid}, headers={"x-test-user": "analyst"})
+            self.assertEqual(response.status_code, 503)
+            self.assertFalse(self.path.parent.exists())
 
 
 if __name__ == "__main__":
