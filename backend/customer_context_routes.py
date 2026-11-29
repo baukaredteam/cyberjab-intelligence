@@ -6,6 +6,7 @@ import sqlite3
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 import auth_service
@@ -15,6 +16,9 @@ from customer_registry import CustomerRegistry, RegistryError
 from shared_intel import SharedIntel
 
 logger = logging.getLogger("cyberjab.context")
+
+BusinessImpact = Literal["MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN"]
+BusinessElement = Literal["ASSET_CLASS", "PROCESS", "REVENUE", "OBLIGATION", "SAFETY", "NONE"]
 
 
 class InstanceIn(BaseModel):
@@ -201,6 +205,9 @@ class RelevanceIn(BaseModel):
     rationale: StrictStr = Field(min_length=1, max_length=2000)
     supersedes_id: Optional[StrictStr] = None
     telemetry_scope: Optional[TelemetryScopeIn] = None
+    business_impact: Optional[BusinessImpact] = None
+    business_element: Optional[BusinessElement] = None
+    business_impact_rationale: Optional[StrictStr] = Field(default=None, max_length=2000)
 
 
 class EvidenceRelevanceIn(BaseModel):
@@ -213,6 +220,9 @@ class EvidenceRelevanceIn(BaseModel):
     rationale: StrictStr = Field(min_length=1, max_length=2000)
     supersedes_id: Optional[StrictStr] = None
     telemetry_scope: Optional[TelemetryScopeIn] = None
+    business_impact: Optional[BusinessImpact] = None
+    business_element: Optional[BusinessElement] = None
+    business_impact_rationale: Optional[StrictStr] = Field(default=None, max_length=2000)
 
 
 Capability = Literal["INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE"]
@@ -252,6 +262,9 @@ def build_router(get_current_user, context=None, registry=None):
                                         evidence_lookup=shared_evidence)
             return getattr(store, method)(*args, request_id=getattr(request.state, "registry_request_id", None))
         except (ContextError, RegistryError) as error:
+            if isinstance(error, ContextError) and error.reason == "BUSINESS_ELEMENT_REQUIRED":
+                return JSONResponse(status_code=error.status,
+                                    content={"detail": error.detail, "reason_code": error.reason})
             raise HTTPException(error.status, error.detail) from error
         except (sqlite3.Error, OSError, RuntimeError) as error:
             logger.error("Context storage unavailable type=%s", type(error).__name__)
@@ -395,6 +408,17 @@ def build_router(get_current_user, context=None, registry=None):
                                 limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
                                 actor=Depends(workforce)):
         return invoke(request, "list_evidence_relevance", actor, customer_id, evidence_id, limit, offset)
+
+    @router.get("/customers/{customer_id}/assessments")
+    def list_assessments(customer_id: str, request: Request,
+                         since: Optional[date] = Query(None), until: Optional[date] = Query(None),
+                         business_impact_recorded: Optional[BusinessImpact] = Query(None),
+                         business_impact_effective: Optional[BusinessImpact] = Query(None),
+                         limit: int = Query(50, ge=1, le=100),
+                         offset: int = Query(0, ge=0, le=5000),
+                         actor=Depends(workforce)):
+        return invoke(request, "list_customer_assessments", actor, customer_id, since, until,
+                      business_impact_recorded, business_impact_effective, limit, offset)
 
     @router.post("/customers/{customer_id}/evidence/{evidence_id}/relevance", status_code=201)
     def create_evidence_relevance(customer_id: str, evidence_id: str, request: Request,
