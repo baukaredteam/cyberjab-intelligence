@@ -210,8 +210,6 @@ class AdmiraltyHttpTests(unittest.TestCase):
              "decision": "MAYBE"},
             {"subject_type": "ADMIRALTY", "subject_id": rating["id"],
              "decision": "REJECT", "note": "note", "reason_code": "FREE_TEXT"},
-            {"subject_type": "ORIGIN", "subject_id": rating["id"],
-             "decision": "ACCEPT"},
             {"subject_type": "ADMIRALTY", "subject_id": "x" * 37,
              "decision": "ACCEPT"},
         ]

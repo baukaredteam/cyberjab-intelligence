@@ -65,6 +65,11 @@ METADATA_JSON_LIMIT = 4096
 RUN_STALE_MINUTES = 15
 REVIEW_DECISIONS = {"ACCEPT": "ACCEPTED", "REJECT": "REJECTED",
                     "REQUEST_EVIDENCE": "NEEDS_EVIDENCE"}
+ORIGIN_KINDS = ("PROVIDER", "PRIMARY_SOURCE", "VENDOR_REPORT", "COMMUNITY", "UNKNOWN")
+ORIGIN_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]{2,199}$")
+ASSIGNMENT_LIMIT = 50
+CORROBORATION_EVIDENCE_LIMIT = 10
+CORROBORATION_ORIGIN_LIMIT = 100
 REFUSAL_CODES = frozenset({
     "DEPLOYMENT_MODE", "SEPARATION_OF_DUTIES", "NOT_FOUND", "SUBJECT_NOT_CURRENT",
     "NOT_LATEST_VERSION",
@@ -214,6 +219,14 @@ SCHEMA = [
     "CREATE TRIGGER IF NOT EXISTS shared_audit_update BEFORE UPDATE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS shared_audit_delete BEFORE DELETE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
     "CREATE TABLE IF NOT EXISTS evidence_origins (id TEXT PRIMARY KEY, origin_key TEXT NOT NULL UNIQUE CHECK(length(origin_key) BETWEEN 3 AND 200), origin_kind TEXT NOT NULL CHECK(origin_kind IN ('PROVIDER','PRIMARY_SOURCE','VENDOR_REPORT','COMMUNITY','UNKNOWN')), label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 300), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origins_update BEFORE UPDATE ON evidence_origins BEGIN SELECT RAISE(ABORT,'Origins are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origins_delete BEFORE DELETE ON evidence_origins BEGIN SELECT RAISE(ABORT,'Origins are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origins_key_format BEFORE INSERT ON evidence_origins WHEN length(NEW.origin_key) NOT BETWEEN 3 AND 200 OR NEW.origin_key NOT GLOB '[a-z0-9]*' OR NEW.origin_key GLOB '*[^a-z0-9._:-]*' BEGIN SELECT RAISE(ABORT,'Invalid origin key'); END",
+    "CREATE TABLE IF NOT EXISTS evidence_origin_assignments (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, provider_id TEXT NOT NULL, object_type TEXT NOT NULL, external_id TEXT NOT NULL, origin_id TEXT NOT NULL REFERENCES evidence_origins(id), note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 1000), supersedes_id TEXT REFERENCES evidence_origin_assignments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS evidence_origin_assignments_identity ON evidence_origin_assignments(provider_id, object_type, external_id, created_at DESC, id)",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_update BEFORE UPDATE ON evidence_origin_assignments BEGIN SELECT RAISE(ABORT,'Origin assignments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_delete BEFORE DELETE ON evidence_origin_assignments BEGIN SELECT RAISE(ABORT,'Origin assignments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_supersedes BEFORE INSERT ON evidence_origin_assignments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM evidence_origin_assignments s WHERE s.id=NEW.supersedes_id AND s.provider_id=NEW.provider_id AND s.object_type=NEW.object_type AND s.external_id=NEW.external_id) BEGIN SELECT RAISE(ABORT,'Assignment supersedes another identity'); END",
     "CREATE TABLE IF NOT EXISTS admiralty_assessments (id TEXT PRIMARY KEY, evidence_record_id TEXT REFERENCES evidence_records(id), claim_id TEXT, origin_id TEXT NOT NULL REFERENCES evidence_origins(id), version INTEGER NOT NULL CHECK(version >= 1), source_reliability TEXT NOT NULL CHECK(source_reliability IN ('A','B','C','D','E','F')), information_credibility TEXT NOT NULL CHECK(information_credibility IN ('1','2','3','4','5','6')), analyst_confidence TEXT NOT NULL CHECK(analyst_confidence IN ('LOW','MODERATE','HIGH')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), author_kind TEXT NOT NULL DEFAULT 'ANALYST' CHECK(author_kind IN ('ANALYST','AUTOMATION')), supersedes_id TEXT REFERENCES admiralty_assessments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)))",
     "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_evidence_version ON admiralty_assessments(evidence_record_id, version) WHERE evidence_record_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_claim_version ON admiralty_assessments(claim_id, version) WHERE claim_id IS NOT NULL",
@@ -230,6 +243,7 @@ SCHEMA = [
     "CREATE TRIGGER IF NOT EXISTS reviews_update BEFORE UPDATE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS reviews_delete BEFORE DELETE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS reviews_same_state BEFORE INSERT ON reviews WHEN NEW.from_state = NEW.to_state BEGIN SELECT RAISE(ABORT,'Review state must change'); END",
+    "CREATE TRIGGER IF NOT EXISTS reviews_assignment_exists BEFORE INSERT ON reviews WHEN NEW.assignment_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM evidence_origin_assignments WHERE id=NEW.assignment_id) BEGIN SELECT RAISE(ABORT,'Review assignment does not exist'); END",
 ]
 
 
@@ -1468,6 +1482,269 @@ class SharedIntel:
             raise SharedIntelError(503, "Seeded origin missing", "ORIGIN_SEED_MISSING")
         return row
 
+    def _origin_row(self, db, origin_id):
+        row = db.execute("SELECT * FROM evidence_origins WHERE id=?", (origin_id,)).fetchone()
+        if row is None:
+            raise SharedIntelError(503, "Seeded origin missing", "ORIGIN_SEED_MISSING")
+        return row
+
+    @staticmethod
+    def _identity_dict(identity):
+        return {"provider_id": identity[0], "object_type": identity[1],
+                "external_id": identity[2]}
+
+    @staticmethod
+    def _identity_records(db, identity):
+        return db.execute(
+            "SELECT id,state,is_current,version FROM evidence_records "
+            "WHERE provider_id=? AND object_type=? AND external_id=? ORDER BY version DESC",
+            identity).fetchall()
+
+    @staticmethod
+    def _identity_assignments(db, identity):
+        return db.execute(
+            "SELECT * FROM evidence_origin_assignments "
+            "WHERE provider_id=? AND object_type=? AND external_id=? ORDER BY sequence DESC",
+            identity).fetchall()
+
+    @staticmethod
+    def _origin_payload(origin, review_state, assignment=None):
+        payload = {
+            "assignment_id": assignment["id"] if assignment is not None else None,
+            "origin_id": origin["id"],
+            "origin_key": origin["origin_key"],
+            "origin_kind": origin["origin_kind"],
+            "label": origin["label"],
+            "review_state": review_state,
+        }
+        if assignment is not None:
+            payload["created_at"] = assignment["created_at"]
+            payload["created_by"] = assignment["created_by"]
+        else:
+            payload["created_at"] = origin["created_at"]
+            payload["created_by"] = origin["created_by"]
+        return payload
+
+    def _counting_origin(self, db, identity):
+        seed = self._origin_seed(db)
+        for row in self._identity_assignments(db, identity):
+            state = self._review_state(db, "assignment_id", row["id"])
+            if state == "ACCEPTED":
+                return self._origin_payload(self._origin_row(db, row["origin_id"]),
+                                            state, row)
+        return self._origin_payload(seed, "ACCEPTED")
+
+    def _display_origin(self, db, identity):
+        seed = self._origin_seed(db)
+        rows = self._identity_assignments(db, identity)
+        if not rows:
+            return self._origin_payload(seed, "ACCEPTED")
+        row = rows[0]
+        return self._origin_payload(self._origin_row(db, row["origin_id"]),
+                                    self._review_state(db, "assignment_id", row["id"]),
+                                    row)
+
+    def _assignment_payload(self, db, row):
+        origin = self._origin_row(db, row["origin_id"])
+        return {
+            "id": row["id"], "sequence": row["sequence"],
+            "provider_id": row["provider_id"], "object_type": row["object_type"],
+            "external_id": row["external_id"], "origin_id": row["origin_id"],
+            "origin_key": origin["origin_key"], "origin_kind": origin["origin_kind"],
+            "label": origin["label"], "note": row["note"],
+            "supersedes_id": row["supersedes_id"],
+            "review_state": self._review_state(db, "assignment_id", row["id"]),
+            "created_at": row["created_at"], "created_by": row["created_by"],
+        }
+
+    def _resolve_identity(self, db, evidence_id, write):
+        canonical = self._uuid(evidence_id)
+        if canonical is None:
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        record = db.execute("SELECT * FROM evidence_records WHERE id=? AND provider_id=?",
+                            (canonical, PROVIDER_ID)).fetchone()
+        if record is None or record["state"] == "TOMBSTONED":
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        identity = (record["provider_id"], record["object_type"], record["external_id"])
+        records = self._identity_records(db, identity)
+        if not any(item["state"] != "TOMBSTONED" for item in records):
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        if write and not any(item["state"] == "ACTIVE" for item in records):
+            raise SharedIntelError(409, "Evidence identity is not active",
+                                   "SUBJECT_NOT_CURRENT")
+        return canonical, identity, record
+
+    @staticmethod
+    def _normalise_origin(data):
+        key = data.get("origin_key")
+        kind = data.get("origin_kind")
+        label = data.get("label")
+        note = data.get("note")
+        supersedes = data.get("supersedes_id")
+        if not isinstance(key, str):
+            raise SharedIntelError(422, "Invalid origin key", "VALIDATION")
+        key = key.strip().lower()
+        if not ORIGIN_KEY_PATTERN.fullmatch(key):
+            raise SharedIntelError(422, "Invalid origin key", "VALIDATION")
+        if kind not in ORIGIN_KINDS:
+            raise SharedIntelError(422, "Invalid origin kind", "VALIDATION")
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 300:
+            raise SharedIntelError(422, "Invalid origin label", "VALIDATION")
+        if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+            raise SharedIntelError(422, "Invalid origin note", "VALIDATION")
+        if supersedes is not None and not isinstance(supersedes, str):
+            raise SharedIntelError(422, "Invalid supersedes id", "VALIDATION")
+        return key, kind, label.strip(), note.strip(), supersedes
+
+    def create_origin_assignment(self, actor, evidence_id, data, request_id=None):
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                canonical, identity, _ = self._resolve_identity(db, evidence_id, write=True)
+                key, kind, label, note, supersedes = self._normalise_origin(data)
+                existing = db.execute("SELECT * FROM evidence_origins WHERE origin_key=?",
+                                      (key,)).fetchone()
+                created_origin = False
+                if existing is not None:
+                    if existing["origin_kind"] != kind or existing["label"] != label:
+                        raise SharedIntelError(
+                            409, "Origin key exists with a different kind or label",
+                            "ORIGIN_KEY_CONFLICT")
+                    origin = existing
+                else:
+                    origin_id = str(uuid4())
+                    db.execute(
+                        "INSERT INTO evidence_origins(id,origin_key,origin_kind,label,"
+                        "created_at,created_by) VALUES(?,?,?,?,?,?)",
+                        (origin_id, key, kind, label, self.now(), actor))
+                    origin = self._origin_row(db, origin_id)
+                    created_origin = True
+                assignments = self._identity_assignments(db, identity)
+                if assignments:
+                    if supersedes != assignments[0]["id"]:
+                        raise SharedIntelError(409, "Supersedes is not the latest assignment",
+                                               "NOT_LATEST_VERSION")
+                    if len(assignments) >= ASSIGNMENT_LIMIT:
+                        raise SharedIntelError(409, "Assignment limit reached",
+                                               "ASSIGNMENT_LIMIT")
+                elif supersedes is not None:
+                    raise SharedIntelError(409, "Supersedes is not the latest assignment",
+                                           "NOT_LATEST_VERSION")
+                assignment_id = str(uuid4())
+                db.execute(
+                    "INSERT INTO evidence_origin_assignments(id,provider_id,object_type,"
+                    "external_id,origin_id,note,supersedes_id,created_at,created_by) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    (assignment_id, *identity, origin["id"], note, supersedes, self.now(), actor))
+                if created_origin:
+                    self._audit(db, actor, "origin.create", "allow", "ORIGIN", origin["id"],
+                                None, request_id, None)
+                self._audit(db, actor, "origin.assign", "allow", "ORIGIN_ASSIGNMENT",
+                            assignment_id, None, request_id, None)
+                row = db.execute("SELECT * FROM evidence_origin_assignments WHERE id=?",
+                                 (assignment_id,)).fetchone()
+                result = self._assignment_payload(db, row)
+                result["evidence_record_id"] = canonical
+                result["identity"] = self._identity_dict(identity)
+                result["display_effective"] = self._display_origin(db, identity)
+                result["counting_effective"] = self._counting_origin(db, identity)
+                return result
+        except SharedIntelError as error:
+            self._audit_denial(actor, "origin.assign", "ORIGIN_ASSIGNMENT", None,
+                               error, request_id, evidence_id)
+            raise
+
+    def list_evidence_origins(self, actor, evidence_id, request_id=None):
+        with self.connect() as db:
+            canonical, identity, _ = self._resolve_identity(db, evidence_id, write=False)
+            assignments = [self._assignment_payload(db, row)
+                           for row in self._identity_assignments(db, identity)]
+            return {
+                "identity": self._identity_dict(identity),
+                "evidence_record_id": canonical,
+                "counting_effective": self._counting_origin(db, identity),
+                "display_effective": self._display_origin(db, identity),
+                "assignments": assignments,
+            }
+
+    def claim_corroboration(self, actor, claim_id, request_id=None):
+        canonical = self._uuid(claim_id)
+        if canonical is None:
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        with self.connect() as db:
+            self._origin_seed(db)
+            claim = db.execute(
+                "SELECT c.id AS claim_id_value, c.subject_type AS claim_subject_type, "
+                "c.subject_value AS claim_subject_value, c.predicate AS claim_predicate, "
+                "c.object_type AS claim_object_type, c.object_value AS claim_object_value, "
+                "e.state AS evidence_state FROM evidence_claims c "
+                "JOIN evidence_records e ON e.id=c.evidence_id "
+                "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+            if claim is None or claim["evidence_state"] == "TOMBSTONED":
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            proposition = {
+                "subject_type": claim["claim_subject_type"],
+                "subject_value": claim["claim_subject_value"],
+                "predicate": claim["claim_predicate"],
+                "object_type": claim["claim_object_type"],
+                "object_value": claim["claim_object_value"],
+            }
+            rows = db.execute(
+                "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
+                "e.state AS evidence_state, e.is_current AS evidence_is_current, "
+                "e.provider_id AS evidence_provider_id, "
+                "e.object_type AS evidence_object_type, e.external_id AS evidence_external_id "
+                "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+                "WHERE e.provider_id=? AND c.subject_type=? AND c.subject_value=? "
+                "AND c.predicate=? AND c.object_type=? AND c.object_value=? "
+                "ORDER BY c.created_at, c.id",
+                (PROVIDER_ID, proposition["subject_type"], proposition["subject_value"],
+                 proposition["predicate"], proposition["object_type"],
+                 proposition["object_value"])).fetchall()
+            excluded_not_accepted = 0
+            excluded_superseded = 0
+            grouped = {}
+            for row in rows:
+                if row["evidence_state"] == "TOMBSTONED":
+                    continue
+                if row["evidence_is_current"] != 1 or row["evidence_state"] != "ACTIVE":
+                    excluded_superseded += 1
+                    continue
+                state = self._review_state(db, "claim_id", row["claim_id_value"])
+                if state != "ACCEPTED":
+                    excluded_not_accepted += 1
+                    continue
+                identity = (row["evidence_provider_id"], row["evidence_object_type"],
+                            row["evidence_external_id"])
+                origin = self._counting_origin(db, identity)
+                entry = grouped.setdefault(origin["origin_id"], {
+                    "origin_id": origin["origin_id"], "origin_key": origin["origin_key"],
+                    "origin_kind": origin["origin_kind"], "evidence_ids": set()})
+                entry["evidence_ids"].add(row["claim_evidence_id"])
+            origins = []
+            for entry in sorted(grouped.values(),
+                                key=lambda item: (item["origin_key"], item["origin_id"])):
+                evidence_ids = sorted(entry["evidence_ids"])
+                origins.append({
+                    "origin_id": entry["origin_id"],
+                    "origin_key": entry["origin_key"],
+                    "origin_kind": entry["origin_kind"],
+                    "evidence_ids": evidence_ids[:CORROBORATION_EVIDENCE_LIMIT],
+                    "truncated": len(evidence_ids) > CORROBORATION_EVIDENCE_LIMIT,
+                })
+            truncated = len(origins) > CORROBORATION_ORIGIN_LIMIT
+            origins = origins[:CORROBORATION_ORIGIN_LIMIT]
+            return {
+                "claim_id": canonical,
+                "basis": "DISTINCT_ORIGINS",
+                "independent_lines": len(origins),
+                "proposition": proposition,
+                "origins": origins,
+                "excluded": {"claims_not_accepted": excluded_not_accepted,
+                             "claims_on_superseded_records": excluded_superseded},
+                "truncated": truncated,
+            }
+
     def _assessment_target(self, db, evidence_record_id, claim_id, write):
         if evidence_record_id is not None:
             canonical = self._uuid(evidence_record_id)
@@ -1539,7 +1816,7 @@ class SharedIntel:
     def _assessment_dict(self, db, row, target):
         origin = db.execute("SELECT origin_key FROM evidence_origins WHERE id=?",
                             (row["origin_id"],)).fetchone()
-        current = self._origin_seed(db)
+        current = self._counting_origin(db, target["identity"])
         item = {
             "id": row["id"], "version": row["version"],
             "source_reliability": row["source_reliability"],
@@ -1550,7 +1827,7 @@ class SharedIntel:
             "latest_version": row["version"] == self._newest_assessment(db, target)["version"],
             "evidence_current": bool(target["record"]["state"] == "ACTIVE"
                                      and target["record"]["is_current"]),
-            "origin_changed": row["origin_id"] != current["id"],
+            "origin_changed": row["origin_id"] != current["origin_id"],
             "origin_key": origin["origin_key"] if origin else None,
             "current_origin_key": current["origin_key"],
             "target_state": target["record"]["state"],
@@ -1604,7 +1881,7 @@ class SharedIntel:
                     if newest["version"] >= 100:
                         raise SharedIntelError(409, "Version limit reached", "VERSION_LIMIT")
                     version = newest["version"] + 1
-                origin = self._origin_seed(db)
+                origin = self._counting_origin(db, target["identity"])
                 assessment_id = str(uuid4())
                 db.execute(
                     "INSERT INTO admiralty_assessments(id,evidence_record_id,claim_id,origin_id,"
@@ -1612,7 +1889,7 @@ class SharedIntel:
                     "rationale,author_kind,supersedes_id,created_at,created_by) "
                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (assessment_id, target["evidence_record_id"], target["claim_id"],
-                     origin["id"], version, data["source_reliability"],
+                     origin["origin_id"], version, data["source_reliability"],
                      data["information_credibility"], data["analyst_confidence"],
                      data["rationale"], "ANALYST", newest["id"] if newest else None,
                      self.now(), actor))
@@ -1682,6 +1959,26 @@ class SharedIntel:
                     "state": self._review_state(db, "assessment_id", canonical),
                     "author_id": row["created_by"], "author_kind": row["author_kind"],
                     "action": "admiralty.review", "row": row}
+        if subject_type == "ORIGIN":
+            row = db.execute("SELECT * FROM evidence_origin_assignments WHERE id=?",
+                             (canonical,)).fetchone()
+            if row is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            identity = (row["provider_id"], row["object_type"], row["external_id"])
+            records = self._identity_records(db, identity)
+            if not any(item["state"] != "TOMBSTONED" for item in records):
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            newest = self._identity_assignments(db, identity)
+            if not newest or newest[0]["id"] != row["id"]:
+                raise SharedIntelError(409, "Assignment is not the latest version",
+                                       "NOT_LATEST_VERSION")
+            if not any(item["state"] == "ACTIVE" for item in records):
+                raise SharedIntelError(409, "Evidence identity is not current",
+                                       "SUBJECT_NOT_CURRENT")
+            return {"subject_type": "ORIGIN", "subject_id": canonical,
+                    "state": self._review_state(db, "assignment_id", canonical),
+                    "author_id": row["created_by"], "author_kind": None,
+                    "action": "origin.review", "row": row}
         row = db.execute(
             "SELECT c.id AS claim_id_value, c.review_state AS recorded_review_state, "
             "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
@@ -1719,7 +2016,8 @@ class SharedIntel:
 
     def review_subject(self, actor, data, request_id=None):
         review_id = str(uuid4())
-        action = "admiralty.review" if data["subject_type"] == "ADMIRALTY" else "claim.review"
+        action = {"ADMIRALTY": "admiralty.review", "CLAIM": "claim.review",
+                  "ORIGIN": "origin.review"}[data["subject_type"]]
         try:
             with self.connect() as db:
                 observed = self._review_snapshot(db, data["subject_type"], data["subject_id"])
@@ -1739,7 +2037,8 @@ class SharedIntel:
                     (review_id,
                      current["subject_id"] if current["subject_type"] == "ADMIRALTY" else None,
                      current["subject_id"] if current["subject_type"] == "CLAIM" else None,
-                     None, current["state"], to_state, data["reason_code"], data["note"],
+                     current["subject_id"] if current["subject_type"] == "ORIGIN" else None,
+                     current["state"], to_state, data["reason_code"], data["note"],
                      actor, request_id or str(uuid4()), self.now()))
                 self._audit(db, actor, current["action"], "allow", "REVIEW", review_id,
                             None, request_id, None)
@@ -1767,7 +2066,7 @@ class SharedIntel:
                                                  write=False)
             except SharedIntelError:
                 continue
-            origin = self._origin_seed(db)
+            origin = self._counting_origin(db, target["identity"])
             item = {
                 "subject_type": "ADMIRALTY", "subject_id": row["id"],
                 "evidence_record_id": target["evidence_record_id"]
@@ -1792,16 +2091,20 @@ class SharedIntel:
             "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
             "c.predicate AS claim_predicate, c.object_type AS claim_object_type, "
             "c.object_value AS claim_object_value, c.review_state AS recorded_review_state, "
-            "c.created_at AS claim_created_at, e.id AS evidence_id_value "
+            "c.created_at AS claim_created_at, e.id AS evidence_id_value, "
+            "e.provider_id AS evidence_provider_id, e.object_type AS evidence_object_type, "
+            "e.external_id AS evidence_external_id "
             "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
             "WHERE e.provider_id=? AND e.state='ACTIVE' AND e.is_current=1",
             (PROVIDER_ID,)).fetchall()
-        origin = self._origin_seed(db)
         items = []
         for row in rows:
             rating = db.execute("SELECT * FROM admiralty_assessments WHERE claim_id=? "
                                 "ORDER BY version DESC LIMIT 1",
                                 (row["claim_id_value"],)).fetchone()
+            origin = self._counting_origin(db, (
+                row["evidence_provider_id"], row["evidence_object_type"],
+                row["evidence_external_id"]))
             item = {
                 "subject_type": "CLAIM", "subject_id": row["claim_id_value"],
                 "evidence_record_id": row["claim_evidence_id"], "claim_id": row["claim_id_value"],
@@ -1826,6 +2129,34 @@ class SharedIntel:
             items.append(item)
         return items
 
+    def _origin_queue(self, db):
+        self._origin_seed(db)
+        rows = db.execute(
+            "SELECT a.* FROM evidence_origin_assignments a WHERE a.sequence = "
+            "(SELECT MAX(x.sequence) FROM evidence_origin_assignments x "
+            " WHERE x.provider_id=a.provider_id AND x.object_type=a.object_type "
+            " AND x.external_id=a.external_id)").fetchall()
+        items = []
+        for row in rows:
+            records = self._identity_records(
+                db, (row["provider_id"], row["object_type"], row["external_id"]))
+            active = [item for item in records if item["state"] == "ACTIVE"]
+            if not active:
+                continue
+            current = [item for item in active if item["is_current"] == 1]
+            origin = self._origin_row(db, row["origin_id"])
+            items.append({
+                "subject_type": "ORIGIN", "subject_id": row["id"],
+                "evidence_record_id": (current or active)[0]["id"],
+                "claim_id": None, "assignment_id": row["id"],
+                "state": self._review_state(db, "assignment_id", row["id"]),
+                "from_state": self._last_from_state(db, "assignment_id", row["id"]),
+                "origin_key": origin["origin_key"],
+                "author_id": row["created_by"], "author_kind": None,
+                "created_at": row["created_at"],
+            })
+        return items
+
     def list_reviews(self, actor, filters, request_id=None):
         if filters["evidence_record_id"] is not None:
             canonical = self._uuid(filters["evidence_record_id"])
@@ -1838,6 +2169,8 @@ class SharedIntel:
                 items.extend(self._assessment_queue(db))
             if filters["subject_type"] in (None, "CLAIM"):
                 items.extend(self._claim_queue(db))
+            if filters["subject_type"] in (None, "ORIGIN"):
+                items.extend(self._origin_queue(db))
             selected = []
             for item in items:
                 if item["state"] != filters["state"]:
