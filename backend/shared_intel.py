@@ -1569,7 +1569,8 @@ class SharedIntel:
         records = self._identity_records(db, identity)
         if not any(item["state"] != "TOMBSTONED" for item in records):
             raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-        if write and not any(item["state"] == "ACTIVE" for item in records):
+        if write and not any(item["state"] == "ACTIVE" and item["is_current"] == 1
+                             for item in records):
             raise SharedIntelError(409, "Evidence identity is not active",
                                    "SUBJECT_NOT_CURRENT")
         return canonical, identity, record
@@ -1972,7 +1973,8 @@ class SharedIntel:
             if not newest or newest[0]["id"] != row["id"]:
                 raise SharedIntelError(409, "Assignment is not the latest version",
                                        "NOT_LATEST_VERSION")
-            if not any(item["state"] == "ACTIVE" for item in records):
+            if not any(item["state"] == "ACTIVE" and item["is_current"] == 1
+                       for item in records):
                 raise SharedIntelError(409, "Evidence identity is not current",
                                        "SUBJECT_NOT_CURRENT")
             return {"subject_type": "ORIGIN", "subject_id": canonical,
@@ -2140,14 +2142,14 @@ class SharedIntel:
         for row in rows:
             records = self._identity_records(
                 db, (row["provider_id"], row["object_type"], row["external_id"]))
-            active = [item for item in records if item["state"] == "ACTIVE"]
-            if not active:
+            current = [item for item in records
+                       if item["state"] == "ACTIVE" and item["is_current"] == 1]
+            if not current:
                 continue
-            current = [item for item in active if item["is_current"] == 1]
             origin = self._origin_row(db, row["origin_id"])
             items.append({
                 "subject_type": "ORIGIN", "subject_id": row["id"],
-                "evidence_record_id": (current or active)[0]["id"],
+                "evidence_record_id": current[0]["id"],
                 "claim_id": None, "assignment_id": row["id"],
                 "state": self._review_state(db, "assignment_id", row["id"]),
                 "from_state": self._last_from_state(db, "assignment_id", row["id"]),

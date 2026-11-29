@@ -386,10 +386,16 @@ class OriginStoreTests(StoreHarness):
         self.import_fixture()
         evidence_id = self.evidence()["id"]
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE evidence_records SET state='LOCKED' WHERE id=?", (evidence_id,))
+            db.execute("UPDATE evidence_records SET is_current=0 WHERE id=?", (evidence_id,))
         with self.assertRaises(SharedIntelError) as superseded:
             self.create_origin(evidence_id=evidence_id)
         self.assertEqual((superseded.exception.status, superseded.exception.reason),
+                         (409, "SUBJECT_NOT_CURRENT"))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE evidence_records SET state='LOCKED' WHERE id=?", (evidence_id,))
+        with self.assertRaises(SharedIntelError) as locked_only:
+            self.create_origin(evidence_id=evidence_id)
+        self.assertEqual((locked_only.exception.status, locked_only.exception.reason),
                          (409, "SUBJECT_NOT_CURRENT"))
 
     def test_assignment_linearity_requires_the_newest_id(self):
