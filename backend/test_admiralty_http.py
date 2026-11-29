@@ -341,6 +341,7 @@ class AdmiraltyHttpTests(unittest.TestCase):
             self.assertNotIn('"' + forbidden + '"', rendered)
         self.assertNotIn(title, rendered)
         self.assertNotIn(summary, rendered)
+        self.assertNotIn("customer", rendered.lower())
 
     # -- 404 and tombstone -------------------------------------------------
 

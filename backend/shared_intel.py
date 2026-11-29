@@ -1737,7 +1737,7 @@ class SharedIntel:
                 newest = self._newest_assessment(db, target)
                 if newest is not None and self._same_assessment(newest, data):
                     return self._assessment_dict(db, newest, target), False
-                supersedes = data["supersedes_id"]
+                supersedes = data.get("supersedes_id")
                 if newest is None:
                     if supersedes is not None:
                         raise SharedIntelError(409, "Supersedes is not the latest version",

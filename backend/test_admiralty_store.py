@@ -430,6 +430,38 @@ class AdmiraltyStoreTests(unittest.TestCase):
         denied = self.audit_rows("admiralty.create", "deny")
         self.assertEqual(denied[-1]["detail_code"], "ORIGIN_SEED_MISSING")
 
+    # -- scenario 1 / A9: additive upgrade of a pre-M4 store ---------------
+
+    def test_pre_m4_database_gains_m4_objects_without_touching_rows(self):
+        self.import_fixture()
+        self.create(rationale="upgrade marker")
+
+        def snapshot():
+            with sqlite3.connect(self.path) as db:
+                return {table: db.execute(
+                    "SELECT * FROM " + table + " ORDER BY rowid").fetchall()
+                    for table in ("evidence_records", "evidence_claims", "shared_audit",
+                                  "admiralty_assessments")}
+
+        before = snapshot()
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TABLE reviews")
+            db.execute("DROP TABLE admiralty_assessments")
+            db.execute("DROP TABLE evidence_origins")
+        reopened = SharedIntel(self.path, fixture_dir=self.fixtures)
+        after = snapshot()
+        self.assertEqual(after["evidence_records"], before["evidence_records"])
+        self.assertEqual(after["evidence_claims"], before["evidence_claims"])
+        self.assertEqual(after["shared_audit"], before["shared_audit"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue({"admiralty_assessments", "reviews", "evidence_origins"} <= tables)
+            self.assertEqual(db.execute(
+                "SELECT origin_key FROM evidence_origins").fetchone()[0], PROVIDER_ORIGIN_KEY)
+        self.assertIsNotNone(reopened.evidence_provenance(before["evidence_records"][0][0]))
+
     # -- scenario 37: schema and audit ------------------------------------
 
     def test_schema_has_no_score_columns_and_credibility_is_text(self):
