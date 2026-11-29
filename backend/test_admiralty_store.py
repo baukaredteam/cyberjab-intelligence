@@ -455,9 +455,15 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertEqual(after["shared_audit"], before["shared_audit"])
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
-            tables = {row[0] for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"admiralty_assessments", "reviews", "evidence_origins"} <= tables)
+            objects = {(row[0], row[1]) for row in db.execute(
+                "SELECT type, name FROM sqlite_master")}
+            self.assertTrue({("table", "admiralty_assessments"), ("table", "reviews"),
+                             ("table", "evidence_origins"),
+                             ("index", "admiralty_assessments_evidence_version"),
+                             ("index", "admiralty_assessments_claim_version"),
+                             ("trigger", "admiralty_assessments_update"),
+                             ("trigger", "reviews_update"),
+                             ("trigger", "reviews_same_state")} <= objects)
             self.assertEqual(db.execute(
                 "SELECT origin_key FROM evidence_origins").fetchone()[0], PROVIDER_ORIGIN_KEY)
         self.assertIsNotNone(reopened.evidence_provenance(before["evidence_records"][0][0]))
