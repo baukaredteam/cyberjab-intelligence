@@ -16,7 +16,6 @@
     const ADMIRALTY_RELIABILITY = ['A', 'B', 'C', 'D', 'E', 'F'];
     const ADMIRALTY_CREDIBILITY = ['1', '2', '3', '4', '5', '6'];
     const ADMIRALTY_CONFIDENCE = ['LOW', 'MODERATE', 'HIGH'];
-    const ADMIRALTY_STATES = ['PROPOSED', 'NEEDS_EVIDENCE', 'ACCEPTED', 'REJECTED'];
     const REVIEW_REASONS = ['INSUFFICIENT_SOURCE', 'SINGLE_ORIGIN', 'CONTRADICTED', 'OUTDATED',
         'NOT_RELEVANT'];
     const ADMIRALTY_PROMPT = 'Show the recorded ratings for this evidence record or one of its claims.';
