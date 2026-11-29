@@ -428,10 +428,14 @@ These rules are normative and each has a test.
 9. Ratings are never deleted. A tombstone hides the target through the read
    rules above; the rating row and its audit stay in the store.
 10. If the counting-effective origin of the identity changes after a rating was
-    created, the rating is not rewritten: every response reports
-    `origin_changed=true` beside the recorded `origin_key` and the current one,
-    and the bundle binds both. M5's quality gate maps `origin_changed` to
-    `NEEDS_EVIDENCE`. Re-rating is a new version.
+    created, the rating is not rewritten. A rating response keeps the recorded
+    `origin_key` the analyst judged against and adds `origin_changed=true`; the
+    assessment bundle instead reports the identity's current counting-effective
+    origin, so a bundle consumer always names the origin in force now and never
+    a stale one. `origin_changed` is the same boolean in both places: it is
+    false when the recorded origin still equals the current counting-effective
+    one. M5's quality gate maps `origin_changed=true` to `NEEDS_EVIDENCE`.
+    Re-rating is a new version.
 
 ### Admiralty applied to a claim
 
@@ -921,7 +925,8 @@ accepts 1–50 claim ids and returns:
             "proposition_independent_lines": 1, "basis": "DISTINCT_ORIGINS",
             "excluded": {"claims_not_accepted": 0, "claims_on_superseded_records": 0},
             "digest": "sha256:…"}],
- "missing": [{"claim_id": "…", "reason": "REJECTED"}]}
+ "missing": [{"claim_id": "…", "reason": "REJECTED"}],
+ "digest": "sha256:…"}
 ```
 
 Rules:
@@ -939,20 +944,21 @@ Rules:
    fallback to an older accepted version — its review chain is frozen.
    `assessment_state` is then `NEEDS_EVIDENCE` when any version exists and
    `UNRATED` when none does. `PROPOSED` and `REJECTED` rating values never
-   appear. `origin` is the origin the rating was judged against when
-   `assessment` is present, and the identity's counting-effective origin when it
-   is not; `origin_changed=true` says that recorded origin no longer equals the
-   current counting-effective one. `evidence_state` is always `ACTIVE` for an
-   item today — a `LOCKED` record carries no claims and a superseded one is
-   routed to `missing` — and it is bound in the digest so a future state cannot
-   slip in unannounced.
+   appear. `origin` is always the identity's current counting-effective origin,
+   whether `assessment` is present or not, so a consumer always names the origin
+   in force now; `origin_changed=true` says the origin the rating was judged
+   against no longer equals that current one. `evidence_state` is always
+   `ACTIVE` for an item today — a `LOCKED` record carries no claims and a
+   superseded one is routed to `missing` — and it is bound in the digest so a
+   future state cannot slip in unannounced.
 3. The bundle carries no `rationale`, `note`, provider title, summary, body or
    `fields_json`. No origin evidence-id lists are returned: the count is the
    input M5 needs, and 50 claims times 100 origins of ids would be a needless
    payload. An item carries only its own `evidence_record_id`.
 4. `proposition_independent_lines` is a property of the proposition, not of the
    claim: two accepted claims on the same proposition report the same number.
-5. `digest` is `"sha256:" + sha256(canonical_json(P))` where `canonical_json` is
+5. The per-item `digest` is `"sha256:" + sha256(canonical_json(P))` where
+   `canonical_json` is
    `json.dumps(P, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`
    encoded UTF-8 — the same convention as `shared_intel.content_hash`
    (`backend/shared_intel.py:87-90`). `P` is exactly this object, with `null`
@@ -974,9 +980,26 @@ Rules:
     "excluded": {"claims_not_accepted": 0, "claims_on_superseded_records": 0}}
    ```
 
-   Not bound, on purpose: `generated_at` and `snapshot` (per request, not per
-   item) and `missing` (it never enters a hypothesis). A later M4 change to any
-   bound field produces a different digest, which M5 detects as `STALE_INPUT`.
+   Not bound by a per-item digest, on purpose: `generated_at` and `snapshot`
+   (per request, not per item) and `missing` (it never enters a hypothesis).
+   A later M4 change to any bound item field produces a different per-item
+   digest.
+
+   A per-item digest cannot see a claim leaving the acceptance set: when an
+   accepted claim later becomes `REJECTED` it leaves `items` and enters
+   `missing`, and no surviving item digest changes. The bundle body therefore
+   carries a top-level `digest` of its own:
+
+   `digest = "sha256:" + sha256(canonical_json(B))` with
+   `B = {"schema_version", "items", "missing"}`, the same `canonical_json`
+   convention, and `items` and `missing` exactly the arrays returned in
+   first-seen request order. `generated_at` and `snapshot` stay outside `B`
+   because they are per request, not per input. A claim moving from `items` to
+   `missing`, a change to any bound item field or a new `missing` reason all
+   change the bundle `digest`, which is what M5 turns into `STALE_INPUT`. The
+   per-item `digest` remains the reference M5 stores in
+   `hypothesis_evidence_refs`; the two digests serve different scopes and both
+   are required.
 
    **Golden vector.** With
    `claim_id=11111111-1111-4111-8111-111111111111`,
@@ -1020,8 +1043,12 @@ Rules:
    bundles apart without hashing them; it is not a change detector, because the
    transaction already gives one consistent view.
 9. The route reads only `intel.db`, writes nothing, calls no model, opens no
-   socket, returns `Cache-Control: no-store` and is capped at 50 ids (`422`
-   above the cap).
+   socket, returns `Cache-Control: no-store`. `assessment_bundle()` and the
+   route share one cap of 50 claim ids: the route answers `422` above it, and
+   the function refuses the same way to a direct caller. A caller that holds
+   more claims (M5 does) batches them into calls of at most 50 ids and composes
+   one run-level snapshot from the batch digests; no single call may exceed the
+   cap.
 
 ### Invariants M5 relies on
 
@@ -1029,8 +1056,10 @@ Rules:
    input to a hypothesis. No code value blocks acceptance and none triggers an
    automatic rejection; a low or unknown code changes wording and caveats only.
 2. `NEEDS_EVIDENCE` is a real state, not an absence. It is visible in
-   `items[].assessment_state`, `items[].claim_review_state` and
-   `missing[].reason`, and M5 maps it to `NEEDS_EVIDENCE`, never to `REJECTED`.
+   `items[].assessment_state` and `items[].claim_review_state`; a
+   `NEEDS_EVIDENCE` claim is always an item, never a `missing[]` row, because
+   `missing` carries only claims that cannot enter a hypothesis. M5 maps the
+   state to `NEEDS_EVIDENCE`, never to `REJECTED`.
 3. `author_kind=AUTOMATION` remains unused. M5's generator writes hypotheses, not
    ratings; machine-authored ratings need a separate approved spec.
 4. `origin_changed=true` means the origin behind an accepted rating moved after
@@ -1050,6 +1079,10 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
 2. Ratings, origin notes and review notes are workforce text. They are stored,
    returned and audited as data, and the frontend renders them with
    `textContent`, never `innerHTML`. They are not part of the bundle.
+   `origin_key` is the one piece of workforce-entered provenance text the bundle
+   does carry: M5 delimits, labels and length-caps it exactly like a proposition
+   value, and the egress policy decides whether a key that names a customer is
+   admissible (see rule 6).
 3. Corroboration and bundle responses carry identifiers, codes and counts; they
    carry no title, summary, body or claims text. Assessment responses carry the
    analyst rationale and no provider text.
@@ -1193,12 +1226,14 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
     `sha256:2d7d7363dad2ceec01bacf484be693942676a92f41f68399d5d4adeed15ba75f`;
     a new accepted assessment version changes the digest; a `PROPOSED` newer
     version makes the item `NEEDS_EVIDENCE` with `assessment=null`; a rejected
-    claim appears only in `missing` with `reason=REJECTED`.
+    claim appears only in `missing` with `reason=REJECTED`. A claim that moves
+    from `items` to `missing` changes the bundle-level `digest` even though no
+    per-item digest survives it, and `generated_at` never changes either digest.
 39. A bundle response contains no `rationale`, `note`, `title`, `summary`,
-    `body` or `fields_json` keys, carries `schema_version` and `snapshot`, caps
-    at 50 ids, returns `422` for 51 or for an unknown `schema_version`,
-    de-duplicates repeated ids, and gives the same body for an unknown id as for
-    a known id not visible to the caller.
+    `body` or `fields_json` keys, carries `schema_version`, `snapshot` and the
+    bundle `digest`, caps at 50 ids, returns `422` for 51 or for an unknown
+    `schema_version`, de-duplicates repeated ids, and gives the same body for an
+    unknown id as for a known id not visible to the caller.
 40. Route body equals `assessment_bundle(store, ids)` for the same store state;
     an accept interleaved between two bundle reads changes `snapshot` or the
     digest, never produces a mixed item.
@@ -1269,7 +1304,8 @@ so is dropping or skipping one.
 
 A13. The assessment bundle returns accepted inputs only, expresses
 `NEEDS_EVIDENCE` and the reason for every missing claim, excludes free text,
-carries a stable `schema_version`, a `snapshot`, the golden-vector digest and the
+carries a stable `schema_version`, a `snapshot`, the per-item golden-vector
+digest, a bundle-level digest over `{schema_version, items, missing}` and the
 50-claim cap.
 
 A14. `assessment_bundle()` is the single projection: the route is a wrapper, M5

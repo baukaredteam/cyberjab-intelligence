@@ -59,12 +59,12 @@ customer context snapshot assembled by deterministic code.
 
 | Input | Source | Sent to an external model |
 | --- | --- | --- |
-| Claim id and proposition (five normalized fields) | M4 bundle | Yes, as data; values are provider-derived, so each is delimited and labelled |
-| Newest accepted Admiralty pair, confidence, assessment version, `origin_changed` | M4 bundle | Yes |
+| Claim id and proposition (five normalized fields) | M4 bundle | Yes, as data; values are provider-derived, so each is delimited, labelled and length-capped |
+| Admiralty pair of the newest version (present only when that version is `ACCEPTED`; no fallback to an older version), confidence, assessment version, `origin_changed` | M4 bundle | Yes |
 | Counting-effective origin key and `proposition_independent_lines` | M4 bundle | Yes |
 | Evidence id and `evidence_state` | M4 bundle | Id only |
 | Claim and assessment review state, including `NEEDS_EVIDENCE` | M4 bundle | Yes, as a state |
-| Reason for every missing claim (`PROPOSED`, `REJECTED`, `SUPERSEDED`, `TOMBSTONED`, `UNKNOWN`) | M4 bundle `missing[]` | Yes, as a code |
+| Reason for every missing claim (`PROPOSED`, `REJECTED`, `SUPERSEDED`, `UNKNOWN`) | M4 bundle `missing[]` | Yes, as a code |
 | Active PIR id, revision, question, priority | M2 | Yes |
 | Industry, subindustry, geography, technology classes | M1/M2 | Only under the approved egress policy |
 | Inventory revision id, telemetry availability, retention | M2 | Yes, as capability flags |
@@ -75,9 +75,26 @@ customer context snapshot assembled by deterministic code.
 
 The bundle excludes free analyst text by construction. The proposition values it
 does carry are provider-derived strings, so the prompt builder passes them as
-separately delimited data fields and never concatenates them into instruction
-text. The prompt builder uses an allowlist, not a deny-list, so a new M2/M3
-field cannot leak into a prompt by default.
+separately delimited data fields, each truncated to a fixed per-field length cap
+recorded in the prompt template version, and never concatenates them into
+instruction text. `origin_key` is workforce-entered provenance text and is
+delimited, labelled and length-capped the same way; an origin key that names a
+customer is governed by the egress policy, not by the allowlist alone. The
+prompt builder uses an allowlist, not a deny-list, so a new M2/M3 field cannot
+leak into a prompt by default.
+
+A tombstoned claim is reported as `UNKNOWN`, by design: M3's takedown purges the
+claim rows, so a purged claim is indistinguishable from one that never existed
+and M5 must not infer existence from the absence. `assessment=null` with
+`assessment_state` `UNRATED` or `NEEDS_EVIDENCE` is a valid item: it carries no
+Admiralty pair and the generator treats the pair as unknown, reviewable and
+never auto-rejected.
+
+The bundle carries its own `digest` over `{schema_version, items, missing}`,
+excluding `generated_at`. M5's input snapshot digest is that bundle digest
+combined with the customer snapshot digest, so a claim that moves from `items`
+to `missing` changes the input digest and M5 reports `STALE_INPUT`. M5 sends at
+most 50 claim ids per call and batches a larger run.
 
 ## Hypotheses and their dimensions stay independent
 
@@ -104,7 +121,7 @@ claim bundle + customer snapshot
 deterministic gate (eligibility, schema, scope)   --BLOCKED--> no proposal, audited
         |
         v
-input snapshot (canonical JSON + digest)
+input snapshot (canonical JSON + digest: M4 bundle digest + customer snapshot digest)
         |
         v
 generator (mock | approved LLM)
@@ -290,7 +307,11 @@ M4 changes required before M5.4 starts:
    `assessment_bundle(store, claim_ids)` in `backend/shared_intel.py` — and
    M5's generator calls that function directly; the HTTP route is only a
    wrapper. M5 never re-implements the projection and never calls its own
-   HTTP surface.
+   HTTP surface. The bundle carries a top-level `digest` over
+   `{schema_version, items, missing}` excluding `generated_at`; M5's input
+   snapshot digest composes it, so a claim that moves from `items` to `missing`
+   changes the digest and M5 reports `STALE_INPUT`. The 50-id cap applies to the
+   function as well as the route, so M5 batches a larger run.
 2. The explicit rule that `F`/`6`, low reliability and contradictory evidence do
    not block acceptance or cause automatic rejection.
 3. The reservation of `author_kind=AUTOMATION` for a future approved spec; M5
