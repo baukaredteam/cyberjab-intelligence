@@ -504,12 +504,17 @@ class OriginStoreTests(StoreHarness):
             self.accept_origin(proposed["id"], actor="author")
         self.assertEqual((self_review.exception.status, self_review.exception.reason),
                          (403, "SEPARATION_OF_DUTIES"))
+        for decision, note in (("REJECT", "own rejection"),
+                               ("REQUEST_EVIDENCE", "own request")):
+            with self.assertRaises(SharedIntelError) as refused:
+                self.review("author", "ORIGIN", proposed["id"], decision, note)
+            self.assertEqual((refused.exception.status, refused.exception.reason),
+                             (403, "SEPARATION_OF_DUTIES"))
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM reviews WHERE assignment_id=?",
                 (proposed["id"],)).fetchone()[0], 0)
-        self.assertEqual(self.audit_rows("origin.review", "deny")[-1]["detail_code"],
-                         "SEPARATION_OF_DUTIES")
+        self.assertEqual(len(self.audit_rows("origin.review", "deny")), 3)
         self.assertEqual(self.corroboration(claim_a)["independent_lines"], 1)
 
         self.accept_origin(proposed["id"])
