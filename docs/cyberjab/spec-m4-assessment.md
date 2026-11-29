@@ -206,7 +206,8 @@ lineage root does not change because the text changed.
 
 | Column | Type | Constraints |
 | --- | --- | --- |
-| `id` | TEXT | PK, UUID |
+| `sequence` | INTEGER | PRIMARY KEY AUTOINCREMENT; the journal order |
+| `id` | TEXT | NOT NULL, UNIQUE, UUID |
 | `provider_id` | TEXT | NOT NULL, part of the identity |
 | `object_type` | TEXT | NOT NULL, part of the identity |
 | `external_id` | TEXT | NOT NULL, part of the identity |
@@ -215,10 +216,12 @@ lineage root does not change because the text changed.
 | `supersedes_id` | TEXT | NULL, FK `evidence_origin_assignments(id)` |
 | `created_at`, `created_by` | TEXT | NOT NULL |
 
-Index `(provider_id, object_type, external_id, rowid DESC)`. The tuple must
-belong to an existing `evidence_records` row of the installation's provider;
-it is validated in the service, not by a FK, because the tuple is not unique on
-its own. Triggers reject `UPDATE` and `DELETE` (append-only) and reject an
+Index `(provider_id, object_type, external_id, created_at DESC, id)`. `rowid`
+may not appear in an index; ordering uses the explicit `sequence` column, which
+survives `VACUUM` (an implicit `rowid` on a table with a text primary key does
+not). The tuple must belong to an existing `evidence_records` row of the
+installation's provider; it is validated in the service, not by a FK, because
+the tuple is not unique on its own. Triggers reject `UPDATE` and `DELETE` (append-only) and reject an
 insert whose `supersedes_id` names an assignment of another identity.
 
 SQLite cannot express "exactly one effective assignment" as a constraint, so the
@@ -297,7 +300,8 @@ One append-only journal for all three reviewable kinds.
 
 | Column | Type | Constraints |
 | --- | --- | --- |
-| `id` | TEXT | PK, UUID |
+| `sequence` | INTEGER | PRIMARY KEY AUTOINCREMENT; the journal order |
+| `id` | TEXT | NOT NULL, UNIQUE, UUID |
 | `assessment_id` | TEXT | NULL, FK `admiralty_assessments(id)` |
 | `claim_id` | TEXT | NULL, opaque text, validated in the service |
 | `assignment_id` | TEXT | NULL, FK `evidence_origin_assignments(id)` |
@@ -313,10 +317,11 @@ Constraints: exactly one of `assessment_id`, `claim_id` and `assignment_id` is
 set; an index on each subject column; triggers reject `UPDATE`, `DELETE` and
 `from_state = to_state`. No column stores provider text.
 
-Ordering is by `rowid`, not `created_at`: `rowid` is monotonic for an
-append-only table, so two reviews written in the same millisecond still have one
-deterministic winner. `created_at` is display metadata only. The existing
-`shared_audit` uses a declared `sequence` for the same reason.
+Ordering is by `sequence`, not `created_at`: an autoincrement column is
+monotonic for an append-only table and survives `VACUUM`, so two reviews written
+in the same millisecond still have one deterministic winner. `created_at` is
+display metadata only. `shared_audit` already uses a declared `sequence` for the
+same reason.
 
 **Effective review state** is derived: the `to_state` of the newest `reviews`
 row for the subject, else `PROPOSED`. For claims the M3 column
@@ -349,12 +354,13 @@ One table, additive, in the existing `SCHEMA` list
 | `rationale` | TEXT | NOT NULL, 1–2000 chars |
 | `created_at`, `created_by` | TEXT | NOT NULL |
 
-`business_element` must not be `NONE` when `business_impact` is `NOT_MATCHED` or
-`PARTIALLY_MATCHED` (`422 BUSINESS_ELEMENT_REQUIRED`); it must be `NONE` when
-the value is `UNKNOWN`. This is the checkable form of "name the business element
-you judged": applicability and impact are different judgments
-(`docs/cyberjab/spec-m2-customer-context-pir.md:432-488`), and an unqualified
-"not relevant" is not an assessment.
+`business_element` must not be `NONE` when `business_impact` is `MATCHED`,
+`PARTIALLY_MATCHED` or `NOT_MATCHED`: every non-unknown judgment names the
+element it judged. It must be `NONE` when the value is `UNKNOWN`
+(`422 BUSINESS_ELEMENT_REQUIRED` otherwise). This is the checkable form of "name
+the business element you judged": applicability and impact are different
+judgments (`docs/cyberjab/spec-m2-customer-context-pir.md:432-488`), and an
+unqualified "not relevant" is not an assessment.
 
 Triggers reject `UPDATE` and `DELETE`, and reject a second row for one
 assessment. The row is written in the same transaction as the relevance row it
@@ -470,9 +476,10 @@ These rules are normative and each has a test.
    same key share one origin and therefore one line.
 8. Only the newest assignment is displayed; only the newest accepted assignment
    is counted. Superseded and rejected assignments stay readable as history.
-9. An evidence record that is tombstoned, not current, or `LOCKED` contributes
-   no line. An identity whose every record is in that state is `404` for a new
-   assignment.
+9. A record that is tombstoned, not current, or `LOCKED` contributes no line. A
+   tombstoned identity is `404` for a new assignment, like an unknown one; an
+   identity whose records are all `LOCKED` or superseded is `409
+   SUBJECT_NOT_CURRENT`.
 
 ### Independent line count
 
@@ -614,9 +621,11 @@ Additional rules:
    other `409 CONFLICT`, because the transition is checked under
    `BEGIN IMMEDIATE`.
 4. `AUTOMATION` authors cannot review anything; only an active workforce actor
-   can. Neither M4 nor M5 creates an `AUTOMATION` rating, so this is a forward
-   invariant with a test that inserts the row directly into a fixture database.
-   Enabling machine-authored ratings needs a separate approved spec.
+   can. A subject whose `author_kind` is `AUTOMATION` cannot be reviewed by any
+   actor, whatever `created_by` says — the check is on the subject, not only on
+   the reviewer. Neither M4 nor M5 creates an `AUTOMATION` rating, so this is a
+   forward invariant with a test that inserts the row directly into a fixture
+   database. Enabling machine-authored ratings needs a separate approved spec.
 5. A review never changes the recorded rating values, the claim text, the
    assignment or the evidence row. It only appends a journal row.
 6. For a claim subject, "current" means the claim's evidence record is
@@ -637,6 +646,19 @@ Additional rules:
 default, newest first, with optional `state`, `subject_type` (`ADMIRALTY`,
 `CLAIM` or `ORIGIN`), `since`, `until` (inclusive UTC dates on `created_at`),
 `evidence_id`, and `origin` filters. Pagination filters before counting.
+
+"Newest first" is the subject's own `created_at DESC, id`, not a review
+timestamp: a proposed subject may have no review row yet.
+
+A non-newest version is never listed: its review would be refused as
+`NOT_LATEST_VERSION`, and a permanently undecidable row would train reviewers to
+ignore the queue. `state=PROPOSED` therefore means "proposed and newest".
+
+No subject whose target is tombstoned is listed, and none is readable by id:
+that is the same `404` every other route returns, so a takedown is not undone by
+a list endpoint. `GET /intel/assessments` applies the same exclusion; a rating of
+a superseded-but-not-tombstoned record stays listed with
+`evidence_current=false`, because the content still exists.
 
 `origin` filters by the origin the subject resolves to: for a rating or a claim,
 the counting-effective origin of its evidence identity. It is a join, and it is
@@ -666,10 +688,10 @@ disjunction.
 
 | Situation | Code | Refusal code |
 | --- | --- | --- |
-| Missing, inactive or workstation-mode identity | `401` | — |
+| Missing, inactive or workstation-mode identity | `401` | framework shape, no refusal code, not audited |
 | Not a Team Server deployment, self-review | `403` | `DEPLOYMENT_MODE`, `SEPARATION_OF_DUTIES` |
-| Unknown, malformed or foreign id | `404` | — |
-| Tombstoned target or identity, read or write | `404` | — |
+| Unknown, malformed or foreign id at the service | `404` | `NOT_FOUND` |
+| Tombstoned target or identity, read or write | `404` | `NOT_FOUND` |
 | `LOCKED` target, new rating or assignment | `409` | `SUBJECT_NOT_CURRENT` |
 | Target not current (superseded version), new rating | `409` | `SUBJECT_NOT_CURRENT` |
 | Review of a non-newest version | `409` | `NOT_LATEST_VERSION` |
@@ -678,7 +700,8 @@ disjunction.
 | Concurrent duplicate review | `409` | `CONFLICT` |
 | Version or assignment cap reached | `409` | `VERSION_LIMIT`, `ASSIGNMENT_LIMIT` |
 | Origin key exists with different kind or label | `409` | `ORIGIN_KEY_CONFLICT` |
-| Unknown body key, invalid code, missing rationale/element/note, bad limit or date | `422` | `VALIDATION` |
+| Body or query rejected by the framework (unknown key, invalid code, integer credibility, empty rationale, out-of-range limit or date) | `422` | framework shape, no refusal code, not audited |
+| Both target filters supplied; business element missing or forbidden | `422` | `VALIDATION`, `BUSINESS_ELEMENT_REQUIRED` |
 | Seeded origin missing | `503` | `ORIGIN_SEED_MISSING` |
 | Store unavailable or schema version unsupported | `503` | `STORE_UNAVAILABLE` |
 
@@ -688,12 +711,19 @@ rating is refused. Everything about a tombstoned target is `404`.
 
 ### Refusals and audit
 
-A refusal body is `{"detail": "<string>", "reason_code": "<refusal code>"}`. The
-refusal code set is closed: `DEPLOYMENT_MODE`, `SEPARATION_OF_DUTIES`,
-`SUBJECT_NOT_CURRENT`, `NOT_LATEST_VERSION`, `NEW_VERSION_REQUIRED`,
-`ILLEGAL_TRANSITION`, `CONFLICT`, `VERSION_LIMIT`, `ASSIGNMENT_LIMIT`,
-`ORIGIN_KEY_CONFLICT`, `ORIGIN_SEED_MISSING`, `BUSINESS_ELEMENT_REQUIRED`,
-`VALIDATION`, `STORE_UNAVAILABLE`.
+A service-level refusal body is `{"detail": "<string>", "reason_code":
+"<refusal code>"}`. The refusal code set is closed: `DEPLOYMENT_MODE`,
+`SEPARATION_OF_DUTIES`, `NOT_FOUND`, `SUBJECT_NOT_CURRENT`,
+`NOT_LATEST_VERSION`, `NEW_VERSION_REQUIRED`, `ILLEGAL_TRANSITION`, `CONFLICT`,
+`VERSION_LIMIT`, `ASSIGNMENT_LIMIT`, `ORIGIN_KEY_CONFLICT`,
+`ORIGIN_SEED_MISSING`, `BUSINESS_ELEMENT_REQUIRED`, `VALIDATION`,
+`STORE_UNAVAILABLE`.
+
+Two refusals never reach the service and therefore keep FastAPI's own body: a
+`401` from the workforce dependency and a pydantic `422` for a malformed body or
+query. They carry no `reason_code` and are not audited. Changing that shape
+globally would alter M2/M3 bodies, one of which is asserted exactly, so the
+exception is deliberate and narrow.
 
 Every write and every service-level refusal appends one `shared_audit` row:
 
@@ -706,6 +736,10 @@ Every write and every service-level refusal appends one `shared_audit` row:
 | `origin.review` | `REVIEW` | new review id | refusal code on `deny`, `null` on `allow` |
 | `claim.review` | `REVIEW` | new review id | refusal code on `deny`, `null` on `allow` |
 | `assessment.list` (`context_audit`) | `RELEVANCE` | `null` | `null` |
+
+A `404 NOT_FOUND` on a tombstoned or unknown target is audited with
+`entity_id` set to the requested id, so an auditor sees the attempt without a
+route ever confirming existence to the caller.
 
 No audit row contains rationale, note, title, summary or body text — only
 identifiers, action names and codes.
@@ -804,7 +838,7 @@ path is resolved to its identity.
                  "object_value": "T1059"},
  "origins": [{"origin_id": "…", "origin_key": "provider:threadlinqs",
               "origin_kind": "PROVIDER", "evidence_ids": ["…"], "truncated": false}],
- "claims_not_accepted": 2, "claims_on_superseded_records": 1,
+ "excluded": {"claims_not_accepted": 2, "claims_on_superseded_records": 1},
  "truncated": false}
 ```
 
@@ -839,6 +873,7 @@ uniform customer `404`.
 | versions per target | 100, then `409 VERSION_LIMIT` |
 | `GET /intel/assessments` target filters | exactly one of `evidence_id` and `claim_id`; both is `422` |
 | pagination | `limit` 1–100 default 50, `offset` 0–5000 |
+| list responses | `has_more` computed after the same filter, so a capped offset never hides rows silently |
 | `since`/`until` | inclusive UTC dates, range ≤ 366 days |
 | bundle | 1–50 claim ids, de-duplicated first-seen; 51 is `422` |
 
@@ -855,11 +890,12 @@ one-directional and to stop M5 from stitching its own view, M4 adds one
 projection and three invariants.
 
 The contract is a **function**, not a route:
-`assessment_bundle(store, claim_ids)` in `backend/shared_intel.py` returns the
-body described below. The HTTP route is a thin wrapper over it, and M5's backend
-calls the function directly — never HTTP to its own process and never a second
-copy of the reads. A test asserts that the route body equals the function return
-for the same store state.
+`assessment_bundle(store, claim_ids, schema_version="m4.assessment-bundle.v1")`
+in `backend/shared_intel.py` returns the body described below. The HTTP route is
+a thin wrapper over it and passes the requested `schema_version` through
+unchanged; M5's backend calls the function directly — never HTTP to its own
+process and never a second copy of the reads. A test asserts that the route body
+equals the function return for the same store state and version.
 
 ### `GET /intel/assessment-bundles`
 
@@ -869,7 +905,7 @@ accepts 1–50 claim ids and returns:
 ```json
 {"schema_version": "m4.assessment-bundle.v1",
  "generated_at": "2026-11-28T12:00:00+00:00",
- "snapshot": {"reviews_rowid": 412, "assessment_id": "…", "assessment_version": 2},
+ "snapshot": {"reviews_sequence": 412},
  "items": [{"claim_id": "…", "evidence_record_id": "…", "evidence_state": "ACTIVE",
             "proposition": {"subject_type": "THREAT", "subject_value": "TL-2026-0001",
                             "predicate": "uses_technique", "object_type": "TECHNIQUE",
@@ -893,18 +929,27 @@ Rules:
 1. `items` contains claims whose effective review state is `ACCEPTED` or
    `NEEDS_EVIDENCE`. `missing` contains every other requested claim as
    `{claim_id, reason}` with `reason` in `PROPOSED`, `REJECTED`, `SUPERSEDED`,
-   `TOMBSTONED`, `UNKNOWN`. Reason codes only — no text — so M5 can map
-   `NEEDS_EVIDENCE` to `NEEDS_EVIDENCE` and `REJECTED` to a rejected input,
-   which a bare identifier would not allow.
-2. `assessment` is the newest version whose derived review state is `ACCEPTED`.
-   If the newest version is not accepted, the item does not fall back to an
-   older accepted version (its review chain is frozen) and returns
-   `assessment=null`. `assessment_state` is then `NEEDS_EVIDENCE` when any
-   version exists and `UNRATED` when none does. `PROPOSED` and `REJECTED`
-   rating values never appear.
+   `UNKNOWN`. Reason codes only — no text — so M5 can map `NEEDS_EVIDENCE` to
+   `NEEDS_EVIDENCE` and `REJECTED` to a rejected input, which a bare identifier
+   would not allow. There is no `TOMBSTONED` reason: the tombstone deletes the
+   claim rows, so a purged claim is indistinguishable from one that never
+   existed and reports `UNKNOWN`.
+2. `assessment` is the newest version of the target, and only if that version's
+   derived review state is `ACCEPTED`; otherwise `assessment=null`. There is no
+   fallback to an older accepted version — its review chain is frozen.
+   `assessment_state` is then `NEEDS_EVIDENCE` when any version exists and
+   `UNRATED` when none does. `PROPOSED` and `REJECTED` rating values never
+   appear. `origin` is the origin the rating was judged against when
+   `assessment` is present, and the identity's counting-effective origin when it
+   is not; `origin_changed=true` says that recorded origin no longer equals the
+   current counting-effective one. `evidence_state` is always `ACTIVE` for an
+   item today — a `LOCKED` record carries no claims and a superseded one is
+   routed to `missing` — and it is bound in the digest so a future state cannot
+   slip in unannounced.
 3. The bundle carries no `rationale`, `note`, provider title, summary, body or
-   `fields_json`. No evidence ids are returned: the count is the input M5 needs,
-   and 50 claims × 100 origins of ids would be a needless payload.
+   `fields_json`. No origin evidence-id lists are returned: the count is the
+   input M5 needs, and 50 claims times 100 origins of ids would be a needless
+   payload. An item carries only its own `evidence_record_id`.
 4. `proposition_independent_lines` is a property of the proposition, not of the
    claim: two accepted claims on the same proposition report the same number.
 5. `digest` is `"sha256:" + sha256(canonical_json(P))` where `canonical_json` is
@@ -942,26 +987,38 @@ Rules:
    `source_reliability=B`, `information_credibility="3"`,
    `analyst_confidence=MODERATE`, `subject_value=TL-2026-0001`,
    `predicate=uses_technique`, `object_type=TECHNIQUE`,
-   `object_value=T1059`, `subject_type=THREAT`, `claim_review_state=ACCEPTED`,
-   `assessment_review_state=ACCEPTED`, `assessment_state=RATED`,
-   `proposition_independent_lines=1`, `origin_changed=false` and zero excluded
-   counts, the expected value is
-   `sha256:398ca779fc720d82bc3a95a8f27badfa6c4840e823a6910b31e60c519823f0bd`.
-   The test asserts this string, not merely that two requests agree.
+   `object_value=T1059`, `subject_type=THREAT`, `evidence_state=ACTIVE`,
+   `claim_review_state=ACCEPTED`, `assessment_review_state=ACCEPTED`,
+   `assessment_state=RATED`, `proposition_independent_lines=1`,
+   `origin_changed=false` and zero excluded counts, the canonical string is:
+
+   ```text
+   {"analyst_confidence":"MODERATE","assessment_id":"33333333-3333-4333-8333-333333333333","assessment_review_state":"ACCEPTED","assessment_state":"RATED","assessment_version":2,"basis":"DISTINCT_ORIGINS","claim_id":"11111111-1111-4111-8111-111111111111","claim_review_state":"ACCEPTED","evidence_record_id":"22222222-2222-4222-8222-222222222222","evidence_state":"ACTIVE","excluded":{"claims_not_accepted":0,"claims_on_superseded_records":0},"information_credibility":"3","origin_changed":false,"origin_id":"44444444-4444-4444-8444-444444444444","origin_key":"provider:threadlinqs","origin_kind":"PROVIDER","proposition":{"object_type":"TECHNIQUE","object_value":"T1059","predicate":"uses_technique","subject_type":"THREAT","subject_value":"TL-2026-0001"},"proposition_independent_lines":1,"schema_version":"m4.assessment-bundle.v1","source_reliability":"B"}
+   ```
+
+   and the expected digest is
+   `sha256:2d7d7363dad2ceec01bacf484be693942676a92f41f68399d5d4adeed15ba75f`.
+   The test asserts this string, not merely that two requests agree, and it
+   builds the preimage from the twenty bound fields so a bound field added later
+   without a re-hash fails the test instead of silently keeping an old value.
 6. `schema_version` is selected, not guessed. The request may pass it; the
    server answers `422` for a value it does not serve. During a transition a
    server may serve `v1` and `v2` side by side, so an in-flight M5 does not stop
    producing: `schema_version` selects a projection, it is not the endpoint's
    version. Any change to the item shape increments the constant.
-7. Unknown or malformed claim ids are omitted from `items`, listed in `missing`
-   with `reason=UNKNOWN` and return the same body whether the id exists
-   elsewhere or not. Evidence is shared, so this route exposes no customer
-   existence. Duplicate ids are de-duplicated, first-seen order preserved.
+7. Unknown or malformed claim ids are handled differently: a non-UUID value is
+   `422`, because it can never be a real id; a well-formed but unknown UUID is
+   omitted from `items` and listed in `missing` with `reason=UNKNOWN`. Both
+   return the same body whether the id exists elsewhere or not. Evidence is
+   shared, so this route exposes no customer existence. Duplicate ids are
+   de-duplicated, first-seen order preserved.
 8. The projection runs inside one explicit read transaction: `BEGIN`, every
-   read, `COMMIT`. `snapshot` reports the highest `reviews.rowid` and the highest
-   assessment id and version read, so a bundle that spans a concurrent accept is
-   detectable rather than silently mixed. `generated_at` uses the store's
-   `now()` format.
+   read, `COMMIT`. `snapshot` is
+   `{"reviews_sequence": COALESCE(MAX(reviews.sequence), 0)}` read in that same
+   transaction; `0` means no review has ever been written. `generated_at` uses
+   the store's `now()` format. The marker exists so a caller can tell two
+   bundles apart without hashing them; it is not a change detector, because the
+   transaction already gives one consistent view.
 9. The route reads only `intel.db`, writes nothing, calls no model, opens no
    socket, returns `Cache-Control: no-store` and is capped at 50 ids (`422`
    above the cap).
@@ -984,10 +1041,12 @@ Rules:
 M4 adds no free-text channel, but it does carry provider-derived strings:
 
 1. `proposition` values (`subject_value`, `object_value` and the other three key
-   fields) come from the provider and are capped at 300 characters by the M3
-   identity rules. They travel as JSON string values only. M5 must pass them
-   delimited and labelled as data, never concatenated into instruction text.
-   M4 does not interpret them, and no M4 route acts on their content.
+   fields) come from the provider and have **no length bound** in M3 today
+   (`_validate_claims` bounds nothing). M4 stores what the provider supplied,
+   does not truncate it, and returns it as a JSON string of whatever length it
+   is. They are provider-derived data, not instructions: M5 must bound, quote
+   and delimit each value, never concatenate it into instruction text. No M4
+   route interprets their content or acts on it.
 2. Ratings, origin notes and review notes are workforce text. They are stored,
    returned and audited as data, and the frontend renders them with
    `textContent`, never `innerHTML`. They are not part of the bundle.
@@ -1023,7 +1082,8 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
    produce `independent_lines=1`, not `10`.
 6. One analyst alone cannot raise the count: a `PROPOSED` assignment leaves
    `independent_lines` unchanged, and only a second actor's `ACCEPT` changes it.
-   A `REJECTED` assignment changes nothing.
+   A `REJECTED` assignment changes nothing. The author accepting their own
+   assignment returns `403 SEPARATION_OF_DUTIES` and writes no journal row.
 7. A second assignment without `supersedes_id` returns `409` and writes nothing;
    with the correct `supersedes_id` it becomes the display-effective proposal,
    the previous row stays readable, and the count still uses the newest
@@ -1039,10 +1099,10 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
 11. A claim on a superseded evidence version does not contribute, and its
     recorded acceptance is still readable in the claim history.
 12. Tombstoning a record removes its line from a shared proposition and returns
-    `404` for its own corroboration, its ratings, its origins and its bundle
-    entry; rating, assignment and audit rows survive in the store; a scan of
-    every M4 response body finds no substring of the purged `title` or
-    `summary`.
+    `404` for its own corroboration, its ratings and its origins; a claim of the
+    purged identity appears in the bundle `missing` with `reason=UNKNOWN`;
+    rating, assignment and audit rows survive in the store; a scan of every M4
+    response body finds no substring of the purged `title` or `summary`.
 13. A corroboration response contains no `title`, `summary`, `body`, `fields` or
     `rationale` keys and reports `basis=DISTINCT_ORIGINS`; assessment and queue
     responses carry the analyst rationale but no provider title, summary, body or
@@ -1051,7 +1111,9 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
     author, confidence, rationale and audit, and reports
     `review_state=PROPOSED`.
 15. `G`, `0`, `7`, an integer `1`, an empty rationale and an unknown body key
-    each return `422` with `reason_code=VALIDATION`.
+    each return `422` in the framework's own body (no `reason_code`, no audit
+    row); `evidence_id` together with `claim_id` returns `422` with
+    `reason_code=VALIDATION`.
 16. A second rating of the same target without `supersedes_id` returns `409`;
     with the newest version id it creates version 2 and marks the older version
     `latest_version=false`. Reviewing version 1 afterwards returns `409
@@ -1109,12 +1171,18 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
     before count and offset; a malformed customer UUID returns the same `404`
     body as a foreign one, and `offset>5000` or a 367-day range is `422`.
 34. Every review-queue filter (`state`, `subject_type`, `since`, `until`,
-    `evidence_id`, `origin`) returns exactly the expected subjects, and
-    pagination filters before counting.
+    `evidence_id`, `origin`) returns exactly the expected subjects, ordering is
+    `created_at DESC, id`, a tombstoned subject is absent, a non-newest proposed
+    version is absent, pagination filters before counting, and `has_more` is
+    true exactly when another page exists.
 35. Both truncation caps report `truncated=true`: 11 evidence ids on one origin
     and 101 origins.
 36. Every new route returns `401` without a session and `403` in workstation or
-    non-Team-Server mode; no row is written on either path.
+    non-Team-Server mode; no row is written on either path. One audit test walks
+    all six write actions (`admiralty.create`, `admiralty.review`,
+    `origin.create`, `origin.assign`, `origin.review`, `claim.review`) and
+    asserts the exact `entity_type`, `entity_id` shape and `detail_code` for
+    each, plus one `deny` row with its refusal code.
 37. Schema scan: no credential column, no provider text column, no copied
     `title`/`summary` in the M4 tables; no column or response key matches
     `score|average|percent|probability|combined|rating_value`;
@@ -1122,7 +1190,7 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
     and codes only, never rationale or note text.
 38. Two bundle requests for the same accepted inputs return the same `digest`
     and the golden-vector test returns
-    `sha256:398ca779fc720d82bc3a95a8f27badfa6c4840e823a6910b31e60c519823f0bd`;
+    `sha256:2d7d7363dad2ceec01bacf484be693942676a92f41f68399d5d4adeed15ba75f`;
     a new accepted assessment version changes the digest; a `PROPOSED` newer
     version makes the item `NEEDS_EVIDENCE` with `assessment=null`; a rejected
     claim appears only in `missing` with `reason=REJECTED`.
@@ -1135,8 +1203,10 @@ M4 adds no free-text channel, but it does carry provider-derived strings:
     an accept interleaved between two bundle reads changes `snapshot` or the
     digest, never produces a mixed item.
 41. A bundle over a claim whose `subject_value` contains an instruction-like
-    string returns it only as a JSON string value; no M4 route acts on it and
-    the digest is unaffected by its content beyond the value itself.
+    string returns it byte-identically in `proposition.subject_value`, changes no
+    other field, and changes the digest only through that value; no response
+    header, `detail` string or log line contains it, and the frontend renders it
+    as text.
 42. Frontend: `test-evidence-library.cjs`, `test-customer-inventory.cjs`,
     `test-customer-registry.cjs`, `test-pir-management.cjs` and
     `test-top-nav-mssp.cjs` stay green; the new rating and origin fields render;
@@ -1159,7 +1229,7 @@ different active workforce actor accepts it; self-review is refused for every
 decision with a `deny` audit row; a claim has no author and is reviewable by any
 active actor.
 
-A4. The review journal is append-only, ordered by `rowid`, every transition is
+A4. The review journal is append-only, ordered by `sequence`, every transition is
 one of the permitted ones, terminal states are terminal, and a stale or
 concurrent transition returns `409` without a second row.
 
@@ -1191,9 +1261,11 @@ A11. Customer A and customer B cannot read each other's assessments or evidence
 relevance through any new route; shared ratings expose no customer identifier and
 the corroboration count is customer-independent.
 
-A12. `cd backend && python -m unittest discover` reports the same 222 tests,
-2 skipped and 0 failures as `ce28b8d`, and no existing M1/M2/M3 test file is
-edited by M4. Editing an existing test to accommodate M4 is a gate failure.
+A12. `cd backend && python -m unittest discover` reports zero failures and the
+same two platform/fixture skips as `ce28b8d`, with the pre-existing 222 tests
+still passing alongside the new M4 tests; no existing M1/M2/M3 test file is
+edited by M4. Editing an existing test to accommodate M4 is a gate failure, and
+so is dropping or skipping one.
 
 A13. The assessment bundle returns accepted inputs only, expresses
 `NEEDS_EVIDENCE` and the reason for every missing claim, excludes free text,
