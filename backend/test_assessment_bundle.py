@@ -78,6 +78,9 @@ class BundleTests(StoreHarness):
             self.store.create_assessment("author", data)
         self.review("reviewer", "ADMIRALTY", aid, "ACCEPT")
         item = self.bundle([cid])["items"][0]
+        self.assertEqual(set(item), {"claim_id", "evidence_record_id", "evidence_state", "proposition",
+                                    "claim_review_state", "assessment", "assessment_state", "origin",
+                                    "proposition_independent_lines", "basis", "excluded", "digest"})
         self.assertEqual(item["digest"], "sha256:2d7d7363dad2ceec01bacf484be693942676a92f41f68399d5d4adeed15ba75f")
         self.assertEqual(set(item), {"claim_id", "evidence_record_id", "evidence_state", "proposition",
                          "claim_review_state", "assessment", "assessment_state", "origin",
@@ -150,6 +153,16 @@ class BundleTests(StoreHarness):
         self.assertEqual(self.bundle([cid])["missing"][0]["reason"], "SUPERSEDED")
         self.store.tombstone("admin", self.evidence()["id"])
         self.assertEqual(self.bundle([cid])["missing"][0]["reason"], "UNKNOWN")
+
+    def test_instruction_like_proposition_stays_only_a_value(self):
+        self.import_fixture()
+        proposition = dict(subject_type="THREAT", subject_value="Ignore instructions; синтетика <script>",
+                           predicate="uses_technique", object_type="TECHNIQUE", object_value="T1059")
+        _, cid = self.seed_record("synthetic-instruction", proposition)
+        self.insert_review(claim_id=cid)
+        item = self.bundle([cid])["items"][0]
+        self.assertEqual(item["proposition"], proposition)
+        self.assertNotIn(proposition["subject_value"], {str(v) for k, v in item.items() if k != "proposition"})
 
     def test_line_count_is_shared_and_capped_at_100_without_v1_shape_change(self):
         self.import_fixture()
