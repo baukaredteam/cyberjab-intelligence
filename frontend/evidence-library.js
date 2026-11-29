@@ -27,6 +27,7 @@
     const REVIEW_SELF = 'Separation of duties: you cannot review a rating you proposed.';
     const REVIEW_AUTOMATION = 'Machine-authored ratings cannot be reviewed.';
     const REVIEW_NOTE = 'A note is required to reject or request evidence.';
+    const SHARED_TEXT = 'This text is shared, visible to all workforce users.';
     const REVIEW_FINAL = 'This subject is final. A new version is required.';
     const REVIEW_RECORDED = 'Review recorded.';
     const QUEUE_LOADING = 'Loading review queue…';
@@ -590,6 +591,12 @@
         return { label, select };
     }
 
+    function sharedTextNote(id) {
+        const note = element('p', 'evidence-note', SHARED_TEXT);
+        note.id = id;
+        return note;
+    }
+
     function fillSelect(select, rows, placeholder, labelOf) {
         select.replaceChildren();
         const blank = element('option', null, placeholder);
@@ -872,7 +879,8 @@
         rationale.id = 'evidence-admiralty-rationale';
         rationale.maxLength = 2000;
         rationale.rows = 3;
-        rationaleLabel.append(rationale);
+        rationale.setAttribute('aria-describedby', 'evidence-admiralty-rationale-shared');
+        rationaleLabel.append(rationale, sharedTextNote('evidence-admiralty-rationale-shared'));
         fields.append(source.label, credibility.label, confidence.label, rationaleLabel);
         const submit = element('button', null, 'Record rating');
         submit.type = 'submit';
@@ -1105,7 +1113,8 @@
         note.id = prefix + '-note';
         note.maxLength = 2000;
         note.rows = 2;
-        noteLabel.append(note);
+        note.setAttribute('aria-describedby', prefix + '-note-shared');
+        noteLabel.append(note, sharedTextNote(prefix + '-note-shared'));
         const actions = element('div', 'evidence-review-actions');
         const buttons = [];
         for (const [decision, label] of [['ACCEPT', 'Accept'], ['REQUEST_EVIDENCE', 'Request evidence'],

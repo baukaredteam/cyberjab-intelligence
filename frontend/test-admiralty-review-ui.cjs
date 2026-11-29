@@ -333,6 +333,10 @@ async function run() {
     assert.equal(rows[1].children[7].textContent, '—');
     assert.equal(admiralty().querySelector('form.evidence-admiralty-form') !== null, true,
         'a new version can still be proposed');
+    const ratingRationale = get('evidence-admiralty-rationale');
+    assert.equal(ratingRationale.getAttribute('aria-describedby'), 'evidence-admiralty-rationale-shared');
+    assert.equal(get('evidence-admiralty-rationale-shared').textContent,
+        'This text is shared, visible to all workforce users.', 'the rationale is labelled as workforce text');
 
     // --- Version 1, version 2 with supersedes_id, idempotent 200 ------------
     openRow('Created record');
@@ -533,6 +537,10 @@ async function run() {
     assert.equal(get('evidence-queue-items').querySelectorAll('article').length, 4);
 
     const claimForm = queueItemNode('claim-1');
+    const claimNote = claimForm.querySelector('textarea');
+    const claimNoteHint = claimForm.querySelector('#' + claimNote.getAttribute('aria-describedby'));
+    assert.equal(claimNoteHint.textContent, 'This text is shared, visible to all workforce users.',
+        'the review note is labelled as workforce text');
     button(claimForm, 'Request evidence').click();
     assert.equal(claimForm.querySelector('.evidence-queue-item-status').dataset.state, 'error');
     await new Promise(resolve => setTimeout(resolve, 10));
