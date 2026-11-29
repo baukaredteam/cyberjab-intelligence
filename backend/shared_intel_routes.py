@@ -5,11 +5,12 @@ import sqlite3
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 import deployment_config
-from shared_intel import SharedIntel, SharedIntelError
+from shared_intel import REFUSAL_CODES, SharedIntel, SharedIntelError
 
 logger = logging.getLogger("cyberjab.intel")
 
@@ -123,5 +124,111 @@ def build_router(get_current_user, require_admin_user, store=None, fixture_dir=N
     def intel_audit(request: Request, limit: int = Query(100, ge=1, le=100),
                     offset: int = Query(0, ge=0), actor=Depends(admin_actor)):
         return invoke(request, "audit_events", actor, limit, offset)
+
+    def refusal(error):
+        body = {"detail": error.detail}
+        if error.reason in REFUSAL_CODES:
+            body["reason_code"] = error.reason
+        return JSONResponse(status_code=error.status, content=body)
+
+    def m4_actor(request: Request, user=Depends(get_current_user)):
+        if not deployment_config.is_server_mode():
+            request.state.m4_refusal = (403, "Shared intel requires Team Server mode",
+                                        "DEPLOYMENT_MODE")
+        elif not user or user.get("id") == "workstation_user" or user.get("mode") != "server":
+            request.state.m4_refusal = (401, "Verified workforce session required", None)
+        else:
+            request.state.intel_actor = user["id"]
+            return user["id"]
+        return None
+
+    def m4_authorized(request, actor):
+        if actor is not None:
+            return None
+        status, detail, reason = request.state.m4_refusal
+        return refusal(SharedIntelError(status, detail, reason))
+
+    def m4_invoke(request, method, *args):
+        nonlocal store
+        try:
+            if store is None:
+                store = SharedIntel(store_path, fixture_dir=fixtures)
+            return getattr(store, method)(
+                *args, request_id=getattr(request.state, "registry_request_id", None)), None
+        except SharedIntelError as error:
+            return None, refusal(error)
+        except (sqlite3.Error, OSError, RuntimeError) as error:
+            logger.error("Shared intel storage unavailable type=%s", type(error).__name__)
+            return None, refusal(SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE"))
+
+    @router.post("/intel/assessments")
+    def create_assessment(request: Request, body: Any = Body(...), actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        try:
+            data = SharedIntel.validate_assessment_body(body)
+        except SharedIntelError as error:
+            return refusal(error)
+        result, error = m4_invoke(request, "create_assessment", actor, data)
+        if error is not None:
+            return error
+        payload, created = result
+        return JSONResponse(status_code=201 if created else 200, content=payload)
+
+    @router.get("/intel/assessments")
+    def list_assessments(request: Request, evidence_id: Optional[str] = None,
+                         claim_id: Optional[str] = None, state: Optional[str] = None,
+                         limit: Optional[str] = None, offset: Optional[str] = None,
+                         actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        try:
+            filters = SharedIntel.validate_assessment_query(evidence_id, claim_id, state,
+                                                             limit, offset)
+        except SharedIntelError as error:
+            return refusal(error)
+        result, error = m4_invoke(request, "list_assessments", actor, filters)
+        return error if error is not None else result
+
+    @router.get("/intel/assessments/{assessment_id}")
+    def read_assessment(assessment_id: str, request: Request, actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        result, error = m4_invoke(request, "get_assessment", actor, assessment_id)
+        return error if error is not None else result
+
+    @router.get("/intel/reviews")
+    def list_reviews(request: Request, state: Optional[str] = None,
+                     subject_type: Optional[str] = None, since: Optional[str] = None,
+                     until: Optional[str] = None, evidence_id: Optional[str] = None,
+                     origin: Optional[str] = None, limit: Optional[str] = None,
+                     offset: Optional[str] = None, actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        try:
+            filters = SharedIntel.validate_review_query(state, subject_type, since, until,
+                                                         evidence_id, origin, limit, offset)
+        except SharedIntelError as error:
+            return refusal(error)
+        result, error = m4_invoke(request, "list_reviews", actor, filters)
+        return error if error is not None else result
+
+    @router.post("/intel/reviews")
+    def create_review(request: Request, body: Any = Body(...), actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        try:
+            data = SharedIntel.validate_review_body(body)
+        except SharedIntelError as error:
+            return refusal(error)
+        result, error = m4_invoke(request, "review_subject", actor, data)
+        if error is not None:
+            return error
+        return JSONResponse(status_code=201, content=result)
 
     return router
