@@ -21,8 +21,8 @@ Additional review items include grant revocation during queued work, file and ex
 | Boundary | Objects | Enforcement |
 | --- | --- | --- |
 | Workforce | Staff identity, role, customer membership | Reuse upstream team-server identity subject to review. Derive permissions server-side from current grants |
-| Shared | Cleared providers, evidence records and versions, claims, source and claim assessments | Ingest under a provider allowlist. Trace lineage and enforce sharing and retention limits |
-| Customer-private | Customer profile and revisions, PIRs, inventory, relevance, work items, hypotheses, reviews, findings, files and reports | Require grants on every access. Carry the customer ID through storage, indexes, queues, audit and exports |
+| Shared | Cleared providers, evidence records and versions, claims, source and claim assessments, assessment reviews and origin assignments | Ingest under a provider allowlist. Trace lineage and enforce sharing and retention limits |
+| Customer-private | Customer profile and revisions, PIRs, inventory, relevance, work items, hypotheses, hypothesis and validation reviews, findings, files and reports | Require grants on every access. Carry the customer ID through storage, indexes, queues, audit and exports |
 | User-private | Settings and provider keys | Reuse the upstream personal vault subject to review. Keep keys out of logs and model prompts |
 | Restricted | Instance secrets, entitlement and egress configuration | Scope access to authorized administrators and service identities. Audit changes |
 
