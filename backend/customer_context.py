@@ -26,6 +26,8 @@ PIR_STATUSES = ("DRAFT", "SCHEDULED", "ACTIVE", "EXPIRED", "RETIRED")
 PIR_PRIORITIES = ("P1", "P2", "P3")
 APPLICABILITY_VALUES = ("MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN")
 ALIGNMENT_VALUES = ("ALIGNED", "PARTIAL", "NOT_ALIGNED", "UNKNOWN")
+BUSINESS_IMPACT_VALUES = ("MATCHED", "PARTIALLY_MATCHED", "NOT_MATCHED", "UNKNOWN")
+BUSINESS_ELEMENT_VALUES = ("ASSET_CLASS", "PROCESS", "REVENUE", "OBLIGATION", "SAFETY", "NONE")
 SCOPE_COLUMNS = ("telemetry_instance_id", "telemetry_domain_id",
                  "telemetry_log_source_type_id", "telemetry_event_category_id")
 EVIDENCE_FIELDS = ("id", "provider_id", "tool_name", "object_type", "external_id", "version",
@@ -46,6 +48,12 @@ def _canonical_uuid(value):
         return str(UUID(value))
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+def _audit_customer_id(value):
+    if not isinstance(value, str) or not value:
+        return None
+    return _canonical_uuid(value) or value[:64]
 
 
 def _required_uuid(value, detail):
@@ -166,6 +174,10 @@ SCHEMA = [
     "CREATE TRIGGER IF NOT EXISTS relevance_assessments_scope_insert BEFORE INSERT ON relevance_assessments WHEN NOT EXISTS (SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Relevance assessment scope is invalid'); END",
     "CREATE TRIGGER IF NOT EXISTS relevance_assessments_inventory_scope_insert BEFORE INSERT ON relevance_assessments WHEN NEW.inventory_revision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventory_revisions WHERE id=NEW.inventory_revision_id AND customer_id=NEW.customer_id) BEGIN SELECT RAISE(ABORT,'Inventory revision scope is invalid'); END",
     "CREATE TRIGGER IF NOT EXISTS relevance_assessments_supersedes_insert BEFORE INSERT ON relevance_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relevance_assessments s JOIN pir_revisions sr ON sr.id=s.pir_revision_id WHERE s.id=NEW.supersedes_id AND s.customer_id=NEW.customer_id AND sr.pir_id=(SELECT pir_id FROM pir_revisions WHERE id=NEW.pir_revision_id)) BEGIN SELECT RAISE(ABORT,'Superseded assessment is invalid'); END",
+    "CREATE TABLE IF NOT EXISTS business_impact_assessments (assessment_id TEXT PRIMARY KEY REFERENCES relevance_assessments(id), business_impact TEXT NOT NULL CHECK(business_impact IN ('MATCHED','PARTIALLY_MATCHED','NOT_MATCHED','UNKNOWN')), business_element TEXT NOT NULL CHECK(business_element IN ('ASSET_CLASS','PROCESS','REVENUE','OBLIGATION','SAFETY','NONE')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((business_impact='UNKNOWN' AND business_element='NONE') OR (business_impact!='UNKNOWN' AND business_element!='NONE')))",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_business_impact_update BEFORE UPDATE ON business_impact_assessments BEGIN SELECT RAISE(ABORT,'Business impact assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_business_impact_delete BEFORE DELETE ON business_impact_assessments BEGIN SELECT RAISE(ABORT,'Business impact assessments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS relevance_assessments_business_impact_duplicate BEFORE INSERT ON business_impact_assessments WHEN EXISTS (SELECT 1 FROM business_impact_assessments WHERE assessment_id=NEW.assessment_id) BEGIN SELECT RAISE(ABORT,'Business impact assessment already exists'); END",
 ]
 
 # Trusted-writer boundary: a draft insert, an active-pointer swap and a later approval UPDATE cannot
@@ -325,7 +337,7 @@ class CustomerContext:
               decision, reason_code, request_id):
         db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                   (str(uuid4()), actor, action, _canonical_uuid(customer_id) if customer_id else None,
+                   (str(uuid4()), actor, action, _audit_customer_id(customer_id),
                     entity_type, entity_id, revision, decision, reason_code, request_id, self.now()))
 
     def run(self, actor, action, operation, customer_id=None, entity_type="none",
@@ -344,7 +356,8 @@ class CustomerContext:
                 return result
         except RegistryError as error:
             self._deny_customer_not_found(actor, action, entity_type, entity_id, revision, request_id,
-                                          "CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
+                                          customer_id=customer_id,
+                                          reason="CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
             raise
         except ContextError as error:
             if audit_fields:
@@ -356,10 +369,11 @@ class CustomerContext:
             raise
 
     def _deny_customer_not_found(self, actor, action, entity_type, entity_id, revision, request_id,
-                                 reason="CUSTOMER_NOT_FOUND"):
+                                 customer_id=None, reason="CUSTOMER_NOT_FOUND"):
         with self.connect() as db:
-            self.audit(db, actor, action, None, entity_type, entity_id, revision,
-                       "deny", reason, request_id)
+            self.audit(db, actor, action, customer_id, entity_type,
+                       entity_id if entity_id is not None else customer_id,
+                       revision, "deny", reason, request_id)
 
     # --- QRadar instance dictionary -------------------------------------
 
@@ -1261,16 +1275,38 @@ class CustomerContext:
                 scope_fields[column] = identifier(scope.get(key), "telemetry_scope." + key)
             scope_fields["telemetry_event_category_id"] = optional(
                 scope.get("event_category_id"), "telemetry_scope.event_category_id")
+        impact = body.get("business_impact")
+        element = body.get("business_element")
+        impact_rationale = body.get("business_impact_rationale")
+        business_impact = None
+        if impact is None:
+            if element is not None:
+                raise ContextError(422, "Business element requires business impact",
+                                   "BUSINESS_ELEMENT_REQUIRED")
+            if impact_rationale is not None:
+                raise ContextError(422, "Business impact rationale requires business impact",
+                                   "VALIDATION")
+        else:
+            if impact not in BUSINESS_IMPACT_VALUES:
+                raise ContextError(422, "Invalid business_impact", "VALIDATION")
+            if element not in BUSINESS_ELEMENT_VALUES or (impact == "UNKNOWN") != (element == "NONE"):
+                raise ContextError(422, "Business element is required for this business impact",
+                                   "BUSINESS_ELEMENT_REQUIRED")
+            business_impact = {"business_impact": impact, "business_element": element,
+                               "business_impact_rationale": _text(
+                                   impact_rationale, "business_impact_rationale", 2000)}
         return {"applicability": applicability, "pir_alignment": alignment,
                 "telemetry_feasibility": feasibility,
                 "rationale": _text(body.get("rationale"), "rationale", 2000),
-                "supersedes_id": optional(body.get("supersedes_id"), "supersedes_id"), **scope_fields}
+                "supersedes_id": optional(body.get("supersedes_id"), "supersedes_id"),
+                "business_impact": business_impact, **scope_fields}
 
     @staticmethod
     def _relevance_payload(body):
         body = _mapping(body, "relevance assessment", {
             "claim_id", "evidence_record_id", "pir_revision_id", "applicability", "pir_alignment",
-            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
+            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope",
+            "business_impact", "business_element", "business_impact_rationale"})
 
         def reference(value, label):
             if value is None:
@@ -1366,6 +1402,26 @@ class CustomerContext:
         return {"applicability": applicability, "pir_alignment": alignment,
                 "telemetry_feasibility": feasibility}, overall, codes, inventory_state
 
+    @staticmethod
+    def _business_impact_view(db, assessment_id):
+        row = db.execute("SELECT business_impact,business_element FROM business_impact_assessments "
+                         "WHERE assessment_id=?", (assessment_id,)).fetchone()
+        if row is None:
+            return {"recorded": None, "effective": "UNKNOWN",
+                    "reason_code": "BUSINESS_IMPACT_UNRECORDED", "business_element": "NONE"}
+        return {"recorded": row["business_impact"], "effective": row["business_impact"],
+                "reason_code": None, "business_element": row["business_element"]}
+
+    @staticmethod
+    def _assessment_overall(overall, business_impact):
+        if overall == "UNKNOWN" or business_impact == "UNKNOWN":
+            return "UNKNOWN"
+        if overall == "NOT_MATCHED":
+            return "NOT_MATCHED"
+        if overall == "MATCHED" and business_impact == "MATCHED":
+            return "MATCHED"
+        return "PARTIALLY_MATCHED"
+
     def _relevance_views(self, db, rows, pir):
         current = self._current_verified(db, pir["customer_id"])
         revisions = {revision["id"]: revision for revision in db.execute(
@@ -1376,6 +1432,7 @@ class CustomerContext:
             active = (revision is not None and pir["active_revision_id"] == revision["id"]
                       and self._pir_status(pir, revision) == "ACTIVE")
             effective, overall, codes, inventory_state = self._relevance_effective(db, row, current, active)
+            business_impact = self._business_impact_view(db, row["id"])
             items.append({
                 "id": row["id"], "customer_id": row["customer_id"],
                 "pir_revision_id": row["pir_revision_id"],
@@ -1388,6 +1445,8 @@ class CustomerContext:
                              "telemetry_feasibility": row["telemetry_feasibility"]},
                 "effective": effective, "overall": overall,
                 "reason_code": codes[0] if codes else None, "reason_codes": codes,
+                "business_impact": business_impact,
+                "assessment_overall": self._assessment_overall(overall, business_impact["effective"]),
                 "created_at": row["created_at"], "created_by": row["created_by"]})
         return items
 
@@ -1417,6 +1476,7 @@ class CustomerContext:
         active = (pir["active_revision_id"] == revision["id"]
                   and self._pir_status(pir, revision) == "ACTIVE")
         codes = self._relevance_effective(db, recorded, current, active)[2]
+        created_at = self.now()
         db.execute("INSERT INTO relevance_assessments(id,customer_id,pir_revision_id,evidence_record_id,"
                    "claim_id,applicability,pir_alignment,telemetry_feasibility,rationale,"
                    "inventory_revision_id,reason_code,supersedes_id,telemetry_instance_id,"
@@ -1428,7 +1488,14 @@ class CustomerContext:
                     current["id"] if current is not None else None, codes[0] if codes else None,
                     fields["supersedes_id"], fields["telemetry_instance_id"],
                     fields["telemetry_domain_id"], fields["telemetry_log_source_type_id"],
-                    fields["telemetry_event_category_id"], self.now(), actor))
+                    fields["telemetry_event_category_id"], created_at, actor))
+        business_impact = fields.get("business_impact")
+        if business_impact is not None:
+            db.execute("INSERT INTO business_impact_assessments(assessment_id,business_impact,"
+                       "business_element,rationale,created_at,created_by) VALUES(?,?,?,?,?,?)",
+                       (assessment_id, business_impact["business_impact"],
+                        business_impact["business_element"],
+                        business_impact["business_impact_rationale"], created_at, actor))
         audit_fields.update(entity_id=assessment_id, revision=revision["revision"])
         row = db.execute("SELECT * FROM relevance_assessments WHERE id=?", (assessment_id,)).fetchone()
         return self._relevance_views(db, [row], pir)[0]
@@ -1463,7 +1530,8 @@ class CustomerContext:
     def _evidence_relevance_payload(body):
         body = _mapping(body, "evidence relevance assessment", {
             "pir_id", "pir_revision_id", "applicability", "pir_alignment",
-            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope"})
+            "telemetry_feasibility", "rationale", "supersedes_id", "telemetry_scope",
+            "business_impact", "business_element", "business_impact_rationale"})
         pir_id = _canonical_uuid(body.get("pir_id"))
         if pir_id is None:
             raise ContextError(422, "Invalid pir_id", "VALIDATION")
@@ -1543,6 +1611,73 @@ class CustomerContext:
             return {"items": self._relevance_views(db, rows, pir), "total": total}
         return self.run(actor, "relevance.list", read, customer_id=customer_id,
                         entity_type="pir_revision", request_id=request_id, audit_fields=audit_fields)
+
+    @staticmethod
+    def _assessment_list_filters(since, until, recorded, effective, limit, offset):
+        since, until = _iso_date(since), _iso_date(until)
+        if since is not None and until is not None:
+            span = (date.fromisoformat(until) - date.fromisoformat(since)).days
+            if span < 0 or span > 366:
+                raise ContextError(422, "Invalid date range", "VALIDATION")
+        for value, label in ((recorded, "business_impact_recorded"),
+                             (effective, "business_impact_effective")):
+            if value is not None and value not in BUSINESS_IMPACT_VALUES:
+                raise ContextError(422, "Invalid " + label, "VALIDATION")
+        if (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100
+                or not isinstance(offset, int) or isinstance(offset, bool)
+                or not 0 <= offset <= 5000):
+            raise ContextError(422, "Invalid pagination", "VALIDATION")
+        return since, until
+
+    def list_customer_assessments(self, actor, customer_id, since=None, until=None,
+                                  business_impact_recorded=None,
+                                  business_impact_effective=None, limit=50, offset=0,
+                                  request_id=None):
+        since, until = self._assessment_list_filters(
+            since, until, business_impact_recorded, business_impact_effective, limit, offset)
+
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            predicate = (" FROM relevance_assessments s "
+                         "JOIN pir_revisions r ON r.id=s.pir_revision_id "
+                         "JOIN pirs p ON p.id=r.pir_id "
+                         "LEFT JOIN business_impact_assessments b ON b.assessment_id=s.id "
+                         "WHERE p.customer_id=?")
+            params = [customer]
+            if since is not None:
+                predicate += " AND substr(s.created_at,1,10) >= ?"
+                params.append(since)
+            if until is not None:
+                predicate += " AND substr(s.created_at,1,10) <= ?"
+                params.append(until)
+            if business_impact_recorded is not None:
+                predicate += " AND b.business_impact=?"
+                params.append(business_impact_recorded)
+            if business_impact_effective is not None:
+                if business_impact_effective == "UNKNOWN":
+                    predicate += " AND (b.business_impact IS NULL OR b.business_impact='UNKNOWN')"
+                else:
+                    predicate += " AND b.business_impact=?"
+                    params.append(business_impact_effective)
+            total = db.execute("SELECT count(*)" + predicate, params).fetchone()[0]
+            rows = db.execute("SELECT s.*" + predicate +
+                              " ORDER BY s.created_at DESC, s.id LIMIT ? OFFSET ?",
+                              (*params, limit, offset)).fetchall()
+            revision_pirs = {row["id"]: row["pir_id"] for row in db.execute(
+                "SELECT r.id,r.pir_id FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id "
+                "WHERE p.customer_id=?", (customer,))}
+            pirs = {row["id"]: row for row in db.execute(
+                "SELECT * FROM pirs WHERE customer_id=?", (customer,))}
+            items = []
+            for row in rows:
+                pir = pirs.get(revision_pirs.get(row["pir_revision_id"]))
+                if pir is not None:
+                    items.append(self._relevance_views(db, [row], pir)[0])
+            return {"items": items, "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + len(items) < total}
+        return self.run(actor, "assessment.list", read, customer_id=customer_id,
+                        entity_type="RELEVANCE", request_id=request_id)
 
     # --- Capabilities and audit -----------------------------------------
 
