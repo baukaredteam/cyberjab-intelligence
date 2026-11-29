@@ -21,15 +21,6 @@ FIXED_NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 FORBIDDEN = ("score", "average", "percent", "probability", "combined", "rating_value")
 
 
-def rating_body(evidence_id, reliability="B", credibility="2", confidence="MODERATE",
-                rationale="vendor report repeated by the provider", **extra):
-    body = {"evidence_record_id": evidence_id, "source_reliability": reliability,
-            "information_credibility": credibility, "analyst_confidence": confidence,
-            "rationale": rationale}
-    body.update(extra)
-    return body
-
-
 def review_body(subject_type, subject_id, decision, reason_code=None, note=None):
     return {"subject_type": subject_type, "subject_id": subject_id, "decision": decision,
             "reason_code": reason_code, "note": note}
@@ -50,14 +41,21 @@ class AdmiraltyStoreTests(unittest.TestCase):
     def evidence(self, index=0):
         return self.store.list_evidence("analyst")["items"][index]
 
-    def create(self, actor="author", **kwargs):
-        body = SharedIntel.validate_assessment_body(rating_body(self.evidence()["id"], **kwargs))
-        return self.store.create_assessment(actor, body)
+    def create(self, actor="author", evidence_id=None, claim_id=None, **kwargs):
+        if evidence_id is None and claim_id is None:
+            evidence_id = self.evidence()["id"]
+        data = {"evidence_record_id": evidence_id, "claim_id": claim_id,
+                "source_reliability": kwargs.pop("reliability", "B"),
+                "information_credibility": kwargs.pop("credibility", "2"),
+                "analyst_confidence": kwargs.pop("confidence", "MODERATE"),
+                "rationale": kwargs.pop("rationale", "vendor report repeated by the provider"),
+                "supersedes_id": kwargs.pop("supersedes_id", None)}
+        assert not kwargs, kwargs
+        return self.store.create_assessment(actor, data)
 
     def review(self, actor, subject_type, subject_id, decision, note=None, reason_code=None):
-        data = SharedIntel.validate_review_body(
-            review_body(subject_type, subject_id, decision, reason_code, note))
-        return self.store.review_subject(actor, data)
+        return self.store.review_subject(actor, review_body(
+            subject_type, subject_id, decision, reason_code, note))
 
     def audit_rows(self, action=None, decision=None):
         with sqlite3.connect(self.path) as db:
@@ -124,29 +122,6 @@ class AdmiraltyStoreTests(unittest.TestCase):
         for key in ("title", "summary", "body", "fields"):
             self.assertNotIn('"' + key + '"', rendered)
 
-    # -- scenario 15 (validator half; HTTP asserts the status) -------------
-
-    def test_invalid_codes_rationale_and_unknown_key_are_validation(self):
-        self.import_fixture()
-        evidence_id = self.evidence()["id"]
-        invalid = [
-            rating_body(evidence_id, reliability="G"),
-            rating_body(evidence_id, credibility="0"),
-            rating_body(evidence_id, credibility="7"),
-            rating_body(evidence_id, credibility=1),
-            rating_body(evidence_id, rationale="   "),
-            {**rating_body(evidence_id), "author_kind": "AUTOMATION"},
-            {**rating_body(evidence_id), "created_by": "someone"},
-        ]
-        for body in invalid:
-            with self.assertRaises(SharedIntelError) as raised:
-                SharedIntel.validate_assessment_body(body)
-            self.assertEqual(raised.exception.status, 422)
-            self.assertEqual(raised.exception.reason, "VALIDATION")
-        with self.assertRaises(SharedIntelError):
-            SharedIntel.validate_assessment_body(
-                {**rating_body(evidence_id), "claim_id": str(uuid4())})
-
     # -- scenario 16 -------------------------------------------------------
 
     def test_version_two_requires_the_newest_id_and_freezes_version_one(self):
@@ -166,8 +141,9 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertEqual(second["version"], 2)
         self.assertEqual(second["review_state"], "PROPOSED")
 
-        history = self.store.list_assessments("analyst", SharedIntel.validate_assessment_query(
-            self.evidence()["id"], None, None, None, None))
+        history = self.store.list_assessments("analyst", {
+            "evidence_record_id": self.evidence()["id"], "claim_id": None, "state": None,
+            "limit": 50, "offset": 0})
         self.assertEqual([item["version"] for item in history["items"]], [2, 1])
         self.assertEqual([item["latest_version"] for item in history["items"]], [True, False])
 
@@ -222,15 +198,9 @@ class AdmiraltyStoreTests(unittest.TestCase):
 
     # -- scenario 19 -------------------------------------------------------
 
-    def test_note_is_required_and_a_repeat_request_is_an_illegal_transition(self):
+    def test_repeat_request_is_an_illegal_transition(self):
         self.import_fixture()
         rating, _ = self.create()
-        for decision in ("REJECT", "REQUEST_EVIDENCE"):
-            with self.assertRaises(SharedIntelError) as missing:
-                SharedIntel.validate_review_body(
-                    review_body("ADMIRALTY", rating["id"], decision))
-            self.assertEqual((missing.exception.status, missing.exception.reason),
-                             (422, "VALIDATION"))
         self.review("second", "ADMIRALTY", rating["id"], "REQUEST_EVIDENCE",
                     "need the primary sample")
         with self.assertRaises(SharedIntelError) as repeated:
@@ -270,8 +240,8 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertEqual(self.audit_rows("admiralty.create", "deny")[0]["detail_code"],
                          "SUBJECT_NOT_CURRENT")
 
-        self.store = SharedIntel(Path(self.temp.name) / "second.db",
-                                 fixture_dir=self.fixtures)
+        self.path = Path(self.temp.name) / "second.db"
+        self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
         self.import_fixture()
         old = self.evidence()["id"]
         old_rating, _ = self.create(rationale="rating the first version")
@@ -279,9 +249,8 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.import_fixture()
         new = self.evidence()["id"]
         self.assertNotEqual(old, new)
-        old_body = SharedIntel.validate_assessment_body(rating_body(old))
         with self.assertRaises(SharedIntelError) as superseded:
-            self.store.create_assessment("author", old_body)
+            self.create(evidence_id=old)
         self.assertEqual((superseded.exception.status, superseded.exception.reason),
                          (409, "SUBJECT_NOT_CURRENT"))
         kept = self.store.get_assessment("analyst", old_rating["id"])
@@ -292,10 +261,15 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.store.tombstone("admin", new)
         with self.assertRaises(SharedIntelError) as tombstoned:
             self.store.get_assessment("analyst", old_rating["id"])
-        self.assertEqual(tombstoned.exception.status, 404)
+        self.assertEqual((tombstoned.exception.status, tombstoned.exception.reason),
+                         (404, "NOT_FOUND"))
         with self.assertRaises(SharedIntelError) as gone:
-            self.store.create_assessment("author", old_body)
-        self.assertEqual(gone.exception.status, 404)
+            self.create(evidence_id=old)
+        self.assertEqual((gone.exception.status, gone.exception.reason),
+                         (404, "NOT_FOUND"))
+        denied = self.audit_rows("admiralty.create", "deny")
+        self.assertEqual(denied[-1]["entity_id"], old)
+        self.assertEqual(denied[-1]["detail_code"], "NOT_FOUND")
 
     # -- scenario 23 -------------------------------------------------------
 
@@ -314,8 +288,9 @@ class AdmiraltyStoreTests(unittest.TestCase):
                                         (claim["id"],)).fetchone()[0], 1)
         allow = self.audit_rows("claim.review", "allow")
         self.assertEqual(len(allow), 1)
-        queue = self.store.list_reviews("analyst", SharedIntel.validate_review_query(
-            "ACCEPTED", "CLAIM", None, None, None, None, None, None))
+        queue = self.store.list_reviews("analyst", {
+            "state": "ACCEPTED", "subject_type": "CLAIM", "since": None, "until": None,
+            "evidence_record_id": None, "origin": None, "limit": 50, "offset": 0})
         item = queue["items"][0]
         self.assertEqual(item["subject_type"], "CLAIM")
         self.assertIsNone(item["author_id"])
@@ -362,33 +337,26 @@ class AdmiraltyStoreTests(unittest.TestCase):
 
     # -- scenario 26 -------------------------------------------------------
 
-    def test_equal_timestamps_derive_state_from_the_later_rowid(self):
+    def test_equal_timestamps_derive_state_from_the_later_sequence(self):
         self.import_fixture()
         self.store._now = lambda: FIXED_NOW
-        rating, _ = self.create(rationale="rowid ordering")
+        rating, _ = self.create(rationale="sequence ordering")
         first = self.review("second", "ADMIRALTY", rating["id"], "REQUEST_EVIDENCE",
                             "need primary sample")
         second = self.review("third", "ADMIRALTY", rating["id"], "ACCEPT")
         self.assertEqual(first["created_at"], second["created_at"])
-        self.assertLess(self.review_rowid(first["id"]), self.review_rowid(second["id"]))
+        self.assertLess(first["sequence"], second["sequence"])
+        self.assertEqual(self.store.get_assessment("analyst", rating["id"])["review_state"],
+                         "ACCEPTED")
+        with sqlite3.connect(self.path) as db:
+            db.execute("VACUUM")
         self.assertEqual(self.store.get_assessment("analyst", rating["id"])["review_state"],
                          "ACCEPTED")
 
-    def review_rowid(self, review_id):
-        with sqlite3.connect(self.path) as db:
-            return db.execute("SELECT rowid FROM reviews WHERE id=?", (review_id,)).fetchone()[0]
-
     # -- limits ------------------------------------------------------------
 
-    def test_version_limit_and_text_boundaries(self):
+    def test_version_limit(self):
         self.import_fixture()
-        boundary = self.create(rationale="r" * 2000)
-        self.assertEqual(boundary[0]["version"], 1)
-        with self.assertRaises(SharedIntelError) as too_long:
-            self.create(rationale="r" * 2001)
-        self.assertEqual((too_long.exception.status, too_long.exception.reason),
-                         (422, "VALIDATION"))
-
         evidence_id = self.evidence()["id"]
         with sqlite3.connect(self.path) as db:
             origin = db.execute("SELECT id FROM evidence_origins WHERE origin_key=?",
@@ -408,16 +376,8 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertEqual(self.audit_rows("admiralty.create", "deny")[-1]["detail_code"],
                          "VERSION_LIMIT")
 
-    def test_note_boundary_and_missing_origin_seed(self):
+    def test_missing_origin_seed(self):
         self.import_fixture()
-        rating, _ = self.create()
-        self.review("second", "ADMIRALTY", rating["id"], "REQUEST_EVIDENCE",
-                    "n" * 2000)
-        with self.assertRaises(SharedIntelError) as too_long:
-            SharedIntel.validate_review_body(
-                review_body("ADMIRALTY", rating["id"], "REJECT", note="n" * 2001))
-        self.assertEqual(too_long.exception.reason, "VALIDATION")
-
         self.path = Path(self.temp.name) / "seedless.db"
         self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
         self.import_fixture()
@@ -469,6 +429,15 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertIsNotNone(reopened.evidence_provenance(before["evidence_records"][0][0]))
 
     # -- scenario 37: schema and audit ------------------------------------
+
+    def test_reviews_uses_a_declared_sequence_not_an_implicit_rowid(self):
+        with sqlite3.connect(self.path) as db:
+            sql = db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='reviews'"
+            ).fetchone()[0]
+        self.assertIn("sequence INTEGER PRIMARY KEY AUTOINCREMENT", sql)
+        self.assertIn("id TEXT NOT NULL UNIQUE", sql)
+        self.assertNotIn("id TEXT PRIMARY KEY", sql)
 
     def test_schema_has_no_score_columns_and_credibility_is_text(self):
         self.import_fixture()

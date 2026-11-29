@@ -1,6 +1,6 @@
 """CTI-56 M4.1 HTTP boundary tests: auth, status matrix, queue and concurrency.
 
-Scenarios 15-21, 23, 36 and the response half of 37 from
+Scenarios 15-21, 23, 34, 36 and the response half of 37 from
 docs/cyberjab/spec-m4-assessment.md. The concurrency test runs a real uvicorn
 server, not only the in-process TestClient.
 """
@@ -156,42 +156,81 @@ class AdmiraltyHttpTests(unittest.TestCase):
 
     # -- scenario 15 -------------------------------------------------------
 
-    def test_invalid_body_values_return_the_closed_refusal_shape(self):
+    def test_framework_validation_has_no_refusal_code_and_no_audit(self):
         self.import_fixture()
         evidence_id = self.evidence_id()
+        claim_id = self.claim_id()
+        before = self.audit_count()
         bodies = [
             rating_body(evidence_id, reliability="G"),
             rating_body(evidence_id, credibility="0"),
             rating_body(evidence_id, credibility="7"),
             rating_body(evidence_id, credibility=1),
             rating_body(evidence_id, rationale=""),
+            rating_body(evidence_id, rationale="   "),
             {**rating_body(evidence_id), "unknown_key": "x"},
             {**rating_body(evidence_id), "author_kind": "AUTOMATION"},
             {**rating_body(evidence_id), "claim_id": str(uuid4())},
+            {key: value for key, value in rating_body(evidence_id).items()
+             if key != "evidence_record_id"},
             rating_body(evidence_id, supersedes_id="not-a-uuid"),
         ]
         for body in bodies:
             response = self.client.post("/api/mssp/intel/assessments", headers=self.author,
                                         json=body)
             self.assertEqual(response.status_code, 422, response.text)
-            self.assertEqual(response.json()["reason_code"], "VALIDATION")
-            self.assertIsInstance(response.json()["detail"], str)
+            self.assertNotIn("reason_code", response.json())
+            self.assertIsInstance(response.json()["detail"], list)
+        self.assertEqual(self.audit_count(), before)
         self.assertEqual(self.assessment_count(), 0)
+
+        boundary = self.post_rating(rationale="r" * 2000)
+        self.assertEqual(boundary.status_code, 201, boundary.text)
+        too_long = self.post_rating(rationale="r" * 2001)
+        self.assertEqual(too_long.status_code, 422)
+        self.assertNotIn("reason_code", too_long.json())
+
+        both = self.client.get(
+            "/api/mssp/intel/assessments?evidence_id=" + evidence_id + "&claim_id=" + claim_id,
+            headers=self.author)
+        self.assertEqual(both.status_code, 422)
+        self.assertEqual(both.json()["reason_code"], "VALIDATION")
+        self.assertEqual(self.audit_count(), before + 1)
 
     def test_review_note_and_decision_validation(self):
         self.import_fixture()
         rating = self.post_rating().json()
-        without_note = self.client.post(
-            "/api/mssp/intel/reviews", headers=self.reviewer,
-            json={"subject_type": "ADMIRALTY", "subject_id": rating["id"],
-                  "decision": "REJECT"})
-        self.assertEqual(without_note.status_code, 422)
-        self.assertEqual(without_note.json()["reason_code"], "VALIDATION")
-        bad_decision = self.post_review("ADMIRALTY", rating["id"], "MAYBE")
-        self.assertEqual(bad_decision.status_code, 422)
-        bad_reason = self.post_review("ADMIRALTY", rating["id"], "REJECT",
-                                      note="note", reason_code="FREE_TEXT")
-        self.assertEqual(bad_reason.status_code, 422)
+        before = self.audit_count()
+        bodies = [
+            {"subject_type": "ADMIRALTY", "subject_id": rating["id"],
+             "decision": "REJECT"},
+            {"subject_type": "ADMIRALTY", "subject_id": rating["id"],
+             "decision": "REQUEST_EVIDENCE", "note": ""},
+            {"subject_type": "ADMIRALTY", "subject_id": rating["id"],
+             "decision": "MAYBE"},
+            {"subject_type": "ADMIRALTY", "subject_id": rating["id"],
+             "decision": "REJECT", "note": "note", "reason_code": "FREE_TEXT"},
+            {"subject_type": "ORIGIN", "subject_id": rating["id"],
+             "decision": "ACCEPT"},
+            {"subject_type": "ADMIRALTY", "subject_id": "x" * 37,
+             "decision": "ACCEPT"},
+        ]
+        for body in bodies:
+            response = self.client.post("/api/mssp/intel/reviews", headers=self.reviewer,
+                                        json=body)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertNotIn("reason_code", response.json())
+            self.assertIsInstance(response.json()["detail"], list)
+        self.assertEqual(self.audit_count(), before)
+        self.assertEqual(self.review_count(), 0)
+
+        accepted = self.post_review("ADMIRALTY", rating["id"], "REQUEST_EVIDENCE",
+                                    note="n" * 2000)
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        too_long = self.post_review("ADMIRALTY", rating["id"], "REJECT",
+                                    note="n" * 2001)
+        self.assertEqual(too_long.status_code, 422)
+        self.assertNotIn("reason_code", too_long.json())
 
     # -- limits and target filters ----------------------------------------
 
@@ -206,20 +245,34 @@ class AdmiraltyHttpTests(unittest.TestCase):
         self.assertEqual(both.json()["reason_code"], "VALIDATION")
         neither = self.client.get(base, headers=self.author)
         self.assertEqual(neither.status_code, 422)
+        self.assertEqual(neither.json()["reason_code"], "VALIDATION")
         for query in ("?evidence_id=%s&offset=5001" % evidence_id,
                       "?evidence_id=%s&limit=101" % evidence_id,
                       "?evidence_id=%s&limit=0" % evidence_id,
                       "?evidence_id=%s&offset=-1" % evidence_id):
             response = self.client.get(base + query, headers=self.author)
             self.assertEqual(response.status_code, 422, query)
-            self.assertEqual(response.json()["reason_code"], "VALIDATION")
+            self.assertNotIn("reason_code", response.json())
+            self.assertIsInstance(response.json()["detail"], list)
         range_ = self.client.get(
             "/api/mssp/intel/reviews?since=2025-01-01&until=2026-01-03", headers=self.author)
         self.assertEqual(range_.status_code, 422)
+        self.assertNotIn("reason_code", range_.json())
+        bad_date = self.client.get(
+            "/api/mssp/intel/reviews?since=not-a-date", headers=self.author)
+        self.assertEqual(bad_date.status_code, 422)
+        self.assertNotIn("reason_code", bad_date.json())
+        bad_state = self.client.get(base + "?evidence_id=%s&state=MAYBE" % evidence_id,
+                                    headers=self.author)
+        self.assertEqual(bad_state.status_code, 422)
+        self.assertNotIn("reason_code", bad_state.json())
         long_claim = self.client.get(base + "?claim_id=" + "a" * 37, headers=self.author)
         self.assertEqual(long_claim.status_code, 422)
+        self.assertNotIn("reason_code", long_claim.json())
         malformed_claim = self.client.get(base + "?claim_id=not-a-uuid", headers=self.author)
         self.assertEqual(malformed_claim.status_code, 404)
+        self.assertEqual(malformed_claim.json(),
+                         {"detail": "NOT_FOUND", "reason_code": "NOT_FOUND"})
 
     # -- create, version and detail ---------------------------------------
 
@@ -322,6 +375,68 @@ class AdmiraltyHttpTests(unittest.TestCase):
         self.assertIsNone(item["author_id"])
         self.assertEqual(item["claim_id"], claim_id)
 
+    # -- list pagination: has_more after the same filters -----------------
+
+    def test_queue_filters_and_has_more_after_filters(self):
+        self.import_fixture("threat-techniques-iocs")
+        evidence_id = self.evidence_id()
+        first = self.post_rating(rationale="version one")
+        self.assertEqual(first.status_code, 201, first.text)
+        second = self.post_rating(rationale="version two",
+                                  supersedes_id=first.json()["id"])
+        self.assertEqual(second.status_code, 201, second.text)
+
+        base = "/api/mssp/intel/assessments?evidence_id=" + evidence_id
+        page = self.client.get(base + "&limit=1", headers=self.author).json()
+        self.assertEqual((page["total"], len(page["items"]), page["has_more"]),
+                         (2, 1, True))
+        last = self.client.get(base + "&limit=1&offset=1", headers=self.author).json()
+        self.assertEqual((last["total"], len(last["items"]), last["has_more"]),
+                         (2, 1, False))
+
+        queue = "/api/mssp/intel/reviews?subject_type=CLAIM&state=PROPOSED"
+        first_page = self.client.get(queue + "&limit=2", headers=self.author).json()
+        self.assertEqual((first_page["total"], len(first_page["items"]),
+                          first_page["has_more"]), (6, 2, True))
+        middle = self.client.get(queue + "&limit=2&offset=4",
+                                 headers=self.author).json()
+        self.assertEqual((middle["total"], len(middle["items"]), middle["has_more"]),
+                         (6, 2, False))
+        tail = self.client.get(queue + "&limit=2&offset=5",
+                               headers=self.author).json()
+        self.assertEqual((tail["total"], len(tail["items"]), tail["has_more"]),
+                         (6, 1, False))
+        empty = self.client.get(
+            "/api/mssp/intel/reviews?subject_type=CLAIM&state=ACCEPTED",
+            headers=self.author).json()
+        self.assertEqual((empty["total"], empty["has_more"]), (0, False))
+
+        by_evidence = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&evidence_id=" + evidence_id,
+            headers=self.author).json()
+        self.assertEqual((by_evidence["total"], by_evidence["has_more"]), (7, False))
+        admiralty = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&subject_type=ADMIRALTY&limit=1",
+            headers=self.author).json()
+        self.assertEqual((admiralty["total"], len(admiralty["items"]),
+                          admiralty["has_more"]), (1, 1, False))
+        by_origin = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&origin=provider:threadlinqs"
+            "&limit=100", headers=self.author).json()
+        self.assertEqual((by_origin["total"], by_origin["has_more"]), (7, False))
+        no_origin = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&origin=vendor-report:acme",
+            headers=self.author).json()
+        self.assertEqual((no_origin["total"], no_origin["has_more"]), (0, False))
+        today = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-29&until=2026-11-29"
+            "&limit=100", headers=self.author).json()
+        self.assertEqual((today["total"], today["has_more"]), (7, False))
+        future = self.client.get(
+            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-30",
+            headers=self.author).json()
+        self.assertEqual((future["total"], future["has_more"]), (0, False))
+
     # -- scenario 37: response keys and provider text ---------------------
 
     def test_responses_carry_no_score_keys_and_no_provider_text(self):
@@ -349,13 +464,27 @@ class AdmiraltyHttpTests(unittest.TestCase):
         self.import_fixture()
         evidence_id = self.evidence_id()
         rating = self.post_rating().json()
+        expected = {"detail": "NOT_FOUND", "reason_code": "NOT_FOUND"}
         unknown = self.client.get("/api/mssp/intel/assessments/" + str(uuid4()),
                                   headers=self.author)
         malformed = self.client.get("/api/mssp/intel/assessments/not-a-uuid",
                                     headers=self.author)
         self.assertEqual(unknown.status_code, 404)
         self.assertEqual(malformed.status_code, 404)
-        self.assertEqual(unknown.json(), malformed.json())
+        self.assertEqual(unknown.json(), expected)
+        self.assertEqual(malformed.json(), expected)
+
+        missing_subject = str(uuid4())
+        unknown_review = self.post_review("ADMIRALTY", missing_subject, "ACCEPT")
+        self.assertEqual(unknown_review.status_code, 404)
+        self.assertEqual(unknown_review.json(), expected)
+        with sqlite3.connect(self.path) as db:
+            denied = db.execute(
+                "SELECT entity_id, detail_code FROM shared_audit WHERE action='admiralty.review' "
+                "AND decision='deny' ORDER BY sequence DESC LIMIT 1").fetchone()
+        self.assertEqual(denied[0], missing_subject)
+        self.assertEqual(denied[1], "NOT_FOUND")
+
         self.store.tombstone("admin", evidence_id)
         after_delete = self.client.get("/api/mssp/intel/assessments/" + rating["id"],
                                        headers=self.author)
@@ -363,7 +492,20 @@ class AdmiraltyHttpTests(unittest.TestCase):
             "/api/mssp/intel/assessments?evidence_id=" + evidence_id, headers=self.author)
         self.assertEqual(after_delete.status_code, 404)
         self.assertEqual(listing.status_code, 404)
-        self.assertEqual(after_delete.json(), listing.json())
+        self.assertEqual(after_delete.json(), expected)
+        self.assertEqual(listing.json(), expected)
+
+        denied_create = self.client.post("/api/mssp/intel/assessments",
+                                         headers=self.author,
+                                         json=rating_body(evidence_id))
+        self.assertEqual(denied_create.status_code, 404)
+        self.assertEqual(denied_create.json(), expected)
+        with sqlite3.connect(self.path) as db:
+            denied = db.execute(
+                "SELECT entity_id, detail_code FROM shared_audit WHERE action='admiralty.create' "
+                "AND decision='deny' ORDER BY sequence DESC LIMIT 1").fetchone()
+        self.assertEqual(denied[0], evidence_id)
+        self.assertEqual(denied[1], "NOT_FOUND")
 
     # -- scenario 21: real server concurrency -----------------------------
 

@@ -63,25 +63,15 @@ IOC_TYPES = ("domain", "ip", "ipv4", "ipv6", "url", "md5", "sha1", "sha256")
 FIELDS_JSON_LIMIT = 20000
 METADATA_JSON_LIMIT = 4096
 RUN_STALE_MINUTES = 15
-REVIEW_STATES = ("PROPOSED", "ACCEPTED", "REJECTED", "NEEDS_EVIDENCE")
 REVIEW_DECISIONS = {"ACCEPT": "ACCEPTED", "REJECT": "REJECTED",
                     "REQUEST_EVIDENCE": "NEEDS_EVIDENCE"}
-REVIEW_REASON_CODES = ("INSUFFICIENT_SOURCE", "SINGLE_ORIGIN", "CONTRADICTED",
-                       "OUTDATED", "NOT_RELEVANT")
-SOURCE_RELIABILITY_CODES = ("A", "B", "C", "D", "E", "F")
-CREDIBILITY_CODES = ("1", "2", "3", "4", "5", "6")
-CONFIDENCE_CODES = ("LOW", "MODERATE", "HIGH")
-ASSESSMENT_BODY_KEYS = frozenset({"evidence_record_id", "claim_id", "source_reliability",
-                                  "information_credibility", "analyst_confidence", "rationale",
-                                  "supersedes_id"})
-REVIEW_BODY_KEYS = frozenset({"subject_type", "subject_id", "decision", "reason_code", "note"})
 REFUSAL_CODES = frozenset({
-    "DEPLOYMENT_MODE", "SEPARATION_OF_DUTIES", "SUBJECT_NOT_CURRENT", "NOT_LATEST_VERSION",
+    "DEPLOYMENT_MODE", "SEPARATION_OF_DUTIES", "NOT_FOUND", "SUBJECT_NOT_CURRENT",
+    "NOT_LATEST_VERSION",
     "NEW_VERSION_REQUIRED", "ILLEGAL_TRANSITION", "CONFLICT", "VERSION_LIMIT",
     "ASSIGNMENT_LIMIT", "ORIGIN_KEY_CONFLICT", "ORIGIN_SEED_MISSING",
     "BUSINESS_ELEMENT_REQUIRED", "VALIDATION", "STORE_UNAVAILABLE",
 })
-ORIGIN_KEY = re.compile(r"^[a-z0-9][a-z0-9._:-]{2,199}$")
 
 
 class SharedIntelError(Exception):
@@ -233,7 +223,7 @@ SCHEMA = [
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_delete BEFORE DELETE ON admiralty_assessments BEGIN SELECT RAISE(ABORT,'Admiralty assessments are append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_duplicate BEFORE INSERT ON admiralty_assessments WHEN EXISTS(SELECT 1 FROM admiralty_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Duplicate assessment id'); END",
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_supersedes BEFORE INSERT ON admiralty_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM admiralty_assessments s WHERE s.id=NEW.supersedes_id AND ((NEW.evidence_record_id IS NOT NULL AND s.evidence_record_id=NEW.evidence_record_id) OR (NEW.claim_id IS NOT NULL AND s.claim_id=NEW.claim_id))) BEGIN SELECT RAISE(ABORT,'Assessment supersedes another target'); END",
-    "CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, assessment_id TEXT REFERENCES admiralty_assessments(id), claim_id TEXT, assignment_id TEXT, from_state TEXT NOT NULL CHECK(from_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), to_state TEXT NOT NULL CHECK(to_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), reason_code TEXT CHECK(reason_code IS NULL OR reason_code IN ('INSUFFICIENT_SOURCE','SINGLE_ORIGIN','CONTRADICTED','OUTDATED','NOT_RELEVANT')), note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 2000), actor_id TEXT NOT NULL, request_id TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((assessment_id IS NOT NULL) + (claim_id IS NOT NULL) + (assignment_id IS NOT NULL) = 1), CHECK(from_state != to_state))",
+    "CREATE TABLE IF NOT EXISTS reviews (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, assessment_id TEXT REFERENCES admiralty_assessments(id), claim_id TEXT, assignment_id TEXT, from_state TEXT NOT NULL CHECK(from_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), to_state TEXT NOT NULL CHECK(to_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), reason_code TEXT CHECK(reason_code IS NULL OR reason_code IN ('INSUFFICIENT_SOURCE','SINGLE_ORIGIN','CONTRADICTED','OUTDATED','NOT_RELEVANT')), note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 2000), actor_id TEXT NOT NULL, request_id TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((assessment_id IS NOT NULL) + (claim_id IS NOT NULL) + (assignment_id IS NOT NULL) = 1), CHECK(from_state != to_state))",
     "CREATE INDEX IF NOT EXISTS reviews_assessment ON reviews(assessment_id)",
     "CREATE INDEX IF NOT EXISTS reviews_claim ON reviews(claim_id)",
     "CREATE INDEX IF NOT EXISTS reviews_assignment ON reviews(assignment_id)",
@@ -1471,145 +1461,6 @@ class SharedIntel:
 
     # -- M4 Admiralty assessments and review journal ------------------------
 
-    @staticmethod
-    def _invalid(detail):
-        raise SharedIntelError(422, detail, "VALIDATION")
-
-    @staticmethod
-    def validate_assessment_body(body):
-        if not isinstance(body, dict):
-            SharedIntel._invalid("Assessment body must be an object")
-        if set(body) - ASSESSMENT_BODY_KEYS:
-            SharedIntel._invalid("Unknown assessment body key")
-        evidence = body.get("evidence_record_id")
-        claim = body.get("claim_id")
-        if (evidence is None) == (claim is None):
-            SharedIntel._invalid("Exactly one assessment target is required")
-        data = {"evidence_record_id": None, "claim_id": None}
-        if evidence is not None:
-            if not isinstance(evidence, str) or not 1 <= len(evidence) <= 64:
-                SharedIntel._invalid("Invalid evidence_record_id")
-            data["evidence_record_id"] = evidence
-        else:
-            if not isinstance(claim, str) or not 1 <= len(claim) <= 36:
-                SharedIntel._invalid("Invalid claim_id")
-            data["claim_id"] = claim
-        reliability = body.get("source_reliability")
-        if not isinstance(reliability, str) or reliability not in SOURCE_RELIABILITY_CODES:
-            SharedIntel._invalid("Invalid source_reliability")
-        credibility = body.get("information_credibility")
-        if not isinstance(credibility, str) or credibility not in CREDIBILITY_CODES:
-            SharedIntel._invalid("Invalid information_credibility")
-        confidence = body.get("analyst_confidence")
-        if not isinstance(confidence, str) or confidence not in CONFIDENCE_CODES:
-            SharedIntel._invalid("Invalid analyst_confidence")
-        rationale = body.get("rationale")
-        if not isinstance(rationale, str) or not rationale.strip() or len(rationale) > 2000:
-            SharedIntel._invalid("Invalid rationale")
-        supersedes = body.get("supersedes_id")
-        if supersedes is not None and (not isinstance(supersedes, str) or len(supersedes) > 64
-                                       or SharedIntel._uuid(supersedes) is None):
-            SharedIntel._invalid("Invalid supersedes_id")
-        data.update(source_reliability=reliability, information_credibility=credibility,
-                    analyst_confidence=confidence, rationale=rationale,
-                    supersedes_id=supersedes)
-        return data
-
-    @staticmethod
-    def validate_review_body(body):
-        if not isinstance(body, dict):
-            SharedIntel._invalid("Review body must be an object")
-        if set(body) - REVIEW_BODY_KEYS:
-            SharedIntel._invalid("Unknown review body key")
-        subject_type = body.get("subject_type")
-        if subject_type not in ("ADMIRALTY", "CLAIM"):
-            SharedIntel._invalid("Invalid subject_type")
-        subject_id = body.get("subject_id")
-        if not isinstance(subject_id, str) or not 1 <= len(subject_id) <= 36:
-            SharedIntel._invalid("Invalid subject_id")
-        decision = body.get("decision")
-        if decision not in REVIEW_DECISIONS:
-            SharedIntel._invalid("Invalid decision")
-        reason_code = body.get("reason_code")
-        if reason_code is not None and reason_code not in REVIEW_REASON_CODES:
-            SharedIntel._invalid("Invalid reason_code")
-        note = body.get("note")
-        if note is not None:
-            if not isinstance(note, str) or not note.strip() or len(note) > 2000:
-                SharedIntel._invalid("Invalid note")
-        if decision in ("REJECT", "REQUEST_EVIDENCE") and note is None:
-            SharedIntel._invalid("A note is required for this decision")
-        return {"subject_type": subject_type, "subject_id": subject_id, "decision": decision,
-                "reason_code": reason_code, "note": note}
-
-    @staticmethod
-    def _query_int(value, label, default, minimum, maximum):
-        if value is None:
-            return default
-        try:
-            number = int(str(value).strip())
-        except (TypeError, ValueError):
-            SharedIntel._invalid("Invalid " + label)
-        if not minimum <= number <= maximum:
-            SharedIntel._invalid("Invalid " + label)
-        return number
-
-    @staticmethod
-    def _query_date(value, label):
-        if value is None:
-            return None
-        try:
-            return datetime.strptime(value, "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            SharedIntel._invalid("Invalid " + label)
-
-    @staticmethod
-    def validate_assessment_query(evidence_id, claim_id, state, limit, offset):
-        if (evidence_id is None) == (claim_id is None):
-            SharedIntel._invalid("Exactly one assessment target filter is required")
-        if state is not None and state not in REVIEW_STATES:
-            SharedIntel._invalid("Invalid state")
-        data = {"evidence_record_id": None, "claim_id": None, "state": state}
-        if evidence_id is not None:
-            if SharedIntel._uuid(evidence_id) is None:
-                raise SharedIntelError(404, "Assessment target not found", None)
-            data["evidence_record_id"] = evidence_id
-        else:
-            if len(claim_id) > 36:
-                SharedIntel._invalid("Invalid claim_id")
-            if SharedIntel._uuid(claim_id) is None:
-                raise SharedIntelError(404, "Assessment target not found", None)
-            data["claim_id"] = claim_id
-        data["limit"] = SharedIntel._query_int(limit, "limit", 50, 1, 100)
-        data["offset"] = SharedIntel._query_int(offset, "offset", 0, 0, 5000)
-        return data
-
-    @staticmethod
-    def validate_review_query(state, subject_type, since, until, evidence_id, origin, limit, offset):
-        state = "PROPOSED" if state is None else state
-        if state not in REVIEW_STATES:
-            SharedIntel._invalid("Invalid state")
-        if subject_type is not None and subject_type not in ("ADMIRALTY", "CLAIM", "ORIGIN"):
-            SharedIntel._invalid("Invalid subject_type")
-        since_date = SharedIntel._query_date(since, "since")
-        until_date = SharedIntel._query_date(until, "until")
-        if since_date and until_date:
-            if until_date < since_date or (until_date - since_date).days > 366:
-                SharedIntel._invalid("Invalid date range")
-        if evidence_id is not None and SharedIntel._uuid(evidence_id) is None:
-            raise SharedIntelError(404, "Assessment target not found", None)
-        normalized_origin = None
-        if origin is not None:
-            normalized_origin = origin.strip().lower()
-            if not ORIGIN_KEY.fullmatch(normalized_origin):
-                SharedIntel._invalid("Invalid origin")
-        return {"state": state, "subject_type": subject_type,
-                "since": since_date.isoformat() if since_date else None,
-                "until": until_date.isoformat() if until_date else None,
-                "evidence_record_id": evidence_id, "origin": normalized_origin,
-                "limit": SharedIntel._query_int(limit, "limit", 50, 1, 100),
-                "offset": SharedIntel._query_int(offset, "offset", 0, 0, 5000)}
-
     def _origin_seed(self, db):
         row = db.execute("SELECT * FROM evidence_origins WHERE origin_key=?",
                          (PROVIDER_ORIGIN_KEY,)).fetchone()
@@ -1621,11 +1472,11 @@ class SharedIntel:
         if evidence_record_id is not None:
             canonical = self._uuid(evidence_record_id)
             if canonical is None:
-                raise SharedIntelError(404, "Assessment target not found", None)
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
             record = db.execute("SELECT * FROM evidence_records WHERE id=? AND provider_id=?",
                                 (canonical, PROVIDER_ID)).fetchone()
             if record is None or record["state"] == "TOMBSTONED":
-                raise SharedIntelError(404, "Assessment target not found", None)
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
             if write and (record["state"] != "ACTIVE" or not record["is_current"]):
                 raise SharedIntelError(409, "Assessment target is not current",
                                        "SUBJECT_NOT_CURRENT")
@@ -1635,7 +1486,7 @@ class SharedIntel:
                                  record["external_id"])}
         canonical = self._uuid(claim_id)
         if canonical is None:
-            raise SharedIntelError(404, "Assessment target not found", None)
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
         claim = db.execute(
             "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
             "c.subject_type AS claim_subject_type, c.subject_value AS claim_subject_value, "
@@ -1645,7 +1496,7 @@ class SharedIntel:
             "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
             "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
         if claim is None or claim["state"] == "TOMBSTONED":
-            raise SharedIntelError(404, "Assessment target not found", None)
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
         if write and (claim["state"] != "ACTIVE" or not claim["is_current"]):
             raise SharedIntelError(409, "Assessment target is not current",
                                    "SUBJECT_NOT_CURRENT")
@@ -1665,13 +1516,13 @@ class SharedIntel:
     @staticmethod
     def _review_state(db, column, subject_id):
         row = db.execute("SELECT to_state FROM reviews WHERE " + column +
-                         "=? ORDER BY rowid DESC LIMIT 1", (subject_id,)).fetchone()
+                         "=? ORDER BY sequence DESC LIMIT 1", (subject_id,)).fetchone()
         return row["to_state"] if row else "PROPOSED"
 
     @staticmethod
     def _last_from_state(db, column, subject_id):
         row = db.execute("SELECT from_state FROM reviews WHERE " + column +
-                         "=? ORDER BY rowid DESC LIMIT 1", (subject_id,)).fetchone()
+                         "=? ORDER BY sequence DESC LIMIT 1", (subject_id,)).fetchone()
         return row["from_state"] if row else "PROPOSED"
 
     @staticmethod
@@ -1719,7 +1570,10 @@ class SharedIntel:
                 and row["analyst_confidence"] == data["analyst_confidence"]
                 and row["rationale"] == data["rationale"])
 
-    def _audit_denial(self, actor, action, entity_type, entity_id, error, request_id):
+    def _audit_denial(self, actor, action, entity_type, entity_id, error, request_id,
+                      not_found_id=None):
+        if error.status == 404 and not_found_id is not None:
+            entity_id = not_found_id
         code = error.reason if error.reason in REFUSAL_CODES else None
         try:
             with self.connect() as db:
@@ -1769,7 +1623,8 @@ class SharedIntel:
                 return self._assessment_dict(db, row, target), True
         except SharedIntelError as error:
             self._audit_denial(actor, "admiralty.create", "ADMIRALTY_ASSESSMENT", None,
-                               error, request_id)
+                               error, request_id,
+                               data.get("evidence_record_id") or data.get("claim_id"))
             raise
 
     def list_assessments(self, actor, filters, request_id=None):
@@ -1788,18 +1643,19 @@ class SharedIntel:
                 items = [item for item in items if item["review_state"] == filters["state"]]
             total = len(items)
             offset, limit = filters["offset"], filters["limit"]
-            return {"items": items[offset:offset + limit], "total": total,
-                    "limit": limit, "offset": offset}
+            page = items[offset:offset + limit]
+            return {"items": page, "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + len(page) < total}
 
     def get_assessment(self, actor, assessment_id, request_id=None):
         canonical = self._uuid(assessment_id)
         if canonical is None:
-            raise SharedIntelError(404, "Assessment not found", None)
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
         with self.connect() as db:
             row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
                              (canonical,)).fetchone()
             if row is None:
-                raise SharedIntelError(404, "Assessment not found", None)
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
             target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
                                              write=False)
             return self._assessment_dict(db, row, target)
@@ -1807,12 +1663,12 @@ class SharedIntel:
     def _review_snapshot(self, db, subject_type, subject_id):
         canonical = self._uuid(subject_id)
         if canonical is None:
-            raise SharedIntelError(404, "Review subject not found", None)
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
         if subject_type == "ADMIRALTY":
             row = db.execute("SELECT * FROM admiralty_assessments WHERE id=?",
                              (canonical,)).fetchone()
             if row is None:
-                raise SharedIntelError(404, "Review subject not found", None)
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
             target = self._assessment_target(db, row["evidence_record_id"], row["claim_id"],
                                              write=False)
             newest = self._newest_assessment(db, target)
@@ -1834,7 +1690,7 @@ class SharedIntel:
             "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
             "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
         if row is None or row["state"] == "TOMBSTONED":
-            raise SharedIntelError(404, "Review subject not found", None)
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
         if row["state"] != "ACTIVE" or not row["is_current"]:
             raise SharedIntelError(409, "Claim evidence is not current", "SUBJECT_NOT_CURRENT")
         return {"subject_type": "CLAIM", "subject_id": canonical,
@@ -1894,7 +1750,8 @@ class SharedIntel:
                     result["recorded_review_state"] = current["row"]["recorded_review_state"]
                 return result
         except SharedIntelError as error:
-            self._audit_denial(actor, action, "REVIEW", review_id, error, request_id)
+            self._audit_denial(actor, action, "REVIEW", review_id, error, request_id,
+                               data["subject_id"])
             raise
 
     def _assessment_queue(self, db):
@@ -1970,6 +1827,11 @@ class SharedIntel:
         return items
 
     def list_reviews(self, actor, filters, request_id=None):
+        if filters["evidence_record_id"] is not None:
+            canonical = self._uuid(filters["evidence_record_id"])
+            if canonical is None:
+                raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+            filters["evidence_record_id"] = canonical
         with self.connect() as db:
             items = []
             if filters["subject_type"] in (None, "ADMIRALTY"):
@@ -1990,9 +1852,10 @@ class SharedIntel:
                 if filters["until"] and item["created_at"][:10] > filters["until"]:
                     continue
                 selected.append(item)
-            selected.sort(key=lambda item: (item["created_at"], item["subject_type"],
-                                            item["subject_id"]), reverse=True)
+            selected.sort(key=lambda item: item["subject_id"])
+            selected.sort(key=lambda item: item["created_at"], reverse=True)
             total = len(selected)
             offset, limit = filters["offset"], filters["limit"]
-            return {"items": selected[offset:offset + limit], "total": total,
-                    "limit": limit, "offset": offset}
+            page = selected[offset:offset + limit]
+            return {"items": page, "total": total, "limit": limit, "offset": offset,
+                    "has_more": offset + len(page) < total}
