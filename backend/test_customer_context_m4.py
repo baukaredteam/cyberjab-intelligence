@@ -648,6 +648,50 @@ class AssessmentHTTPTests(M4Fixture):
             self.assertEqual(response.json()["reason_code"], "BUSINESS_ELEMENT_REQUIRED")
             self.assertEqual(set(response.json()), {"detail", "reason_code"})
 
+    def test_service_validation_refusals_include_reason_code(self):
+        pir = self.create_pir()
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), TestClient(self.app) as client:
+            invalid_range = client.get(
+                "/api/mssp/customers/%s/assessments?since=2025-01-01&until=2026-01-03" % self.a,
+                headers=auth("analyst_a"))
+            self.assertEqual(invalid_range.status_code, 422)
+            self.assertEqual(invalid_range.json(),
+                             {"detail": "Invalid date range", "reason_code": "VALIDATION"})
+            url = "/api/mssp/customers/%s/pirs/%s/relevance" % (self.a, pir["id"])
+            cases = [
+                ({**self.relevance(), **self.business(), "business_impact_rationale": None},
+                 "Invalid business_impact_rationale"),
+                ({**self.relevance(), **self.business(rationale="   ")},
+                 "Invalid business_impact_rationale"),
+                ({**self.relevance(), "business_impact_rationale": "rationale without impact"},
+                 "Business impact rationale requires business impact"),
+            ]
+            for body, detail in cases:
+                response = client.post(url, headers=auth("analyst_a"), json=body)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json(),
+                                 {"detail": detail, "reason_code": "VALIDATION"})
+
+    def test_customer_404_audit_records_requested_id(self):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server"}), TestClient(self.app) as client:
+            unknown = str(uuid4())
+            cases = [(unknown, unknown), ("not-a-uuid", "not-a-uuid"), (self.b, self.b)]
+            for requested, expected_customer in cases:
+                response = client.get(
+                    "/api/mssp/customers/%s/assessments" % requested,
+                    headers=auth("analyst_a"))
+                self.assertEqual(response.status_code, 404, requested)
+                self.assertEqual(response.json(), {"detail": "Customer not found"})
+                with closing(sqlite3.connect(self.context.path)) as db:
+                    row = db.execute(
+                        "SELECT customer_id,entity_type,entity_id,decision,reason_code "
+                        "FROM context_audit WHERE action='assessment.list' AND decision='deny' "
+                        "ORDER BY sequence DESC LIMIT 1").fetchone()
+                self.assertEqual(row[0], expected_customer, requested)
+                self.assertEqual(row[1], "RELEVANCE")
+                self.assertEqual(row[2], requested)
+                self.assertEqual(row[3:], ("deny", "CUSTOMER_NOT_FOUND"))
+
     def test_scenario_33_customer_errors_and_query_limits(self):
         with patch.dict(os.environ, {"MANTIS_MODE": "server"}), TestClient(self.app) as client:
             malformed = client.get("/api/mssp/customers/not-a-uuid/assessments",

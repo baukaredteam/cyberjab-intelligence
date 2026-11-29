@@ -13,7 +13,7 @@ import auth_service
 import deployment_config
 from customer_context import CustomerContext, ContextError
 from customer_registry import CustomerRegistry, RegistryError
-from shared_intel import SharedIntel
+from shared_intel import REFUSAL_CODES, SharedIntel
 
 logger = logging.getLogger("cyberjab.context")
 
@@ -250,7 +250,7 @@ def build_router(get_current_user, context=None, registry=None):
         request.state.registry_actor = user["id"]
         return user["id"]
 
-    def invoke(request, method, *args):
+    def invoke(request, method, *args, reason_codes=False):
         nonlocal store, registry_store
         try:
             if store is None:
@@ -262,9 +262,11 @@ def build_router(get_current_user, context=None, registry=None):
                                         evidence_lookup=shared_evidence)
             return getattr(store, method)(*args, request_id=getattr(request.state, "registry_request_id", None))
         except (ContextError, RegistryError) as error:
-            if isinstance(error, ContextError) and error.reason == "BUSINESS_ELEMENT_REQUIRED":
+            if (reason_codes and isinstance(error, ContextError)
+                    and error.reason in REFUSAL_CODES):
                 return JSONResponse(status_code=error.status,
-                                    content={"detail": error.detail, "reason_code": error.reason})
+                                    content={"detail": error.detail,
+                                             "reason_code": error.reason})
             raise HTTPException(error.status, error.detail) from error
         except (sqlite3.Error, OSError, RuntimeError) as error:
             logger.error("Context storage unavailable type=%s", type(error).__name__)
@@ -395,7 +397,8 @@ def build_router(get_current_user, context=None, registry=None):
     @router.post("/customers/{customer_id}/pirs/{pir_id}/relevance", status_code=201)
     def create_relevance(customer_id: str, pir_id: str, request: Request, body: RelevanceIn,
                          actor=Depends(workforce)):
-        return invoke(request, "create_relevance_assessment", actor, customer_id, pir_id, body.model_dump())
+        return invoke(request, "create_relevance_assessment", actor, customer_id, pir_id,
+                      body.model_dump(), reason_codes=True)
 
     @router.get("/customers/{customer_id}/pirs/{pir_id}/relevance")
     def list_relevance(customer_id: str, pir_id: str, request: Request,
@@ -418,13 +421,14 @@ def build_router(get_current_user, context=None, registry=None):
                          offset: int = Query(0, ge=0, le=5000),
                          actor=Depends(workforce)):
         return invoke(request, "list_customer_assessments", actor, customer_id, since, until,
-                      business_impact_recorded, business_impact_effective, limit, offset)
+                      business_impact_recorded, business_impact_effective, limit, offset,
+                      reason_codes=True)
 
     @router.post("/customers/{customer_id}/evidence/{evidence_id}/relevance", status_code=201)
     def create_evidence_relevance(customer_id: str, evidence_id: str, request: Request,
                                   body: EvidenceRelevanceIn, actor=Depends(workforce)):
         return invoke(request, "create_evidence_relevance_assessment", actor, customer_id,
-                      evidence_id, body.model_dump())
+                      evidence_id, body.model_dump(), reason_codes=True)
 
     @router.put("/admin/context-permissions/{user_id}/{capability}")
     def set_capability(user_id: str, capability: Capability, request: Request, body: PermissionIn,

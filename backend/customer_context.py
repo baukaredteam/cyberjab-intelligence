@@ -50,6 +50,12 @@ def _canonical_uuid(value):
         return None
 
 
+def _audit_customer_id(value):
+    if not isinstance(value, str) or not value:
+        return None
+    return _canonical_uuid(value) or value[:64]
+
+
 def _required_uuid(value, detail):
     canonical = _canonical_uuid(value)
     if canonical is None:
@@ -331,7 +337,7 @@ class CustomerContext:
               decision, reason_code, request_id):
         db.execute("INSERT INTO context_audit(id,actor_id,action,customer_id,entity_type,entity_id,revision,decision,reason_code,request_id,timestamp) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                   (str(uuid4()), actor, action, _canonical_uuid(customer_id) if customer_id else None,
+                   (str(uuid4()), actor, action, _audit_customer_id(customer_id),
                     entity_type, entity_id, revision, decision, reason_code, request_id, self.now()))
 
     def run(self, actor, action, operation, customer_id=None, entity_type="none",
@@ -350,7 +356,8 @@ class CustomerContext:
                 return result
         except RegistryError as error:
             self._deny_customer_not_found(actor, action, entity_type, entity_id, revision, request_id,
-                                          "CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
+                                          customer_id=customer_id,
+                                          reason="CUSTOMER_NOT_FOUND" if error.status == 404 else "IDENTITY_REFUSED")
             raise
         except ContextError as error:
             if audit_fields:
@@ -362,10 +369,11 @@ class CustomerContext:
             raise
 
     def _deny_customer_not_found(self, actor, action, entity_type, entity_id, revision, request_id,
-                                 reason="CUSTOMER_NOT_FOUND"):
+                                 customer_id=None, reason="CUSTOMER_NOT_FOUND"):
         with self.connect() as db:
-            self.audit(db, actor, action, None, entity_type, entity_id, revision,
-                       "deny", reason, request_id)
+            self.audit(db, actor, action, customer_id, entity_type,
+                       entity_id if entity_id is not None else customer_id,
+                       revision, "deny", reason, request_id)
 
     # --- QRadar instance dictionary -------------------------------------
 
