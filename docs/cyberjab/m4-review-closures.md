@@ -60,3 +60,35 @@ delta review is a separate step.
 | S18 | The bundle returns no evidence ids | Bundle rule 3 |
 | S19 | Refusals carry `reason_code` in the body, not only in prose | Refusals and audit, status matrix |
 | S20 | Assertions that could not fail were replaced or removed: absence scan, enumerated cells, dead clause removed, M5 clause moved | A2, tests 32, 37 |
+
+## Delta re-review
+
+A second pass by the same two reviewers on `94d7f20` found 18 new technical
+items and 5 security items. All are closed in this revision; the identifiers
+below are the reviewers' own.
+
+| ID | Resolution | Section |
+| --- | --- | --- |
+| T-N1, S9 | The golden digest was computed without `evidence_state`. Recomputed with the twenty bound fields: `sha256:2d7d7363dad2ceec01bacf484be693942676a92f41f68399d5d4adeed15ba75f`. The canonical preimage string is now published beside it | Bundle rule 5, test 38 |
+| T-N2 | Bundle rule 2 no longer opens with the fallback it forbids: the newest version is used only if accepted | Bundle rule 2 |
+| T-N3 | `rowid` cannot be an index column. The assignment index uses `(provider_id, object_type, external_id, created_at DESC, id)` | `evidence_origin_assignments` |
+| T-N4, S-N4 | A pydantic `422` and a dependency `401` keep the framework body and are not audited; the service-level refusal contract applies to everything that reaches the service | Status matrix, Refusals, test 15 |
+| T-N5, S-N5 | "No evidence ids" meant no origin evidence-id lists; the item keeps its own `evidence_record_id`. The non-existent 300-char M3 cap claim is removed, and test 41 asserts round-trip, digest effect and absence from headers/logs | Bundle rule 3, Untrusted 1, test 41 |
+| T-N6 | `origin` in an item is the origin the rating was judged against, or the counting-effective origin when unrated; `origin_changed` carries the drift | Bundle rule 2 |
+| T-N7, S-N2 | `TOMBSTONED` is not a `missing` reason: the tombstone deletes claim rows, so a purged claim reports `UNKNOWN` | Bundle rule 1, test 12 |
+| T-N8 | A malformed `claim_id` is `422`; a well-formed unknown UUID is `missing[UNKNOWN]`; test 12 no longer expects a per-entry `404` | Bundle rule 7, Limits, test 12 |
+| T-N9 | Origin rule 9 splits: tombstoned identity `404`, all-`LOCKED` or superseded `409 SUBJECT_NOT_CURRENT` | Origin rule 9 |
+| T-N10 | `snapshot` is one value, `{"reviews_sequence": COALESCE(MAX(sequence), 0)}`, and the claim that it detects a race is removed | Bundle rule 8 |
+| T-N11, T-N18 | The queue excludes non-newest subjects and orders by the subject's `created_at DESC, id` | Review queue |
+| T-N12 | The seam takes the projection version: `assessment_bundle(store, claim_ids, schema_version=…)` | Bundle preamble, A14, test 40 |
+| T-N13, S16 | Matrix gains a `422 BUSINESS_ELEMENT_REQUIRED` row and a `NOT_FOUND` code for service 404s; the framework exceptions are named; an audit test walks all six write actions | Status matrix, Refusals, test 36 |
+| T-N14 | `evidence_state` is documented as constant `ACTIVE` in an item and bound so a future state cannot pass unnoticed | Bundle rule 2 |
+| T-N15 | `business_element` is required for every non-unknown impact, including `MATCHED` | `business_impact_assessments` |
+| T-N16, S13 | `reviews` and `evidence_origin_assignments` carry `sequence INTEGER PRIMARY KEY AUTOINCREMENT`; `id` is `UNIQUE` text; ordering survives `VACUUM` | Data model, A4, test 26 |
+| T-N17 | `excluded` is nested in both the corroboration response and the bundle item | Corroboration example |
+| S-N1 | Tombstoned subjects are excluded from the review queue and the assessment list, and `404` by id | Review queue |
+| S-N3 | A12 is restated so it can pass: zero failures and the same two skips, with the pre-existing 222 tests still green | A12 |
+| S-N4 | A subject with `author_kind=AUTOMATION` is unreviewable by any actor, not only by its author | Lifecycle rule 4, test 24 |
+| S-N5 | See T-N5 | Untrusted 1, test 41 |
+| S1 (rest) | The origin self-review case is asserted in test 6; assignments are capped at 50 per identity | Origin rule 5, Limits, test 6 |
+| S17 (rest) | Every list returns `has_more` computed after the same filter | Limits, test 34 |
