@@ -1368,6 +1368,7 @@
     async function openRecord(id) {
         const version = generation;
         const token = ++detailToken;
+        admiraltyToken += 1;
         const detail = dialog.querySelector('#evidence-detail');
         const body = dialog.querySelector('#evidence-detail-body');
         const claimsMessage = dialog.querySelector('#evidence-claims-message');
