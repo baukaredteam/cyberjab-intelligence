@@ -132,10 +132,19 @@ def assessment_bundle(store, claim_ids, schema_version=ASSESSMENT_BUNDLE_VERSION
             ids.append(canonical)
         if len(ids) > ASSESSMENT_BUNDLE_LIMIT:
             raise SharedIntelError(422, "Expected 1 to 50 claim ids", "VALIDATION")
-    db = sqlite3.connect(store.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        db = sqlite3.connect(store.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error as error:
+        raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE") from error
     db.row_factory = sqlite3.Row
     try:
-        db.execute("BEGIN")
+        try:
+            db.execute("BEGIN")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+        except sqlite3.Error as error:
+            raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE") from error
+        if version != SCHEMA_VERSION:
+            raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE")
         sequence = db.execute("SELECT COALESCE(MAX(sequence),0) FROM reviews").fetchone()[0]
         items, missing = [], []
         for claim_id in ids:

@@ -3,6 +3,7 @@ import json
 import hashlib
 import sqlite3
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from unittest.mock import patch
 from uuid import uuid4
@@ -255,6 +256,49 @@ class BundleTests(StoreHarness):
             response = client.get("/api/mssp/intel/assessment-bundles", params={"claim_id": cid}, headers={"x-test-user": "analyst"})
             self.assertEqual(response.status_code, 503)
             self.assertFalse(self.path.parent.exists())
+
+
+    def test_schema_drift_fails_closed(self):
+        claim_id = self.accepted_claim()
+        self.assertEqual(self.bundle([claim_id])["items"][0]["claim_id"], claim_id)
+        with closing(sqlite3.connect(self.store.path)) as db:
+            db.execute("PRAGMA user_version=2")
+            db.commit()
+        with self.assertRaises(shared_intel.SharedIntelError) as raised:
+            self.bundle([claim_id])
+        self.assertEqual((raised.exception.status, raised.exception.detail,
+                          raised.exception.reason),
+                         (503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE"))
+
+    def test_uninitialised_schema_fails_closed(self):
+        claim_id = self.accepted_claim()
+        with closing(sqlite3.connect(self.store.path)) as db:
+            db.execute("PRAGMA user_version=0")
+            db.commit()
+        with self.assertRaises(shared_intel.SharedIntelError) as raised:
+            self.bundle([claim_id])
+        self.assertEqual((raised.exception.status, raised.exception.reason),
+                         (503, "STORE_UNAVAILABLE"))
+
+    def test_missing_store_fails_closed_without_creating_it(self):
+        absent = shared_intel.SharedIntel(self.path.parent / "absent" / "intel.db", read_only=True)
+        with self.assertRaises(shared_intel.SharedIntelError) as raised:
+            shared_intel.assessment_bundle(absent, [str(uuid4())])
+        self.assertEqual((raised.exception.status, raised.exception.reason),
+                         (503, "STORE_UNAVAILABLE"))
+        self.assertFalse(absent.path.parent.exists())
+
+    def test_http_read_fails_closed_on_schema_drift(self):
+        cid = self.accepted_claim()
+        with closing(sqlite3.connect(self.store.path)) as db:
+            db.execute("PRAGMA user_version=2")
+            db.commit()
+        with patch.dict("os.environ", {"MANTIS_MODE": "server"}), TestClient(app_for(self.store)) as client:
+            response = client.get("/api/mssp/intel/assessment-bundles", params={"claim_id": cid},
+                                  headers={"x-test-user": "analyst"})
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json(), {"detail": "STORE_UNAVAILABLE", "reason_code": "STORE_UNAVAILABLE"})
+        self.assertNotIn("user_version", response.text)
 
 
 if __name__ == "__main__":
