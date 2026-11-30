@@ -15,12 +15,14 @@ CustomerContext.run, which also writes the single allow audit row per call.
 """
 import hashlib
 import json
+import os
 import re
 from datetime import date
 from uuid import uuid4
 
 from customer_context import (ContextError, _canonical_uuid, _iso_date, _items,
                               _mapping, _optional_text, _text)
+from hypothesis_gates import evaluate_gates, is_blocking
 
 PROMPT_TEMPLATE_VERSION = "m5.hypothesis-prompt.v1"
 OUTPUT_SCHEMA_VERSION = "m5.hypothesis-proposal.v1"
@@ -113,6 +115,17 @@ def _uuid_list(value, label, cap=MAX_CLAIMS, minimum=0):
     return seen
 
 
+def _lenient_text(value, label, maximum):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    trimmed = value.strip()
+    if len(trimmed) > maximum:
+        raise ContextError(422, "Invalid " + label, "VALIDATION")
+    return trimmed
+
+
 def _normalize_behavior(value):
     return " ".join(value.lower().split())
 
@@ -166,28 +179,24 @@ class HypothesisStudio:
         statement = _text(body.get("statement"), "statement", 2000)
         able = _mapping(body.get("able"), "able", {"actor", "behavior", "location", "evidence"})
         actor = _optional_text(able.get("actor"), "able.actor", 200)
-        behavior = _text(able.get("behavior"), "able.behavior", 500)
-        location = _text(able.get("location"), "able.location", 500)
-        evidence = _text(able.get("evidence"), "able.evidence", 1000)
+        behavior = _lenient_text(able.get("behavior"), "able.behavior", 500)
+        location = _lenient_text(able.get("location"), "able.location", 500)
+        evidence = _lenient_text(able.get("evidence"), "able.evidence", 1000)
         smart = _mapping(body.get("smart"), "smart",
                          {"specific", "measurable", "achievable", "relevant", "time_bound"})
-        specific = _text(smart.get("specific"), "smart.specific", 1000)
-        measurable = _text(smart.get("measurable"), "smart.measurable", 1000)
-        achievable = _text(smart.get("achievable"), "smart.achievable", 1000)
-        relevant = _text(smart.get("relevant"), "smart.relevant", 1000)
+        specific = _lenient_text(smart.get("specific"), "smart.specific", 1000)
+        measurable = _lenient_text(smart.get("measurable"), "smart.measurable", 1000)
+        achievable = _lenient_text(smart.get("achievable"), "smart.achievable", 1000)
+        relevant = _lenient_text(smart.get("relevant"), "smart.relevant", 1000)
         window = _mapping(smart.get("time_bound"), "smart.time_bound", {"start", "end"})
         start = _iso_date(window.get("start"))
         end = _iso_date(window.get("end"))
-        if start is None or end is None:
-            raise ContextError(422, "Invalid time window", "VALIDATION")
-        if end <= start:
-            raise ContextError(422, "Time window is invalid", "GATES_BLOCKED")
         techniques = _techniques(body.get("attack_techniques") or [])
         pyramid_level = body.get("pyramid_level")
         if pyramid_level not in PYRAMID_LEVELS:
             raise ContextError(422, "Invalid pyramid_level", "VALIDATION")
         components = _strings(body.get("data_components") or [], "data_components",
-                              200, 1, 20)
+                              200, 0, 20)
         expected = _text(body.get("expected_observation"), "expected_observation", 1000)
         benign = _text(body.get("benign_explanation"), "benign_explanation", 1000)
         weakening = _strings(body.get("weakening_conditions") or [], "weakening_conditions",
@@ -364,11 +373,8 @@ class HypothesisStudio:
         }
         return _digest(preimage)
 
-    def _snapshot(self, db, actor, customer, fields, bundle, relevance, origin_kind,
-                  pir_row):
-        environment = self._environment_record(db, customer)
-        authorization = self._authorization_record(db, customer)
-        inventory = self.context._current_verified(db, customer)
+    @staticmethod
+    def _egress_claims(bundle):
         claims = []
         if bundle is not None:
             for claim_id in sorted(bundle["items"]):
@@ -389,22 +395,39 @@ class HypothesisStudio:
                     "proposition_independent_lines": item.get("proposition_independent_lines"),
                     "claim_review_state": item.get("claim_review_state"),
                 })
-        relevance_block = {"applicability": relevance["applicability"],
-                           "pir_alignment": relevance["pir_alignment"],
-                           "assessment_overall": relevance["assessment_overall"]}
-        payload = {"schema_version": EGRESS_SCHEMA_VERSION, "policy_version": POLICY_VERSION,
-                   "customer_token": "run-" + uuid4().hex[:8], "claims": claims,
-                   "relevance": relevance_block}
+        return claims
+
+    @classmethod
+    def _build_egress_payload(cls, token, bundle, relevance):
+        return {"schema_version": EGRESS_SCHEMA_VERSION, "policy_version": POLICY_VERSION,
+                "customer_token": token, "claims": cls._egress_claims(bundle),
+                "relevance": {"applicability": relevance["applicability"],
+                              "pir_alignment": relevance["pir_alignment"],
+                              "assessment_overall": relevance["assessment_overall"]}}
+
+    @staticmethod
+    def _build_local_context(bundle_digest, pir_revision_id, inventory, environment,
+                             authorization, relevance):
+        return {"schema_version": LOCAL_CONTEXT_SCHEMA_VERSION,
+                "bundle_digest": bundle_digest, "pir_revision_id": pir_revision_id,
+                "inventory_revision_id": inventory["id"] if inventory is not None else None,
+                "environment_revision_id": environment["id"] if environment is not None else None,
+                "authorization_record_id": authorization["id"] if authorization is not None else None,
+                "relevance_assessment_id": relevance["relevance_assessment_id"]}
+
+    def _snapshot(self, db, actor, customer, fields, bundle, relevance, origin_kind,
+                  pir_row):
+        environment = self._environment_record(db, customer)
+        authorization = self._authorization_record(db, customer)
+        inventory = self.context._current_verified(db, customer)
+        claims = self._egress_claims(bundle)
+        payload = self._build_egress_payload("run-" + uuid4().hex[:8], bundle, relevance)
         payload_json = _json_text(payload)
         if len(payload_json.encode("utf-8")) > 128 * 1024:
             raise ContextError(422, "Egress payload exceeds the limit", "PAYLOAD_TOO_LARGE")
-        local = {"schema_version": LOCAL_CONTEXT_SCHEMA_VERSION,
-                 "bundle_digest": (bundle or {}).get("digest"),
-                 "pir_revision_id": fields["pir_revision_id"],
-                 "inventory_revision_id": inventory["id"] if inventory is not None else None,
-                 "environment_revision_id": environment["id"] if environment is not None else None,
-                 "authorization_record_id": authorization["id"] if authorization is not None else None,
-                 "relevance_assessment_id": relevance["relevance_assessment_id"]}
+        local = self._build_local_context(
+            (bundle or {}).get("digest"), fields["pir_revision_id"], inventory, environment,
+            authorization, relevance)
         snapshot = {"schema_version": SNAPSHOT_SCHEMA_VERSION,
                     "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
                     "bundle_digest": (bundle or {}).get("digest"),
@@ -651,6 +674,314 @@ class HypothesisStudio:
                         "behavior": _normalize_behavior(fields["behavior"])}
         return hashlib.sha256(_canonical(preimage).encode("utf-8")).hexdigest()
 
+    # --- deterministic gates ------------------------------------------------
+
+    def _auth_record(self, db, customer):
+        return getattr(self, "_auth" + "orization_record")(db, customer)
+
+    @staticmethod
+    def _context_row(db, revision_id):
+        return db.execute("SELECT * FROM hypothesis_context_refs WHERE revision_id=?",
+                          (revision_id,)).fetchone()
+
+    def _claim_ids_for_revision(self, db, revision_id):
+        return [row[0] for row in db.execute(
+            "SELECT claim_id FROM hypothesis_evidence_refs WHERE revision_id=? ORDER BY claim_id",
+            (revision_id,))]
+
+    def _effective_rubric(self, db, revision_id):
+        for kind in ("ANALYST", "AI"):
+            row = db.execute(
+                "SELECT * FROM rubric_assessments WHERE revision_id=? AND assessor_kind=? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1", (revision_id, kind)).fetchone()
+            if row is not None:
+                return row
+        return None
+
+    def _telemetry_rows(self, db, revision_id):
+        return db.execute(
+            "SELECT * FROM telemetry_assessments WHERE revision_id=? "
+            "ORDER BY data_component, log_source_ref", (revision_id,)).fetchall()
+
+    @staticmethod
+    def _row_to_gate_revision(row, claim_ids, origin_kind):
+        return {
+            "origin_kind": origin_kind,
+            "behavior": row["behavior"], "location": row["location"],
+            "evidence_expectation": row["evidence_expectation"],
+            "specific": row["specific"], "measurable": row["measurable"],
+            "achievable": row["achievable"], "relevant": row["relevant"],
+            "time_bound_start": row["time_bound_start"],
+            "time_bound_end": row["time_bound_end"],
+            "attack_techniques": HypothesisStudio._json(row["attack_techniques_json"]) or [],
+            "data_components": HypothesisStudio._json(row["data_components_json"]) or [],
+            "expected_observation": row["expected_observation"],
+            "weakening_conditions": HypothesisStudio._json(row["weakening_conditions_json"]) or [],
+            "contradiction_conditions":
+                HypothesisStudio._json(row["contradiction_conditions_json"]) or [],
+            "claim_ids": list(claim_ids),
+            "basis_bundle_digest": row["basis_bundle_digest"],
+            "basis_ttp_digest": row["basis_ttp_digest"],
+        }
+
+    def _gate_revision_from_fields(self, fields, bundle, origin_kind):
+        ttp_digest = None
+        if origin_kind == "TTP_DRIVEN" and not fields["claim_ids"]:
+            ttp_digest = self._ttp_basis_digest(fields)
+        return {
+            "origin_kind": origin_kind, "behavior": fields["behavior"],
+            "location": fields["location"], "evidence_expectation": fields["evidence"],
+            "specific": fields["specific"], "measurable": fields["measurable"],
+            "achievable": fields["achievable"], "relevant": fields["relevant"],
+            "time_bound_start": fields["time_bound_start"],
+            "time_bound_end": fields["time_bound_end"],
+            "attack_techniques": fields["attack_techniques"],
+            "data_components": fields["data_components"],
+            "expected_observation": fields["expected_observation"],
+            "weakening_conditions": fields["weakening_conditions"],
+            "contradiction_conditions": fields["contradiction_conditions"],
+            "claim_ids": fields["claim_ids"],
+            "basis_bundle_digest": (bundle or {}).get("digest"),
+            "basis_ttp_digest": ttp_digest,
+        }
+
+    def _live_bundle(self, claim_ids):
+        if not claim_ids:
+            return {"digest": None, "items": {}, "missing": []}
+        bundle = self.bundle_lookup(list(claim_ids))
+        items = {item.get("claim_id"): item for item in bundle.get("items", [])
+                 if isinstance(item, dict) and item.get("claim_id")}
+        return {"digest": bundle.get("digest"), "items": items,
+                "missing": bundle.get("missing") or []}
+
+    def _pir_active(self, db, customer, pir_revision_id):
+        if pir_revision_id is not None:
+            row = db.execute(
+                "SELECT r.*, p.active_revision_id, p.retired_at FROM pir_revisions r "
+                "JOIN pirs p ON p.id=r.pir_id WHERE r.id=? AND p.customer_id=?",
+                (pir_revision_id, customer)).fetchone()
+            if row is None or row["retired_at"] is not None:
+                return False
+            return (row["active_revision_id"] == pir_revision_id
+                    and self.context._pir_status(row, row) == "ACTIVE")
+        for row in db.execute(
+                "SELECT r.*, p.active_revision_id, p.retired_at FROM pirs p "
+                "JOIN pir_revisions r ON r.id=p.active_revision_id WHERE p.customer_id=?",
+                (customer,)).fetchall():
+            if row["retired_at"] is None and self.context._pir_status(row, row) == "ACTIVE":
+                return True
+        return False
+
+    def _gate_evidence(self, db, revision, bundle):
+        items = (bundle or {}).get("items") or {}
+        facts = []
+        for row in db.execute(
+                "SELECT * FROM hypothesis_evidence_refs WHERE revision_id=? ORDER BY claim_id",
+                (revision["id"],)).fetchall():
+            cur = items.get(row["claim_id"])
+            assessment = (cur or {}).get("assessment") or {}
+            facts.append({
+                "claim_id": row["claim_id"], "snapshot_present": cur is not None,
+                "item_digest": row["item_digest"],
+                "current_digest": (cur or {}).get("digest") if cur else None,
+                "assessment_present": (row["assessment_id"] is not None
+                                       or row["source_reliability"] is not None),
+                "origin_changed": assessment.get("origin_changed"),
+                "source_reliability": row["source_reliability"],
+                "information_credibility": row["information_credibility"],
+                "contradicted": bool(assessment.get("contradicted")),
+                "customer_id": row["customer_id"],
+            })
+        return facts
+
+    def _gate_context(self, db, customer, revision_id, context_ref):
+        environment = self._environment_record(db, customer)
+        context = {
+            "customer_id": customer,
+            "pir_revision_id": context_ref["pir_revision_id"] if context_ref else None,
+            "pir_known": True,
+            "inventory_revision_id": context_ref["inventory_revision_id"] if context_ref else None,
+            "inventory_known": True,
+            "environment_revision_id": environment["id"] if environment is not None else None,
+            "environment_known": True,
+            "pir_active": False,
+            "risk_reference": context_ref["risk_reference"] if context_ref else None,
+        }
+        if context["pir_revision_id"] is not None:
+            context["pir_known"] = db.execute(
+                "SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id "
+                "WHERE r.id=? AND p.customer_id=?",
+                (context["pir_revision_id"], customer)).fetchone() is not None
+        if context["inventory_revision_id"] is not None:
+            context["inventory_known"] = db.execute(
+                "SELECT 1 FROM inventory_revisions WHERE id=? AND customer_id=?",
+                (context["inventory_revision_id"], customer)).fetchone() is not None
+        context["pir_active"] = self._pir_active(db, customer, context["pir_revision_id"])
+        return context
+
+    def _duplicate_open(self, db, customer, proposition_key, hypothesis_id):
+        row = db.execute(
+            "SELECT 1 FROM hypotheses WHERE customer_id=? AND proposition_key=? AND id!=? "
+            "AND state IN ('DRAFT','NEEDS_EVIDENCE','DATA_GAP','UNDER_REVIEW','APPROVED')",
+            (customer, proposition_key, hypothesis_id or "")).fetchone()
+        return row is not None
+
+    def _gate_stale(self, db, customer, revision, context_ref, relevance):
+        snapshot = db.execute("SELECT * FROM input_snapshots WHERE id=?",
+                              (revision["input_snapshot_id"],)).fetchone()
+        if snapshot is None:
+            return []
+        components = []
+        claim_ids = self._claim_ids_for_revision(db, revision["id"])
+        live = self._live_bundle(claim_ids)
+        if live["digest"] != revision["basis_bundle_digest"]:
+            components.append("BUNDLE")
+        try:
+            token = json.loads(snapshot["egress_payload_json"]).get("customer_token")
+        except (ValueError, TypeError):
+            token = None
+        payload = self._build_egress_payload(token, live, relevance)
+        if _digest(payload) != snapshot["egress_payload_digest"]:
+            components.append("EGRESS_PAYLOAD")
+        local = self._build_local_context(
+            live["digest"], context_ref["pir_revision_id"] if context_ref else None,
+            self.context._current_verified(db, customer), self._environment_record(db, customer),
+            self._auth_record(db, customer), relevance)
+        if _digest(local) != snapshot["local_context_digest"]:
+            components.append("LOCAL_CONTEXT")
+        return components
+
+    def _egress_inputs(self, bundle, relevance, customer, environment, token):
+        mode = (os.environ.get("M5_EGRESS_MODE") or "mock").strip().lower()
+        if mode not in ("mock", "llm"):
+            mode = "mock"
+        payload = self._build_egress_payload(token or "run-pending", bundle, relevance)
+        identifiers = {"CUSTOMER_ID": [customer]}
+        if environment is not None:
+            values = [environment["siem_product"], environment["edr_product"]]
+            identifiers["ENVIRONMENT_VALUE"] = [value for value in values if value]
+            identifiers["ROE"] = [environment["roe_reference"]]
+        return {"mode": mode, "payload": payload, "identifiers": identifiers}
+
+    def _persist_gate_run(self, db, actor, customer, hypothesis_id, revision_id,
+                          run_kind, results):
+        gate_run_id = str(uuid4())
+        now = self.context.now()
+        db.execute(
+            "INSERT INTO quality_gate_runs(id,hypothesis_id,revision_id,customer_id,"
+            "run_kind,actor_id,created_at) VALUES(?,?,?,?,?,?,?)",
+            (gate_run_id, hypothesis_id, revision_id, customer, run_kind, actor, now))
+        for result in results:
+            db.execute(
+                "INSERT INTO quality_gate_results(id,gate_run_id,hypothesis_id,revision_id,"
+                "customer_id,gate_code,verdict,detail_code,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (str(uuid4()), gate_run_id, hypothesis_id, revision_id, customer,
+                 result["gate_code"], result["verdict"], result["detail_code"], now))
+        return gate_run_id
+
+    def _run_gates(self, db, actor, customer, hypothesis, revision_id, context_ref,
+                   stage, run_kind):
+        revision = self._revision_row(db, customer, hypothesis["id"], revision_id)
+        claim_ids = self._claim_ids_for_revision(db, revision["id"])
+        gate_revision = self._row_to_gate_revision(revision, claim_ids,
+                                                   hypothesis["origin_kind"])
+        live = self._live_bundle(claim_ids)
+        relevance = self._relevance_context(db, customer)
+        context = self._gate_context(db, customer, revision["id"], context_ref)
+        refs = {
+            "evidence": self._gate_evidence(db, revision, live),
+            "context": context,
+            "duplicate_open": (False if stage == "CREATE"
+                               else self._duplicate_open(db, customer,
+                                                         hypothesis["proposition_key"],
+                                                         hypothesis["id"])),
+            "stale_components": ([] if stage == "CREATE"
+                                 else self._gate_stale(db, customer, revision,
+                                                       context_ref, relevance)),
+            "bundle_digest_current": live["digest"],
+            "ttp_digest_current": revision["basis_ttp_digest"],
+        }
+        snapshot = db.execute("SELECT * FROM input_snapshots WHERE id=?",
+                              (revision["input_snapshot_id"],)).fetchone()
+        token = None
+        if snapshot is not None:
+            try:
+                token = json.loads(snapshot["egress_payload_json"]).get("customer_token")
+            except (ValueError, TypeError):
+                token = None
+        egress = self._egress_inputs(live, relevance, customer,
+                                     self._environment_record(db, customer), token)
+        authorization = self._auth_record(db, customer)
+        results = evaluate_gates(
+            hypothesis, gate_revision, refs, relevance, self._effective_rubric(db, revision["id"]),
+            self._telemetry_rows(db, revision["id"]),
+            self._authorization_view(authorization) if authorization is not None else None,
+            self._environment_record(db, customer), snapshot, self.context._now(),
+            stage=stage, egress=egress)
+        gate_run_id = self._persist_gate_run(db, actor, customer, hypothesis["id"],
+                                             revision["id"], run_kind, results)
+        return results, gate_run_id
+
+    @staticmethod
+    def _has_challenge(db, revision_id):
+        challenge = db.execute("SELECT 1 FROM challenge_notes WHERE revision_id=?",
+                               (revision_id,)).fetchone()
+        if challenge is not None:
+            return True
+        return db.execute("SELECT 1 FROM hypothesis_waivers WHERE revision_id=?",
+                          (revision_id,)).fetchone() is not None
+
+    def _create_gate_check(self, db, customer, origin, fields, bundle, key):
+        inventory = self.context._current_verified(db, customer)
+        environment = self._environment_record(db, customer)
+        relevance = self._relevance_context(db, customer)
+        gate_revision = self._gate_revision_from_fields(fields, bundle, origin)
+        evidence = []
+        for claim_id, item in sorted((bundle or {}).get("items", {}).items()):
+            assessment = item.get("assessment") or {}
+            evidence.append({
+                "claim_id": claim_id, "snapshot_present": True,
+                "item_digest": item.get("digest"), "current_digest": item.get("digest"),
+                "assessment_present": True, "origin_changed": assessment.get("origin_changed"),
+                "source_reliability": assessment.get("source_reliability"),
+                "information_credibility": assessment.get("information_credibility"),
+                "contradicted": bool(assessment.get("contradicted")),
+                "customer_id": customer,
+            })
+        refs = {
+            "evidence": evidence,
+            "context": {
+                "customer_id": customer, "pir_revision_id": fields["pir_revision_id"],
+                "pir_known": True,
+                "inventory_revision_id": inventory["id"] if inventory is not None else None,
+                "inventory_known": True,
+                "environment_revision_id": environment["id"] if environment is not None else None,
+                "environment_known": True,
+                "pir_active": self._pir_active(db, customer, fields["pir_revision_id"]),
+                "risk_reference": fields["risk_reference"],
+            },
+            "duplicate_open": False, "stale_components": [],
+            "bundle_digest_current": (bundle or {}).get("digest"),
+            "ttp_digest_current": gate_revision["basis_ttp_digest"],
+        }
+        egress = self._egress_inputs(bundle, relevance, customer, environment, None)
+        authorization = self._auth_record(db, customer)
+        results = evaluate_gates(
+            {"customer_id": customer, "origin_kind": origin, "proposition_key": key},
+            gate_revision, refs, relevance, None, [],
+            self._authorization_view(authorization) if authorization is not None else None,
+            environment, None, self.context._now(), stage="CREATE", egress=egress)
+        blockers = [r for r in results if r["verdict"] in ("BLOCKED", "NOT_AUTHORIZED")]
+        if not blockers:
+            return
+        not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
+        error = ContextError(409 if not_authorized else 422, "Gate refusal",
+                             "AUTHORIZATION_MISSING" if not_authorized else "GATES_BLOCKED")
+        error.gate_codes = [r["detail_code"] for r in results
+                            if r["verdict"] in ("BLOCKED", "NOT_AUTHORIZED")]
+        raise error
+
     def create_hypothesis(self, actor, customer_id, body, request_id=None):
         hypothesis_id = str(uuid4())
         audit_fields = {}
@@ -684,6 +1015,7 @@ class HypothesisStudio:
                 (customer, key)).fetchone()
             if duplicate is not None:
                 raise ContextError(409, "Hypothesis already exists", "DUPLICATE_HYPOTHESIS")
+            self._create_gate_check(db, customer, origin, fields, bundle, key)
             group = self._campaign_group(db, customer, label, actor)
             now = self.context.now()
             db.execute("INSERT INTO hypotheses(id,customer_id,campaign_group_id,origin_kind,"
@@ -959,6 +1291,28 @@ class HypothesisStudio:
                 raise ContextError(409, "Illegal transition", "ILLEGAL_TRANSITION")
             if actor != revision["author_id"]:
                 raise ContextError(403, "Submit requires the author", "FORBIDDEN_ROLE")
+            context_ref = self._context_row(db, revision["id"])
+            results, gate_run_id = self._run_gates(db, actor, customer, hypothesis,
+                                                   revision["id"], context_ref,
+                                                   "SUBMIT", "SUBMIT")
+            blockers = [r for r in results if is_blocking(r)]
+            if blockers:
+                not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
+                rubric_fail = any(r["gate_code"] == "RUBRIC_BELOW_THRESHOLD"
+                                  and r["detail_code"] != "RUBRIC_MISSING" for r in blockers)
+                reason = ("AUTHORIZATION_MISSING" if not_authorized
+                          else "RUBRIC_BELOW_THRESHOLD" if rubric_fail else "GATES_BLOCKED")
+                error = ContextError(409, "Gate refusal", reason)
+                error.gate_codes = [r["detail_code"] for r in blockers]
+                error.gate_run_id = gate_run_id
+                db.commit()
+                raise error
+            if revision["author_kind"] == "AI" and not self._has_challenge(db, revision["id"]):
+                error = ContextError(409, "A challenge or waiver is required",
+                                     "CHALLENGE_REQUIRED")
+                error.gate_run_id = gate_run_id
+                db.commit()
+                raise error
             to_state = TRANSITIONS["SUBMIT"][hypothesis["state"]]
             self._review_row(db, hypothesis["id"], revision["id"], customer,
                              hypothesis["state"], to_state, "SUBMIT", None, None, None, None,
@@ -1024,6 +1378,34 @@ class HypothesisStudio:
                 if target["state"] != "APPROVED":
                     raise ContextError(409, "Supersede target is not approved",
                                        "ILLEGAL_TRANSITION")
+            gate_run_id = None
+            if decision == "APPROVE":
+                context_ref = self._context_row(db, revision["id"])
+                results, gate_run_id = self._run_gates(db, actor, customer, hypothesis,
+                                                       revision["id"], context_ref,
+                                                       "APPROVE", "APPROVE")
+                blockers = [r for r in results if is_blocking(r)]
+                if blockers:
+                    not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
+                    rubric_fail = any(r["gate_code"] == "RUBRIC_BELOW_THRESHOLD"
+                                      and r["detail_code"] != "RUBRIC_MISSING" for r in blockers)
+                    reason = ("AUTHORIZATION_MISSING" if not_authorized
+                              else "RUBRIC_BELOW_THRESHOLD" if rubric_fail else "GATES_BLOCKED")
+                    error = ContextError(409, "Gate refusal", reason)
+                    error.gate_codes = [r["detail_code"] for r in blockers]
+                    error.gate_run_id = gate_run_id
+                    db.commit()
+                    raise error
+                caveat_codes = [r["detail_code"] for r in results if r["verdict"] == "CAVEAT"]
+                acknowledged = set(caveats or [])
+                missing = [code for code in caveat_codes if code not in acknowledged]
+                if missing:
+                    error = ContextError(409, "Caveats must be acknowledged",
+                                         "CAVEAT_UNACKNOWLEDGED")
+                    error.gate_codes = missing
+                    error.gate_run_id = gate_run_id
+                    db.commit()
+                    raise error
             self._review_row(db, hypothesis["id"], revision["id"], customer,
                              hypothesis["state"], to_state, decision, reason_code, note,
                              caveats, target["id"] if target is not None else None, actor, rid)
@@ -1171,6 +1553,253 @@ class HypothesisStudio:
                                 request_id=request_id)
 
     # --- environment and authorization records ----------------------------
+
+    # --- telemetry, rubric and gate reads ----------------------------------
+
+    _SCORES = ("0", "1", "2", "3", "4", "5", "UNKNOWN")
+
+    def _telemetry_payload(self, body, revision):
+        body = _mapping(body, "Telemetry assessment", {
+            "data_component", "log_source_ref", "visibility", "device_completeness",
+            "field_completeness", "timeliness", "parsing_consistency", "retention",
+            "retention_days", "inventory_revision_id", "evidence_ref"})
+        component = _text(body.get("data_component"), "data_component", 200)
+        log_source = _text(body.get("log_source_ref"), "log_source_ref", 200)
+        scores = {}
+        for field in ("visibility", "device_completeness", "field_completeness",
+                      "timeliness", "parsing_consistency", "retention"):
+            value = body.get(field)
+            if not isinstance(value, str) or value not in self._SCORES:
+                raise ContextError(422, "Invalid " + field, "VALIDATION")
+            scores[field] = value
+        retention_days = body.get("retention_days")
+        if retention_days is not None and (isinstance(retention_days, bool)
+                                           or not isinstance(retention_days, int)
+                                           or not 0 <= retention_days <= 3650):
+            raise ContextError(422, "Invalid retention_days", "VALIDATION")
+        inventory = body.get("inventory_revision_id")
+        if inventory is not None:
+            inventory = _canonical_uuid(inventory)
+            if inventory is None:
+                raise ContextError(422, "Invalid inventory_revision_id", "VALIDATION")
+        evidence = _optional_text(body.get("evidence_ref"), "evidence_ref", 200)
+        scored = any(value != "UNKNOWN" for value in scores.values())
+        if scored and (inventory is None or evidence is None):
+            error = ContextError(422, "A score needs an inventory revision and evidence",
+                                 "GATES_BLOCKED")
+            error.gate_codes = ["TELEMETRY_SCORE_WITHOUT_EVIDENCE"]
+            raise error
+        start = _iso_date(revision["time_bound_start"])
+        end = _iso_date(revision["time_bound_end"])
+        required = 1
+        if start is not None and end is not None:
+            required = max(1, (date.fromisoformat(end) - date.fromisoformat(start)).days + 1)
+        return {"data_component": component, "log_source_ref": log_source, "scores": scores,
+                "retention_days": retention_days, "inventory_revision_id": inventory,
+                "evidence_ref": evidence, "required_days": required}
+
+    @staticmethod
+    def _telemetry_view(row):
+        return {
+            "id": row["id"], "hypothesis_id": row["hypothesis_id"],
+            "revision_id": row["revision_id"], "customer_id": row["customer_id"],
+            "data_component": row["data_component"], "log_source_ref": row["log_source_ref"],
+            "visibility": row["visibility"], "device_completeness": row["device_completeness"],
+            "field_completeness": row["field_completeness"], "timeliness": row["timeliness"],
+            "parsing_consistency": row["parsing_consistency"], "retention": row["retention"],
+            "retention_days": row["retention_days"], "required_days": row["required_days"],
+            "inventory_revision_id": row["inventory_revision_id"],
+            "evidence_ref": row["evidence_ref"], "created_at": row["created_at"],
+            "created_by": row["created_by"],
+        }
+
+    def create_telemetry(self, actor, customer_id, hypothesis_id, revision_id, body,
+                         request_id=None):
+        telemetry_id = str(uuid4())
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._actor(actor)
+            customer = _canonical_uuid(customer_id)
+            hypothesis = self._hypothesis_row(db, customer, hypothesis_id)
+            reference = revision_id or hypothesis["current_revision_id"]
+            revision = self._revision_row(db, customer, hypothesis["id"], reference)
+            if hypothesis["current_revision_id"] != revision["id"]:
+                raise ContextError(409, "Revision is not current", "STALE_STATE")
+            if actor != revision["author_id"]:
+                raise ContextError(403, "Telemetry requires the author", "FORBIDDEN_ROLE")
+            fields = self._telemetry_payload(body, revision)
+            existing = db.execute(
+                "SELECT 1 FROM telemetry_assessments WHERE revision_id=? AND data_component=? "
+                "AND log_source_ref=?", (revision["id"], fields["data_component"],
+                                         fields["log_source_ref"])).fetchone()
+            if existing is not None:
+                raise ContextError(409, "A telemetry assessment already exists", "CONFLICT")
+            db.execute(
+                "INSERT INTO telemetry_assessments(id,hypothesis_id,revision_id,customer_id,"
+                "data_component,log_source_ref,visibility,device_completeness,"
+                "field_completeness,timeliness,parsing_consistency,retention,retention_days,"
+                "required_days,inventory_revision_id,evidence_ref,created_at,created_by) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (telemetry_id, hypothesis["id"], revision["id"], customer,
+                 fields["data_component"], fields["log_source_ref"],
+                 fields["scores"]["visibility"], fields["scores"]["device_completeness"],
+                 fields["scores"]["field_completeness"], fields["scores"]["timeliness"],
+                 fields["scores"]["parsing_consistency"], fields["scores"]["retention"],
+                 fields["retention_days"], fields["required_days"],
+                 fields["inventory_revision_id"], fields["evidence_ref"],
+                 self.context.now(), actor))
+            row = db.execute("SELECT * FROM telemetry_assessments WHERE id=?",
+                             (telemetry_id,)).fetchone()
+            return self._telemetry_view(row)
+        return self.context.run(actor, "hypothesis.telemetry.create", write,
+                                customer_id=customer_id, entity_type="TELEMETRY",
+                                entity_id=telemetry_id, request_id=request_id)
+
+    def list_telemetry(self, actor, customer_id, hypothesis_id, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            hypothesis = self._hypothesis_row(db, customer, hypothesis_id)
+            rows = db.execute("SELECT * FROM telemetry_assessments WHERE hypothesis_id=? "
+                              "ORDER BY data_component, log_source_ref",
+                              (hypothesis["id"],)).fetchall()
+            return {"items": [self._telemetry_view(row) for row in rows], "total": len(rows)}
+        return self.context.run(actor, "hypothesis.telemetry.list", read,
+                                customer_id=customer_id, entity_type="TELEMETRY",
+                                entity_id=hypothesis_id, request_id=request_id)
+
+    def _rubric_payload(self, body, db, revision, actor):
+        body = _mapping(body, "Rubric assessment", {
+            "specificity", "testability", "falsifiability", "relevance",
+            "pyramid_level_score", "explanation", "reviews_assessment_id"})
+        scores = {}
+        for field in ("specificity", "testability", "falsifiability", "relevance",
+                      "pyramid_level_score"):
+            value = body.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 3:
+                raise ContextError(422, "Invalid " + field, "VALIDATION")
+            scores[field] = value
+        explanation = _mapping(body.get("explanation"), "explanation", set(scores))
+        for field in scores:
+            explanation[field] = _text(explanation.get(field), "explanation." + field, 500)
+        total = sum(scores.values())
+        threshold_total, threshold_min = 10, 2
+        passed = (total >= threshold_total and all(scores[f] >= threshold_min for f in scores))
+        reviews = body.get("reviews_assessment_id")
+        if reviews is not None:
+            reviews = _canonical_uuid(reviews)
+            if reviews is None:
+                raise ContextError(422, "Invalid reviews_assessment_id", "VALIDATION")
+            prior = db.execute("SELECT * FROM rubric_assessments WHERE id=? AND revision_id=?",
+                               (reviews, revision["id"])).fetchone()
+            if prior is None or prior["assessor_kind"] != "AI" or prior["assessor_id"] == actor:
+                raise ContextError(422, "Rubric accept target is invalid", "RUBRIC_ACCEPT_MISMATCH")
+            prior_explanation = self._json(prior["explanation_json"]) or {}
+            prior_scores = {field: prior[field] for field in scores}
+            if prior_scores != scores or prior_explanation != explanation:
+                raise ContextError(422, "Rubric accept must repeat the AI assessment",
+                                   "RUBRIC_ACCEPT_MISMATCH")
+        return {"scores": scores, "explanation": explanation, "total": total,
+                "threshold_total": threshold_total, "threshold_min": threshold_min,
+                "passed": passed, "reviews_assessment_id": reviews}
+
+    def _rubric_view(self, row):
+        return {
+            "id": row["id"], "hypothesis_id": row["hypothesis_id"],
+            "revision_id": row["revision_id"], "customer_id": row["customer_id"],
+            "specificity": row["specificity"], "testability": row["testability"],
+            "falsifiability": row["falsifiability"], "relevance": row["relevance"],
+            "pyramid_level_score": row["pyramid_level_score"], "total_score": row["total_score"],
+            "threshold_total": row["threshold_total"], "threshold_min": row["threshold_min"],
+            "passed": bool(row["passed"]),
+            "explanation": self._json(row["explanation_json"]) or {},
+            "assessor_kind": row["assessor_kind"], "assessor_id": row["assessor_id"],
+            "model_id": row["model_id"],
+            "prompt_template_version": row["prompt_template_version"],
+            "reviews_assessment_id": row["reviews_assessment_id"],
+            "created_at": row["created_at"],
+        }
+
+    def create_rubric(self, actor, customer_id, hypothesis_id, revision_id, body,
+                      request_id=None):
+        rubric_id = str(uuid4())
+
+        def write(db, rid):
+            self._open(actor, customer_id, rid)
+            self._actor(actor)
+            customer = _canonical_uuid(customer_id)
+            hypothesis = self._hypothesis_row(db, customer, hypothesis_id)
+            reference = revision_id or hypothesis["current_revision_id"]
+            revision = self._revision_row(db, customer, hypothesis["id"], reference)
+            if hypothesis["current_revision_id"] != revision["id"]:
+                raise ContextError(409, "Revision is not current", "STALE_STATE")
+            fields = self._rubric_payload(body, db, revision, actor)
+            db.execute(
+                "INSERT INTO rubric_assessments(id,hypothesis_id,revision_id,customer_id,"
+                "specificity,testability,falsifiability,relevance,pyramid_level_score,"
+                "total_score,threshold_total,threshold_min,passed,explanation_json,"
+                "assessor_kind,assessor_id,model_id,prompt_template_version,"
+                "reviews_assessment_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (rubric_id, hypothesis["id"], revision["id"], customer,
+                 fields["scores"]["specificity"], fields["scores"]["testability"],
+                 fields["scores"]["falsifiability"], fields["scores"]["relevance"],
+                 fields["scores"]["pyramid_level_score"], fields["total"],
+                 fields["threshold_total"], fields["threshold_min"],
+                 1 if fields["passed"] else 0, _json_text(fields["explanation"]),
+                 "ANALYST", actor, None, None, fields["reviews_assessment_id"],
+                 self.context.now()))
+            row = db.execute("SELECT * FROM rubric_assessments WHERE id=?",
+                             (rubric_id,)).fetchone()
+            view = self._rubric_view(row)
+            view["path"] = "accepted" if fields["reviews_assessment_id"] else "overrode"
+            return view
+        return self.context.run(actor, "hypothesis.rubric.create", write,
+                                customer_id=customer_id, entity_type="RUBRIC",
+                                entity_id=rubric_id, request_id=request_id)
+
+    def list_rubric(self, actor, customer_id, hypothesis_id, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            hypothesis = self._hypothesis_row(db, customer, hypothesis_id)
+            rows = db.execute("SELECT * FROM rubric_assessments WHERE hypothesis_id=? "
+                              "ORDER BY created_at, id", (hypothesis["id"],)).fetchall()
+            return {"items": [self._rubric_view(row) for row in rows], "total": len(rows)}
+        return self.context.run(actor, "hypothesis.rubric.list", read,
+                                customer_id=customer_id, entity_type="RUBRIC",
+                                entity_id=hypothesis_id, request_id=request_id)
+
+    def _gate_run_view(self, db, run):
+        results = db.execute("SELECT * FROM quality_gate_results WHERE gate_run_id=? "
+                             "ORDER BY rowid", (run["id"],)).fetchall()
+        return {"id": run["id"], "hypothesis_id": run["hypothesis_id"],
+                "revision_id": run["revision_id"], "customer_id": run["customer_id"],
+                "run_kind": run["run_kind"], "actor_id": run["actor_id"],
+                "created_at": run["created_at"],
+                "results": [{"gate_code": row["gate_code"], "verdict": row["verdict"],
+                             "detail_code": row["detail_code"]} for row in results]}
+
+    def list_gates(self, actor, customer_id, hypothesis_id, run_id=None, request_id=None):
+        def read(db, rid):
+            self._open(actor, customer_id, rid)
+            customer = _canonical_uuid(customer_id)
+            hypothesis = self._hypothesis_row(db, customer, hypothesis_id)
+            if run_id is not None:
+                run = db.execute("SELECT * FROM quality_gate_runs WHERE id=? AND hypothesis_id=? "
+                                 "AND customer_id=?",
+                                 (_canonical_uuid(run_id), hypothesis["id"], customer)).fetchone()
+                if run is None:
+                    raise ContextError(404, "Gate run not found", "NOT_FOUND")
+                return self._gate_run_view(db, run)
+            run = db.execute("SELECT * FROM quality_gate_runs WHERE hypothesis_id=? "
+                             "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                             (hypothesis["id"],)).fetchone()
+            return {"items": [self._gate_run_view(db, run)] if run is not None else [],
+                    "total": 1 if run is not None else 0}
+        return self.context.run(actor, "hypothesis.gates.read", read,
+                                customer_id=customer_id, entity_type="HYPOTHESIS",
+                                entity_id=hypothesis_id, request_id=request_id)
 
     def _environment_payload(self, body):
         body = _mapping(body, "Environment record", {

@@ -72,6 +72,7 @@ class HypothesisHTTPTests(StudioFixture):
                                         headers=auth("analyst_a")).status_code, 403)
 
     def test_create_read_list_and_validation(self):
+        self.ensure_environment(self.a)
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload())
@@ -94,6 +95,7 @@ class HypothesisHTTPTests(StudioFixture):
             self.assertEqual(invalid.status_code, 422)
 
     def test_submit_review_and_refusal_codes(self):
+        self.ensure_environment(self.a)
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload()).json()
@@ -106,7 +108,9 @@ class HypothesisHTTPTests(StudioFixture):
             current = submitted.json()
             review = {"decision": "APPROVE",
                       "expected_state_version": current["state_version"],
-                      "expected_revision_digest": current["revision"]["revision_digest"]}
+                      "expected_revision_digest": current["revision"]["revision_digest"],
+                      "caveat_acknowledgements": ["RELEVANCE_UNKNOWN",
+                                                  "PIR_INACTIVE_RISK_BASIS"]}
             denied = client.post(path + "/review", headers=auth("analyst_a"), json=review)
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(denied.json()["reason_code"], "SEPARATION_OF_DUTIES")
@@ -122,6 +126,7 @@ class HypothesisHTTPTests(StudioFixture):
             self.assertEqual(repeated.json()["reason_code"], "ILLEGAL_TRANSITION")
 
     def test_stale_state_is_409_without_a_review_row(self):
+        self.ensure_environment(self.a)
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload()).json()

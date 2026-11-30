@@ -2,7 +2,7 @@
 from pathlib import Path
 import logging
 import sqlite3
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -36,9 +36,9 @@ M5_REFUSALS = frozenset(set(REFUSAL_CODES) | {
 class AbleIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     actor: Optional[StrictStr] = Field(default=None, max_length=200)
-    behavior: StrictStr = Field(min_length=1, max_length=500)
-    location: StrictStr = Field(min_length=1, max_length=500)
-    evidence: StrictStr = Field(min_length=1, max_length=1000)
+    behavior: StrictStr = Field(max_length=500)
+    location: StrictStr = Field(max_length=500)
+    evidence: StrictStr = Field(max_length=1000)
 
 
 class TimeBoundIn(BaseModel):
@@ -49,10 +49,10 @@ class TimeBoundIn(BaseModel):
 
 class SmartIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    specific: StrictStr = Field(min_length=1, max_length=1000)
-    measurable: StrictStr = Field(min_length=1, max_length=1000)
-    achievable: StrictStr = Field(min_length=1, max_length=1000)
-    relevant: StrictStr = Field(min_length=1, max_length=1000)
+    specific: StrictStr = Field(max_length=1000)
+    measurable: StrictStr = Field(max_length=1000)
+    achievable: StrictStr = Field(max_length=1000)
+    relevant: StrictStr = Field(max_length=1000)
     time_bound: TimeBoundIn
 
 
@@ -155,6 +155,32 @@ class AuthorizationIn(BaseModel):
     supersedes_id: Optional[StrictStr] = None
 
 
+class TelemetryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data_component: StrictStr = Field(min_length=1, max_length=200)
+    log_source_ref: StrictStr = Field(min_length=1, max_length=200)
+    visibility: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    device_completeness: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    field_completeness: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    timeliness: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    parsing_consistency: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    retention: Literal["0", "1", "2", "3", "4", "5", "UNKNOWN"]
+    retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
+    inventory_revision_id: Optional[StrictStr] = None
+    evidence_ref: Optional[StrictStr] = Field(default=None, max_length=200)
+
+
+class RubricIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    specificity: int = Field(ge=1, le=3)
+    testability: int = Field(ge=1, le=3)
+    falsifiability: int = Field(ge=1, le=3)
+    relevance: int = Field(ge=1, le=3)
+    pyramid_level_score: int = Field(ge=1, le=3)
+    explanation: Dict[StrictStr, StrictStr]
+    reviews_assessment_id: Optional[StrictStr] = None
+
+
 def build_router(get_current_user, context=None, registry=None, bundle_lookup=None):
     router = APIRouter(prefix="/api/mssp", tags=["Hypothesis Studio"])
     store, registry_store = context, registry
@@ -196,9 +222,15 @@ def build_router(get_current_user, context=None, registry=None, bundle_lookup=No
         except (ContextError, RegistryError) as error:
             reason = getattr(error, "reason", None)
             if isinstance(error, ContextError) and reason in M5_REFUSALS:
-                return JSONResponse(status_code=error.status,
-                                    content={"detail": error.detail, "reason_code": reason,
-                                             "field": error.field})
+                content = {"detail": error.detail, "reason_code": reason,
+                           "field": error.field}
+                gate_codes = getattr(error, "gate_codes", None)
+                if gate_codes is not None:
+                    content["gate_codes"] = gate_codes
+                gate_run_id = getattr(error, "gate_run_id", None)
+                if gate_run_id is not None:
+                    content["gate_run_id"] = gate_run_id
+                return JSONResponse(status_code=error.status, content=content)
             raise HTTPException(error.status, error.detail) from error
         except (sqlite3.Error, OSError, RuntimeError) as error:
             logger.error("Hypothesis storage unavailable type=%s", type(error).__name__)
@@ -319,5 +351,38 @@ def build_router(get_current_user, context=None, registry=None, bundle_lookup=No
     def get_authorization(customer_id: str, record_id: str, request: Request,
                           actor=Depends(workforce)):
         return invoke(request, "get_authorization", actor, customer_id, record_id)
+
+    @router.get("/customers/{customer_id}/hypotheses/{hypothesis_id}/telemetry")
+    def list_telemetry(customer_id: str, hypothesis_id: str, request: Request,
+                       actor=Depends(workforce)):
+        return invoke(request, "list_telemetry", actor, customer_id, hypothesis_id)
+
+    @router.post("/customers/{customer_id}/hypotheses/{hypothesis_id}/telemetry",
+                 status_code=201)
+    def create_telemetry(customer_id: str, hypothesis_id: str, request: Request,
+                         body: TelemetryIn, actor=Depends(workforce)):
+        return invoke(request, "create_telemetry", actor, customer_id, hypothesis_id, None,
+                      body.model_dump())
+
+    @router.get("/customers/{customer_id}/hypotheses/{hypothesis_id}/rubric")
+    def list_rubric(customer_id: str, hypothesis_id: str, request: Request,
+                    actor=Depends(workforce)):
+        return invoke(request, "list_rubric", actor, customer_id, hypothesis_id)
+
+    @router.post("/customers/{customer_id}/hypotheses/{hypothesis_id}/rubric", status_code=201)
+    def create_rubric(customer_id: str, hypothesis_id: str, request: Request,
+                      body: RubricIn, actor=Depends(workforce)):
+        return invoke(request, "create_rubric", actor, customer_id, hypothesis_id, None,
+                      body.model_dump())
+
+    @router.get("/customers/{customer_id}/hypotheses/{hypothesis_id}/gates")
+    def list_gates(customer_id: str, hypothesis_id: str, request: Request,
+                   actor=Depends(workforce)):
+        return invoke(request, "list_gates", actor, customer_id, hypothesis_id)
+
+    @router.get("/customers/{customer_id}/hypotheses/{hypothesis_id}/gates/{run_id}")
+    def get_gate_run(customer_id: str, hypothesis_id: str, run_id: str, request: Request,
+                     actor=Depends(workforce)):
+        return invoke(request, "list_gates", actor, customer_id, hypothesis_id, run_id)
 
     return router

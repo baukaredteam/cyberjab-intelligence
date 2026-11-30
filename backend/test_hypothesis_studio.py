@@ -13,7 +13,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from customer_context import CustomerContext, ContextError, SCHEMA
 from customer_registry import CustomerRegistry
@@ -65,6 +65,22 @@ class StudioFixture(unittest.TestCase):
             self.registry.set_grant("admin", customer, "admin2", True)
             self.registry.set_grant("admin", customer, "analyst_a", True)
             self.registry.set_grant("admin", customer, "analyst_b", True)
+        self._seeded_environment = set()
+
+    def ensure_environment(self, customer):
+        if customer in self._seeded_environment:
+            return
+        self._seeded_environment.add(customer)
+        environment = self.studio.create_environment("admin2", customer, {
+            "environment_type": "HYBRID", "retention_days": 365,
+            "roe_reference": "ROE-2026-01", "escalation_owner": "soc-lead",
+            "data_class": "SYNTHETIC",
+            "data_handling": {"egress_allowed": False, "allowed_fields": [],
+                              "residency": "KZ"}})
+        self.studio.create_authorization("admin2", customer, {
+            "status": "AUTHORIZED", "allowed_actions": ["query"],
+            "valid_from": "2026-11-01", "valid_until": "2027-11-01",
+            "environment_revision_id": environment["id"]})
 
     def tearDown(self):
         self.folder.cleanup()
@@ -75,14 +91,15 @@ class StudioFixture(unittest.TestCase):
             if claim_id not in self.propositions:
                 missing.append({"claim_id": claim_id, "reason": "UNKNOWN"})
                 continue
+            stable = lambda tag: str(uuid5(NAMESPACE_URL, "m5:" + claim_id + ":" + tag))
             item = {
                 "claim_id": claim_id,
-                "evidence_record_id": str(uuid4()),
+                "evidence_record_id": stable("evidence"),
                 "proposition": self.propositions[claim_id],
-                "assessment": {"id": str(uuid4()), "version": 2, "source_reliability": "B",
+                "assessment": {"id": stable("assessment"), "version": 2, "source_reliability": "B",
                                "information_credibility": "3", "analyst_confidence": "MODERATE",
                                "review_state": "ACCEPTED", "origin_changed": False},
-                "assessment_state": "RATED", "origin": {"origin_id": str(uuid4()),
+                "assessment_state": "RATED", "origin": {"origin_id": stable("origin"),
                                                        "origin_key": "threadlinqs:THREAT:TL-2026-0001",
                                                        "origin_kind": "THREAT"},
                 "proposition_independent_lines": 1, "claim_review_state": "ACCEPTED",
@@ -112,12 +129,13 @@ class StudioFixture(unittest.TestCase):
             "confidence": {"level": "MODERATE", "rationale": "One accepted claim"},
             "scope": {"environment": "M365 tenant", "exclusions": ["Break-glass accounts"]},
             "claim_ids": [self.claim_a], "pir_revision_id": None,
-            "research_references": [], "coverage_gap_reason": None, "risk_reference": None,
+            "research_references": [], "coverage_gap_reason": None, "risk_reference": "RISK-2026-01",
         }
         values.update(changes)
         return values
 
     def create(self, actor="analyst_a", customer=None, **changes):
+        self.ensure_environment(customer or self.a)
         payload = {"origin_kind": "TTP_DRIVEN", "trigger_type": "CTI",
                    "trigger_ref": "TL-2026-0001", "campaign_label": "oauth-abuse"}
         for key in ("origin_kind", "trigger_type", "trigger_ref", "campaign_label"):
@@ -267,7 +285,9 @@ class LifecycleTests(StudioFixture):
         return self.studio.get_hypothesis("analyst_a", customer or self.a, hypothesis_id)
 
     def approve(self, hypothesis, actor="analyst_b", **changes):
-        body = {"decision": "APPROVE"}
+        body = {"decision": "APPROVE",
+                "caveat_acknowledgements": ["RELEVANCE_UNKNOWN",
+                                            "PIR_INACTIVE_RISK_BASIS"]}
         body.update(self.transition_body(hypothesis))
         body.update(changes)
         return self.studio.review(actor, self.a, hypothesis["id"],
