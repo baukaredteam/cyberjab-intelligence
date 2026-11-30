@@ -167,6 +167,12 @@ Consequences:
 objects on open and writes exactly one `schema.ensure` audit event; a reopen writes
 none. No existing table is altered, no row is rewritten and no backfill runs.
 
+The UI-review revision adds `hypotheses.superseded_by_hypothesis_id`,
+`generation_runs.batch_id`, `hypothesis_reviews.supersede_target_id` and the
+`hypothesis_waivers` table inside the new M5 schema. None is part of a digest
+preimage, so the four golden revision digests and every `schema_version` string are
+unchanged; `PRAGMA user_version` stays `1`.
+
 A non-additive change in a later slice requires `user_version = 2` and a
 fail-closed open for an unknown version. M5 does not make such a change.
 
