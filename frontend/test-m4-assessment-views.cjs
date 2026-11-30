@@ -37,6 +37,16 @@ async function run() {
     host.querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await tick();
     assert(calls.some(path => path.includes('business_impact_effective=UNKNOWN')));
     assert(calls.some(path => path.includes('business_impact_recorded=MATCHED')));
+    assert.equal(host.querySelector('[name="since"]').type, 'date');
+    assert.equal(host.querySelector('[name="until"]').type, 'date');
+    host.querySelector('[name="since"]').value = '2026-11-28';
+    host.querySelector('[name="until"]').value = '2026-11-29';
+    host.querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await tick();
+    const dateCall = calls.find(path => path.includes('since='));
+    const dateParams = new URLSearchParams(dateCall.slice(dateCall.indexOf('?')));
+    assert.equal(dateParams.get('since'), '2026-11-28');
+    assert.equal(dateParams.get('until'), '2026-11-29');
+    assert.doesNotMatch(dateParams.get('since'), /[TZ]/);
     [...host.querySelectorAll('button')].find(button => button.textContent === 'Next assessments').click(); await tick();
     assert(calls.some(path => path.includes('/a/assessments?') && path.includes('offset=50')));
     dialog.querySelector('[data-customer-id="b"]').click(); await tick();

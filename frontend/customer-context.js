@@ -439,7 +439,7 @@
             const label = element('label', null, labelText);
             const control = element(key.startsWith('business_') ? 'select' : 'input');
             control.name = key;
-            if (control.tagName === 'INPUT') control.type = 'datetime-local';
+            if (control.tagName === 'INPUT') control.type = 'date';
             else for (const value of ['', 'MATCHED', 'PARTIALLY_MATCHED', 'NOT_MATCHED', 'UNKNOWN']) {
                 const option = element('option', null, value || 'All'); option.value = value; control.append(option);
             }
@@ -460,8 +460,7 @@
             setStatus(message, 'Loading assessments…', 'loading');
             const params = new URLSearchParams({ limit: '50', offset: String(offset) });
             for (const [key, control] of Object.entries(filters)) {
-                if (control.value) params.set(key, key === 'since' || key === 'until'
-                    ? new Date(control.value).toISOString() : control.value);
+                if (control.value) params.set(key, control.value);
             }
             try {
                 const result = await request(`customers/${encodeURIComponent(customerId)}/assessments?${params}`);
