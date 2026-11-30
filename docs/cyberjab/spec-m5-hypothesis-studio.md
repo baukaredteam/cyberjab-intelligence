@@ -117,7 +117,9 @@ customer. M5 has no cross-customer group object.
 change state, rewrite the draft or approve.
 
 **Stale input** — the stored snapshot digest no longer matches the current accepted
-inputs. It is a gate failure that requires a new revision, never a silent rewrite.
+inputs. It is a gate failure that requires a successor hypothesis, never a silent
+rewrite: a new revision keeps the same cited claim set, so no revision of the stale
+hypothesis can clear a stale input.
 
 ### What the scores are not
 
@@ -171,9 +173,10 @@ The UI-review revision adds `hypotheses.superseded_by_hypothesis_id`,
 `generation_runs.batch_id`, `hypothesis_reviews.supersede_target_id` and the
 `hypothesis_waivers` table inside the new M5 schema. None is part of a digest
 preimage, so every `schema_version` string is unchanged and `PRAGMA user_version`
-stays `1`. The golden digests in this revision changed for one reason only: the
+stays `1`. The golden digests in this revision changed for two reasons: the
 bundle preimage was wrong and is now taken from `assessment_bundle()` itself, not
-from a field list. No M4 schema, item shape or `schema_version` changed.
+from a field list; and `input_snapshots` now binds the five version pins, which
+moves the snapshot vector. No M4 schema, item shape or `schema_version` changed.
 
 A non-additive change in a later slice requires `user_version = 2` and a
 fail-closed open for an unknown version. M5 does not make such a change.
@@ -604,7 +607,7 @@ revised revision needs its own waiver.
 | `trigger_ref` | TEXT | NOT NULL, 1–200 chars |
 | `provider_kind` | TEXT | NOT NULL, `MOCK` / `LLM` |
 | `provider_id` | TEXT | NOT NULL |
-| `model_id` | TEXT | NULL |
+| `model_id` | TEXT | NOT NULL; the provider model id on an `LLM` run, `mock:<dataset_version>` on a `MOCK` run |
 | `prompt_template_version` | TEXT | NOT NULL |
 | `output_schema_version` | TEXT | NOT NULL |
 | `policy_version` | TEXT | NOT NULL |
@@ -1949,7 +1952,7 @@ reviewer role is any other granted analyst.
 | `DATA_GAP` | new revision after telemetry changes; archive | mark data gap again | archive |
 | `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | read every field in Review mode; approve, reject, request evidence; approve disabled until every caveat is acknowledged. `MARK_DATA_GAP` is not available here: a telemetry problem in review is `REQUEST_EVIDENCE`, because the data-gap transition does not start from `UNDER_REVIEW` | archive |
 | `APPROVED` | read; create a successor; archive | read | archive |
-| `REJECTED` | read; create a successor hypothesis | read | archive |
+| `REJECTED` | read; create a successor hypothesis; archive | read | archive |
 | `ARCHIVED` | read; create a successor hypothesis | read | read |
 | `SUPERSEDED` | read; link to successor via `successor_hypothesis_id`; create a successor hypothesis | read | read |
 
