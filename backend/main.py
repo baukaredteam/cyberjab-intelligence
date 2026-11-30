@@ -622,6 +622,9 @@ app.include_router(build_customer_registry_router(get_current_user))
 from customer_context_routes import build_router as build_customer_context_router
 app.include_router(build_customer_context_router(get_current_user))
 
+from hypothesis_studio_routes import build_router as build_hypothesis_studio_router
+app.include_router(build_hypothesis_studio_router(get_current_user))
+
 from shared_intel_routes import build_router as build_shared_intel_router
 app.include_router(build_shared_intel_router(get_current_user, require_admin_user))
 

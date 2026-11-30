@@ -944,7 +944,7 @@ def make_backend(folder):
     for name in ["auth_service.py", "deployment_config.py", "login_throttle.py", "workforce_auth.py",
                  "main.py", "customer_registry.py", "customer_registry_routes.py",
                  "customer_context.py", "customer_context_routes.py", "shared_intel.py",
-                 "threadlinqs_client.py", Path(__file__).name]:
+                 "m5_schema.py", "threadlinqs_client.py", Path(__file__).name]:
         shutil.copyfile(source / name, backend / name)
     shutil.copytree(source / "test_data" / "threadlinqs", backend / "test_data" / "threadlinqs")
     (backend / "data").mkdir()

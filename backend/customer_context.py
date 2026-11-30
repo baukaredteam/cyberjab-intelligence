@@ -14,6 +14,7 @@ import sqlite3
 from uuid import UUID, uuid4
 
 from customer_registry import RegistryError
+from m5_schema import M5_SCHEMA
 
 CAPABILITIES = ("INVENTORY_MANAGE", "INVENTORY_VERIFY", "PIR_MANAGE", "PIR_APPROVE")
 CONCEPTS = ("source_ip", "destination_ip", "destination_port", "url", "file_name",
@@ -271,6 +272,8 @@ class CustomerContext:
     @staticmethod
     def _apply_schema(db):
         for statement in SCHEMA:
+            db.execute(statement)
+        for statement in M5_SCHEMA:
             db.execute(statement)
 
     def _ensure_schema(self, db):
