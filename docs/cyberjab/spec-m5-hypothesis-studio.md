@@ -2417,14 +2417,19 @@ cross-customer surface.
 
 Closed in this revision: P3-24 (the real MSSP dialog widths and files are named
 above), P3-25 (one token set from `styles.css`), P3-26 (`aria-describedby` for a
-disabled reason), P3-27 (keyboard, ARIA, live regions and focus), P3-29 (no
-threshold in the rubric empty state), P3-31 (`rank_key` is not a score) and P3-32
-(confirm for irreversible archive/supersede).
+disabled reason), P3-27 (keyboard, ARIA, live regions and focus), P3-28 (unsaved
+draft loss: the guard and `sessionStorage` restore above), P3-29 (no threshold in
+the rubric empty state), P3-31 (`rank_key` is not a score) and P3-32 (confirm for
+irreversible archive/supersede). The confirm-dialog escaping, the MSSP menu
+layering contract and the a11y remainder above are closed in the same revision.
 
-The remaining P3 items from the same review are deferred to M5.7 UI polish. They
-are cosmetic or microcopy details that change no layout, security, data or API
-contract, and A20 covers P0–P2 only. They stay listed in the PR #27 review thread;
-this is not a silent drop.
+One P3 is deferred, by id:
+
+| ID | Item | Why deferred |
+| --- | --- | --- |
+| P3-30 | The stepper still marks step 4 (customer selection) as "from trigger", and the mapping from step to status (pending, current, complete, blocked) is not defined | It changes no layout, security, data or API contract and no stored artefact; it is a stepper-label and status-vocabulary detail owned by M5.7 UI polish. Deferring it cannot carry a P0–P2: A20 covers P0–P2 only, and this is the only open P3 from the review |
+
+The deferred item stays in the PR #27 review thread; this is not a silent drop.
 
 ### Evaluation dataset
 
