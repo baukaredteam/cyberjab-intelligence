@@ -119,6 +119,7 @@ class GatesHTTPTests(StudioFixture):
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload()).json()
+            self.qualify(created)
             submitted = client.post(self.submit_path(created), headers=auth("analyst_a"),
                                     json=self.transition(created))
             self.assertEqual(submitted.status_code, 200, submitted.text)
@@ -176,6 +177,7 @@ class GatesHTTPTests(StudioFixture):
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload()).json()
+            self.qualify(created)
             submitted = client.post(self.submit_path(created), headers=auth("analyst_a"),
                                     json=self.transition(created)).json()
             review_path = (self.path(submitted) + "/revisions/" + submitted["current_revision_id"]
@@ -211,17 +213,31 @@ class GatesHTTPTests(StudioFixture):
             rows = client.get(self.path(created, "/telemetry"), headers=auth("analyst_a"))
             self.assertEqual(rows.json()["total"], 0)
 
-    def test_missing_telemetry_is_a_data_gap_not_a_refusal(self):
+    def test_missing_telemetry_blocks_submit_with_data_gap(self):
         self.ensure_environment(self.a)
         with self.client() as client:
             created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
                                   headers=auth("analyst_a"), json=self.payload()).json()
+            # Rubric present and passing: only the telemetry gate may refuse.
+            self.studio.create_rubric("analyst_a", self.a, created["id"],
+                                      created["current_revision_id"],
+                                      {"specificity": 3, "testability": 3, "falsifiability": 3,
+                                       "relevance": 3, "pyramid_level_score": 3,
+                                       "explanation": {field: "Synthetic analyst rationale"
+                                                       for field in (
+                                                           "specificity", "testability",
+                                                           "falsifiability", "relevance",
+                                                           "pyramid_level_score")}})
             submitted = client.post(self.submit_path(created), headers=auth("analyst_a"),
                                     json=self.transition(created))
-            self.assertEqual(submitted.status_code, 200, submitted.text)
-            run = client.get(self.path(created, "/gates"), headers=auth("analyst_a")).json()
+            self.assertEqual(submitted.status_code, 409, submitted.text)
+            self.assertIn("TELEMETRY_COMPONENT_MISSING", submitted.json()["gate_codes"])
+            still = client.get(self.path(created), headers=auth("analyst_a")).json()
+            self.assertEqual(still["state"], "DRAFT")
+            run = client.get(self.path(created) + "/gates/" + submitted.json()["gate_run_id"],
+                             headers=auth("analyst_a")).json()
             verdicts = {r["gate_code"]: (r["verdict"], r["detail_code"])
-                        for r in run["items"][0]["results"]}
+                        for r in run["results"]}
             self.assertEqual(verdicts["TELEMETRY_MISSING"],
                              ("DATA_GAP", "TELEMETRY_COMPONENT_MISSING"))
 

@@ -194,8 +194,10 @@ class GateEngineTests(unittest.TestCase):
                          "DIGEST_BUNDLE_MISMATCH")
 
     def test_customer_scope(self):
-        self.assertEqual(by_gate(compute(baseline(), granted=False),
-                                 "CUSTOMER_SCOPE_DENIED")["detail_code"], "CUSTOMER_NOT_GRANTED")
+        denied = by_gate(compute(baseline(), granted=False), "CUSTOMER_SCOPE_DENIED")
+        self.assertEqual(denied, {"gate_code": "CUSTOMER_SCOPE_DENIED", "verdict": "BLOCKED",
+                                  "detail_code": "CUSTOMER_NOT_GRANTED"})
+        self.assertTrue(is_blocking(denied))
         data = baseline(); data["refs"]["evidence"][0]["customer_id"] = "cust-B"
         self.assertEqual(by_gate(compute(data), "CUSTOMER_SCOPE_DENIED")["detail_code"],
                          "CUSTOMER_MISMATCH")
@@ -369,17 +371,32 @@ class GateEngineTests(unittest.TestCase):
         self.assertEqual(by_gate(compute(data), "RELEVANCE_NOT_MATCHED")["verdict"], "PASS")
 
     def test_blocking_classification(self):
+        # The spec transition table refuses on BLOCKED, NOT_AUTHORIZED, DATA_GAP,
+        # NEEDS_EVIDENCE and NEEDS_REVIEW regardless of detail_code; CAVEAT alone
+        # never refuses a transition.
         data = baseline(); data["refs"]["stale_components"] = ["BUNDLE"]
         self.assertTrue(is_blocking(by_gate(compute(data), "STALE_INPUT")))
         data = baseline(); data["rubric"] = None
-        self.assertFalse(is_blocking(by_gate(compute(data), "RUBRIC_BELOW_THRESHOLD")))
+        self.assertTrue(is_blocking(by_gate(compute(data), "RUBRIC_BELOW_THRESHOLD")))
         data = baseline(); data["telemetry"] = []
-        self.assertFalse(is_blocking(by_gate(compute(data), "TELEMETRY_MISSING")))
+        self.assertTrue(is_blocking(by_gate(compute(data), "TELEMETRY_MISSING")))
         data = baseline(); data["telemetry"][0]["visibility"] = "0"
         self.assertTrue(is_blocking(by_gate(compute(data), "TELEMETRY_NO_GO")))
+        data = baseline(); data["refs"]["context"]["pir_active"] = False
+        self.assertTrue(is_blocking(by_gate(compute(data), "PIR_NOT_ACTIVE")))
         data = baseline(); data["context_ref"] = {"assessment_overall": "UNKNOWN",
                                                   "applicability": "UNKNOWN"}
         self.assertFalse(is_blocking(by_gate(compute(data), "RELEVANCE_NOT_MATCHED")))
+        data = baseline(); data["refs"]["evidence"][0]["source_reliability"] = "F"
+        self.assertFalse(is_blocking(by_gate(compute(data), "CREDIBILITY_UNKNOWN")))
+
+    def test_blocking_verdicts_are_exactly_the_spec_set(self):
+        self.assertFalse(is_blocking({"gate_code": "X", "verdict": "PASS", "detail_code": None}))
+        self.assertFalse(is_blocking({"gate_code": "X", "verdict": "CAVEAT", "detail_code": "Y"}))
+        for verdict in ("BLOCKED", "NOT_AUTHORIZED", "DATA_GAP", "NEEDS_EVIDENCE",
+                        "NEEDS_REVIEW"):
+            self.assertTrue(is_blocking({"gate_code": "X", "verdict": verdict, "detail_code": "Y"}),
+                            verdict)
 
 
 if __name__ == "__main__":

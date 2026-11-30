@@ -913,6 +913,9 @@ class HypothesisStudio:
         egress = self._egress_inputs(live, relevance, customer,
                                      self._environment_record(db, customer), token)
         authorization = self._auth_record(db, customer)
+        # Customer scope is enforced by the router and _open (uniform 404) before the
+        # engine runs, so granted keeps its default; the refusal branch is covered by
+        # a direct evaluate_gates test.
         results = evaluate_gates(
             hypothesis, gate_revision, refs, relevance, self._effective_rubric(db, revision["id"]),
             self._telemetry_rows(db, revision["id"]),

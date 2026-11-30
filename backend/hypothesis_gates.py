@@ -411,34 +411,16 @@ def _gate_relevance(context_ref):
     return PASS, None
 
 
-# spec-listed detail codes that are *not* transition refusals on their own
-_NON_BLOCKING = {
-    "RUBRIC_MISSING",
-    "TELEMETRY_COMPONENT_MISSING",
-    "TELEMETRY_COMPONENT_UNKNOWN",
-}
+# The spec's transition table refuses SUBMIT/APPROVE on these verdicts; CAVEAT
+# alone never refuses a transition (APPROVE additionally requires an
+# acknowledgement per CAVEAT and a resolution per NEEDS_REVIEW).
+_BLOCKING_VERDICTS = frozenset((BLOCKED, NOT_AUTHORIZED, DATA_GAP, NEEDS_EVIDENCE,
+                                NEEDS_REVIEW))
 
 
 def is_blocking(result):
     """True when a gate result refuses SUBMIT/APPROVE (409)."""
-    verdict = result["verdict"]
-    detail = result["detail_code"]
-    if verdict in (BLOCKED, NOT_AUTHORIZED):
-        return detail not in _NON_BLOCKING
-    if verdict == CAVEAT:
-        return False
-    if verdict == DATA_GAP:
-        return detail == "TELEMETRY_VISIBILITY_ZERO"
-    if verdict == NEEDS_EVIDENCE:
-        return detail in ("FALSIFIABILITY_MISSING_OBSERVATION",
-                          "FALSIFIABILITY_MISSING_WEAKENING",
-                          "FALSIFIABILITY_MISSING_CONTRADICTION",
-                          "ORIGIN_ASSESSMENT_MISSING",
-                          "PIR_INACTIVE")
-    if verdict == NEEDS_REVIEW:
-        return detail == "RUBRIC_AI_UNREVIEWED" or detail == "RUBRIC_TOTAL" \
-            or detail.startswith("RUBRIC_DIMENSION_")
-    return False
+    return result["verdict"] in _BLOCKING_VERDICTS
 
 
 def evaluate_gates(hypothesis, revision, refs, context_ref, rubric, telemetry,

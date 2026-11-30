@@ -103,6 +103,7 @@ class HypothesisHTTPTests(StudioFixture):
                           "expected_revision_digest": created["revision"]["revision_digest"]}
             path = "/api/mssp/customers/%s/hypotheses/%s/revisions/%s" % (
                 self.a, created["id"], created["current_revision_id"])
+            self.qualify(created)
             submitted = client.post(path + "/submit", headers=auth("analyst_a"), json=transition)
             self.assertEqual(submitted.status_code, 200, submitted.text)
             current = submitted.json()

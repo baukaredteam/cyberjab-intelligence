@@ -66,6 +66,7 @@ class StudioFixture(unittest.TestCase):
             self.registry.set_grant("admin", customer, "analyst_a", True)
             self.registry.set_grant("admin", customer, "analyst_b", True)
         self._seeded_environment = set()
+        self._qualified = set()
 
     def ensure_environment(self, customer):
         if customer in self._seeded_environment:
@@ -148,7 +149,34 @@ class StudioFixture(unittest.TestCase):
         return {"expected_state_version": hypothesis["state_version"],
                 "expected_revision_digest": digest or hypothesis["revision"]["revision_digest"]}
 
+    def qualify(self, hypothesis, actor="analyst_a"):
+        """Seed the minimum valid telemetry and rubric the SUBMIT gates require.
+
+        M5.2 evaluates TELEMETRY_MISSING and RUBRIC_BELOW_THRESHOLD, so a
+        lifecycle fixture that expects SUBMIT/APPROVE to succeed must carry one
+        assessed row per required data component and an ANALYST rubric above
+        the threshold.  Never relaxed by the gates themselves.
+        """
+        revision = hypothesis["revision"]
+        if revision["id"] in self._qualified:
+            return
+        for component in revision["data_components"]:
+            self.studio.create_telemetry(actor, self.a, hypothesis["id"], revision["id"], {
+                "data_component": component, "log_source_ref": "synthetic:log-source",
+                "visibility": "4", "device_completeness": "4", "field_completeness": "4",
+                "timeliness": "4", "parsing_consistency": "4", "retention": "4",
+                "retention_days": 365, "inventory_revision_id": str(uuid4()),
+                "evidence_ref": "synthetic:telemetry-evidence"})
+        self.studio.create_rubric(actor, self.a, hypothesis["id"], revision["id"], {
+            "specificity": 3, "testability": 3, "falsifiability": 3, "relevance": 3,
+            "pyramid_level_score": 3,
+            "explanation": {field: "Synthetic analyst rationale"
+                            for field in ("specificity", "testability", "falsifiability",
+                                          "relevance", "pyramid_level_score")}})
+        self._qualified.add(revision["id"])
+
     def submit(self, hypothesis, actor="analyst_a"):
+        self.qualify(hypothesis, actor)
         body = self.transition_body(hypothesis)
         return self.studio.submit(actor, self.a, hypothesis["id"],
                                   hypothesis["current_revision_id"], body)
