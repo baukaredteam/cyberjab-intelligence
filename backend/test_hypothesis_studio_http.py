@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from customer_context_routes import build_router as build_context_router
 from customer_registry_routes import build_router as build_registry_router, registry_response_policy
+import hypothesis_studio_routes
 from hypothesis_studio_routes import build_router as build_hypothesis_router
 
 from test_hypothesis_studio import StudioFixture, USERS
@@ -160,3 +161,43 @@ class HypothesisHTTPTests(StudioFixture):
                                  headers=auth("analyst_a"))
             self.assertEqual(history.status_code, 200)
             self.assertGreaterEqual(history.json()["total"], 2)
+
+    def test_p2_2_foreign_pir_is_422_with_the_field_pointer(self):
+        self.grant_pir_manage()
+        foreign = self.pir(self.b, "analyst_b")
+        with self.client() as client:
+            denied = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                 headers=auth("analyst_a"),
+                                 json=self.payload(pir_revision_id=foreign))
+            self.assertEqual(denied.status_code, 422, denied.text)
+            body = denied.json()
+            self.assertEqual(body["reason_code"], "VALIDATION")
+            self.assertEqual(body["detail"], "Unknown PIR revision for this customer")
+            self.assertEqual(body["field"], "/revision/pir_revision_id")
+
+    def test_p3_3_m5_reads_shared_intel_read_only_and_never_creates_it(self):
+        calls = []
+        real = hypothesis_studio_routes.SharedIntel
+
+        def factory(*args, **kwargs):
+            calls.append(kwargs)
+            return real(*args, **kwargs)
+
+        missing = self.root / "intel" / "intel.db"
+        with patch.object(hypothesis_studio_routes, "INTEL_DB_PATH", missing), \
+                patch.object(hypothesis_studio_routes, "SharedIntel", factory):
+            app = FastAPI()
+            app.include_router(build_hypothesis_router(current_user, self.context))
+            with patch.dict(os.environ, {"MANTIS_MODE": "server"}):
+                with TestClient(app) as client:
+                    listed = client.get("/api/mssp/customers/%s/hypotheses" % self.a,
+                                        headers=auth("analyst_a"))
+                    self.assertEqual(listed.status_code, 200, listed.text)
+                    self.assertTrue(calls)
+                    self.assertIs(calls[0]["read_only"], True)
+                    refused = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                          headers=auth("analyst_a"), json=self.payload())
+                    self.assertEqual(refused.status_code, 503, refused.text)
+                    self.assertEqual(refused.json()["reason_code"], "STORE_UNAVAILABLE")
+        self.assertFalse(missing.exists())
+        self.assertFalse(missing.parent.exists())

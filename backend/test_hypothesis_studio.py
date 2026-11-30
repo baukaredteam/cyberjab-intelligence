@@ -156,6 +156,22 @@ class StudioFixture(unittest.TestCase):
                              "ORDER BY rowid DESC LIMIT 1", (hypothesis_id,)).fetchone()
         return row[0] if row else None
 
+    def grant_pir_manage(self):
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            for user in ("analyst_a", "analyst_b"):
+                db.execute("INSERT OR REPLACE INTO context_permissions "
+                           "VALUES(?, 'PIR_MANAGE', 1)", (user,))
+
+    def pir(self, customer, actor="analyst_a"):
+        self.grant_pir_manage()
+        body = {"decision": "Track consent abuse in the customer tenant",
+                "question": "Which tenants show illicit consent grants?",
+                "owner_user_id": None, "priority": "P2",
+                "valid_from": "2026-11-01", "valid_until": "2026-12-31",
+                "review_interval_days": 30, "rationale": "Quarterly intelligence review"}
+        return self.context.create_pir(actor, customer, body)["revision"]["id"]
+
+
 
 class SchemaTests(StudioFixture):
     def test_scenario_1_m5_objects_are_added_once_without_a_version_bump(self):
@@ -594,3 +610,212 @@ class IsolationAndRecordTests(StudioFixture):
                          (422, "VALIDATION"))
         rejected = LifecycleTests.reject(self, hypothesis)
         self.assertEqual(rejected["state"], "REJECTED")
+
+
+class SecurityReworkTests(StudioFixture):
+    """Regression contracts for the CTI-65 security rework (P2-1, P2-2, P3-1, P3-2, P3-4)."""
+
+    def get(self, hypothesis_id, customer=None, actor="analyst_a"):
+        return self.studio.get_hypothesis(actor, customer or self.a, hypothesis_id)
+
+    def stable_bundle(self, claim_ids):
+        bundle = self.bundle(claim_ids)
+        for item in bundle["items"]:
+            item["evidence_record_id"] = "evidence:" + item["claim_id"]
+            item["assessment"]["id"] = "assessment:" + item["claim_id"]
+            item["origin"]["origin_id"] = "origin:" + item["claim_id"]
+        bundle["digest"] = digest("sha256:", {"items": bundle["items"],
+                                             "missing": bundle["missing"]})
+        return bundle
+
+    def counts(self):
+        with closing(sqlite3.connect(self.root / "context.db")) as db:
+            return {table: db.execute("SELECT count(*) FROM " + table).fetchone()[0]
+                    for table in ("hypotheses", "hypothesis_revisions",
+                                  "hypothesis_reviews", "hypothesis_context_refs")}
+
+    def hold(self, hypothesis, decision="REQUEST_EVIDENCE", actor="analyst_b"):
+        body = {"decision": decision, "reason_code": "EVIDENCE_GAP",
+                "note": "Add the consent log source"}
+        body.update(self.transition_body(hypothesis))
+        return self.studio.review(actor, self.a, hypothesis["id"],
+                                  hypothesis["current_revision_id"], body)
+
+    # --- P2-1 ------------------------------------------------------------
+    def test_p2_1_author_cannot_request_evidence_on_own_review(self):
+        hypothesis = self.create()
+        current = self.submit(hypothesis)
+        before = self.counts()
+        body = {"decision": "REQUEST_EVIDENCE", "reason_code": "EVIDENCE_GAP",
+                "note": "Add the consent log source"}
+        body.update(self.transition_body(current))
+        with self.assertRaises(ContextError) as refused:
+            self.studio.review("analyst_a", self.a, hypothesis["id"],
+                               current["current_revision_id"], body)
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (403, "SEPARATION_OF_DUTIES"))
+        self.assertEqual(self.get(hypothesis["id"])["state"], "UNDER_REVIEW")
+        after = self.counts()
+        self.assertEqual(after["hypothesis_revisions"], before["hypothesis_revisions"])
+        self.assertEqual(after["hypothesis_reviews"], before["hypothesis_reviews"])
+        self.assertEqual(self.audits("hypothesis.review"),
+                         [("analyst_a", "deny", "SEPARATION_OF_DUTIES")])
+
+    def test_p2_1_author_cannot_mark_data_gap_from_draft(self):
+        hypothesis = self.create()
+        before = self.counts()
+        body = {"decision": "MARK_DATA_GAP", "reason_code": "TELEMETRY_MISSING",
+                "note": "No consent telemetry in the environment"}
+        body.update(self.transition_body(hypothesis))
+        with self.assertRaises(ContextError) as refused:
+            self.studio.review("analyst_a", self.a, hypothesis["id"],
+                               hypothesis["current_revision_id"], body)
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (403, "SEPARATION_OF_DUTIES"))
+        self.assertEqual(self.get(hypothesis["id"])["state"], "DRAFT")
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(self.audits("hypothesis.review"),
+                         [("analyst_a", "deny", "SEPARATION_OF_DUTIES")])
+
+    def test_p2_1_second_analyst_can_request_evidence_under_review(self):
+        hypothesis = self.submit(self.create())
+        held = self.hold(hypothesis)
+        self.assertEqual(held["state"], "NEEDS_EVIDENCE")
+        self.assertEqual(self.audits("hypothesis.review")[-1], ("analyst_b", "allow", None))
+
+    # --- P2-2 ------------------------------------------------------------
+    def test_p2_2_create_refuses_a_foreign_pir_revision(self):
+        foreign = self.pir(self.b, "analyst_b")
+        before = self.counts()
+        with self.assertRaises(ContextError) as refused:
+            self.create(pir_revision_id=foreign)
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (422, "VALIDATION"))
+        self.assertEqual(refused.exception.detail, "Unknown PIR revision for this customer")
+        self.assertEqual(refused.exception.field, "/revision/pir_revision_id")
+        self.assertEqual(self.counts(), before)
+
+    def test_p2_2_revision_refuses_a_foreign_pir_revision(self):
+        hypothesis = self.create()
+        foreign = self.pir(self.b, "analyst_b")
+        before = self.counts()
+        with self.assertRaises(ContextError) as refused:
+            self.studio.create_revision(
+                "analyst_a", self.a, hypothesis["id"],
+                dict(self.revision(title="Refined"), pir_revision_id=foreign,
+                     expected_state_version=hypothesis["state_version"]))
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (422, "VALIDATION"))
+        self.assertEqual(refused.exception.field, "/revision/pir_revision_id")
+        current = self.get(hypothesis["id"])
+        self.assertEqual(current["state"], "DRAFT")
+        self.assertEqual(current["revisions_total"], 1)
+        self.assertEqual(self.counts(), before)
+
+    def test_p2_2_own_pir_revision_is_accepted(self):
+        own = self.pir(self.a, "analyst_a")
+        created = self.create(pir_revision_id=own)
+        self.assertEqual(created["state"], "DRAFT")
+        with closing(sqlite3.connect(self.root / "context.db")) as db:
+            stored = db.execute("SELECT pir_revision_id FROM hypothesis_context_refs "
+                                "WHERE revision_id=?",
+                                (created["current_revision_id"],)).fetchone()[0]
+        self.assertEqual(stored, own)
+
+    def test_p2_2_context_ref_trigger_blocks_a_foreign_pair(self):
+        own = self.pir(self.a, "analyst_a")
+        hypothesis = self.create(pir_revision_id=own)
+        second = self.create(claim_ids=[self.claim_b], trigger_ref="TL-2026-0002",
+                             title="Finance-sector targeting")
+        foreign = self.pir(self.b, "analyst_b")
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT * FROM hypothesis_context_refs WHERE revision_id=?",
+                             (hypothesis["current_revision_id"],)).fetchone()
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(
+                    "INSERT INTO hypothesis_context_refs(id,hypothesis_id,revision_id,"
+                    "customer_id,pir_id,pir_revision_id,pir_priority,pir_alignment,"
+                    "applicability,assessment_overall,telemetry_feasibility,"
+                    "inventory_revision_id,relevance_assessment_id,business_impact,"
+                    "exposure_state,risk_reference,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (str(uuid4()), second["id"], second["current_revision_id"], self.a,
+                     row["pir_id"], foreign, row["pir_priority"], row["pir_alignment"],
+                     row["applicability"], row["assessment_overall"],
+                     row["telemetry_feasibility"], row["inventory_revision_id"],
+                     row["relevance_assessment_id"], row["business_impact"],
+                     row["exposure_state"], row["risk_reference"], FIXED_NOW.isoformat()))
+            self.assertEqual(db.execute("SELECT count(*) FROM hypothesis_context_refs"
+                                        ).fetchone()[0], 2)
+
+    # --- P3-1 ------------------------------------------------------------
+    def test_p3_1_admin_cannot_create_a_revision_on_another_authors_hypothesis(self):
+        hypothesis = self.create()
+        before = self.counts()
+        with self.assertRaises(ContextError) as refused:
+            self.studio.create_revision(
+                "admin2", self.a, hypothesis["id"],
+                dict(self.revision(title="Administrator edit"),
+                     expected_state_version=hypothesis["state_version"]))
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (403, "FORBIDDEN_ROLE"))
+        current = self.get(hypothesis["id"])
+        self.assertEqual(current["state"], "DRAFT")
+        self.assertEqual(current["revisions_total"], 1)
+        self.assertEqual(self.counts(), before)
+
+    # --- P3-2 ------------------------------------------------------------
+    def test_p3_2_rework_with_the_same_content_is_refused(self):
+        self.studio.bundle_lookup = self.stable_bundle
+        held = self.hold(self.create())
+        self.assertEqual(held["state"], "NEEDS_EVIDENCE")
+        before = held["revisions_total"]
+        with self.assertRaises(ContextError) as refused:
+            self.studio.create_revision(
+                "analyst_a", self.a, held["id"],
+                dict(self.revision(), expected_state_version=held["state_version"]))
+        self.assertEqual((refused.exception.status, refused.exception.reason),
+                         (422, "VALIDATION"))
+        self.assertEqual(refused.exception.detail,
+                         "A rework revision must change the evidence basis or the telemetry")
+        current = self.get(held["id"])
+        self.assertEqual(current["state"], "NEEDS_EVIDENCE")
+        self.assertEqual(current["revisions_total"], before)
+
+    def test_p3_2_rework_accepts_changed_data_components(self):
+        self.studio.bundle_lookup = self.stable_bundle
+        held = self.hold(self.create())
+        changed = self.studio.create_revision(
+            "analyst_a", self.a, held["id"],
+            dict(self.revision(data_components=["Application Log: Application Log Content",
+                                                "Network Traffic: Network Traffic Content"]),
+                 expected_state_version=held["state_version"]))
+        self.assertEqual(changed["state"], "DRAFT")
+        self.assertEqual(changed["revisions_total"], 2)
+
+    def test_p3_2_rework_accepts_a_changed_technique_basis(self):
+        self.studio.bundle_lookup = self.stable_bundle
+        held = self.hold(self.create())
+        changed = self.studio.create_revision(
+            "analyst_a", self.a, held["id"],
+            dict(self.revision(attack_techniques=["T1550.001", "T1078"]),
+                 expected_state_version=held["state_version"]))
+        self.assertEqual(changed["state"], "DRAFT")
+        self.assertEqual(changed["revision"]["attack_techniques"], ["T1550.001", "T1078"])
+
+    # --- P3-4 ------------------------------------------------------------
+    def test_p3_4_created_by_is_immutable_and_state_updates_pass(self):
+        hypothesis = self.create()
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE hypotheses SET created_by='analyst_b' WHERE id=?",
+                           (hypothesis["id"],))
+        self.assertEqual(self.get(hypothesis["id"])["created_by"], "analyst_a")
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            db.execute("UPDATE hypotheses SET state='NEEDS_EVIDENCE', "
+                       "state_version=state_version+1, updated_at=?, updated_by='analyst_b' "
+                       "WHERE id=?", ("2026-11-26T12:30:00+00:00", hypothesis["id"]))
+            row = db.execute("SELECT state,state_version,updated_by,created_by FROM hypotheses "
+                             "WHERE id=?", (hypothesis["id"],)).fetchone()
+        self.assertEqual(tuple(row), ("NEEDS_EVIDENCE", 2, "analyst_b", "analyst_a"))

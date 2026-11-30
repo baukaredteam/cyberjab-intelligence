@@ -19,6 +19,10 @@ from shared_intel import REFUSAL_CODES, SharedIntel
 
 logger = logging.getLogger("cyberjab.hypothesis")
 
+BACKEND_DIR = Path(__file__).resolve().parent
+INTEL_DB_PATH = BACKEND_DIR / "cyberjab_shared" / "intel.db"
+INTEL_FIXTURE_DIR = BACKEND_DIR / "test_data" / "threadlinqs"
+
 M5_REFUSALS = frozenset(set(REFUSAL_CODES) | {
     "FORBIDDEN_ROLE", "DUPLICATE_HYPOTHESIS", "STALE_STATE", "STALE_INPUT", "GATES_BLOCKED",
     "RUBRIC_BELOW_THRESHOLD", "AUTHORIZATION_MISSING", "CAVEAT_UNACKNOWLEDGED",
@@ -162,9 +166,7 @@ def build_router(get_current_user, context=None, registry=None, bundle_lookup=No
         if bundle_lookup is not None:
             return bundle_lookup
         if intel is None:
-            backend = Path(__file__).resolve().parent
-            intel = SharedIntel(backend / "cyberjab_shared" / "intel.db",
-                                fixture_dir=backend / "test_data" / "threadlinqs")
+            intel = SharedIntel(INTEL_DB_PATH, fixture_dir=INTEL_FIXTURE_DIR, read_only=True)
         return intel.assessment_bundle
 
     def workforce(request: Request, user=Depends(get_current_user)):
@@ -195,7 +197,8 @@ def build_router(get_current_user, context=None, registry=None, bundle_lookup=No
             reason = getattr(error, "reason", None)
             if isinstance(error, ContextError) and reason in M5_REFUSALS:
                 return JSONResponse(status_code=error.status,
-                                    content={"detail": error.detail, "reason_code": reason})
+                                    content={"detail": error.detail, "reason_code": reason,
+                                             "field": error.field})
             raise HTTPException(error.status, error.detail) from error
         except (sqlite3.Error, OSError, RuntimeError) as error:
             logger.error("Hypothesis storage unavailable type=%s", type(error).__name__)

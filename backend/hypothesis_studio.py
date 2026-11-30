@@ -66,6 +66,7 @@ TRANSITIONS = {
                 "UNDER_REVIEW": "ARCHIVED"},
 }
 SELF_REVIEW_DECISIONS = ("APPROVE", "REJECT")
+REVIEWER_ONLY_DECISIONS = ("APPROVE", "REJECT", "REQUEST_EVIDENCE", "MARK_DATA_GAP")
 
 
 def _canonical(payload):
@@ -300,6 +301,9 @@ class HypothesisStudio:
                              "FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id "
                              "WHERE r.id=? AND p.customer_id=?",
                              (pir_revision_id, customer)).fetchone()
+            if row is None:
+                raise ContextError(422, "Unknown PIR revision for this customer",
+                                   "VALIDATION", "/revision/pir_revision_id")
             return row
         return db.execute("SELECT r.*, p.id AS parent_pir_id, p.active_revision_id "
                           "FROM pirs p JOIN pir_revisions r ON r.id=p.active_revision_id "
@@ -469,7 +473,7 @@ class HypothesisStudio:
     def _insert_revision(self, db, actor, customer, hypothesis_id, number, fields,
                          origin_kind, trigger_type, trigger_ref, bundle, pir_row,
                          previous_revision_id=None, author_kind="ANALYST",
-                         generation_run_id=None):
+                         generation_run_id=None, revision_digest=None):
         revision_id = str(uuid4())
         relevance = self._relevance_context(db, customer)
         snapshot_id, _ = self._snapshot(db, actor, customer, fields, bundle, relevance,
@@ -477,8 +481,8 @@ class HypothesisStudio:
         ttp_digest = None
         if origin_kind == "TTP_DRIVEN" and not fields["claim_ids"]:
             ttp_digest = self._ttp_basis_digest(fields)
-        digest = self._revision_digest(fields, origin_kind, trigger_type, trigger_ref,
-                                       bundle, fields["pir_revision_id"])
+        digest = revision_digest or self._revision_digest(
+            fields, origin_kind, trigger_type, trigger_ref, bundle, fields["pir_revision_id"])
         db.execute(
             "INSERT INTO hypothesis_revisions(id,hypothesis_id,customer_id,revision,title,"
             "statement,actor,behavior,location,evidence_expectation,specific,measurable,"
@@ -884,7 +888,7 @@ class HypothesisStudio:
                 raise ContextError(409, "Hypothesis has no current revision", "ILLEGAL_TRANSITION")
             previous = db.execute("SELECT * FROM hypothesis_revisions WHERE id=?",
                                   (hypothesis["current_revision_id"],)).fetchone()
-            if actor != previous["author_id"] and self.context.user(actor)["role"] != "admin":
+            if actor != previous["author_id"]:
                 raise ContextError(403, "Revision creation requires the author", "FORBIDDEN_ROLE")
             number = db.execute("SELECT coalesce(max(revision),0)+1 FROM hypothesis_revisions "
                                 "WHERE hypothesis_id=?", (hypothesis["id"],)).fetchone()[0]
@@ -912,10 +916,18 @@ class HypothesisStudio:
             pir_row = self._pir(db, customer, fields["pir_revision_id"])
             self._basis(db, customer, hypothesis["origin_kind"], fields, bundle, pir_row)
             from_state = hypothesis["state"]
+            digest = self._revision_digest(
+                fields, hypothesis["origin_kind"], hypothesis["trigger_type"],
+                hypothesis["trigger_ref"], bundle, fields["pir_revision_id"])
+            if from_state in ("NEEDS_EVIDENCE", "DATA_GAP"):
+                if (digest == previous["revision_digest"] and
+                        _json_text(fields["data_components"]) == previous["data_components_json"]):
+                    raise ContextError(422, "A rework revision must change the evidence basis "
+                                            "or the telemetry", "VALIDATION")
             revision_id, _ = self._insert_revision(
                 db, actor, customer, hypothesis["id"], number, fields,
                 hypothesis["origin_kind"], hypothesis["trigger_type"], hypothesis["trigger_ref"],
-                bundle, pir_row, previous_revision_id=previous["id"])
+                bundle, pir_row, previous_revision_id=previous["id"], revision_digest=digest)
             db.execute("UPDATE hypotheses SET state='DRAFT', state_version=state_version+1, "
                        "current_revision_id=?, updated_at=?, updated_by=? WHERE id=?",
                        (revision_id, self.context.now(), actor, hypothesis["id"]))
@@ -979,11 +991,11 @@ class HypothesisStudio:
             to_state = TRANSITIONS[decision].get(hypothesis["state"])
             if to_state is None:
                 raise ContextError(409, "Illegal transition", "ILLEGAL_TRANSITION")
-            if decision in SELF_REVIEW_DECISIONS:
+            if decision in REVIEWER_ONLY_DECISIONS:
                 if actor == revision["author_id"]:
                     raise ContextError(403, "Reviewer must differ from the author",
                                        "SEPARATION_OF_DUTIES")
-                if revision["generation_run_id"] is not None:
+                if decision in SELF_REVIEW_DECISIONS and revision["generation_run_id"] is not None:
                     run = db.execute("SELECT created_by FROM generation_runs WHERE id=?",
                                      (revision["generation_run_id"],)).fetchone()
                     if run is not None and run["created_by"] == actor:

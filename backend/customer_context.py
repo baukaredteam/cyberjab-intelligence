@@ -37,8 +37,8 @@ EVIDENCE_FIELDS = ("id", "provider_id", "tool_name", "object_type", "external_id
 
 
 class ContextError(Exception):
-    def __init__(self, status, detail, reason=None):
-        self.status, self.detail, self.reason = status, detail, reason
+    def __init__(self, status, detail, reason=None, field=None):
+        self.status, self.detail, self.reason, self.field = status, detail, reason, field
         super().__init__(detail)
 
 

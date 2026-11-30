@@ -84,7 +84,8 @@ M5_SCHEMA += [
     "BEFORE UPDATE ON hypotheses WHEN NEW.id != OLD.id OR NEW.customer_id != OLD.customer_id "
     "OR NEW.origin_kind != OLD.origin_kind OR NEW.trigger_type != OLD.trigger_type "
     "OR NEW.trigger_ref != OLD.trigger_ref OR NEW.proposition_key != OLD.proposition_key "
-    "OR NEW.created_at != OLD.created_at " + _abort("Hypothesis identity is immutable"),
+    "OR NEW.created_at != OLD.created_at OR NEW.created_by != OLD.created_by "
+    + _abort("Hypothesis identity is immutable"),
     "CREATE TRIGGER IF NOT EXISTS hypotheses_campaign_scope_insert "
     "BEFORE INSERT ON hypotheses WHEN NEW.campaign_group_id IS NOT NULL AND NOT EXISTS "
     "(SELECT 1 FROM hypothesis_campaign_groups WHERE id = NEW.campaign_group_id "
@@ -194,6 +195,11 @@ M5_SCHEMA += [
     "created_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS hypothesis_context_refs_hypothesis "
     "ON hypothesis_context_refs(hypothesis_id)",
+    "CREATE TRIGGER IF NOT EXISTS hypothesis_context_refs_scope_insert "
+    "BEFORE INSERT ON hypothesis_context_refs WHEN NEW.pir_revision_id IS NOT NULL AND NOT EXISTS "
+    "(SELECT 1 FROM pir_revisions r JOIN pirs p ON p.id=r.pir_id "
+    "WHERE r.id=NEW.pir_revision_id AND p.customer_id=NEW.customer_id) "
+    + _abort("PIR revision scope is invalid"),
 ]
 M5_SCHEMA += [
     "CREATE TABLE IF NOT EXISTS rubric_assessments ("
