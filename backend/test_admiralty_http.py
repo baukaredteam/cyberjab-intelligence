@@ -5,6 +5,7 @@ docs/cyberjab/spec-m4-assessment.md. The concurrency test runs a real uvicorn
 server, not only the in-process TestClient.
 """
 import json
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import shutil
@@ -426,13 +427,16 @@ class AdmiraltyHttpTests(unittest.TestCase):
             "/api/mssp/intel/reviews?state=PROPOSED&origin=vendor-report:acme",
             headers=self.author).json()
         self.assertEqual((no_origin["total"], no_origin["has_more"]), (0, False))
+        # The fixtures are stamped with the store clock (UTC), so the window
+        # must be derived from it instead of a hard-coded calendar date.
+        utc_today = datetime.now(timezone.utc).date()
         today = self.client.get(
-            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-29&until=2026-11-29"
-            "&limit=100", headers=self.author).json()
+            "/api/mssp/intel/reviews?state=PROPOSED&since={0}&until={0}"
+            "&limit=100".format(utc_today), headers=self.author).json()
         self.assertEqual((today["total"], today["has_more"]), (7, False))
         future = self.client.get(
-            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-30",
-            headers=self.author).json()
+            "/api/mssp/intel/reviews?state=PROPOSED&since={0}".format(
+                utc_today + timedelta(days=1)), headers=self.author).json()
         self.assertEqual((future["total"], future["has_more"]), (0, False))
 
     # -- scenario 37: response keys and provider text ---------------------
