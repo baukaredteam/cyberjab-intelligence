@@ -70,6 +70,8 @@ ORIGIN_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]{2,199}$")
 ASSIGNMENT_LIMIT = 50
 CORROBORATION_EVIDENCE_LIMIT = 10
 CORROBORATION_ORIGIN_LIMIT = 100
+ASSESSMENT_BUNDLE_VERSION = "m4.assessment-bundle.v1"
+ASSESSMENT_BUNDLE_LIMIT = 50
 REFUSAL_CODES = frozenset({
     "DEPLOYMENT_MODE", "SEPARATION_OF_DUTIES", "NOT_FOUND", "SUBJECT_NOT_CURRENT",
     "NOT_LATEST_VERSION",
@@ -103,6 +105,102 @@ def content_hash(payload):
     canonical = json.dumps(_clean(payload), sort_keys=True, separators=(",", ":"),
                            ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _bundle_digest(payload):
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def assessment_bundle(store, claim_ids, schema_version=ASSESSMENT_BUNDLE_VERSION):
+    """Project shared assessments under one read-only SQLite snapshot."""
+    if schema_version != ASSESSMENT_BUNDLE_VERSION:
+        raise SharedIntelError(422, "Unsupported bundle schema version", "VALIDATION")
+    if not isinstance(claim_ids, (list, tuple)) or not claim_ids:
+        raise SharedIntelError(422, "Expected 1 to 50 claim ids", "VALIDATION")
+    ids = []
+    seen = set()
+    for value in claim_ids:
+        if not isinstance(value, str) or len(value) > 36:
+            raise SharedIntelError(422, "Invalid claim id", "VALIDATION")
+        canonical = store._uuid(value)
+        if canonical is None:
+            raise SharedIntelError(422, "Invalid claim id", "VALIDATION")
+        if canonical not in seen:
+            seen.add(canonical)
+            ids.append(canonical)
+        if len(ids) > ASSESSMENT_BUNDLE_LIMIT:
+            raise SharedIntelError(422, "Expected 1 to 50 claim ids", "VALIDATION")
+    try:
+        db = sqlite3.connect(store.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error as error:
+        raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE") from error
+    db.row_factory = sqlite3.Row
+    try:
+        try:
+            db.execute("BEGIN")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+        except sqlite3.Error as error:
+            raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE") from error
+        if version != SCHEMA_VERSION:
+            raise SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE")
+        sequence = db.execute("SELECT COALESCE(MAX(sequence),0) FROM reviews").fetchone()[0]
+        items, missing = [], []
+        for claim_id in ids:
+            try:
+                target = store._assessment_target(db, None, claim_id, False)
+            except SharedIntelError as error:
+                if error.reason != "NOT_FOUND":
+                    raise
+                missing.append({"claim_id": claim_id, "reason": "UNKNOWN"})
+                continue
+            record = target["record"]
+            state = store._review_state(db, "claim_id", claim_id)
+            if record["state"] != "ACTIVE" or not record["is_current"]:
+                missing.append({"claim_id": claim_id, "reason": "SUPERSEDED"})
+                continue
+            if state not in ("ACCEPTED", "NEEDS_EVIDENCE"):
+                missing.append({"claim_id": claim_id, "reason": state})
+                continue
+            current = store._counting_origin(db, target["identity"])
+            origin = {key: current[key] for key in ("origin_id", "origin_key", "origin_kind")}
+            newest = store._newest_assessment(db, target)
+            assessment = None
+            assessment_state = "UNRATED" if newest is None else "NEEDS_EVIDENCE"
+            if newest is not None and store._review_state(db, "assessment_id", newest["id"]) == "ACCEPTED":
+                assessment = {key: newest[key] for key in (
+                    "id", "version", "source_reliability", "information_credibility", "analyst_confidence")}
+                assessment.update(review_state="ACCEPTED",
+                                  origin_changed=newest["origin_id"] != current["origin_id"])
+                assessment_state = "RATED"
+            corroboration = store._claim_corroboration(db, claim_id)
+            item = {
+                "claim_id": claim_id, "evidence_record_id": record["id"],
+                "evidence_state": record["state"], "proposition": store._proposition(target),
+                "claim_review_state": state, "assessment": assessment,
+                "assessment_state": assessment_state, "origin": origin,
+                "proposition_independent_lines": corroboration["independent_lines"],
+                "basis": corroboration["basis"], "excluded": corroboration["excluded"],
+            }
+            preimage = {key: value for key, value in item.items() if key not in ("assessment", "origin")}
+            preimage.update(schema_version=schema_version, **origin)
+            for source, dest in (("id", "assessment_id"), ("version", "assessment_version"),
+                                 ("review_state", "assessment_review_state"),
+                                 ("source_reliability", "source_reliability"),
+                                 ("information_credibility", "information_credibility"),
+                                 ("analyst_confidence", "analyst_confidence"),
+                                 ("origin_changed", "origin_changed")):
+                preimage[dest] = assessment[source] if assessment is not None else None
+            item["digest"] = _bundle_digest(preimage)
+            items.append(item)
+        result = {"schema_version": schema_version, "items": items, "missing": missing}
+        result["digest"] = _bundle_digest(result)
+        result.update(generated_at=store.now(), snapshot={"reviews_sequence": sequence})
+        db.commit()
+        return result
+    finally:
+        db.close()
 
 
 def _json_size(value):
@@ -615,14 +713,19 @@ def map_cve(structured):
 
 
 class SharedIntel:
-    def __init__(self, path, fixture_dir=None, now=None, sleeper=None):
+    def assessment_bundle(self, claim_ids, schema_version=ASSESSMENT_BUNDLE_VERSION,
+                          request_id=None):
+        return assessment_bundle(self, claim_ids, schema_version)
+
+    def __init__(self, path, fixture_dir=None, now=None, sleeper=None, read_only=False):
         self.path = Path(path)
         self.fixture_dir = Path(fixture_dir) if fixture_dir else Path(__file__).resolve().parent / "test_data" / "threadlinqs"
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._sleeper = sleeper or time.sleep
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._restrict(self.path.parent, 0o700)
-        self._initialise()
+        if not read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._restrict(self.path.parent, 0o700)
+            self._initialise()
 
     @staticmethod
     def _restrict(path, mode):
@@ -1679,82 +1782,85 @@ class SharedIntel:
             if canonical is None:
                 raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
             with self.connect() as db:
-                self._origin_seed(db)
-                claim = db.execute(
-                    "SELECT c.id AS claim_id_value, c.subject_type AS claim_subject_type, "
-                    "c.subject_value AS claim_subject_value, c.predicate AS claim_predicate, "
-                    "c.object_type AS claim_object_type, c.object_value AS claim_object_value, "
-                    "e.state AS evidence_state FROM evidence_claims c "
-                    "JOIN evidence_records e ON e.id=c.evidence_id "
-                    "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
-                if claim is None or claim["evidence_state"] == "TOMBSTONED":
-                    raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
-                proposition = {
-                    "subject_type": claim["claim_subject_type"],
-                    "subject_value": claim["claim_subject_value"],
-                    "predicate": claim["claim_predicate"],
-                    "object_type": claim["claim_object_type"],
-                    "object_value": claim["claim_object_value"],
-                }
-                rows = db.execute(
-                    "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
-                    "e.state AS evidence_state, e.is_current AS evidence_is_current, "
-                    "e.provider_id AS evidence_provider_id, "
-                    "e.object_type AS evidence_object_type, e.external_id AS evidence_external_id "
-                    "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
-                    "WHERE e.provider_id=? AND c.subject_type=? AND c.subject_value=? "
-                    "AND c.predicate=? AND c.object_type=? AND c.object_value=? "
-                    "ORDER BY c.created_at, c.id",
-                    (PROVIDER_ID, proposition["subject_type"], proposition["subject_value"],
-                     proposition["predicate"], proposition["object_type"],
-                     proposition["object_value"])).fetchall()
-                excluded_not_accepted = 0
-                excluded_superseded = 0
-                grouped = {}
-                for row in rows:
-                    if row["evidence_state"] == "TOMBSTONED":
-                        continue
-                    if row["evidence_is_current"] != 1 or row["evidence_state"] != "ACTIVE":
-                        excluded_superseded += 1
-                        continue
-                    state = self._review_state(db, "claim_id", row["claim_id_value"])
-                    if state != "ACCEPTED":
-                        excluded_not_accepted += 1
-                        continue
-                    identity = (row["evidence_provider_id"], row["evidence_object_type"],
-                                row["evidence_external_id"])
-                    origin = self._counting_origin(db, identity)
-                    entry = grouped.setdefault(origin["origin_id"], {
-                        "origin_id": origin["origin_id"], "origin_key": origin["origin_key"],
-                        "origin_kind": origin["origin_kind"], "evidence_ids": set()})
-                    entry["evidence_ids"].add(row["claim_evidence_id"])
-                origins = []
-                for entry in sorted(grouped.values(),
-                                    key=lambda item: (item["origin_key"], item["origin_id"])):
-                    evidence_ids = sorted(entry["evidence_ids"])
-                    origins.append({
-                        "origin_id": entry["origin_id"],
-                        "origin_key": entry["origin_key"],
-                        "origin_kind": entry["origin_kind"],
-                        "evidence_ids": evidence_ids[:CORROBORATION_EVIDENCE_LIMIT],
-                        "truncated": len(evidence_ids) > CORROBORATION_EVIDENCE_LIMIT,
-                    })
-                truncated = len(origins) > CORROBORATION_ORIGIN_LIMIT
-                origins = origins[:CORROBORATION_ORIGIN_LIMIT]
-                return {
-                    "claim_id": canonical,
-                    "basis": "DISTINCT_ORIGINS",
-                    "independent_lines": len(origins),
-                    "proposition": proposition,
-                    "origins": origins,
-                    "excluded": {"claims_not_accepted": excluded_not_accepted,
-                                 "claims_on_superseded_records": excluded_superseded},
-                    "truncated": truncated,
-                }
+                return self._claim_corroboration(db, canonical)
         except SharedIntelError as error:
             self._audit_denial(actor, "claim.read", "CLAIM", None,
                                error, request_id, claim_id)
             raise
+
+    def _claim_corroboration(self, db, canonical):
+        self._origin_seed(db)
+        claim = db.execute(
+            "SELECT c.id AS claim_id_value, c.subject_type AS claim_subject_type, "
+            "c.subject_value AS claim_subject_value, c.predicate AS claim_predicate, "
+            "c.object_type AS claim_object_type, c.object_value AS claim_object_value, "
+            "e.state AS evidence_state FROM evidence_claims c "
+            "JOIN evidence_records e ON e.id=c.evidence_id "
+            "WHERE c.id=? AND e.provider_id=?", (canonical, PROVIDER_ID)).fetchone()
+        if claim is None or claim["evidence_state"] == "TOMBSTONED":
+            raise SharedIntelError(404, "NOT_FOUND", "NOT_FOUND")
+        proposition = {
+            "subject_type": claim["claim_subject_type"],
+            "subject_value": claim["claim_subject_value"],
+            "predicate": claim["claim_predicate"],
+            "object_type": claim["claim_object_type"],
+            "object_value": claim["claim_object_value"],
+        }
+        rows = db.execute(
+            "SELECT c.id AS claim_id_value, c.evidence_id AS claim_evidence_id, "
+            "e.state AS evidence_state, e.is_current AS evidence_is_current, "
+            "e.provider_id AS evidence_provider_id, "
+            "e.object_type AS evidence_object_type, e.external_id AS evidence_external_id "
+            "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
+            "WHERE e.provider_id=? AND c.subject_type=? AND c.subject_value=? "
+            "AND c.predicate=? AND c.object_type=? AND c.object_value=? "
+            "ORDER BY c.created_at, c.id",
+            (PROVIDER_ID, proposition["subject_type"], proposition["subject_value"],
+             proposition["predicate"], proposition["object_type"],
+             proposition["object_value"])).fetchall()
+        excluded_not_accepted = 0
+        excluded_superseded = 0
+        grouped = {}
+        for row in rows:
+            if row["evidence_state"] == "TOMBSTONED":
+                continue
+            if row["evidence_is_current"] != 1 or row["evidence_state"] != "ACTIVE":
+                excluded_superseded += 1
+                continue
+            state = self._review_state(db, "claim_id", row["claim_id_value"])
+            if state != "ACCEPTED":
+                excluded_not_accepted += 1
+                continue
+            identity = (row["evidence_provider_id"], row["evidence_object_type"],
+                        row["evidence_external_id"])
+            origin = self._counting_origin(db, identity)
+            entry = grouped.setdefault(origin["origin_id"], {
+                "origin_id": origin["origin_id"], "origin_key": origin["origin_key"],
+                "origin_kind": origin["origin_kind"], "evidence_ids": set()})
+            entry["evidence_ids"].add(row["claim_evidence_id"])
+        origins = []
+        for entry in sorted(grouped.values(),
+                            key=lambda item: (item["origin_key"], item["origin_id"])):
+            evidence_ids = sorted(entry["evidence_ids"])
+            origins.append({
+                "origin_id": entry["origin_id"],
+                "origin_key": entry["origin_key"],
+                "origin_kind": entry["origin_kind"],
+                "evidence_ids": evidence_ids[:CORROBORATION_EVIDENCE_LIMIT],
+                "truncated": len(evidence_ids) > CORROBORATION_EVIDENCE_LIMIT,
+            })
+        truncated = len(origins) > CORROBORATION_ORIGIN_LIMIT
+        origins = origins[:CORROBORATION_ORIGIN_LIMIT]
+        return {
+            "claim_id": canonical,
+            "basis": "DISTINCT_ORIGINS",
+            "independent_lines": len(origins),
+            "proposition": proposition,
+            "origins": origins,
+            "excluded": {"claims_not_accepted": excluded_not_accepted,
+                         "claims_on_superseded_records": excluded_superseded},
+            "truncated": truncated,
+        }
 
     def _assessment_target(self, db, evidence_record_id, claim_id, write):
         if evidence_record_id is not None:

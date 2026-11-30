@@ -13,7 +13,7 @@ from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictInt, Stric
                       StringConstraints, model_validator)
 
 import deployment_config
-from shared_intel import (ORIGIN_KEY_PATTERN, REFUSAL_CODES, SharedIntel,
+from shared_intel import (ASSESSMENT_BUNDLE_VERSION, ORIGIN_KEY_PATTERN, REFUSAL_CODES, SharedIntel,
                           SharedIntelError)
 
 logger = logging.getLogger("cyberjab.intel")
@@ -209,15 +209,30 @@ def build_router(get_current_user, require_admin_user, store=None, fixture_dir=N
     def m4_invoke(request, method, *args):
         nonlocal store
         try:
-            if store is None:
-                store = SharedIntel(store_path, fixture_dir=fixtures)
-            return getattr(store, method)(
+            target_store = store
+            if target_store is None:
+                target_store = SharedIntel(store_path, fixture_dir=fixtures,
+                                           read_only=method == "assessment_bundle")
+                if method != "assessment_bundle":
+                    store = target_store
+            return getattr(target_store, method)(
                 *args, request_id=getattr(request.state, "registry_request_id", None)), None
         except SharedIntelError as error:
             return None, refusal(error)
         except (sqlite3.Error, OSError, RuntimeError) as error:
             logger.error("Shared intel storage unavailable type=%s", type(error).__name__)
             return None, refusal(SharedIntelError(503, "STORE_UNAVAILABLE", "STORE_UNAVAILABLE"))
+
+    @router.get("/intel/assessment-bundles")
+    def read_assessment_bundle(request: Request,
+                               claim_id: List[str] = Query(...),
+                               schema_version: str = ASSESSMENT_BUNDLE_VERSION,
+                               actor=Depends(m4_actor)):
+        denied = m4_authorized(request, actor)
+        if denied is not None:
+            return denied
+        result, error = m4_invoke(request, "assessment_bundle", claim_id, schema_version)
+        return error if error is not None else result
 
     @router.post("/intel/assessments")
     def create_assessment(request: Request, body: AssessmentIn, actor=Depends(m4_actor)):
