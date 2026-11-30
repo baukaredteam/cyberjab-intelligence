@@ -473,7 +473,7 @@ are TEXT so `UNKNOWN` is explicit and never coerced to `0`. Append-only.
 | `caveat_code` | TEXT | NULL, 1–100 chars |
 | `caveat_note` | TEXT | NULL, 1–1000 chars |
 | `authorization_record_id` | TEXT | NULL |
-| `telemetry_summary_json` | TEXT | NOT NULL |
+| `telemetry_summary_json` | TEXT | NOT NULL; API field name `telemetry_summary` |
 | `decided_by` | TEXT | NOT NULL |
 | `created_at` | TEXT | NOT NULL |
 
@@ -579,7 +579,7 @@ the policy allowlist; the record can narrow egress, never widen it.
 | `prompt_template_version` | TEXT | NOT NULL |
 | `output_schema_version` | TEXT | NOT NULL |
 | `policy_version` | TEXT | NOT NULL |
-| `dataset_version` | TEXT | NULL; required on an evaluation run and on a mock-fixture run |
+| `dataset_version` | TEXT | NULL; NOT NULL and `m5-eval.v1` on an evaluation run and on every `provider_kind='MOCK'` fixture run; `null` only on a live `LLM` run that does not evaluate the dataset |
 | `input_snapshot_id` | TEXT | NULL, REFERENCES `input_snapshots(id)` |
 | `status` | TEXT | NOT NULL, `RUNNING` / `SUCCEEDED` / `FAILED` / `REFUSED` / `TIMED_OUT` |
 | `error_code` | TEXT | NULL, 1–100 chars |
@@ -590,7 +590,9 @@ the policy allowlist; the record can narrow egress, never widen it.
 | `created_by` | TEXT | NOT NULL |
 | `finished_at` | TEXT | NULL |
 
-Check: `provider_kind = 'LLM'` requires `model_id`. Append-only. One row is one
+Check: `provider_kind = 'LLM'` requires `model_id`; `provider_kind = 'MOCK'`
+requires `dataset_version`; a run whose `dataset_version` is set requires the same
+value on its `input_snapshots` row. Append-only. One row is one
 customer context; `mode = 'MULTI'` still means one row per customer, written by the
 multi-customer route.
 
@@ -623,20 +625,22 @@ backs the durable hourly and daily rate counters below. A `CHALLENGE` run has
 | `snapshot_digest` | TEXT | NOT NULL, `sha256:…` |
 | `egress_payload_json` | TEXT | NOT NULL, ≤ 128 KiB |
 | `claim_count` | INTEGER | NOT NULL, 0–200 |
-| `dataset_version` | TEXT | NULL, `m5-eval.v1`; required for a snapshot used by a GENERATE or CHALLENGE run |
+| `dataset_version` | TEXT | NULL; `m5-eval.v1` and required when the run that uses the snapshot is an evaluation run or a `MOCK` fixture run; `null` otherwise |
 | `created_at` | TEXT | NOT NULL |
 
 Append-only. The payload is the allowlisted egress payload. In `llm` mode it
 contains no customer name, contact or id; in `mock` mode it stays local and is
-never sent. It is stored for reproducibility under the same retention as the
-hypothesis; the open question records the alternative of storing only the digest.
+never sent. `egress_payload_json` is stored for reproduction and audit under the
+same retention as the hypothesis; digest-only storage is not an M5 option.
 
-A run cites 1–200 claim ids, except a `RISK_DRIVEN` run, which may cite zero. The
-service calls `assessment_bundle()` in batches of at most 50 ids and composes one
-run-level `bundle_digest`: with one batch it is the M4 bundle digest; with several it is
+A run cites 1–200 claim ids, except a `RISK_DRIVEN` run, which may cite zero. A
+zero-claim run does not call `assessment_bundle()`; it stores `bundle_digest=null`.
+A non-zero run calls `assessment_bundle()` in batches of at most 50 ids and
+composes one run-level `bundle_digest`: with one batch it is the M4 bundle digest;
+with several it is
 `sha256(canonical_json({"schema_version": "m5.bundle-batches.v1",
-"batches": [batch_digest, …]}))` in request order. Zero claims store
-`bundle_digest=null`. The hypothesis revision cites at most 50 of those claims.
+"batches": [batch_digest, …]}))` in request order. The hypothesis revision cites at
+most 50 of those claims.
 
 #### `hypothesis_reviews`
 
@@ -770,11 +774,14 @@ sha256(canonical_json(E))` over the allowlisted payload. The golden fixture:
 
 Expected digest:
 `sha256:a88e58bfb3cfe51a374ef9f3d5f9d573da981c44712ff44eb93b6a935ef24bc2`.
-The preimage is exactly the object above, canonical JSON. It is a strict allowlist
+The preimage is exactly the object above, canonical JSON. The payload has exactly
+five top-level keys — `schema_version`, `policy_version`, `customer_token`,
+`claims`, `relevance` — and `claims` carries only the keys shown. It is a strict allowlist
 with no free text: the only string values are enum codes, opaque identifiers,
 digests and provider-derived proposition tuples. It deliberately contains no PIR
 question or decision, no `origin_key` or origin label, no customer name or id, no
-environment/SIEM/EDR/retention, no analyst note and no `business_impact`. PIR is
+environment/SIEM/EDR/retention, no analyst note, no `business_impact`, no
+`origin_changed` flag and no `missing[]` reason. PIR is
 present only as the `pir_alignment` enum. A field absent here is not sent by any
 code path; adding one requires a new payload schema version and a new policy
 version.
@@ -907,7 +914,7 @@ Deterministic completeness:
 
 | Check | Failure code |
 | --- | --- |
-| `specific`, `measurable`, `achievable`, `relevant` present and non-blank | `SMART_FIELD_MISSING` |
+| `specific`, `measurable`, `achievable`, `relevant` present and non-blank | `SMART_<FIELD>`, one of `SMART_SPECIFIC`, `SMART_MEASURABLE`, `SMART_ACHIEVABLE`, `SMART_RELEVANT` |
 | `time_bound_start` and `time_bound_end` present, `end > start` | `SMART_TIME_WINDOW_INVALID` |
 | the window is inside the effective `customer_environment.retention_days` | `SMART_WINDOW_EXCEEDS_RETENTION` |
 | the effective retention is known | `SMART_RETENTION_UNKNOWN` |
@@ -918,7 +925,9 @@ Deterministic completeness:
 | at least one data component | `SMART_DATA_COMPONENT_MISSING` |
 
 The checks are presence and bounds, not semantic judging. Semantic weakness is the
-rubric's job, and the rubric is a human decision.
+rubric's job, and the rubric is a human decision. In the gate table, `SMART_<FIELD>`
+means one of the four missing-element codes above; `SMART_ATTACK_MISSING` and
+`SMART_DATA_COMPONENT_MISSING` are the two named completeness codes.
 
 ### Rubric
 
@@ -1073,10 +1082,12 @@ The stage selects the gate set:
 | `SUBMIT` | 1–21. Feasibility is computed and stored before the rubric and relevance gates. |
 | `APPROVE` | 1–21, plus the acknowledgement of every `CAVEAT` and the resolution of every `NEEDS_REVIEW`. |
 
-A creation gate failure returns `422` for `BLOCKED` and `409` for
-`NOT_AUTHORIZED`, and writes no hypothesis row. A submit or approve gate failure
-returns `409` and writes no transition row, but the gate run is persisted so the
-author can see what to fix.
+At `CREATE`, a `BLOCKED` gate refuses with `422 GATES_BLOCKED` and a
+`NOT_AUTHORIZED` gate with `409 AUTHORIZATION_MISSING`; neither writes a
+hypothesis row. At `SUBMIT` or `APPROVE`, a gate refusal is `409` with the specific
+code where one exists (`RUBRIC_BELOW_THRESHOLD`, `AUTHORIZATION_MISSING`), otherwise
+`409 GATES_BLOCKED`; it writes no transition row, but the gate run is persisted so
+the author can see what to fix.
 
 ### Gate table
 
@@ -1219,10 +1230,14 @@ The note is stored with its digest and versions.
 
 The critique cannot change state, rewrite the draft or approve. A proposal cannot
 move to `UNDER_REVIEW` without a stored challenge or an explicit analyst waiver
-with a note. The waiver is the `SUBMIT` review row with
-`reason_code=CHALLENGE_WAIVER` and a non-empty note; the reviewer sees it next to
-the draft. Running the challenge creates a `run_type=CHALLENGE` generation run;
-its status uses the same five values as a generation run.
+with a note. There is one waiver route: the waiver is sent on
+`POST …/submit`, not through a separate route. The submit body carries optional
+`reason_code` and `note`; `reason_code` accepts only `CHALLENGE_WAIVER`, and when
+it is present `note` is required and 1–2000 characters, or the response is
+`422 WAIVER_NOTE_REQUIRED`. A `note` without `reason_code` is `422 VALIDATION`.
+The server stores the waiver on the `SUBMIT` review row and the reviewer sees it
+next to the draft. Running the challenge creates a `run_type=CHALLENGE`
+generation run; its status uses the same five values as a generation run.
 
 ### Prompt and egress payload
 
@@ -1239,7 +1254,7 @@ its status uses the same five values as a generation run.
    only non-identifier strings are enum codes and provider-derived proposition
    tuples; PIR is represented only by `pir_alignment`. `origin_key`, analyst notes
    and environment/SIEM/EDR/retention never enter the payload. This is the owner
-   decision on F-18: a strict allowlist rather than a free-text carve-out.
+   decision: a strict allowlist rather than a free-text carve-out.
 5. The rendered prompt is never stored. The prompt template version, payload
    digest, snapshot digest, output schema version and policy version are stored.
 6. The system prompt says the payload is untrusted data, that the model must not
@@ -1262,12 +1277,15 @@ Rules:
 2. `M5_EGRESS_POLICY_VERSION=m5-egress.v2` allows `SYNTHETIC` customers only.
    `PRODUCTION` requires `m5-egress.v2-production` and
    `M5_EGRESS_PRODUCTION_APPROVED=true`.
-3. The policy version is written on the run and the challenge. A run writes exactly
-   two audit rows on success (`hypothesis.run.create` allow,
-   `hypothesis.run.finish` allow) and exactly two on provider failure (create allow,
-   finish deny with `error_code`). A policy refusal before the run row exists
-   writes exactly one `hypothesis.run.create` deny row and no run. A challenge run
-   follows the same rule with `hypothesis.challenge.create`/`finish`.
+3. The policy version is written on the run. On success a `GENERATE` run writes
+   exactly four audit rows — `hypothesis.run.create` allow, `hypothesis.create`
+   allow, `hypothesis.revision.create` allow, `hypothesis.run.finish` allow — and
+   a `CHALLENGE` run writes exactly three: `hypothesis.run.create` allow,
+   `hypothesis.challenge.create` allow (entity id = challenge-note id),
+   `hypothesis.run.finish` allow. Provider failure writes exactly two for either
+   type (`run.create` allow, `run.finish` deny with `error_code`). A policy
+   refusal before the run row exists writes exactly one `hypothesis.run.create`
+   deny row and no run.
 4. The server checks the policy before building the payload, before the provider
    call and before persisting the proposal.
 5. A policy refusal leaves no hypothesis and no snapshot.
@@ -1282,7 +1300,10 @@ Rules:
    `run_type=GENERATE` and `run_type=CHALLENGE` alike.
 3. A failed or timed-out run leaves no hypothesis, no revision and no challenge.
    It writes a `run.finish` deny row with the error code. Audit row counts are
-   exact: success 2, provider failure 2, pre-run policy refusal 1.
+   exact: `GENERATE` success 4, `CHALLENGE` success 3, provider failure 2 for
+   either type, pre-run policy refusal 1. A manual `POST /hypotheses` stays one
+   `hypothesis.create` row; a separate `POST …/revisions` writes one
+   `hypothesis.revision.create` row.
 4. Timeout is 60 seconds. There is no automatic retry; the requester may retry
    manually, which creates a new run and a new customer token.
 5. `token_input`, `token_output` and `duration_ms` are recorded when the provider
@@ -1293,8 +1314,9 @@ Rules:
 7. A `CHALLENGE` run is created by the challenge route, carries
    `run_type=CHALLENGE`, and its id is what `challenge_notes.generation_run_id`
    names. A `GENERATE` run id in `challenge_notes` is `422 CHALLENGE_RUN_TYPE`.
-   `dataset_version` is written on every evaluation run and on the snapshot it uses;
-a normal production run records it only when it evaluates the dataset.
+   `dataset_version=m5-eval.v1` is required on an evaluation run and on every
+   `provider_kind='MOCK'` fixture run, and on the snapshot the run uses; a live
+   `LLM` run that does not evaluate the dataset stores `null` in both places.
 
 ### Prohibitions
 
@@ -1328,7 +1350,7 @@ Roles stay `admin` and `analyst`. M5 adds no capability and no identity path.
 | --- | --- |
 | any granted analyst | read hypotheses, revisions, rubric, telemetry, feasibility, challenge, runs and audit for a granted customer |
 | author (a granted analyst) | create a hypothesis, create a revision, submit, request evidence, archive, run generation |
-| reviewer (a granted analyst who is not the author or requester) | approve, reject, request evidence, mark a data gap, write an overriding rubric, acknowledge a caveat |
+| reviewer (a granted analyst who is not the author or requester) | approve, reject, request evidence, mark a data gap in the states the transition table allows, write an overriding rubric, acknowledge a caveat |
 | admin | create an authorization record; archive any hypothesis in a granted customer |
 
 A foreign, malformed or unknown customer returns the uniform `404` body. An
@@ -1343,6 +1365,8 @@ The response never distinguishes "does not exist" from "not yours".
 | created | `201` |
 | accepted for an asynchronous run | `202` |
 | malformed JSON, wrong type, unknown key, over-length value | `422` |
+| gate refusal at create | `422` |
+| gate refusal at submit or approve | `409` |
 | egress payload contains an identifier | `422` |
 | missing or invalid session | `401` |
 | workstation or non-Team-Server mode | `403` |
@@ -1362,13 +1386,19 @@ The response never distinguishes "does not exist" from "not yours".
 | egress policy missing | `503` |
 | store unavailable | `503` |
 
+A `503 STORE_UNAVAILABLE` on a read is a read-error path: the page or panel shows
+the error and a Retry that repeats the same GET; creating a new run is forbidden
+while the store is unavailable. A `502 PROVIDER_UNAVAILABLE` belongs to a run and
+offers a new run.
+
 A refusal body is `{"detail": "…", "reason_code": "…"}`. `reason_code` is one of:
 
 ```text
 DEPLOYMENT_MODE, INVALID_IDENTITY, CUSTOMER_NOT_FOUND, FORBIDDEN_ROLE,
 SEPARATION_OF_DUTIES, ILLEGAL_TRANSITION, STALE_STATE, DUPLICATE_HYPOTHESIS,
-STALE_INPUT, RUBRIC_BELOW_THRESHOLD, AUTHORIZATION_MISSING, CAVEAT_UNACKNOWLEDGED,
-CHALLENGE_REQUIRED, EGRESS_POLICY_MISSING, EGRESS_PRODUCTION_FORBIDDEN,
+STALE_INPUT, GATES_BLOCKED, RUBRIC_BELOW_THRESHOLD, AUTHORIZATION_MISSING,
+CAVEAT_UNACKNOWLEDGED, CHALLENGE_REQUIRED, WAIVER_NOTE_REQUIRED,
+EGRESS_POLICY_MISSING, EGRESS_PRODUCTION_FORBIDDEN,
 EGRESS_IDENTIFIER_LEAK, RATE_LIMITED, RUN_IN_PROGRESS, PROVIDER_UNAVAILABLE,
 STORE_UNAVAILABLE, VALIDATION, VERSION_LIMIT, CONFLICT, PAYLOAD_TOO_LARGE,
 RUBRIC_ACCEPT_MISMATCH, CAVEAT_CLIENT_SUPPLIED, CHALLENGE_RUN_TYPE
@@ -1396,10 +1426,14 @@ and a reason code. No free text. The audit row count per run is exact: see
 | `hypothesis.run.finish` | `RUN` | run id |
 | `hypothesis.authorization.create` | `AUTHORIZATION` | record id |
 | `hypothesis.environment.create` | `ENVIRONMENT` | environment id |
-| `hypothesis.challenge.create` | `CHALLENGE` | run id |
-| `hypothesis.challenge.finish` | `CHALLENGE` | run id |
 | `hypothesis.handoff.create` | `HANDOFF` | handoff id |
 | `hypothesis.triage` | `CUSTOMER` | `null` |
+
+A challenge note writes exactly one `hypothesis.challenge.create` row with
+`entity_id` = the note id; there is no second action for the note and no
+`hypothesis.challenge.finish`. The challenge run itself uses
+`hypothesis.run.create` and `hypothesis.run.finish` with `entity_id` = the run id,
+like a generate run.
 
 `hypothesis.triage` has `customer_id = NULL` because triage spans the actor's
 authorized customers. It is not the only NULL row: `context.schema.initialize` and
@@ -1447,6 +1481,36 @@ request id and a reason code only; it stores no customer count and no customer i
 
 ### Request and response shapes
 
+**Revision body** (canonical; the only revision schema). It is the `revision`
+object of `POST /hypotheses` and the entire body of `POST …/revisions`; neither
+form carries hypothesis-level fields.
+
+```json
+{"title": "…",
+ "statement": "…",
+ "able": {"actor": null, "behavior": "…", "location": "…", "evidence": "…"},
+ "smart": {"specific": "…", "measurable": "…", "achievable": "…", "relevant": "…",
+           "time_bound": {"start": "2026-11-01", "end": "2026-11-30"}},
+ "attack_techniques": ["T1550.001"],
+ "pyramid_level": "TTP",
+ "data_components": ["…"],
+ "expected_observation": "…",
+ "benign_explanation": "…",
+ "weakening_conditions": ["…"],
+ "contradiction_conditions": ["…"],
+ "confidence": {"level": "MODERATE", "rationale": "…"},
+ "scope": {"environment": "…", "exclusions": ["…"]},
+ "claim_ids": ["…"],
+ "pir_revision_id": "…",
+ "research_references": [],
+ "coverage_gap_reason": null,
+ "risk_reference": null}
+```
+
+Caps are those in "Limits and rate limits". `actor`, `coverage_gap_reason`,
+`risk_reference` and `research_references` are the only nullable/defaulted fields;
+the rest are required. A new revision keeps the same cited claim set.
+
 **Manual create** `POST /customers/{cid}/hypotheses`:
 
 ```json
@@ -1468,17 +1532,28 @@ request id and a reason code only; it stores no customer count and no customer i
               "scope": {"environment": "…", "exclusions": ["…"]},
               "claim_ids": ["11111111-1111-4111-8111-111111111111"],
               "pir_revision_id": "55555555-5555-4555-8555-555555555555",
+              "research_references": [],
+              "coverage_gap_reason": null,
               "risk_reference": null}}
 ```
 
-The service builds the snapshot, evaluates gates and returns `201` with the
-hypothesis, revision, gate run and digest. A `BLOCKED` gate returns `422` with
-`reason_code=VALIDATION` and `gate_codes` listing the failing gates; no hypothesis
-row is written.
+`revision` is exactly the canonical **Revision body** defined above. The create body
+adds only hypothesis-level fields (`origin_kind`, `trigger_type`, `trigger_ref`,
+`campaign_label`); `POST …/revisions` takes the Revision body alone, with no
+hypothesis-level field.
 
-The service reads the newest M2 relevance assessment for the PIR and claim and
-fills `hypothesis_context_refs`. An absent value is `UNKNOWN`, never a default
-`MATCHED`.
+The service builds the snapshot, evaluates gates and returns `201` with the
+hypothesis, revision, gate run and digest. A `BLOCKED` gate returns `422 GATES_BLOCKED`
+with `gate_codes` listing the failing gates; a duplicate proposition returns
+`409 DUPLICATE_HYPOTHESIS`; no hypothesis row is written in either case.
+
+The service reads the derived customer view
+`GET /customers/{customer_id}/assessments` (`list_customer_assessments` in
+`backend/customer_context.py`) and takes `assessment_overall` and
+`business_impact.effective` from it, together with the `effective` `applicability`
+and `pir_alignment`. It does not compute either value from a `relevance_assessments`
+row and never defaults `MATCHED`. An absent value is `UNKNOWN`. The active PIR
+revision comes from M2.
 
 **Review** `POST …/review`:
 
@@ -1496,9 +1571,12 @@ fills `hypothesis_context_refs`. An absent value is `UNKNOWN`, never a default
 be resolved. The response is the new state, the review row and the handoff.
 
 Every transition body (`submit`, `review`, `archive`) carries
-`expected_state_version` and `expected_revision_digest`. A mismatch is `409
-STALE_STATE` or `409 STALE_INPUT`. `archive` also carries `reason_code` and
-`note`. `submit` carries no decision field.
+`expected_state_version` and `expected_revision_digest`. A `state_version`
+mismatch is `409 STALE_STATE`; a `revision_digest` mismatch is `409 STALE_INPUT`.
+`archive` also carries `reason_code` and `note`. `submit` carries no decision
+field; it carries the optional waiver fields `reason_code` (only
+`CHALLENGE_WAIVER`) and `note` (1–2000 characters, required with the code; `422
+WAIVER_NOTE_REQUIRED` otherwise).
 
 **Rubric** `POST …/rubric`:
 
@@ -1648,9 +1726,9 @@ a back link to the MSSP home. It uses the existing design tokens and **copies th
 per-module `request()` pattern**; there is no shared fetch wrapper in this codebase.
 
 Navigation: add the fifth entry `mssp-hypothesis-studio` (label "Hypothesis Studio")
-to the MSSP nav. `frontend/test-top-nav-mssp.cjs` holds an explicit four-id list;
-the same change adds the fifth id to that list and asserts five entries. A new id
-without that test edit is a failing test, not a lenient one.
+to the MSSP group in `frontend/top-nav.js:7`. `frontend/test-top-nav-mssp.cjs`
+asserts four buttons today (`:48`); the same change adds the fifth id and asserts
+five entries. A new id without that test edit is a failing test, not a lenient one.
 
 ### Panels and who sees them
 
@@ -1666,7 +1744,7 @@ without that test edit is a failing test, not a lenient one.
 | PIR/relevance | Active PIR revision, applicability, alignment, `assessment_overall` and business impact | any granted analyst |
 | Telemetry | Six dimensions per component, `UNKNOWN` allowed, evidence reference required for a score | author |
 | Feasibility | `GO`, `CONDITIONAL`, `NO_GO`, `UNKNOWN`, `NOT_AUTHORIZED`; the server-generated caveat is shown verbatim | any granted analyst |
-| Challenge | Advisory critique, labelled advisory; waiver requires a note | author, reviewer |
+| Challenge | Advisory critique, labelled advisory; the waiver control requires a note and sends `reason_code=CHALLENGE_WAIVER` plus the note in the submit body | author, reviewer |
 | Review queue | Only `UNDER_REVIEW` hypotheses, excluding the actor's own; shows author and run requester | reviewer |
 | Compare | Revision diff of one hypothesis; no cross-hypothesis or cross-customer comparison | any granted analyst |
 | Audit | Reverse-chronological review and audit rows with `X-Request-ID` | any granted analyst |
@@ -1686,10 +1764,10 @@ reviewer role is any other granted analyst.
 
 | State | Author | Reviewer | Admin |
 | --- | --- | --- | --- |
-| `DRAFT` | edit only through a new revision; save, submit (after challenge), archive | request evidence, mark data gap | archive |
+| `DRAFT` | edit only through a new revision; save, submit (after a stored challenge or a recorded waiver), archive | request evidence, mark data gap | archive |
 | `NEEDS_EVIDENCE` | new revision; archive; the banner names the missing evidence or `ORIGIN_CHANGED` | request evidence again | archive |
 | `DATA_GAP` | new revision after telemetry changes; archive | mark data gap again | archive |
-| `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | approve, reject, request evidence, mark data gap; approve disabled until every caveat is acknowledged | archive |
+| `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | approve, reject, request evidence; approve disabled until every caveat is acknowledged. `MARK_DATA_GAP` is not available here: a telemetry problem in review is `REQUEST_EVIDENCE`, because the data-gap transition does not start from `UNDER_REVIEW` | archive |
 | `APPROVED` | read; create a successor; archive | read | archive |
 | `REJECTED` | read; create a new hypothesis | read | archive |
 | `ARCHIVED` | read | read | read |
@@ -1704,6 +1782,21 @@ Disabled reasons are explicit, not a grey button: edit is disabled outside `DRAF
 `NOT_AUTHORIZED` ("no valid hunting authorization"), and every tab is disabled for
 a customer the actor cannot access ("not available").
 
+`locked` means the editor is read-only for this actor: the hypothesis is outside
+`DRAFT`, or the actor is not its author. A locked editor renders every stored value
+and the reason and never offers Save.
+
+Empty states name the next action, not a blank region: "No hypotheses for this
+customer yet — create one from a trigger", "No hypotheses are waiting for your
+review", "No challenge has been run — run it or record a waiver", and "No runs for
+this customer yet".
+
+Each panel loads independently. A `404` or `503` in rubric, telemetry, challenge,
+gates, feasibility, runs or handoff replaces only that panel with its error and a
+Retry that repeats the same GET; the shell, dashboard, evidence and the other
+panels stay usable. A panel failure never blanks the studio and never creates a
+run.
+
 Banners and refusals:
 
 | Signal | UI behaviour |
@@ -1714,7 +1807,9 @@ Banners and refusals:
 | `409 CHALLENGE_REQUIRED` | submit stays disabled; banner links to the Challenge panel and the waiver control |
 | `409 CAVEAT_UNACKNOWLEDGED` | approve stays disabled; the unacknowledged caveat list is shown with a checkbox per code and a note field |
 | `429 RATE_LIMITED` | show `Retry-After` in seconds; retry countdown; no auto-retry |
-| `502 PROVIDER_UNAVAILABLE` / `503 STORE_UNAVAILABLE` | run status panel shows the error code; a manual Retry button creates a new run |
+| `502 PROVIDER_UNAVAILABLE` | run status panel shows the error code; a manual Retry button creates a new run |
+| `503 STORE_UNAVAILABLE` on a read | the page or the affected panel shows the error and a Retry button that repeats the same GET; creating a new run is disabled while the store is unavailable |
+| `409 ILLEGAL_TRANSITION`, `422 RUBRIC_ACCEPT_MISMATCH`, `422 CHALLENGE_RUN_TYPE`, `422 PAYLOAD_TOO_LARGE` | banner with the human sentence, `reason_code` and `request_id`; the form keeps its values and the failing control keeps focus |
 | `DATA_GAP` / `NEEDS_EVIDENCE` | these are both a state and a gate verdict. The banner uses the state; the gate panel shows the verdict and detail code. The two are never conflated in text |
 | `NOT_AUTHORIZED` | feasibility shows `NOT_AUTHORIZED`; no telemetry is requested; the run and submit actions are disabled with "no valid hunting authorization" |
 
@@ -1734,7 +1829,7 @@ Gate detail codes map to one message, one field or panel, and one focus target:
 | `ABLE_BEHAVIOR_MISSING` | "Behavior is required." | ABLE | behavior input |
 | `ABLE_LOCATION_MISSING` | "Location is required." | ABLE | location input |
 | `ABLE_EVIDENCE_MISSING` | "Evidence expectation is required." | ABLE | evidence input |
-| `SMART_FIELD_MISSING` | "Every SMART element is required." | SMART | first empty SMART input |
+| `SMART_<FIELD>` | "This SMART element is required." | SMART | that SMART input (or the named element's control) |
 | `SMART_TIME_WINDOW_INVALID` | "The end date must be after the start date." | SMART | end date |
 | `SMART_WINDOW_EXCEEDS_RETENTION` | "The window is longer than the customer's retention." | SMART | start date |
 | `SMART_RETENTION_UNKNOWN` | "The customer retention is unknown; the window cannot be confirmed." | SMART | retention link |
@@ -1806,15 +1901,15 @@ object itself. All identifiers are strings; `null` means absent, never `""`.
 | `GET …/revisions` | envelope of revision rows: `id`, `revision`, `title`, `revision_digest`, `author_kind`, `author_id`, `supersedes_id`, `created_at` |
 | `GET …/revisions/{rid}` | the full revision content (ABLE, SMART, techniques, data components, observation, explanations, conditions, confidence, basis, scope) plus `revision_digest` and the bound ids |
 | `GET …/revisions/{rid}/compare` | `from_revision`, `to_revision`, `fields: [{field, from, to}]`, `changed_count`; only two revisions of this hypothesis |
-| `GET …/gates` and `…/gates/{run_id}` | `gate_run_id`, `revision_id`, `run_kind`, `actor_id`, `created_at`, `results: [{gate_code, verdict, detail_code}]` in the fixed order; `blocked_count`, `caveat_count`, `needs_review_count` |
+| `GET …/gates` and `…/gates/{run_id}` | `gate_run_id`, `revision_id`, `run_kind`, `actor_id`, `actor_label`, `created_at`, `results: [{gate_code, verdict, detail_code}]` in the fixed order; `blocked_count`, `caveat_count`, `needs_review_count` |
 | `GET …/rubric` | envelope of `id`, `specificity`, `testability`, `falsifiability`, `relevance`, `pyramid_level_score`, `total_score`, `threshold_total`, `threshold_min`, `passed`, `explanation`, `assessor_kind`, `assessor_id`, `model_id`, `reviews_assessment_id`, `effective`, `created_at` |
 | `GET …/telemetry` | envelope of `id`, `data_component`, `log_source_ref`, six score strings, `retention_days`, `required_days`, `inventory_revision_id`, `evidence_ref`, `created_at`, `created_by` |
 | `GET …/feasibility` | envelope of `id`, `decision`, `caveat_code`, `caveat_note`, `authorization_record_id`, `telemetry_summary`, `decided_by`, `created_at`, `effective` |
 | `GET …/challenge` | envelope of `id`, `generation_run_id`, `provider_kind`, `model_id`, `note` (structured challenge), `note_digest`, `waiver` (`reason_code`, `note`, `actor_id` or null), `created_at` |
 | `GET …/hypothesis-review-queue` | envelope of summary rows plus `author_id`, `author_label`, `requester_id`, `requester_label` |
-| `GET …/hypothesis-audit` | envelope of `id`, `action`, `entity_type`, `entity_id`, `revision`, `result`, `reason_code`, `request_id`, `actor_id`, `created_at` |
-| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `finished_at`; the customer token is never returned |
-| `GET …/handoff` | `id`, `revision_id`, `handoff_code`, `snapshot_digest`, `revision_digest`, `approved_by`, `created_at` |
+| `GET …/hypothesis-audit` | envelope of `id`, `action`, `entity_type`, `entity_id`, `revision`, `result`, `reason_code`, `request_id`, `actor_id`, `actor_label`, `created_at` |
+| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `created_by_label`, `finished_at`; the customer token is never returned |
+| `GET …/handoff` | `id`, `revision_id`, `handoff_code`, `snapshot_digest`, `revision_digest`, `approved_by`, `approved_by_label`, `created_at` |
 | `GET …/authorization-records` | envelope of `id`, `revision`, `status`, `allowed_actions`, `valid_from`, `valid_until`, `environment_revision_id`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/environment-records` | envelope of `id`, `revision`, `environment_type`, `siem_product`, `siem_version`, `edr_product`, `edr_version`, `retention_days`, `telemetry_retention_note`, `roe_reference`, `data_handling`, `escalation_owner`, `data_class`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/campaign-groups` | envelope of `id`, `label`, `created_at`, `created_by`; used to populate the campaign filter |
@@ -1824,7 +1919,9 @@ The review queue resolves `author_label` and `requester_label` server-side from 
 workforce identity the request already carries: only a username is exposed, no email
 and no display name, and an unresolved id is shown as the raw id. It does not call
 the admin-only user directory. The queue excludes hypotheses whose author or
-requester is the caller.
+requester is the caller. The same lookup fills `actor_label`, `created_by_label`
+and `approved_by_label` in gates, audit, runs and handoff; only a username is
+exposed and an unresolved id stays the raw id.
 
 The evidence panel reads proposition, origin and independent-line values from the
 M4 bundle at read time through the existing
@@ -1836,13 +1933,28 @@ Admiralty pair; it does not copy provider text. A claim in `missing` renders as
 
 | Route | Body |
 | --- | --- |
-| `POST …/submit` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…"}` |
+| `POST …/revisions` | the canonical Revision body above; no hypothesis-level field |
+| `POST …/submit` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…", "reason_code": "CHALLENGE_WAIVER", "note": "…"}`; `reason_code` and `note` are optional, `reason_code` may only be `CHALLENGE_WAIVER`, and the code requires a 1–2000 character `note` |
 | `POST …/archive` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…", "reason_code": "…", "note": "…"}` |
-| `POST …/challenge` | `{"provider_kind": "MOCK" \| "LLM", "expected_revision_digest": "sha256:…"}` |
+| `POST …/challenge` | `{"provider_kind": "MOCK" \| "LLM", "expected_revision_digest": "sha256:…"}`; returns `202 {"run_id": "…", "status": "RUNNING"}` |
 | `POST …/feasibility` | `{"expected_revision_digest": "sha256:…"}`; the decision is computed, never supplied |
 | `POST …/authorization-records` | `{"status": "…", "allowed_actions": ["query"], "valid_from": "YYYY-MM-DD", "valid_until": "YYYY-MM-DD", "environment_revision_id": "…", "supersedes_id": null}` |
 | `POST …/environment-records` | `{"environment_type": "…", "siem_product": null, "siem_version": null, "edr_product": null, "edr_version": null, "retention_days": 90, "telemetry_retention_note": null, "roe_reference": "…", "data_handling": {"egress_allowed": false, "allowed_fields": [], "residency": null}, "escalation_owner": "…", "data_class": "SYNTHETIC", "supersedes_id": null}` |
 | `POST …/rubric` | the five scores and explanations plus `reviews_assessment_id`; Accept must equal the AI row, Override must not reference it |
+
+Write responses are exact:
+
+| Route | Status | Body |
+| --- | --- | --- |
+| `POST /customers/{cid}/hypotheses` | `201` | `{hypothesis, revision, gate_run, snapshot_digest}` |
+| `POST …/revisions` | `201` | `{revision, gate_run}` |
+| `POST …/submit`, `…/review`, `…/archive` | `200` | `{state, state_version, review, gate_run}`, plus `handoff` on `APPROVE` |
+| `POST …/rubric`, `…/telemetry`, `…/feasibility` | `201` | `{rubric\|telemetry\|feasibility}` with `effective` where the read shape has it |
+| `POST …/challenge` | `202` | `{run_id, status}` |
+| `POST …/hypothesis-runs` | `202` | `{run_id, status}` |
+| `POST /hypothesis-runs` | `201` | `{runs: [{customer_id, run_id, status}]}` |
+| `POST …/authorization-records`, `…/environment-records` | `201` | `{record}` |
+| `POST /hypothesis-triage` | `200` | `{items, total, has_more, limit, offset}` |
 
 ### Revision creation and the editor
 
@@ -1856,10 +1968,11 @@ a 51st claim is refused before any row is written.
 
 Server caps are mirrored in the UI as `maxlength` on every bounded input, a live
 character counter, an inline error at the field and no data loss on refusal:
-title 200, statement 2000, behavior/location 500, evidence expectation 1000, SMART
-fields 1000, confidence rationale/review note 2000, explanation 500, caveat note
-1000, claim ids 50, techniques 20, data components 20, conditions 10 each, research
-references 20.
+title 200, statement 2000, trigger_ref 200, campaign_label 200, behavior/location
+500, evidence expectation 1000, SMART fields 1000, confidence rationale/review
+note 2000, explanation 500, caveat note 1000, coverage_gap_reason 500,
+scope_environment 200, claim ids 50, techniques 20, data components 20,
+conditions 10 each, scope exclusions 10, research references 20.
 
 ### Workflow stepper and manual mode
 
@@ -1878,8 +1991,12 @@ polls `GET …/runs/{run_id}` every 2 seconds for up to 60 seconds, then shows
 the created hypothesis. On `FAILED`, `REFUSED` or `TIMED_OUT` it shows `error_code`,
 the provider and the elapsed time, and a Retry button that creates a new run. A
 `409 RUN_IN_PROGRESS` shows the existing run id and links to it. Multi-customer mode
-shows one row per customer with its own status and its own retry. A challenge run
-uses the same panel and statuses with `run_type=CHALLENGE`.
+shows one row per customer with its own status and its own retry. `POST …/challenge`
+returns the same `202 {run_id, status}` and is polled through the same
+`GET …/hypothesis-runs/{run_id}`; there is no challenge-specific poll route. A
+`503 STORE_UNAVAILABLE` on that GET shows the panel error and a Retry that repeats
+the GET; it does not create a run. A challenge run uses the same panel and statuses
+with `run_type=CHALLENGE`.
 
 ### Layout, accessibility and tests
 
@@ -1894,15 +2011,17 @@ locked and stale states, focus targets, `textContent` rendering and the
 no-horizontal-scroll check and the 4.5:1 contrast check run in a browser test (or a
 recorded manual check with the tool and viewport named), not in jsdom.
 
-URL hash state `#cid=…&hid=…&rid=…&panel=…&state=…&q=…` restores the customer,
-hypothesis, revision, panel and filters after refresh; an unknown or unauthorized
+URL hash state
+`#cid=…&hid=…&rid=…&panel=…&state=…&q=…&origin=…&trigger=…&campaign=…` restores the
+customer, hypothesis, revision, panel, query and the state, origin-kind,
+trigger-type and campaign-group filters after refresh; an unknown or unauthorized
 value is dropped and the safe default is shown. The hash never contains a token.
 
 `author_kind=AI` is stored on the revision and survives `APPROVED`; approval removes
 only the "not verified" badge, never the attribution. `X-Request-ID` is shown in the
 error banner and in each audit row.
 
-`telemetry_summary_json` is
+`telemetry_summary` (stored in `telemetry_summary_json`) is
 `{"components": [{"data_component", "log_source_ref", "visibility",
 "device_completeness", "field_completeness", "timeliness", "parsing_consistency",
 "retention", "retention_days", "required_days", "evidence_ref"}], "decision",
@@ -1963,7 +2082,8 @@ real-LLM acceptance run uses the same dataset.
    `hypotheses` rejects a change to `id`, `customer_id`, `origin_kind`,
    `trigger_type`, `trigger_ref`, `proposition_key` or `created_at`.
 4. A manual create writes one hypothesis, revision 1, one `CREATE` review row and
-   one `hypothesis.create` audit row; the state is `DRAFT` and `state_version=1`.
+   one `hypothesis.create` audit row (no separate `revision.create`); the state is
+   `DRAFT` and `state_version=1`.
 5. A new revision writes revision 2, sets `supersedes_id` to revision 1, moves the
    hypothesis to `DRAFT` and leaves revision 1 readable.
 6. State recomputed from `hypothesis_reviews` equals `hypotheses.state` after every
@@ -1983,9 +2103,9 @@ real-LLM acceptance run uses the same dataset.
     returns `409 STALE_INPUT` with detail `STALE_BUNDLE`.
 13. A changed PIR revision or inventory revision changes the local context digest;
     approve returns `409 STALE_INPUT` with detail `STALE_LOCAL_CONTEXT`.
-14. Two hypotheses with the same claim set and the same customer return
-    `DUPLICATE_OPEN`; the second create is `422` with no row; the same claim set
-    for customer B is allowed.
+14. Two hypotheses with the same claim set and the same customer return gate
+    detail `DUPLICATE_OPEN`; the second create is `409 DUPLICATE_HYPOTHESIS` with
+    no row; the same claim set for customer B is allowed.
 15. A successor approved with `supersedes_hypothesis_id` sets the named approved
     hypothesis to `SUPERSEDED` in the same transaction and writes one handoff.
 16. `ARCHIVE` from each permitted state succeeds; from `ARCHIVED` it returns `409`.
@@ -2068,16 +2188,21 @@ real-LLM acceptance run uses the same dataset.
 43. A challenge note with an unknown key or an over-length string is rejected; a
     valid note is stored with its digest, provider, model, prompt, schema and
     policy versions.
-44. `SUBMIT` without a challenge returns `409 CHALLENGE_REQUIRED`; with a stored
-    analyst waiver and a note it succeeds; the waiver is visible to the reviewer.
+44. `SUBMIT` without a challenge returns `409 CHALLENGE_REQUIRED`; `submit` with
+    `reason_code=CHALLENGE_WAIVER` and a note succeeds; the same body without a
+    note returns `422 WAIVER_NOTE_REQUIRED` and writes nothing; a note without
+    `reason_code` returns `422 VALIDATION`; the waiver is visible to the reviewer.
 45. A provider timeout writes `TIMED_OUT`, exactly two audit rows
     (`run.create` allow, `run.finish` deny) and no hypothesis; a retry creates a
     new run and a new customer token. A pre-run policy refusal writes exactly one
     `run.create` deny row and no run.
-46. A successful run stores provider, model, prompt version, output schema
-    version, policy version, dataset version when it is an evaluation run, snapshot
-    digest, token counts and duration; it does not store the rendered prompt; it
-    writes exactly two audit rows, both allow.
+46. A successful `GENERATE` run stores provider, model, prompt version, output
+    schema version, policy version, `dataset_version` on an evaluation or
+    mock-fixture run, snapshot digest, token counts and duration; it does not store
+    the rendered prompt; it writes exactly four audit rows, all allow (`run.create`,
+    `hypothesis.create`, `hypothesis.revision.create`, `run.finish`). A successful
+    `CHALLENGE` run writes three (`run.create`, `hypothesis.challenge.create` with
+    the note id, `run.finish`). A manual create stays one `hypothesis.create` row.
 47. The four golden digests match:
     `sha256:d750116973b1ce0cbf5d867959dcd491353b93d4a2504eda180f34527ad86f44`,
     `sha256:a88e58bfb3cfe51a374ef9f3d5f9d573da981c44712ff44eb93b6a935ef24bc2`,
@@ -2110,8 +2235,8 @@ real-LLM acceptance run uses the same dataset.
 55. Every route returns `401` without a session and `403` in workstation or
     non-Team-Server mode; no row is written. One audit test walks every write
     action and asserts the exact `entity_type`, `entity_id` shape and
-    `reason_code`, including the two-row run success, the two-row run failure and
-    the one-row pre-run refusal.
+    `reason_code`, including the four-row `GENERATE` success, the three-row
+    `CHALLENGE` success, the two-row run failure and the one-row pre-run refusal.
 56. Every response carries `Cache-Control: no-store` and `X-Request-ID`.
 57. A schema scan finds no credential column, no provider text column, no copied
     title, summary or body, no `score|average|percent|probability|combined`
@@ -2164,9 +2289,12 @@ real-LLM acceptance run uses the same dataset.
     `generation_run.created_by`; no route returns a customer token.
 70. The UI contract test covers the state × role matrix: for each lifecycle state
     the author, reviewer and admin see the enabled actions and the disabled reason;
-    `409 STALE_STATE`, `403 SEPARATION_OF_DUTIES`, `429`, `502`/`503`,
-    `CHALLENGE_REQUIRED`, `CAVEAT_UNACKNOWLEDGED`, `DATA_GAP`/`NEEDS_EVIDENCE` and
-    `NOT_AUTHORIZED` render their banner and focus target.
+    `MARK_DATA_GAP` is absent in `UNDER_REVIEW`; `409 STALE_STATE`, `403
+    SEPARATION_OF_DUTIES`, `429`, `502`, `503` on a read, `CHALLENGE_REQUIRED`,
+    `CAVEAT_UNACKNOWLEDGED`, `ILLEGAL_TRANSITION`, `RUBRIC_ACCEPT_MISMATCH`,
+    `CHALLENGE_RUN_TYPE`, `PAYLOAD_TOO_LARGE`, `DATA_GAP`/`NEEDS_EVIDENCE` and
+    `NOT_AUTHORIZED` render their banner, Retry and focus target. A panel-level
+    `404`/`503` does not blank the studio.
 71. A revision row is created only on Save; Submit on an unsaved draft is
     `404`/`409` and creates nothing; a 422 on Save leaves no row and the editor
     keeps its values; the 50th-revision cap returns `409 VERSION_LIMIT` and offers a
@@ -2174,7 +2302,8 @@ real-LLM acceptance run uses the same dataset.
 72. The async run panel polls at most 60 seconds, then shows `RUNNING` with manual
     refresh; on failure it shows `error_code` and Retry creates a new run;
     multi-customer shows one row per customer; `409 RUN_IN_PROGRESS` links to the
-    running run.
+    running run; `POST …/challenge` returns `202` and is polled through the same
+    `GET …/hypothesis-runs/{run_id}`.
 
 ## Acceptance criteria
 
@@ -2257,8 +2386,9 @@ the required cases and is used by the gate and AI tests.
 
 A19. One real approved LLM run on the synthetic dataset is recorded with model,
 prompt, schema, policy and dataset versions before production AI activation;
-mock-only evidence is explicitly insufficient. `dataset_version` is stored on
-every run and every snapshot.
+mock-only evidence is explicitly insufficient. `dataset_version` is required on
+an evaluation run and on every mock-fixture run, and on the snapshot each uses;
+a live LLM run that does not evaluate the dataset stores `null` in both places.
 
 A20. All findings P0, P1 and P2 of the independent M5 review are closed and
 confirmed by re-check; a P2 cannot be carried by acceptance. If the owner later
@@ -2342,19 +2472,18 @@ stored bound, and a prompt-template-version change when it changes a prompt boun
 1. **Real provider and contract.** Which provider, contract and data-processing
    terms are approved for the first LLM evaluation? Recommendation: the existing
    configured provider, synthetic data only, no production context.
-2. **Snapshot retention.** Store the allowlisted egress payload or only its
-   digest? Recommendation: store the payload with the hypothesis retention.
-3. **Production egress.** What is the approval path for production customer
+2. **Production egress.** What is the approval path for production customer
    context? Recommendation: a separate written approval and policy
    `m5-egress.v2-production`.
-4. **Campaign roll-up.** Is a cross-customer campaign roll-up wanted later?
+3. **Campaign roll-up.** Is a cross-customer campaign roll-up wanted later?
    Recommendation: not in M5; revisit with M6 reporting.
 
 The following are now normative and are not open: the rubric threshold is fixed at
 10/15 with minimum 2 and no customer override; any granted analyst may review, with
 the author/requester ban; the AI challenge is mandatory before `UNDER_REVIEW`, with
 a recorded waiver when the provider is unavailable; `customer_environment` and
-authorization records are admin-written and analyst-read.
+authorization records are admin-written and analyst-read; the allowlisted egress
+payload is stored with the hypothesis retention and is not reduced to its digest.
 
 ## Compatibility with M4
 
@@ -2371,9 +2500,12 @@ M5 consumes the merged M4 contract without changing it:
 4. `origin` is the identity's **counting-effective** origin, not a display or
    proposed origin. `origin_changed=true` means the origin moved after the rating.
    M5 maps it to the `ORIGIN_CHANGED_STALE` gate (`BLOCKED`, detail
-   `ORIGIN_CHANGED`), never to a fresh rating and never to digest drift. This
-   resolves the M4 wording at `spec-m4-assessment.md:437` in favour of the stale-input
-   rule at `:1065` and does not edit M4.
+   `ORIGIN_CHANGED`), never to a fresh rating and never to digest drift. This is
+   the recorded resolution of the M4 wording at `spec-m4-assessment.md:437`,
+   which says M5 maps the flag to `NEEDS_EVIDENCE`: M5 does not adopt that
+   sentence. Only "no current assessment" (`UNRATED` or `NEEDS_EVIDENCE`) maps to
+   `NEEDS_EVIDENCE`; `origin_changed=true` is stale input per `:1065` and blocks
+   approval. M4 is not edited.
 5. `assessment=null` with `assessment_state` `UNRATED` or `NEEDS_EVIDENCE` is a
    valid item: the Admiralty pair is unknown, reviewable and never auto-rejected.
    `NEEDS_EVIDENCE` is always an item, never a `missing[]` row.

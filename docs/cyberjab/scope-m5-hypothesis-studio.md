@@ -229,14 +229,19 @@ Additional rules:
    on fictitious customers after the provider is confirmed. Production customer
    context is forbidden by default and requires a separate owner approval.
 3. Egress is server-enforced default-deny: an allowlist payload builder, a policy
-   version on every run, and the exact two-row audit trail per run described in the
-   specification.
-4. The payload is a strict allowlist with no free text: PIR question and decision,
-   origin key and origin label, customer names, environment/SIEM/EDR/retention and
-   analyst notes are never eligible, in either mode. Only enum codes
-   (`applicability`, `pir_alignment`, `assessment_overall`), claim and evidence
-   identifiers, the Admiralty pair, digests and counts are sent; the PIR appears
-   only as `pir_alignment`.
+   version on every run, and the exact audit trail per run described in the
+   specification: four allow rows for a successful generation run, three for a
+   challenge run, two on provider failure and one on a pre-run refusal.
+4. The payload has exactly five top-level keys: `schema_version`,
+   `policy_version`, `customer_token`, `claims`, `relevance`. It is a strict
+   allowlist with no free text: PIR question and decision, origin key and origin
+   label, `origin_changed`, every `missing[]` reason, customer names,
+   environment/SIEM/EDR/retention and analyst notes are never eligible, in either
+   mode. Only enum codes (`applicability`, `pir_alignment`, `assessment_overall`),
+   claim and evidence identifiers, the Admiralty pair, digests and counts are sent;
+   the PIR appears only as `pir_alignment`. The allowlisted payload is stored with
+   the hypothesis retention for audit and reproduction; digest-only storage is not
+   an M5 option.
 5. Mock-only tests are not sufficient for AI acceptance. Acceptance requires one
    real approved LLM run on the synthetic dataset, with model, prompt, schema and
    dataset versions recorded.
@@ -250,15 +255,15 @@ context snapshot assembled by deterministic code.
 | Input | Source | Sent to an external model |
 | --- | --- | --- |
 | Claim id and proposition (five normalized fields) | M4 bundle | Yes, as delimited data with per-field length caps |
-| Admiralty pair of the newest version, confidence, assessment version, `origin_changed` | M4 bundle | Yes; `origin_changed` as a boolean, never the origin text |
+| Admiralty pair of the newest version, confidence, assessment version | M4 bundle | Yes; the pair and codes only. `origin_changed` stays local |
 | Counting-effective origin key and `proposition_independent_lines` | M4 bundle | Origin key **no**; the independent-line count yes |
 | Evidence id and `evidence_state` | M4 bundle | Id only |
 | Claim and assessment review state, including `NEEDS_EVIDENCE` | M4 bundle | Yes, as a state |
-| Reason for every missing claim | M4 bundle `missing[]` | Yes, as a code |
+| Reason for every missing claim | M4 bundle `missing[]` | **No**; a missing claim is never sent |
 | Active PIR id, revision, question, priority | M2 | `pir_alignment` enum only; the question is **never** sent |
 | Industry, subindustry, geography, technology classes | M1/M2 | **No**; not in the allowlist |
 | Inventory revision id, telemetry availability, retention | M2 | Capability flags only locally; retention is **never** sent |
-| Relevance dimensions, business impact and `assessment_overall` | M2/M4 | `applicability`, `pir_alignment` and `assessment_overall` enums only; business impact stays local |
+| Relevance dimensions, business impact and `assessment_overall` | M4 derived customer view `GET /customers/{customer_id}/assessments` (`list_customer_assessments` in `backend/customer_context.py`) | `applicability`, `pir_alignment` and `assessment_overall` enums only; business impact stays local |
 | Environment type, SIEM/EDR product metadata | M5 `customer_environment` | **No**; local only |
 | Exposure context | Optional provider contract | **No** in M5; the MVP writes `UNKNOWN` only |
 | Analyst rationale, review notes, provider title, summary, body, `fields_json` | M2/M3/M4 free text | **Never** |
@@ -294,7 +299,10 @@ A hypothesis records these as separate values. No dimension is derived from
 another, averaged with another or converted into a single score:
 
 1. Admiralty source reliability and information credibility (from M4).
-2. Customer relevance (M2 dimensions plus `assessment_overall`).
+2. Customer relevance: `effective.applicability`, `pir_alignment` and the derived
+   `assessment_overall`, read from the M4 customer assessment view
+   `GET /customers/{customer_id}/assessments`; never recomputed from a raw
+   `relevance_assessments` row.
 3. Business impact (M4 fourth dimension).
 4. Exposure context (optional external contract; `UNKNOWN` in the MVP).
 5. Hypothesis confidence: the analyst's or generator's stated confidence in the
@@ -420,8 +428,9 @@ structured critique:
 
 The critique is advisory. It cannot change state, rewrite the draft or approve.
 A proposal cannot move to `UNDER_REVIEW` without a stored challenge or an
-explicit analyst waiver with a note. Reviewers see the critique next to the
-draft.
+explicit analyst waiver with a note. The waiver is one action: the submit body
+carries `reason_code=CHALLENGE_WAIVER` and a 1–2000 character note, and there is
+no separate waiver route. Reviewers see the critique next to the draft.
 
 ## Data model (shape only)
 
@@ -634,7 +643,9 @@ smuggled into M5.
 10. Tests assert stale-input detection at submit and approve.
 11. Tests assert independent human review: the author and the run requester
     cannot approve; one analyst alone cannot approve.
-12. Every run records model, prompt, schema, policy and dataset versions; a
+12. Every evaluation run and every mock-fixture run records model, prompt, schema,
+    policy and `dataset_version` on the run and on its snapshot; a live LLM run
+    that does not evaluate the dataset stores a null `dataset_version`; a
     reproducer can rebuild the input digest from the stored snapshot.
 13. One real approved LLM run on the synthetic dataset is recorded before
     production AI activation; mock-only evidence is insufficient.
@@ -669,13 +680,13 @@ reuse of third-party content needs its own licence review.
 
 1. Which real provider and contract are approved for the first LLM evaluation,
    and what data-processing terms apply?
-2. Is the egress payload retained locally for reproducibility, or only its
-   digest? Recommendation: retain the allowlisted payload with the same
-   retention as the hypothesis.
-3. What is the approval path for production customer context egress?
+2. What is the approval path for production customer context egress?
    Recommendation: a separate written approval and a new policy version.
-4. Is a cross-customer campaign roll-up wanted later? Recommendation: not in M5;
+3. Is a cross-customer campaign roll-up wanted later? Recommendation: not in M5;
    revisit with M6 reporting.
+
+The allowlisted egress payload is stored with the hypothesis retention for audit
+and reproduction; digest-only storage is not an open question in M5.
 
 ## Skill note
 
