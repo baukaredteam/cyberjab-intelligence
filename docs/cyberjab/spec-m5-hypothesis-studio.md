@@ -170,8 +170,10 @@ none. No existing table is altered, no row is rewritten and no backfill runs.
 The UI-review revision adds `hypotheses.superseded_by_hypothesis_id`,
 `generation_runs.batch_id`, `hypothesis_reviews.supersede_target_id` and the
 `hypothesis_waivers` table inside the new M5 schema. None is part of a digest
-preimage, so the four golden revision digests and every `schema_version` string are
-unchanged; `PRAGMA user_version` stays `1`.
+preimage, so every `schema_version` string is unchanged and `PRAGMA user_version`
+stays `1`. The golden digests in this revision changed for one reason only: the
+bundle preimage was wrong and is now taken from `assessment_bundle()` itself, not
+from a field list. No M4 schema, item shape or `schema_version` changed.
 
 A non-additive change in a later slice requires `user_version = 2` and a
 fail-closed open for an unknown version. M5 does not make such a change.
@@ -618,8 +620,10 @@ revised revision needs its own waiver.
 | `finished_at` | TEXT | NULL |
 
 Check: `provider_kind = 'LLM'` requires `model_id`; `provider_kind = 'MOCK'`
-requires `dataset_version`; a run whose `dataset_version` is set requires the same
-value on its `input_snapshots` row. Append-only. One row is one
+requires `dataset_version` and a non-null `model_id` of the form
+`mock:<dataset_version>`; a run whose `dataset_version` is set requires the same
+value on its `input_snapshots` row, and its five version pins match the snapshot's.
+Append-only. One row is one
 customer context; `mode = 'MULTI'` still means one row per customer, written by the
 multi-customer route.
 
@@ -654,8 +658,17 @@ backs the durable hourly and daily rate counters below. A `CHALLENGE` run has
 | `snapshot_digest` | TEXT | NOT NULL, `sha256:…` |
 | `egress_payload_json` | TEXT | NOT NULL, ≤ 128 KiB |
 | `claim_count` | INTEGER | NOT NULL, 0–200 |
+| `model_id` | TEXT | NOT NULL; `mock:<dataset_version>` on a mock run, the provider model id on an `llm` run |
+| `prompt_template_version` | TEXT | NOT NULL |
+| `output_schema_version` | TEXT | NOT NULL |
+| `policy_version` | TEXT | NOT NULL |
 | `dataset_version` | TEXT | NULL; `m5-eval.v1` and required when the run that uses the snapshot is an evaluation run or a `MOCK` fixture run; `null` otherwise |
 | `created_at` | TEXT | NOT NULL |
+
+Append-only. The five version pins are copied from the run that creates the
+snapshot and are part of `snapshot_digest`, so a later prompt, schema or policy
+change makes the reproduction check visible instead of silently reusing an old
+digest. `model_id` is never `null`: a mock run records `mock:<dataset_version>`.
 
 Append-only. The payload is the allowlisted egress payload. In `llm` mode it
 contains no customer name, contact or id; in `mock` mode it stays local and is
@@ -751,7 +764,7 @@ where `R` contains exactly the content fields, with `null` for absent values:
                 "rationale": "The technique is reported by one accepted claim with one independent line."},
  "analytic_basis": {"claim_ids": ["11111111-1111-4111-8111-111111111111"],
                     "pir_revision_id": "55555555-5555-4555-8555-555555555555",
-                    "bundle_digest": "sha256:5f00477cd8daf8b19c6221374faaef237ab045ccd497694b67e4c757e82123b4",
+                    "bundle_digest": "sha256:bf9aaad7292d1da57cba5a44e4585a000540f95d7ad1e016f42d504e47996991",
                     "technique_ids": ["T1550.001", "T1098.003"],
                     "research_references": [],
                     "coverage_gap_reason": null,
@@ -761,16 +774,18 @@ where `R` contains exactly the content fields, with `null` for absent values:
 ```
 
 Expected digest:
-`sha256:d750116973b1ce0cbf5d867959dcd491353b93d4a2504eda180f34527ad86f44`.
+`sha256:7b395fc2613736dfe80718d2a9376bf83f233f6b9cc474203858d7ce520c6ce4`.
 The test builds `R` from the field list, not from a copied blob, so a new bound
-field without a re-hash fails the test. `bundle_digest` here is the M4 **bundle-level**
-digest over `{schema_version, items, missing}` (preimage in
-`spec-m4-assessment.md`, "the bundle body carries a top-level `digest`"), not the
-per-item digest. For the golden vector,
-`B = {"schema_version":"m4.assessment-bundle.v1","items":[<the M4 golden item from
-spec-m4-assessment.md>],"missing":[]}`, and `B` hashes to
-`sha256:5f00477c…`; the per-item digest `sha256:2d7d7363…` remains the value stored
-in `hypothesis_evidence_refs`. For a claimless `TTP_DRIVEN` revision,
+field without a re-hash fails the test. `bundle_digest` here is the value returned
+by `assessment_bundle()` in `backend/shared_intel.py:197-198`, which hashes the
+returned `result` with `{"schema_version", "items", "missing"}` where `items` are
+the assembled item objects: each carries its own `digest`, the nested `assessment`
+and `origin`. The digest is therefore
+`sha256(canonical_json({"schema_version":"m4.assessment-bundle.v1","items":[<the
+M4 golden item exactly as returned>],"missing":[]}))`. That value is
+`sha256:bf9aaad7…`, not a digest of the per-item preimage; the per-item digest
+`sha256:2d7d7363…` remains the value stored in `hypothesis_evidence_refs`. For a
+claimless `TTP_DRIVEN` revision,
 `analytic_basis.bundle_digest` is `null`, `analytic_basis.ttp_basis_digest` carries
 `sha256(canonical_json({"schema_version": "m5.ttp-basis.v1", "technique_ids":
 sorted(techniques), "research_references": sorted(refs), "coverage_gap_reason":
@@ -821,7 +836,7 @@ sha256(canonical_json(L))` over the references that never leave the perimeter:
 
 ```json
 {"schema_version": "m5.local-context.v1",
- "bundle_digest": "sha256:5f00477cd8daf8b19c6221374faaef237ab045ccd497694b67e4c757e82123b4",
+ "bundle_digest": "sha256:bf9aaad7292d1da57cba5a44e4585a000540f95d7ad1e016f42d504e47996991",
  "pir_revision_id": "55555555-5555-4555-8555-555555555555",
  "inventory_revision_id": "66666666-6666-4666-8666-666666666666",
  "environment_revision_id": "99999999-9999-4999-8999-999999999999",
@@ -830,27 +845,39 @@ sha256(canonical_json(L))` over the references that never leave the perimeter:
 ```
 
 Expected digest:
-`sha256:e264690bb94274ee9c7a684e20b8175f7398753295055c48cfe44ccb0d27913d`.
+`sha256:8b6add71f01596d39ab7c80d9402652cef96bf78b8d1d988122d4e7e56fd38e5`.
 Environment and authorization references stay local; they are what makes a retention
 or authorization change detectable as stale input.
 
-**Snapshot digest.** `snapshot_digest = "sha256:" + sha256(canonical_json(S))`:
+**Snapshot digest.** `snapshot_digest = "sha256:" + sha256(canonical_json(S))`.
+`S` binds the three component digests and the version pins, so a reproducer can
+rebuild it from the stored snapshot row alone:
 
 ```json
 {"schema_version": "m5.input-snapshot.v1",
  "bundle_schema_version": "m4.assessment-bundle.v1",
- "bundle_digest": "sha256:5f00477cd8daf8b19c6221374faaef237ab045ccd497694b67e4c757e82123b4",
+ "bundle_digest": "sha256:bf9aaad7292d1da57cba5a44e4585a000540f95d7ad1e016f42d504e47996991",
  "egress_payload_digest": "sha256:a88e58bfb3cfe51a374ef9f3d5f9d573da981c44712ff44eb93b6a935ef24bc2",
- "local_context_digest": "sha256:e264690bb94274ee9c7a684e20b8175f7398753295055c48cfe44ccb0d27913d"}
+ "local_context_digest": "sha256:8b6add71f01596d39ab7c80d9402652cef96bf78b8d1d988122d4e7e56fd38e5",
+ "model_id": "mock:m5-eval.v1",
+ "prompt_template_version": "m5.hypothesis-prompt.v1",
+ "output_schema_version": "m5.hypothesis-proposal.v1",
+ "policy_version": "m5-egress.v2",
+ "dataset_version": "m5-eval.v1"}
 ```
 
 Expected digest:
-`sha256:3e35153ad390682cb93ef0bce0f0c346eac6233e5a84b8b725aed7cd3b876ab3`.
+`sha256:d7cb6774942f899d34049eed636dd0492979c46ff7b03bf6b00ccdcfcd9afa02`.
+A live `LLM` run that does not evaluate the dataset stores `dataset_version=null`
+and the digest binds that `null`, exactly as the zero-claim run binds a null
+`bundle_digest`. `model_id` is never `null` on a mock run: the mock provider
+records the fixed string `mock:<dataset_version>`.
 
 **Stale detection.** At `SUBMIT` and `APPROVE`, the service recomputes the bundle
 digest, the egress payload digest and the local context digest from current state.
 Any difference from the stored `input_snapshots` row is `STALE_INPUT`. The service
-never rewrites an approved revision; the author creates a new revision.
+never rewrites an approved revision and never creates a revision of the stale
+hypothesis; the author creates a successor hypothesis (see "Stale input").
 
 ## Lifecycle
 
@@ -863,13 +890,20 @@ never rewrites an approved revision; the author creates a new revision.
 | `DATA_GAP` | Required telemetry is missing, unevidenced or visibility 0. The gap is documented and visible. |
 | `UNDER_REVIEW` | A different analyst is reviewing. |
 | `APPROVED` | The revision passed every gate and an independent human approved it. Terminal until archived or superseded. |
-| `REJECTED` | A reviewer rejected this hypothesis. Terminal for the row; a new hypothesis may be created. |
+| `REJECTED` | A reviewer rejected this hypothesis. Terminal for the row; a successor hypothesis may be created. |
 | `ARCHIVED` | Retained but not active. Terminal. |
 | `SUPERSEDED` | Consolidated into a successor hypothesis. Terminal. |
 
 `SUPERSEDED` applies to a hypothesis consolidated into another hypothesis, not to
 a new revision of the same hypothesis. A new revision moves the current state to
 `DRAFT`; the previous revision keeps its own review rows in history.
+
+**Closed list for `POST …/revisions`.** A revision may be created only while the
+hypothesis is `DRAFT`, `NEEDS_EVIDENCE` or `DATA_GAP`. In every other state the
+route returns `409 ILLEGAL_TRANSITION` and writes no row: `UNDER_REVIEW` because a
+revision under review is immutable, and `APPROVED`, `REJECTED`, `ARCHIVED` and
+`SUPERSEDED` because a new line of analysis is a successor hypothesis, never a
+revision of a closed one. The same closed list governs the editor's Save button.
 
 ### Transitions
 
@@ -883,6 +917,7 @@ a new revision of the same hypothesis. A new revision moves the current state to
 | `UNDER_REVIEW` | `REJECT` | `REJECTED` | reviewer, not the author, with a reason code |
 | `UNDER_REVIEW` | `REQUEST_EVIDENCE` | `NEEDS_EVIDENCE` | reviewer, with a reason code |
 | `DRAFT`, `NEEDS_EVIDENCE`, `DATA_GAP`, `REJECTED`, `APPROVED` | `ARCHIVE` | `ARCHIVED` | author or admin |
+| `UNDER_REVIEW` | `ARCHIVE` | `ARCHIVED` | admin only |
 | `APPROVED` | `SUPERSEDE` | `SUPERSEDED` | system, in the transaction that approves a successor that names it |
 
 Every other pair is `409 ILLEGAL_TRANSITION`. A stale `from_state` or
@@ -999,9 +1034,20 @@ if no valid authorization record:                         NOT_AUTHORIZED
 else if any required component has visibility = 0:        NO_GO
 else if any required component has an UNKNOWN score:      UNKNOWN
 else if all visibility >= 3 and retention >= required
-        and device completeness >= 3:                     GO
+        and device completeness >= 3
+        and parsing consistency >= 3
+        and timeliness >= 3
+        and field completeness >= 3:                      GO
 else:                                                     CONDITIONAL
 ```
+
+   `parsing_consistency` below 3 caps the decision at `CONDITIONAL`; it never
+   yields `GO`, even when every other dimension is 5. `timeliness` below 3 has the
+   same cap. `field_completeness` is an independent factor: below 3 it caps at
+   `CONDITIONAL`, and a required field needed by the stated observation that is
+   absent is `NO_GO` only when its component visibility is 0; otherwise the caveat
+   names the missing field set. No dimension is averaged, summed or substituted
+   for another.
 
 5. `CONDITIONAL` stores `caveat_code` and a server-generated `caveat_note`. The
    note is not client input (`422 CAVEAT_CLIENT_SUPPLIED`); it is rendered from the
@@ -1073,12 +1119,12 @@ At `SUBMIT` and `APPROVE`:
    code and the affected claim ids; the fix is a new M4 assessment version, not a
    new M5 snapshot.
 6. The service never updates the stored snapshot or the approved revision. A
-   `STALE_INPUT` refusal ends the current line: the only forward action is a new
-   hypothesis with the new claim set (and, optionally, approval of that successor
-   with `supersedes_hypothesis_id` naming the old one). A new revision of the same
-   hypothesis cannot fix a stale claim set. The action is available only to the
-   author of the stale hypothesis; a reviewer sees the banner and the evidence
-   delta read-only.
+   `STALE_INPUT` refusal ends the current line: the only forward action is a
+   successor hypothesis with the new claim set, approved with
+   `supersedes_hypothesis_id` naming the old one. No revision of the stale
+   hypothesis can fix a stale claim set. The action is available only to the author
+   of the stale hypothesis; a reviewer sees the banner and the evidence delta
+   read-only.
 
 ### M6 handoff
 
@@ -1200,7 +1246,8 @@ M5 reuses `AIProvider.generate(messages)` and the existing AI settings. It adds 
 second provider framework.
 
 - `M5_EGRESS_MODE=mock` (default) selects the deterministic mock provider. The run
-  stores `policy_version=mock` and `provider_id=mock`.
+  stores `policy_version=mock`, `provider_id=mock` and a non-null
+  `model_id=mock:<dataset_version>`; the snapshot carries the same value.
 - `M5_EGRESS_MODE=llm` selects the existing provider, subject to the egress
   policy below.
 - The mock provider reads `backend/test_data/m5_hypotheses/mock/<snapshot_digest>.json`.
@@ -1716,10 +1763,11 @@ polls `GET /hypothesis-run-batches/{batch_id}` once for the whole batch.
 
 `limit` defaults to 50 and is capped at 200; `offset` is ≥ 0. A limit above 200 is
 `422 VALIDATION`. The response is the paginated envelope below, ordered by the
-documented tuple. It contains no other customer's hypothesis, no cross-customer
-count and no customer name. A granted customer whose authorization record is
-missing or expired is listed with `authorization_state=NOT_AUTHORIZED` and cannot
-be selected for a run.
+documented tuple. It contains no other customer's hypothesis and no cross-customer
+count; each item carries only the authorized customer's `customer_display_name` and
+no contact, owner or workforce user data. A granted customer whose authorization
+record is missing or expired is listed with `authorization_state=NOT_AUTHORIZED`
+and cannot be selected for a run.
 
 ### Limits and rate limits
 
@@ -1767,7 +1815,8 @@ index. `RISK_DRIVEN` zero-claim runs count toward the same limits.
 5. Campaign groups are customer-scoped. The same label may exist for two
    customers; the system never lists them together.
 6. Global triage lists only customers the actor can access, with the same ids the
-   M2 list returns. It never reveals a customer the actor cannot access.
+   M2 list returns and each authorized customer's `display_name`. It never reveals a
+   customer the actor cannot access and never returns another user's data.
 7. The review queue, audit and hypothesis lists filter by the route customer.
 8. A test with customers A and B asserts that A's hypothesis, revision, refs,
    rubric, telemetry, feasibility, challenge, run, snapshot and handoff are absent
@@ -1806,7 +1855,7 @@ Integration is fixed:
 1. `frontend/index.html` adds a nav button
    `<button type="button" id="hypothesis-studio-nav" class="customer-registry-nav" hidden>`
    beside `#evidence-library-nav` (line 132), and a sibling of
-   `#mantis-home-pane` inside `<main class="main-content">` (line 726):
+   `#mantis-home-pane` inside `<main class="main-content">` (line 730):
    `<section id="hypothesis-studio" class="hypothesis-studio" aria-label="Hypothesis Studio" hidden>`.
    Both start `hidden`.
    The section is `position: fixed; inset: 0; overflow-y: auto;
@@ -1831,10 +1880,19 @@ Integration is fixed:
    changed identity it hides both, closes the section and clears every panel.
    `app.js` does not route it: the entry is a button, not a `.nav-item[data-tab]`.
 5. The nav click opens the section, sets `aria-current="page"`, remembers the
-   invoking element and closes any open MSSP `<dialog>`. **Back** (and Escape when
-   no menu or dialog is open) reverses exactly that: close the section, reopen the
-   remembered MSSP dialog if one was open, otherwise focus the invoking MSSP nav
-   button. There is no "MSSP home" screen and no home link.
+   invoking element and closes any open MSSP `<dialog>`. It also closes the MSSP top
+   menu explicitly: `top-nav.js` keeps `.top-menu-panel` open on a click inside it
+   (`frontend/top-nav.js:203`) and the panel sits at `z-index: 70`
+   (`frontend/top-nav.css:36-38`) above the studio at `60`, so a document click
+   cannot be relied on. Opening the studio removes `.open` from every
+   `.top-menu` wrapper and sets every `.top-menu-trigger` to
+   `aria-expanded="false"`, the same state `closeAll()` produces. The layer order is
+   explicit and fixed: base app < studio `60` < MSSP top menu `70` < the existing
+   `mantis-dialog-overlay` `99999`. The studio nav button keeps
+   `aria-current="page"` while the section is open and drops it on close. **Back**
+   (and Escape when no menu or dialog is open) reverses exactly that: close the
+   section, reopen the remembered MSSP dialog if one was open, otherwise focus the
+   invoking MSSP nav button. There is no "MSSP home" screen and no home link.
 
 The module uses the existing design tokens and one module-local `request()` plus a
 separate `renderError()` layer; it does not copy a request/error pair into every
@@ -1891,9 +1949,9 @@ reviewer role is any other granted analyst.
 | `DATA_GAP` | new revision after telemetry changes; archive | mark data gap again | archive |
 | `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | read every field in Review mode; approve, reject, request evidence; approve disabled until every caveat is acknowledged. `MARK_DATA_GAP` is not available here: a telemetry problem in review is `REQUEST_EVIDENCE`, because the data-gap transition does not start from `UNDER_REVIEW` | archive |
 | `APPROVED` | read; create a successor; archive | read | archive |
-| `REJECTED` | read; create a new hypothesis | read | archive |
-| `ARCHIVED` | read | read | read |
-| `SUPERSEDED` | read; link to successor via `successor_hypothesis_id` | read | read |
+| `REJECTED` | read; create a successor hypothesis | read | archive |
+| `ARCHIVED` | read; create a successor hypothesis | read | read |
+| `SUPERSEDED` | read; link to successor via `successor_hypothesis_id`; create a successor hypothesis | read | read |
 
 Disabled reasons are explicit, not a grey button: edit is disabled outside `DRAFT`
 ("revisions are immutable; create a new revision"), approve is disabled outside
@@ -2020,9 +2078,9 @@ Gate detail codes map to one message, one field or panel, and one focus target:
 | `AUTH_ACTION_NOT_ALLOWED` | "The record does not allow query." | Feasibility | authorization panel |
 | `AUTH_STATUS_NOT_AUTHORIZED` | "Hunting is not authorized." | Feasibility | authorization panel |
 | `DUPLICATE_OPEN` | "An open hypothesis already uses this proposition." | Dashboard | related hypothesis link |
-| `STALE_BUNDLE` | "The assessment bundle changed." | page banner | create revision |
-| `STALE_EGRESS_PAYLOAD` | "The egress input changed." | page banner | create revision |
-| `STALE_LOCAL_CONTEXT` | "The customer context changed." | page banner | create revision |
+| `STALE_BUNDLE` | "The assessment bundle changed." | page banner | create successor hypothesis |
+| `STALE_EGRESS_PAYLOAD` | "The egress input changed." | page banner | create successor hypothesis |
+| `STALE_LOCAL_CONTEXT` | "The customer context changed." | page banner | create successor hypothesis |
 | `ORIGIN_CHANGED` | "The claim's origin changed after its rating; M4 must reassess it." | Evidence | affected claim |
 | `ORIGIN_ASSESSMENT_MISSING` | "The claim has no current assessment." | Evidence | affected claim |
 | `PAYLOAD_CONTAINS_CUSTOMER_NAME` | "The payload contains the customer name and was not sent." | Trigger | PIR/claim field |
@@ -2121,13 +2179,13 @@ object itself. All identifiers are strings; `null` means absent, never `""`.
 | `GET …/challenge` | envelope of `id`, `generation_run_id`, `provider_kind`, `model_id`, `note` (structured challenge), `note_digest`, `waiver` (`reason_code`, `note`, `actor_id` or null), `created_at` |
 | `GET …/hypothesis-review-queue` | envelope of summary rows plus `author_id`, `author_label`, `requester_id`, `requester_label` |
 | `GET …/hypothesis-audit` | envelope of `id`, `action`, `entity_type`, `entity_id`, `revision`, `result`, `reason_code`, `request_id`, `actor_id`, `actor_label`, `created_at` |
-| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `batch_id`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `created_by_label`, `finished_at`; the customer token is never returned |
+| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `batch_id`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `created_by_label`, `finished_at`; the customer token is never returned. The list accepts one optional `?status=` filter with `RUNNING`, `SUCCEEDED`, `FAILED`, `REFUSED` or `TIMED_OUT`; any other value is `422 VALIDATION` |
 | `GET /hypothesis-run-batches/{batch_id}` | `batch_id`, `runs: [run row, …]` for every run in the batch. Every customer grant is re-checked; one revoked or foreign run makes the whole response the uniform `404` |
 | `GET …/handoff` | `id`, `revision_id`, `handoff_code`, `snapshot_digest`, `revision_digest`, `approved_by`, `approved_by_label`, `created_at` |
 | `GET …/authorization-records` | envelope of `id`, `revision`, `status`, `allowed_actions`, `valid_from`, `valid_until`, `environment_revision_id`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/environment-records` | envelope of `id`, `revision`, `environment_type`, `siem_product`, `siem_version`, `edr_product`, `edr_version`, `retention_days`, `telemetry_retention_note`, `roe_reference`, `data_handling`, `escalation_owner`, `data_class`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/campaign-groups` | envelope of `id`, `label`, `created_at`, `created_by`; used to populate the campaign filter |
-| `POST /hypothesis-triage` | `{items, total, has_more, limit, offset}`; each item is `customer_id`, `pir_alignment`, `applicability`, `business_impact`, `telemetry_feasibility`, `authorization_state`, `rank_key`, `rank_reason_codes` |
+| `POST /hypothesis-triage` | `{items, total, has_more, limit, offset}`; each item is `customer_id`, `customer_display_name`, `pir_alignment`, `applicability`, `business_impact`, `telemetry_feasibility`, `authorization_state`, `rank_key`, `rank_reason_codes` |
 
 The review queue resolves `author_label` and `requester_label` server-side by
 joining the route customer's active `grants` rows to the workforce user record the
@@ -2138,6 +2196,13 @@ enumerate the user directory. An unresolved id is shown as the raw id. The queue
 excludes hypotheses whose author or requester is the caller. The same lookup fills
 `actor_label`, `created_by_label` and `approved_by_label` in gates, audit, runs and
 handoff; an unresolved id stays the raw id.
+
+Triage resolves `customer_display_name` server-side from the customer row reached
+through the actor's already authorized grant — the same `display_name` the M2
+customer list returns, not a second registry read. The join stops at
+grant → customer: no workforce user row, no owner identity, no email, no contact
+and no other user's data is returned, and the query never enumerates the directory
+or a customer the actor cannot access.
 
 The evidence panel reads proposition, origin and independent-line values from the
 M4 bundle at read time through the existing
@@ -2183,6 +2248,16 @@ with inline errors. At the 50-revision cap the server returns
 `409 VERSION_LIMIT`; the editor stays open and offers "create a successor
 hypothesis", never an in-place rewrite. The same rule applies to the 50-claim cap:
 a 51st claim is refused before any row is written.
+
+The local draft is guarded with the minimum that prevents silent loss. Leaving the
+editor with unsaved changes — panel switch, hash change, Back, or `beforeunload` for
+a tab close — opens the existing `mantisConfirm` with "Discard unsaved changes?"
+and the entered values stay until the author confirms. The draft text is also kept
+in `sessionStorage` under `hs-draft:<customer>:<hypothesis>:<revision>` and restored
+only within the same tab session, so a reload does not lose it; it is cleared on
+successful Save and on explicit discard. The stored draft is not a revision, is
+never sent to a model and never survives the session. A guard must not fire on a
+`409 STALE_STATE` refresh, which keeps the editor text by contract.
 
 Server caps are mirrored in the UI as `maxlength` on every bounded input, a live
 character counter, an inline error at the field and no data loss on refusal:
@@ -2283,9 +2358,26 @@ Accessibility is part of the contract:
 - Escape closes an open menu or confirmation; it returns to the previous MSSP
   surface only when no menu is open. Focus returns to the invoking nav button.
 - Archive and approve-with-supersede are irreversible: they open the existing
-  `mantisConfirm` (`frontend/mantis-dialog.js`) with `danger: true`, name the
-  hypothesis title and id and the consequence, and require an explicit confirm.
-  Reversible actions do not add a confirmation step.
+  `mantisConfirm` (`frontend/mantis-dialog.js`) through the text-safe wrapper in
+  "Security and isolation" with `danger: true`, name the hypothesis title and id
+  and the consequence as text, and require an explicit confirm. Reversible actions
+  do not add a confirmation step.
+- **Zoom and reflow.** At 200% browser zoom and at a 320 CSS px viewport the studio
+  reflows to one column with no horizontal page scroll and no clipped control;
+  content is not lost and no two-dimensional scrolling is required except inside a
+  data table's own container. This is the WCAG 1.4.10 reflow check, not the 360 px
+  layout check above.
+- **Reduced motion.** `@media (prefers-reduced-motion: reduce)` removes panel
+  transitions, the stepper animation and any non-essential transform; state changes
+  remain visible without animation.
+- **Focus visible.** Every interactive element has a visible `:focus-visible` ring
+  that is not removed by a reset, and the ring is visible against `--bg-main`,
+  `--bg-side` and `--bg-card` at 3:1 or better.
+- **Tables and cards.** A data table uses `<caption>` or an adjacent heading,
+  `<th scope="col">` and `<th scope="row">` where a row header exists. In card mode
+  (≤ 720 px telemetry matrix and diff) each card is a labelled group whose visible
+  label is the accessible name; no information is conveyed by position or colour
+  alone.
 
 Rubric empty state shows only "No rubric yet — score five dimensions"; the
 threshold, total and pass state appear after a rubric row exists. Triage renders the
@@ -2386,7 +2478,10 @@ real-LLM acceptance run uses the same dataset.
    one `hypothesis.create` audit row (no separate `revision.create`); the state is
    `DRAFT` and `state_version=1`.
 5. A new revision writes revision 2, sets `supersedes_id` to revision 1, moves the
-   hypothesis to `DRAFT` and leaves revision 1 readable.
+   hypothesis to `DRAFT` and leaves revision 1 readable. `POST …/revisions` from
+   `APPROVED`, `REJECTED`, `ARCHIVED`, `SUPERSEDED` or `UNDER_REVIEW` returns `409
+   ILLEGAL_TRANSITION` and writes no revision row; the successor route remains the
+   only way forward from the four closed states.
 6. State recomputed from `hypothesis_reviews` equals `hypotheses.state` after every
    transition in the matrix.
 7. A transition with a stale `expected_state_version` returns `409 STALE_STATE`
@@ -2435,9 +2530,14 @@ real-LLM acceptance run uses the same dataset.
     reference returns `BLOCKED TELEMETRY_SCORE_WITHOUT_EVIDENCE`.
 25. An `UNKNOWN` score is stored as `UNKNOWN`, not `0`, and produces `DATA_GAP
     TELEMETRY_COMPONENT_UNKNOWN`, never `NOT_MATCHED`.
-26. Feasibility `GO` requires every visibility ≥ 3, retention ≥ required and
-    device completeness ≥ 3; one component at 2 returns `CONDITIONAL` with a
-    caveat; visibility 0 returns `NO_GO`.
+26. Feasibility `GO` requires every visibility ≥ 3, retention ≥ required,
+    device completeness ≥ 3, parsing consistency ≥ 3, timeliness ≥ 3 and field
+    completeness ≥ 3; one component at 2 returns `CONDITIONAL` with a caveat;
+    visibility 0 returns `NO_GO`. The same test builds a component with visibility
+    5, retention covering the window and device completeness 5 but parsing
+    consistency 0: the result is `CONDITIONAL`, never `GO`, and the caveat names
+    `parsing_consistency`. A component with timeliness 0 or field completeness 0 is
+    also `CONDITIONAL`.
 27. A `CONDITIONAL` decision without a caveat returns `422`; a client-supplied
     `caveat_note` returns `422 CAVEAT_CLIENT_SUPPLIED`; the server-generated note is
     stored verbatim, names the component, the score and the asset scope, and states
@@ -2509,12 +2609,15 @@ real-LLM acceptance run uses the same dataset.
     `CHALLENGE` run writes three (`run.create`, `hypothesis.challenge.create` with
     the note id, `run.finish`). A manual create stays one `hypothesis.create` row.
 47. The four golden digests match:
-    `sha256:d750116973b1ce0cbf5d867959dcd491353b93d4a2504eda180f34527ad86f44`,
+    `sha256:7b395fc2613736dfe80718d2a9376bf83f233f6b9cc474203858d7ce520c6ce4`,
     `sha256:a88e58bfb3cfe51a374ef9f3d5f9d573da981c44712ff44eb93b6a935ef24bc2`,
-    `sha256:e264690bb94274ee9c7a684e20b8175f7398753295055c48cfe44ccb0d27913d`,
-    `sha256:3e35153ad390682cb93ef0bce0f0c346eac6233e5a84b8b725aed7cd3b876ab3`;
-    the test builds each preimage from its field list, and the bundle digest is the
-    M4 bundle-level digest, not a per-item digest.
+    `sha256:8b6add71f01596d39ab7c80d9402652cef96bf78b8d1d988122d4e7e56fd38e5`,
+    `sha256:d7cb6774942f899d34049eed636dd0492979c46ff7b03bf6b00ccdcfcd9afa02`.
+    The test calls `assessment_bundle()` on the M4 golden fixture and takes the
+    returned top-level `digest` as `analytic_basis.bundle_digest`; it does not
+    rebuild the bundle preimage from a field list. It then builds `R`, `E`, `L` and
+    `S` from their field lists and asserts each digest. A wrong bundle preimage
+    therefore fails test 47 instead of being pinned by it.
 48. Customer B gets the uniform `404` for A's hypothesis, revision, rubric,
     telemetry, feasibility, challenge, run, snapshot, handoff and audit; A reads
     all of them; a scan of every B response body finds no A identifier.
@@ -2525,10 +2628,12 @@ real-LLM acceptance run uses the same dataset.
     one snapshot per customer and one campaign group per customer.
 51. One run has exactly one `customer_id`; a test asserts no run row has more than
     one customer context and no prompt contains two customer tokens.
-52. Global triage returns only customers the actor can access, no customer name, no
-    cross-customer count and no summed score; the order matches the documented
-    tuple; a customer the actor cannot access is absent; a granted customer
-    without hunting authorization is present with `NOT_AUTHORIZED`.
+52. Global triage returns only customers the actor can access, each with its
+    authorized `customer_display_name`, no cross-customer count and no summed score;
+    the order matches the documented tuple; a customer the actor cannot access is
+    absent; a granted customer without hunting authorization is present with
+    `NOT_AUTHORIZED`. The test asserts the display name is present and that no email,
+    contact, owner identity or other user's data appears in the response.
 53. A rate limit breach returns `429` with `Retry-After`; the counters survive a
     process restart because they are counted from `generation_runs`; a concurrent
     run for the same customer returns `409 RUN_IN_PROGRESS`; a run for another
@@ -2556,13 +2661,17 @@ real-LLM acceptance run uses the same dataset.
     passes unchanged.
 61. Frontend: `test-hypothesis-studio.cjs` covers loading, empty, error, locked,
     Review mode and stale states, focus targets, `aria-describedby` on disabled
-    actions, live regions and `X-Request-ID`; `test-top-nav-mssp.cjs` loads
-    `hypothesis-studio.js`, starts with the MSSP group hidden, dispatches
-    `mantis:identity`, then asserts five visible MSSP entries including
-    `hypothesis-studio-nav` and that clicking it opens `#hypothesis-studio`. Every
-    string is rendered with `textContent`. The 360 px no-horizontal-scroll check and
-    the 4.5:1 contrast check run in a browser test or a recorded manual check, not
-    in jsdom.
+    actions, live regions and `X-Request-ID`; it also asserts that opening the studio
+    closes an open top menu and sets `aria-expanded="false"`, that an unsaved draft
+    asks for confirmation before a panel change and restores from `sessionStorage`
+    in the same session, and that a confirm title containing markup renders as text.
+    `test-top-nav-mssp.cjs` loads `hypothesis-studio.js`, starts with the MSSP group
+    hidden, dispatches `mantis:identity`, then asserts five visible MSSP entries
+    including `hypothesis-studio-nav` and that clicking it opens
+    `#hypothesis-studio`. Every string is rendered with `textContent`. The 360 px
+    no-horizontal-scroll check, the 200% zoom/reflow check, the reduced-motion
+    emulation and the 4.5:1 contrast check run in a browser test or a recorded
+    manual check, not in jsdom.
 62. The dashboard makes no request for a metric absent from the response and
     renders `UNKNOWN` as `UNKNOWN`, never `0`.
 63. A run with 120 claim ids makes three `assessment_bundle()` calls of 50, 50 and
@@ -2785,6 +2894,15 @@ real-LLM evaluation, owner approval) are reported as separate statuses.
 10. **Retention.** Hypotheses, revisions, reviews, rubric, telemetry, feasibility,
     snapshots and handoffs are retained with the customer context. Purge is the
     same open decision M3 and M4 recorded; M5 does not claim a complete takedown.
+11. **Confirmation text is never HTML.** `mantisConfirm` and `mantisAlert` build
+    their card with `root.innerHTML` and interpolate `title`, `message`, `details`,
+    `confirmText` and `cancelText` (`frontend/mantis-dialog.js:71-97`). M5 never
+    passes author or provider text as HTML. The studio calls a thin wrapper that
+    sets the title and message with `textContent` after the card exists, or escapes
+    every interpolated value; `details` is passed only as a DOM node the studio
+    created. Hypothesis title, id, reason and note are always text. A test opens a
+    confirmation whose title is `<img src=x onerror=alert(1)>` and asserts the
+    string is visible as text and no `img` element is created.
 
 ## Regression M1–M4 and upstream MANTIS
 

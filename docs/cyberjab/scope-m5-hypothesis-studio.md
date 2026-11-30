@@ -178,10 +178,13 @@ Rules:
    authorization record, an expired record, or a record whose allowed actions do
    not cover the planned read is `NOT_AUTHORIZED`; telemetry is not assessed.
 5. `GO` requires every required component visibility ≥ 3, retention covering the
-   window, and no unevidenced score. Any visibility 0 is `NO_GO`. Any `UNKNOWN`
-   is `UNKNOWN` unless a stricter rule already applies. Visibility 1–2, device
-   completeness < 3, short retention or inconsistent parsing is `CONDITIONAL`
-   with a stored caveat.
+   window, device completeness ≥ 3, parsing consistency ≥ 3, timeliness ≥ 3 and
+   field completeness ≥ 3, with no unevidenced score. Any visibility 0 is `NO_GO`.
+   Any `UNKNOWN` is `UNKNOWN` unless a stricter rule already applies. Visibility
+   1–2, device completeness < 3, parsing consistency < 3, timeliness < 3, field
+   completeness < 3 or short retention is `CONDITIONAL` with a stored caveat.
+   `field_completeness` is scored and capped as its own factor: it is never averaged
+   with visibility or device completeness.
 6. The caveat is stored with the decision and shown on the hypothesis and in the
    M6 handoff. It says the finding is bounded by the named visibility and
    completeness and that a negative result does not establish absence outside
@@ -428,9 +431,11 @@ structured critique:
 
 The critique is advisory. It cannot change state, rewrite the draft or approve.
 A proposal cannot move to `UNDER_REVIEW` without a stored challenge or an
-explicit analyst waiver with a note. The waiver is one action: the submit body
-carries `reason_code=CHALLENGE_WAIVER` and a 1–2000 character note, and there is
-no separate waiver route. Reviewers see the critique next to the draft.
+explicit analyst waiver with a note. The waiver is one separately audited action:
+`POST …/waiver` carries `reason_code=CHALLENGE_WAIVER` and a 1–2000 character note
+and writes one `hypothesis_waivers` row; it is not a submit field and cannot be
+changed or withdrawn (see the Decision log entry below). Reviewers see the critique
+next to the draft.
 
 ## Data model (shape only)
 
@@ -453,7 +458,7 @@ is in `spec-m5-hypothesis-studio.md`.
 | `customer_environment` | customer-scoped environment, SIEM/EDR, retention, rules of engagement, data handling, escalation and data class | append-only |
 | `challenge_notes` | structured critique per revision and run | append-only |
 | `generation_runs` | mode, run kind, provider, model, prompt version, dataset version, input digest, schema version, policy version, status, tokens, duration | append-only |
-| `input_snapshots` | canonical egress payload, local context digest and composed snapshot digest | append-only |
+| `input_snapshots` | canonical egress payload, local context digest, composed snapshot digest and the five version pins | append-only |
 | `hypothesis_reviews` | review journal (from/to, decision, reason, actor, request id) | append-only |
 | `hypothesis_handoffs` | approved revision handed to M6 with both digests | append-only |
 | `hypothesis_campaign_groups` | customer-scoped campaign label; no cross-customer group object | mutable label only |
@@ -710,6 +715,12 @@ whitepaper is © 2023 Cyborg Security, all rights reserved; the Unified Threat
 Hunting repository carries no licence file. Neither is reused as text or code.
 Method names (SMART, ABLE, Pyramid of Pain) are cited, not copied. Any future
 reuse of third-party content needs its own licence review.
+
+## Decision log
+
+| Date | Decision | Reason | Decided by | Owner override |
+| --- | --- | --- | --- | --- |
+| 2026-11-30 | The challenge waiver is a separate route, `POST …/waiver`, and a separate append-only `hypothesis_waivers` table, not a field on `POST …/submit`. This supersedes the earlier "no separate waiver route" wording. | A separate route gives the UI one explicit, separately audited analyst action and keeps `submit` a pure transition. The scope's intent — a deliberate, recorded waiver, not a silent submit field — is unchanged; the engineering form is better for audit and for the reviewer view. | Chief CTI, engineering decision inside the owner-approved waiver concept | The owner may reverse this at any time by a new scope revision; the waiver requirement itself, and its record, stay. |
 
 ## Open questions for the owner
 
