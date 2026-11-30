@@ -55,16 +55,17 @@ Every hypothesis records exactly one origin kind:
 | Origin kind | Meaning | Minimum attributable basis |
 | --- | --- | --- |
 | `INTELLIGENCE_DRIVEN` | The trigger is assessed intelligence: a claim, report, actor or campaign | At least one accepted claim id and the M4 assessment bundle digest |
-| `TTP_DRIVEN` | The trigger is a technique, tool or behaviour selected for coverage reasons | At least one ATT&CK technique id and either an accepted claim id or a recorded coverage-gap reason |
+| `TTP_DRIVEN` | The trigger is a technique, tool or behaviour selected for coverage reasons | At least one ATT&CK technique id and either an accepted claim id with the bundle digest, or a normalized TTP basis digest plus a recorded coverage-gap reason. Research reference ids are optional |
 | `RISK_DRIVEN` | The trigger is a customer risk: exposure, business process, obligation or a stakeholder requirement | An active PIR revision, an inventory revision or a recorded risk reference, plus a rationale |
 
-A hypothesis without an attributable basis is not a hypothesis; it is a note.
-`trigger_type` is separate from `origin_kind` and records the operational source
+A hypothesis without an attributable basis is not a hypothesis; it is a note, and
+the `BASIS_UNATTRIBUTED` gate rejects it. `trigger_type` is separate from
+`origin_kind` and records the operational source
 (`CTI`, `TTP`, `RISK`, `INCIDENT`, `COVERAGE_GAP`, `PEER_FINDING`,
 `STAKEHOLDER`). The basis is stored as references, not prose: claim ids,
-assessment bundle digest, PIR revision, inventory revision, relevance assessment
-or risk reference. Prose rationale is stored and bounded but never substitutes
-for a reference.
+assessment bundle digest, ATT&CK technique ids, research reference ids, coverage-gap
+reason, PIR revision, inventory revision, relevance assessment or risk reference.
+Prose rationale is stored and bounded but never substitutes for a reference.
 
 ## Hypothesis standard: SMART and ABLE
 
@@ -127,21 +128,29 @@ assessment bundle. It adds **no second customer registry** and no second
 customer identity.
 
 Additive customer metadata is stored inside the existing customer-scoped store,
-keyed by the same customer id and validated against the same grant:
+keyed by the same customer id and validated against the same grant, in one
+append-only table `customer_environment` written by an admin only:
 
 - environment type;
-- SIEM and EDR metadata (product, version, index or workspace label — never
-  credentials);
-- retention windows;
-- authorization status and rules-of-engagement reference;
+- SIEM and EDR metadata (product and version — never credentials);
+- retention days and a telemetry retention note;
+- rules-of-engagement reference;
 - data handling restrictions (egress allowed, allowed fields, residency);
 - escalation ownership;
 - data class (`SYNTHETIC` or `PRODUCTION`).
 
+A separate append-only `authorization_records` table keeps status, allowed actions
+and validity, and cites the environment revision it applies to. Neither table is a
+customer record: `customer_id` references the existing registry, no customer is
+created, and no display name, contact or identity is stored. The environment row is
+the single source of truth for relevance, feasibility and the retention check
+behind `SMART_WINDOW_EXCEEDS_RETENTION`. None of its fields is eligible for egress;
+the egress payload does not contain environment, SIEM, EDR or retention values.
 Authorization records, customer identifiers, customer contacts and confidential
 inventory never leave the perimeter. The external model sees an opaque per-run
 token, never a customer id, name, contact or asset list. The local snapshot
-keeps the authorization reference; the egress payload does not.
+keeps the environment, authorization and origin references; the egress payload does
+not.
 
 ## Telemetry gap and feasibility
 
@@ -196,9 +205,10 @@ Twelve ordered steps, each with a deterministic checkpoint:
 11. Human review by a different analyst.
 12. Approve and record the M6 handoff.
 
-Manual authoring enters at step 7 with `author_kind=ANALYST` and takes the same
-gates, challenge, rubric, feasibility and review path. Manual proposals are not
-exempt from gates.
+Manual authoring collects the trigger, claims, customer, PIR and relevance in a
+compact form; the server builds the snapshot and the author enters the authoring
+step with `author_kind=ANALYST`. Manual proposals take the same gates, challenge,
+rubric, feasibility and review path and are not exempt from gates.
 
 ## Egress policy
 
@@ -219,9 +229,14 @@ Additional rules:
    on fictitious customers after the provider is confirmed. Production customer
    context is forbidden by default and requires a separate owner approval.
 3. Egress is server-enforced default-deny: an allowlist payload builder, a policy
-   version on every run, and one audit row per run.
-4. Customer names, contacts, customer ids, authorization records, confidential
-   inventory and analyst free text are never eligible for egress, in either mode.
+   version on every run, and the exact two-row audit trail per run described in the
+   specification.
+4. The payload is a strict allowlist with no free text: PIR question and decision,
+   origin key and origin label, customer names, environment/SIEM/EDR/retention and
+   analyst notes are never eligible, in either mode. Only enum codes
+   (`applicability`, `pir_alignment`, `assessment_overall`), claim and evidence
+   identifiers, the Admiralty pair, digests and counts are sent; the PIR appears
+   only as `pir_alignment`.
 5. Mock-only tests are not sufficient for AI acceptance. Acceptance requires one
    real approved LLM run on the synthetic dataset, with model, prompt, schema and
    dataset versions recorded.
@@ -235,30 +250,29 @@ context snapshot assembled by deterministic code.
 | Input | Source | Sent to an external model |
 | --- | --- | --- |
 | Claim id and proposition (five normalized fields) | M4 bundle | Yes, as delimited data with per-field length caps |
-| Admiralty pair of the newest version, confidence, assessment version, `origin_changed` | M4 bundle | Yes |
-| Counting-effective origin key and `proposition_independent_lines` | M4 bundle | Yes, bounded and delimited |
+| Admiralty pair of the newest version, confidence, assessment version, `origin_changed` | M4 bundle | Yes; `origin_changed` as a boolean, never the origin text |
+| Counting-effective origin key and `proposition_independent_lines` | M4 bundle | Origin key **no**; the independent-line count yes |
 | Evidence id and `evidence_state` | M4 bundle | Id only |
 | Claim and assessment review state, including `NEEDS_EVIDENCE` | M4 bundle | Yes, as a state |
 | Reason for every missing claim | M4 bundle `missing[]` | Yes, as a code |
-| Active PIR id, revision, question, priority | M2 | Priority, revision and question only; the question is delimited and checked for customer identifiers |
-| Industry, subindustry, geography, technology classes | M1/M2 | Only under the approved egress policy |
-| Inventory revision id, telemetry availability, retention | M2 | Capability flags and retention only; no assets, hosts, addresses or custom property values |
-| Relevance dimensions, business impact and `assessment_overall` | M2/M4 | Yes |
-| Environment type, SIEM/EDR product metadata | M5 authorization record | Yes, product and version only |
-| Exposure context | Optional provider contract | Only under the approved egress policy |
+| Active PIR id, revision, question, priority | M2 | `pir_alignment` enum only; the question is **never** sent |
+| Industry, subindustry, geography, technology classes | M1/M2 | **No**; not in the allowlist |
+| Inventory revision id, telemetry availability, retention | M2 | Capability flags only locally; retention is **never** sent |
+| Relevance dimensions, business impact and `assessment_overall` | M2/M4 | `applicability`, `pir_alignment` and `assessment_overall` enums only; business impact stays local |
+| Environment type, SIEM/EDR product metadata | M5 `customer_environment` | **No**; local only |
+| Exposure context | Optional provider contract | **No** in M5; the MVP writes `UNKNOWN` only |
 | Analyst rationale, review notes, provider title, summary, body, `fields_json` | M2/M3/M4 free text | **Never** |
 | Customer name, contacts, internal identifiers | M1 | **Never**; a per-run opaque token replaces the customer id in prompts |
-| Authorization record, rules-of-engagement reference, escalation owner | M5 | **Never** |
+| Rules-of-engagement reference, escalation owner, data class | M5 | **Never** |
 
 The bundle excludes free analyst text by construction. The proposition values it
 carries are provider-derived strings, so the prompt builder passes them as
 separately delimited data fields, each truncated to a fixed per-field length cap
 recorded in the prompt template version, and never concatenates them into
-instruction text. `origin_key` is workforce-entered provenance text and is
-delimited, labelled and length-capped the same way; an origin key that names a
-customer is governed by the egress policy, not by the allowlist alone. The
-prompt builder uses an allowlist, not a deny-list, so a new M2/M3 field cannot
-leak into a prompt by default.
+instruction text. `origin_key` is workforce-entered provenance text and never
+leaves the perimeter; it is used only in the local context digest. The prompt
+builder uses an allowlist, not a deny-list, so a new M2/M3 field cannot leak into a
+prompt by default.
 
 A tombstoned claim is reported as `UNKNOWN`, by design: M3's takedown purges the
 claim rows, so a purged claim is indistinguishable from one that never existed
@@ -335,15 +349,16 @@ approval by itself; it requires a stored reviewer acknowledgement.
 | `SCHEMA_INVALID` | `BLOCKED` | Missing field, unknown field, wrong type or over-length value |
 | `ABLE_INCOMPLETE` | `BLOCKED` | Behavior, Location or Evidence is missing |
 | `SMART_INCOMPLETE` | `BLOCKED` | A SMART element, its time window or its measurable test is missing |
-| `EVIDENCE_REF_UNKNOWN` | `BLOCKED` | A claim, assessment, PIR or inventory reference is not in the input snapshot |
-| `EVIDENCE_DIGEST_MISMATCH` | `BLOCKED` | A referenced claim or assessment digest differs from the snapshot |
-| `EVIDENCE_DIGEST_MISMATCH` | `BLOCKED` | A referenced claim or assessment digest differs from the snapshot |
+| `BASIS_UNATTRIBUTED` | `BLOCKED` | The hypothesis has no claim reference, no TTP reference and, for risk, no risk reference, active PIR or inventory revision |
+| `EVIDENCE_REF_UNKNOWN` | `BLOCKED` | A claim, assessment, PIR, inventory or environment reference is not in the input snapshot |
+| `EVIDENCE_DIGEST_MISMATCH` | `BLOCKED` | A referenced claim, assessment or TTP basis digest differs from the snapshot |
 | `CUSTOMER_SCOPE_DENIED` | `BLOCKED` | Customer id is not authorized for this analyst, or the snapshot is for another customer |
+| `AUTHORIZATION_MISSING` | `NOT_AUTHORIZED` | No valid authorization record covers the planned read |
 | `PROPOSITION_DUPLICATE` | `BLOCKED` | An open hypothesis for the same customer and proposition key already exists |
 | `STALE_INPUT` | `BLOCKED` | Snapshot digest no longer matches the current accepted inputs |
-| `EGRESS_IDENTIFIER_LEAK` | `BLOCKED` | The egress payload contains a customer name, contact or identifier |
+| `ORIGIN_CHANGED_STALE` | `BLOCKED` | A current claim assessment has `origin_changed=true`; approval waits for an M4 reassessment |
+| `EGRESS_IDENTIFIER_LEAK` | `BLOCKED` | A field of the egress payload contains a customer name, contact, identifier, environment value or rules-of-engagement reference |
 | `TELEMETRY_UNEVIDENCED` | `BLOCKED` | A non-`UNKNOWN` telemetry score has no inventory evidence |
-| `AUTHORIZATION_MISSING` | `NOT_AUTHORIZED` | No valid authorization record covers the planned read |
 | `TELEMETRY_MISSING` | `DATA_GAP` | Required telemetry is absent or unverified; the hypothesis stays visible with the gap |
 | `TELEMETRY_NO_GO` | `DATA_GAP` | A required component has visibility 0 |
 | `CREDIBILITY_UNKNOWN` | `CAVEAT` | `F`, `6`, uncorroborated or contradictory intelligence; the reviewer must acknowledge the caveat, never an automatic rejection |
@@ -351,7 +366,7 @@ approval by itself; it requires a stored reviewer acknowledgement.
 | `FALSIFIABILITY_INCOMPLETE` | `NEEDS_EVIDENCE` | No expected observation, no weakening condition or no contradiction condition |
 | `RUBRIC_BELOW_THRESHOLD` | `NEEDS_REVIEW` | Total below the threshold or any dimension scored 1 |
 | `RUBRIC_UNREVIEWED_AI` | `NEEDS_REVIEW` | The only rubric assessment is AI-authored and no human accepted or overrode it |
-| `RELEVANCE_NOT_MATCHED` | `CAVEAT` | The analyst must confirm or reject; the system does not reject on relevance alone |
+| `RELEVANCE_NOT_MATCHED` | `CAVEAT` | `assessment_overall` or `applicability` is `NOT_MATCHED`, or `UNKNOWN`; the analyst confirms or rejects |
 
 Rules:
 
@@ -361,9 +376,10 @@ Rules:
 2. `BLOCKED` is a defect or an authorization failure, not an analytical judgment.
 3. Every gate result is persisted with the hypothesis and shown in the UI.
 4. Gate logic is pure and table-driven, with its own tests and no model call.
-5. Gate order is fixed: schema and ABLE/SMART, reference integrity, customer
-   scope, authorization, duplicate, stale input, telemetry, rubric, relevance.
-   Authorization is always evaluated before feasibility.
+5. Gate order is fixed: schema and ABLE/SMART, attribution basis, reference
+   integrity, customer scope, authorization, duplicate, stale input, origin change,
+   egress, telemetry, rubric, relevance. Authorization is always evaluated before
+   feasibility.
 
 ## AI authoring rules
 
@@ -386,7 +402,8 @@ Rules:
 7. The UI labels every AI proposal "AI proposal — not verified" until a human
    approves it.
 8. Temperature, retries and provider fallbacks are explicit settings; a failed or
-   timed-out run leaves no partial proposal and writes one `deny` audit row.
+   timed-out run leaves no partial proposal and writes a `run.finish` deny row with
+   the error code, in addition to the `run.create` allow row.
 9. The AI cannot author an Admiralty rating, cannot change a rubric score it did
    not write, cannot invent an evidence id and cannot bypass a gate.
 
@@ -418,14 +435,15 @@ is in `spec-m5-hypothesis-studio.md`.
 | `hypotheses` | identity, customer, proposition key, current state and current revision pointer | mutable state, append-only journal beside it |
 | `hypothesis_revisions` | one immutable version of the SMART/ABLE statement, observations, alternatives, weakening and contradiction conditions, scope and confidence | append-only |
 | `hypothesis_evidence_refs` | claim, assessment and origin ids with versions, digests and the proposition key | append-only |
-| `hypothesis_context_refs` | PIR revision, inventory revision, relevance assessment, business impact and exposure state | append-only |
+| `hypothesis_context_refs` | PIR revision, inventory revision, relevance assessment, `assessment_overall`, business impact and exposure state | append-only |
 | `rubric_assessments` | five scores, threshold, explanations, assessor kind and AI acceptance link | append-only |
 | `quality_gate_runs`, `quality_gate_results` | one gate evaluation and its per-code verdicts | append-only |
 | `telemetry_assessments` | six scores, retention days, evidence reference and data-component binding | append-only |
 | `feasibility_assessments` | GO / CONDITIONAL / NO_GO / UNKNOWN / NOT_AUTHORIZED with caveat | append-only |
-| `authorization_records` | customer-scoped authorization, rules of engagement, allowed actions, data handling and data class | append-only |
+| `authorization_records` | customer-scoped authorization, allowed actions, validity and the environment revision it applies to | append-only |
+| `customer_environment` | customer-scoped environment, SIEM/EDR, retention, rules of engagement, data handling, escalation and data class | append-only |
 | `challenge_notes` | structured critique per revision and run | append-only |
-| `generation_runs` | mode, provider, model, prompt version, input digest, schema version, policy version, status, tokens, duration | append-only |
+| `generation_runs` | mode, run kind, provider, model, prompt version, dataset version, input digest, schema version, policy version, status, tokens, duration | append-only |
 | `input_snapshots` | canonical egress payload, local context digest and composed snapshot digest | append-only |
 | `hypothesis_reviews` | review journal (from/to, decision, reason, actor, request id) | append-only |
 | `hypothesis_handoffs` | approved revision handed to M6 with both digests | append-only |
@@ -447,7 +465,8 @@ Immutability is enforced by triggers; state transitions are checked in
    same identifiers the M2 list already returns.
 5. Campaign grouping is customer-scoped. A run may create one group per customer
    with the same label; M5 never exposes a cross-customer group, roll-up or
-   comparison. Cross-customer campaign roll-up is out of scope.
+   comparison. Comparison exists only between revisions of one hypothesis for one
+   customer. Cross-customer campaign roll-up is out of scope.
 6. Tests use at least two synthetic customers and assert that a hypothesis, its
    challenge, its refs, its rubric, its telemetry, its feasibility and its
    history never cross the boundary.
@@ -503,8 +522,9 @@ validation, detection deployment and reporting are M6 and later.
 
 The studio provides:
 
-1. dashboard and search over hypotheses, with filters for state, origin kind,
-   trigger type, campaign and customer;
+1. dashboard and search over hypotheses for one customer, with filters for state,
+   origin kind, trigger type and campaign; no customer filter and no cross-customer
+   count, because every list is customer-scoped;
 2. intelligence or trigger selection, with the accepted claim set and bundle
    digest visible;
 3. customer selection from the analyst's authorized list only;
@@ -529,12 +549,12 @@ Every slice is demoable on its own.
 
 | Slice | Delivers | Depends on |
 | --- | --- | --- |
-| M5.1 | Hypothesis domain model: hypotheses, immutable revisions, evidence/context refs, lifecycle journal, audit, manual authoring API | M4 merged |
+| M5.1 | Hypothesis domain model: customer environment, authorization records, hypotheses, immutable revisions, evidence/context refs, lifecycle journal, audit, manual authoring API | M4 merged |
 | M5.2 | Deterministic gates: SMART/ABLE, rubric, reference integrity, duplicate, stale-input, authorization ordering, telemetry evidence — no model | M5.1 |
 | M5.3 | Manual Hypothesis Studio for one customer: SMART/ABLE editor, challenge fields, rubric, telemetry, feasibility, submit for review, history | M5.2 |
 | M5.4 | AI Hypothesis Generator: input snapshot, mock provider, strict schema, generation runs, persisted `author_kind=AI` proposals, egress flag and policy version | M5.2 |
 | M5.5 | AI Hypothesis Challenge: structured critique, waiver, reviewer display, gate wiring | M5.4 |
-| M5.6 | Multi-customer and global triage: authorized shortlist, N isolated runs, campaign grouping, comparison view | M5.4 |
+| M5.6 | Multi-customer and global triage: authorized shortlist, N isolated runs, campaign grouping, per-hypothesis revision compare | M5.4 |
 | M5.7 | Independent analyst review and history: second-analyst approval, diff, audit, review queue, M6 handoff record | M5.3, M5.4, M5.5 |
 
 Order: M5.1 → M5.2. Then M5.3 and M5.4 in parallel. M5.5 after M5.4. M5.6 after
@@ -574,10 +594,13 @@ M5 consumes the merged M4 contract without changing it:
    that moves from `items` to `missing` changes the digest and M5 reports
    `STALE_INPUT`. The 50-id cap applies to the function as well as the route, so
    M5 batches a larger run. The bundle's `origin` is the counting-effective
-   origin, and `origin_changed=true` is stale input.
+   origin, and `origin_changed=true` is stale origin, reported separately from
+   digest drift.
 2. `assessment=null` with `assessment_state` `UNRATED` or `NEEDS_EVIDENCE` is a
    valid item; M5 treats the Admiralty pair as unknown and never auto-rejects.
-3. `origin_changed=true` is stale input, not a fresh rating.
+3. `origin_changed=true` is not a fresh rating and not the same state as "no
+   assessment": it is `ORIGIN_CHANGED_STALE`, which blocks approval until M4
+   reassesses the claim. "No current assessment" is `NEEDS_EVIDENCE`.
 4. The explicit rule that `F`/`6`, low reliability and contradictory evidence do
    not block acceptance or cause automatic rejection.
 5. `author_kind=AUTOMATION` stays unused. M5 writes hypotheses, not ratings.
@@ -615,8 +638,12 @@ smuggled into M5.
     reproducer can rebuild the input digest from the stored snapshot.
 13. One real approved LLM run on the synthetic dataset is recorded before
     production AI activation; mock-only evidence is insufficient.
-14. P0 and P1 findings are closed; P2 findings are closed or explicitly accepted
-    by the owner with a written rationale.
+14. All findings P0, P1 and P2 of the independent M5 review are closed and
+    confirmed by re-check; a P2 cannot be carried by acceptance. If the owner later
+    defers a specific P2, that is a separate written scope change with the finding
+    id, risk, compensating control and slice, and it does not count as A20.
+    Upstream MANTIS regression passes unchanged. Engineering completion and
+    production AI activation are reported separately.
 15. The upstream MANTIS regression suite passes unchanged.
 16. Engineering completion and production AI activation are reported separately.
     Engineering completion means the mock path, gates, isolation and tests are
@@ -642,21 +669,12 @@ reuse of third-party content needs its own licence review.
 
 1. Which real provider and contract are approved for the first LLM evaluation,
    and what data-processing terms apply?
-2. May a customer override the 10/15 rubric threshold? Recommendation: no in M5;
-   the threshold is stored but not editable.
-3. Is review open to any granted analyst, or does it need a dedicated
-   `HYPOTHESIS_REVIEW` capability? Recommendation: any granted analyst, with the
-   self-review ban, matching M4.
-4. Is the egress payload retained locally for reproducibility, or only its
+2. Is the egress payload retained locally for reproducibility, or only its
    digest? Recommendation: retain the allowlisted payload with the same
    retention as the hypothesis.
-5. Is the AI Challenge mandatory before `UNDER_REVIEW`? Recommendation: mandatory,
-   with a recorded analyst waiver when the provider is unavailable.
-6. What is the approval path for production customer context egress?
+3. What is the approval path for production customer context egress?
    Recommendation: a separate written approval and a new policy version.
-7. May authorization records be created by an admin only? Recommendation: yes;
-   analysts read them, admins write them.
-8. Is a cross-customer campaign roll-up wanted later? Recommendation: not in M5;
+4. Is a cross-customer campaign roll-up wanted later? Recommendation: not in M5;
    revisit with M6 reporting.
 
 ## Skill note
