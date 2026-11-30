@@ -210,6 +210,7 @@ is impossible because every query filters on `customer_id`.
 | `state` | TEXT | NOT NULL, one of the lifecycle states |
 | `state_version` | INTEGER | NOT NULL, ≥ 1 |
 | `current_revision_id` | TEXT | NULL, REFERENCES `hypothesis_revisions(id)` |
+| `superseded_by_hypothesis_id` | TEXT | NULL, REFERENCES `hypotheses(id)`; set only by the approving `SUPERSEDE` transaction, same customer |
 | `created_at` | TEXT | NOT NULL |
 | `created_by` | TEXT | NOT NULL |
 | `updated_at` | TEXT | NOT NULL |
@@ -225,6 +226,8 @@ CREATE INDEX IF NOT EXISTS hypotheses_customer_state
   ON hypotheses(customer_id, state, updated_at DESC, id);
 CREATE INDEX IF NOT EXISTS hypotheses_customer_campaign
   ON hypotheses(customer_id, campaign_group_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS hypotheses_superseded_by
+  ON hypotheses(superseded_by_hypothesis_id) WHERE superseded_by_hypothesis_id IS NOT NULL;
 ```
 
 The partial unique index is the final duplicate guard. `REJECTED`, `ARCHIVED` and
@@ -561,6 +564,23 @@ the policy allowlist; the record can narrow egress, never widen it.
 
 `UNIQUE(revision_id, generation_run_id)`. Append-only.
 
+#### `hypothesis_waivers`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| `id` | TEXT | PK |
+| `hypothesis_id` | TEXT | NOT NULL, REFERENCES `hypotheses(id)` |
+| `revision_id` | TEXT | NOT NULL, REFERENCES `hypothesis_revisions(id)` |
+| `customer_id` | TEXT | NOT NULL |
+| `reason_code` | TEXT | NOT NULL, only `CHALLENGE_WAIVER` |
+| `note` | TEXT | NOT NULL, 1–2000 chars |
+| `actor_id` | TEXT | NOT NULL |
+| `created_at` | TEXT | NOT NULL |
+
+`UNIQUE(revision_id)`. Append-only. The waiver is a deliberate, separately audited
+analyst action; it is not a submit field and cannot be changed or withdrawn. A
+revised revision needs its own waiver.
+
 #### `generation_runs`
 
 | Column | Type | Constraints |
@@ -570,6 +590,7 @@ the policy allowlist; the record can narrow egress, never widen it.
 | `customer_token` | TEXT | NOT NULL, `run-` + 6–12 lowercase hex; UNIQUE |
 | `mode` | TEXT | NOT NULL, `SINGLE` / `MULTI` |
 | `run_type` | TEXT | NOT NULL, `GENERATE` / `CHALLENGE` |
+| `batch_id` | TEXT | NULL, shared by the runs of one multi-customer request |
 | `campaign_group_id` | TEXT | NULL |
 | `trigger_type` | TEXT | NOT NULL |
 | `trigger_ref` | TEXT | NOT NULL, 1–200 chars |
@@ -604,6 +625,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS generation_runs_one_running
   ON generation_runs(customer_id) WHERE status = 'RUNNING';
 CREATE INDEX IF NOT EXISTS generation_runs_actor_window
   ON generation_runs(customer_id, created_by, created_at);
+CREATE INDEX IF NOT EXISTS generation_runs_batch
+  ON generation_runs(batch_id) WHERE batch_id IS NOT NULL;
 ```
 
 `generation_runs_one_running` is the durable concurrency guard: a second run for the
@@ -656,6 +679,7 @@ most 50 of those claims.
 | `reason_code` | TEXT | NULL, 1–100 chars |
 | `note` | TEXT | NULL, 1–2000 chars |
 | `acknowledged_caveats_json` | TEXT | NULL, JSON array of detail codes |
+| `supersede_target_id` | TEXT | NULL, REFERENCES `hypotheses(id)`; set on `APPROVE` only |
 | `actor_id` | TEXT | NOT NULL |
 | `request_id` | TEXT | NOT NULL |
 | `created_at` | TEXT | NOT NULL |
@@ -955,6 +979,13 @@ means one of the four missing-element codes above; `SMART_ATTACK_MISSING` and
 1. One row per required data component and log source.
 2. Six scores, each `0`–`5` or `UNKNOWN`.
 3. A non-`UNKNOWN` score requires `inventory_revision_id` and `evidence_ref`.
+   `required_days` is not client input. The server derives it from the hypothesis
+   revision's `time_bound` as the inclusive day count
+   (`end - start + 1`, minimum 1) and returns it in every telemetry read. When an
+   effective `customer_environment` record exists, its `retention_days` is shown
+   next to it as the compared retention; it never overrides the window. The UI
+   renders the field read-only with the source window and environment revision
+   named.
 4. The feasibility function is pure:
 
 ```text
@@ -1012,10 +1043,14 @@ else:                                                     CONDITIONAL
 
 The partial unique index is the guard. The gate returns `PROPOSITION_DUPLICATE`
 with `DUPLICATE_OPEN` when another open hypothesis for the same customer has the
-same `proposition_key`. A new hypothesis may name `supersedes_hypothesis_id`; on
-approval, the successor is approved and the named hypothesis becomes `SUPERSEDED`
-in the same transaction. A supersede target must be `APPROVED`, belong to the same
-customer and be named by a reviewer.
+same `proposition_key`. A new hypothesis may be approved with
+`supersedes_hypothesis_id`; on approval, the successor is approved and the named
+hypothesis becomes `SUPERSEDED` in the same transaction, which sets
+`hypotheses.superseded_by_hypothesis_id` on the named row and
+`hypothesis_reviews.supersede_target_id` on the approval row. A supersede target
+must be `APPROVED`, belong to the same customer and be named by a reviewer who is
+not the successor's author. The author creates the successor; only the reviewer
+performs the supersede on approval.
 
 ### Stale input
 
@@ -1031,10 +1066,13 @@ At `SUBMIT` and `APPROVE`:
    `APPROVED` until M4 reassesses the claim. The reviewer sees the gate, the detail
    code and the affected claim ids; the fix is a new M4 assessment version, not a
    new M5 snapshot.
-6. The service never updates the stored snapshot or the approved revision. If the
-   cited claim set is unchanged, the author creates a new revision; if the
-   evidence changed, the author creates a new hypothesis that may supersede the
-   old one.
+6. The service never updates the stored snapshot or the approved revision. A
+   `STALE_INPUT` refusal ends the current line: the only forward action is a new
+   hypothesis with the new claim set (and, optionally, approval of that successor
+   with `supersedes_hypothesis_id` naming the old one). A new revision of the same
+   hypothesis cannot fix a stale claim set. The action is available only to the
+   author of the stale hypothesis; a reviewer sees the banner and the evidence
+   delta read-only.
 
 ### M6 handoff
 
@@ -1084,10 +1122,15 @@ The stage selects the gate set:
 
 At `CREATE`, a `BLOCKED` gate refuses with `422 GATES_BLOCKED` and a
 `NOT_AUTHORIZED` gate with `409 AUTHORIZATION_MISSING`; neither writes a
-hypothesis row. At `SUBMIT` or `APPROVE`, a gate refusal is `409` with the specific
+hypothesis row, and neither persists a gate run because no hypothesis id exists
+yet. The `gate_codes` array in that `422` therefore contains the **detail codes**
+from the gate table (`ABLE_BEHAVIOR_MISSING`, `SMART_TIME_WINDOW_INVALID`, …), not
+the gate names. This is the same dictionary the UI table uses; there is no second
+code set. At `SUBMIT` or `APPROVE`, a gate refusal is `409` with the specific
 code where one exists (`RUBRIC_BELOW_THRESHOLD`, `AUTHORIZATION_MISSING`), otherwise
 `409 GATES_BLOCKED`; it writes no transition row, but the gate run is persisted so
-the author can see what to fix.
+the author can see what to fix, and the response carries both `gate_run_id` and the
+same `gate_codes` detail list.
 
 ### Gate table
 
@@ -1139,8 +1182,9 @@ def evaluate_gates(hypothesis, revision, refs, context_ref, rubric, telemetry,
 
 The function is pure: no database write, no clock read outside `now`, no network,
 no model. It returns a list of `{gate_code, verdict, detail_code}` in the fixed
-order. The service persists one `quality_gate_runs` row and one
-`quality_gate_results` row per gate.
+order. When a hypothesis id exists (`SUBMIT`, `APPROVE`, or a saved revision), the
+service persists one `quality_gate_runs` row and one `quality_gate_results` row per
+gate. A create refusal has no row to attach to and returns only `gate_codes`.
 
 ## AI contracts
 
@@ -1229,15 +1273,18 @@ a gate. `duplicate_candidates` may name only hypotheses the caller can access.
 The note is stored with its digest and versions.
 
 The critique cannot change state, rewrite the draft or approve. A proposal cannot
-move to `UNDER_REVIEW` without a stored challenge or an explicit analyst waiver
-with a note. There is one waiver route: the waiver is sent on
-`POST …/submit`, not through a separate route. The submit body carries optional
-`reason_code` and `note`; `reason_code` accepts only `CHALLENGE_WAIVER`, and when
-it is present `note` is required and 1–2000 characters, or the response is
-`422 WAIVER_NOTE_REQUIRED`. A `note` without `reason_code` is `422 VALIDATION`.
-The server stores the waiver on the `SUBMIT` review row and the reviewer sees it
-next to the draft. Running the challenge creates a `run_type=CHALLENGE`
-generation run; its status uses the same five values as a generation run.
+move to `UNDER_REVIEW` without a stored challenge or a stored waiver with a note.
+The waiver is a separate, explicit action, never a hidden submit field:
+`POST …/waiver` with `{expected_state_version, expected_revision_digest,
+reason_code: "CHALLENGE_WAIVER", note}` (note 1–2000 characters; absent or empty is
+`422 WAIVER_NOTE_REQUIRED`; any other code is `422 VALIDATION`). It writes one
+`hypothesis_waivers` row and one `hypothesis.waiver` audit row and does not change
+state. `POST …/submit` carries only `expected_state_version` and
+`expected_revision_digest`; it succeeds when a challenge note or a waiver for the
+same `revision_id` exists, and the reviewer sees the waiver next to the draft. The
+waiver cannot be edited or withdrawn; a changed revision needs a new waiver.
+Running the challenge creates a `run_type=CHALLENGE` generation run; its status
+uses the same five values as a generation run.
 
 ### Prompt and egress payload
 
@@ -1349,8 +1396,8 @@ Roles stay `admin` and `analyst`. M5 adds no capability and no identity path.
 | Role | May |
 | --- | --- |
 | any granted analyst | read hypotheses, revisions, rubric, telemetry, feasibility, challenge, runs and audit for a granted customer |
-| author (a granted analyst) | create a hypothesis, create a revision, submit, request evidence, archive, run generation |
-| reviewer (a granted analyst who is not the author or requester) | approve, reject, request evidence, mark a data gap in the states the transition table allows, write an overriding rubric, acknowledge a caveat |
+| author (a granted analyst) | create a hypothesis, create a revision, submit, request a challenge waiver, archive, run generation |
+| reviewer (a granted analyst who is not the author or requester) | read every revision in Review mode, approve, reject, request evidence, mark a data gap in the states the transition table allows, write an overriding rubric, acknowledge a caveat, name a supersede target on approval |
 | admin | create an authorization record; archive any hypothesis in a granted customer |
 
 A foreign, malformed or unknown customer returns the uniform `404` body. An
@@ -1388,10 +1435,13 @@ The response never distinguishes "does not exist" from "not yours".
 
 A `503 STORE_UNAVAILABLE` on a read is a read-error path: the page or panel shows
 the error and a Retry that repeats the same GET; creating a new run is forbidden
-while the store is unavailable. A `502 PROVIDER_UNAVAILABLE` belongs to a run and
-offers a new run.
+while the store is unavailable. A `404` is not retryable: it is a page- or
+panel-level not-found state, and the Retry control is absent. A `502
+PROVIDER_UNAVAILABLE` belongs to a run and offers a new run.
 
-A refusal body is `{"detail": "…", "reason_code": "…"}`. `reason_code` is one of:
+A refusal body is `{"detail": "…", "reason_code": "…", "gate_codes": […],
+"field": … , "request_id": …}`; the exact shape and the `field` format are in
+"Refusal and detail messages". `reason_code` is one of:
 
 ```text
 DEPLOYMENT_MODE, INVALID_IDENTITY, CUSTOMER_NOT_FOUND, FORBIDDEN_ROLE,
@@ -1415,6 +1465,7 @@ and a reason code. No free text. The audit row count per run is exact: see
 | `hypothesis.create` | `HYPOTHESIS` | hypothesis id |
 | `hypothesis.revision.create` | `REVISION` | revision id |
 | `hypothesis.submit` | `HYPOTHESIS` | hypothesis id |
+| `hypothesis.waiver` | `HYPOTHESIS` | hypothesis id |
 | `hypothesis.review` | `HYPOTHESIS` | hypothesis id |
 | `hypothesis.archive` | `HYPOTHESIS` | hypothesis id |
 | `hypothesis.supersede` | `HYPOTHESIS` | hypothesis id |
@@ -1450,8 +1501,9 @@ request id and a reason code only; it stores no customer count and no customer i
 | `POST` | `/customers/{cid}/hypotheses/{hid}/revisions` | author | new revision |
 | `GET` | `/customers/{cid}/hypotheses/{hid}/revisions` | read | revision list |
 | `GET` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}` | read | one revision |
-| `GET` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}/compare` | read | compare with `from_revision` |
+| `GET` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}/compare` | read | compare with `from_revision` (query; defaults to the preceding revision) |
 | `POST` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}/submit` | author | `SUBMIT` |
+| `POST` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}/waiver` | author | record `CHALLENGE_WAIVER` |
 | `POST` | `/customers/{cid}/hypotheses/{hid}/revisions/{rid}/review` | reviewer | `APPROVE`, `REJECT`, `REQUEST_EVIDENCE`, `MARK_DATA_GAP` |
 | `POST` | `/customers/{cid}/hypotheses/{hid}/archive` | author or admin | `ARCHIVE` |
 | `GET` | `/customers/{cid}/hypotheses/{hid}/gates` | read | latest gate run |
@@ -1477,6 +1529,7 @@ request id and a reason code only; it stores no customer count and no customer i
 | `GET` | `/customers/{cid}/hypothesis-runs` | read | run list |
 | `GET` | `/customers/{cid}/hypothesis-runs/{run_id}` | read | one run |
 | `POST` | `/hypothesis-runs` | author | multi-customer runs |
+| `GET` | `/hypothesis-run-batches/{batch_id}` | read | one poll for every run of one multi-customer request |
 | `POST` | `/hypothesis-triage` | read | global triage shortlist |
 
 ### Request and response shapes
@@ -1543,9 +1596,21 @@ adds only hypothesis-level fields (`origin_kind`, `trigger_type`, `trigger_ref`,
 hypothesis-level field.
 
 The service builds the snapshot, evaluates gates and returns `201` with the
-hypothesis, revision, gate run and digest. A `BLOCKED` gate returns `422 GATES_BLOCKED`
-with `gate_codes` listing the failing gates; a duplicate proposition returns
-`409 DUPLICATE_HYPOTHESIS`; no hypothesis row is written in either case.
+hypothesis, revision and snapshot digest. No gate run is persisted at create; the
+first persisted run belongs to the revision's `SUBMIT` or `APPROVE`. A `BLOCKED`
+gate returns `422 GATES_BLOCKED` with `gate_codes` containing the failing **detail
+codes** from the gate table (`ABLE_BEHAVIOR_MISSING`, not `ABLE_INCOMPLETE`); no
+gate run and no hypothesis row is written, because the hypothesis id does not exist
+yet. A duplicate proposition returns `409 DUPLICATE_HYPOTHESIS`; no hypothesis row
+is written in either case.
+
+A non-null `campaign_label` is an upsert on the server: inside the same
+`BEGIN IMMEDIATE` transaction, the service selects
+`hypothesis_campaign_groups(customer_id, label)` or creates it, then stores its id
+as `campaign_group_id`. `null` or an omitted label stores `NULL`; an empty string is
+`422 VALIDATION`. The upsert also applies to `POST …/hypothesis-runs` and
+`POST /hypothesis-runs`, one group per customer. There is no separate create route;
+`GET …/campaign-groups` stays read-only.
 
 The service reads the derived customer view
 `GET /customers/{customer_id}/assessments` (`list_customer_assessments` in
@@ -1573,10 +1638,11 @@ be resolved. The response is the new state, the review row and the handoff.
 Every transition body (`submit`, `review`, `archive`) carries
 `expected_state_version` and `expected_revision_digest`. A `state_version`
 mismatch is `409 STALE_STATE`; a `revision_digest` mismatch is `409 STALE_INPUT`.
-`archive` also carries `reason_code` and `note`. `submit` carries no decision
-field; it carries the optional waiver fields `reason_code` (only
-`CHALLENGE_WAIVER`) and `note` (1–2000 characters, required with the code; `422
-WAIVER_NOTE_REQUIRED` otherwise).
+`archive` also carries `reason_code` and `note`. `submit` carries no decision or
+challenge field: only the two expected values. The stored challenge note or
+`hypothesis_waivers` row for the same revision is what satisfies
+`CHALLENGE_REQUIRED`; the waiver is recorded by `POST …/waiver` beforehand (see
+"Challenge schema").
 
 **Rubric** `POST …/rubric`:
 
@@ -1600,12 +1666,14 @@ are server defaults, not client input.
  "log_source_ref": "windows-security-4688",
  "visibility": "4", "device_completeness": "3", "field_completeness": "4",
  "timeliness": "5", "parsing_consistency": "4", "retention": "5",
- "retention_days": 90, "required_days": 30,
+ "retention_days": 90,
  "inventory_revision_id": "66666666-6666-4666-8666-666666666666",
  "evidence_ref": "revision_telemetry:…"}
 ```
 
-Scores are strings so `UNKNOWN` is explicit. An integer score is `422`.
+Scores are strings so `UNKNOWN` is explicit. An integer score is `422`. The body
+has no `required_days`: that value is server-derived from the revision time window
+(see "Telemetry and feasibility").
 
 **Run** `POST /customers/{cid}/hypothesis-runs`:
 
@@ -1628,23 +1696,24 @@ by the service. `provider_kind=LLM` is refused unless the policy allows it.
 ```
 
 All grants are checked before any run. One foreign or unknown id returns the
-uniform `404` and creates zero runs. On success the response is `201` with one run
-per customer, each with its own customer-scoped `run_id`.
+uniform `404` and creates zero runs. On success the response is `201` with
+`{"batch_id": "…", "runs": [{"customer_id": "…", "run_id": "…", "status": "RUNNING"}, …]}`;
+all runs share the batch id, each keeps its own customer-scoped `run_id`. The UI
+polls `GET /hypothesis-run-batches/{batch_id}` once for the whole batch.
 
 **Triage** `POST /hypothesis-triage`:
 
 ```json
-{"trigger_type": "CTI", "trigger_ref": "…", "claim_ids": ["…"]}
+{"trigger_type": "CTI", "trigger_ref": "…", "claim_ids": ["…"],
+ "limit": 50, "offset": 0}
 ```
 
-Returns `200` with a list of authorized customers, each with `customer_id`,
-`pir_alignment`, `applicability`, `business_impact`, `telemetry_feasibility`,
-`authorization_state`, `rank_key` and `rank_reason_codes`. The list is ordered by
-the tuple `(pir_priority, applicability, business_impact, telemetry_feasibility,
-updated_at)` and never by a summed score. It contains no other customer's
-hypothesis, no cross-customer count and no customer name. A granted customer whose
-authorization record is missing or expired is listed with
-`authorization_state=NOT_AUTHORIZED` and cannot be selected for a run.
+`limit` defaults to 50 and is capped at 200; `offset` is ≥ 0. A limit above 200 is
+`422 VALIDATION`. The response is the paginated envelope below, ordered by the
+documented tuple. It contains no other customer's hypothesis, no cross-customer
+count and no customer name. A granted customer whose authorization record is
+missing or expired is listed with `authorization_state=NOT_AUTHORIZED` and cannot
+be selected for a run.
 
 ### Limits and rate limits
 
@@ -1718,33 +1787,80 @@ index. `RISK_DRIVEN` zero-claim runs count toward the same limits.
 ## UI behaviour
 
 The studio is a new `frontend/hypothesis-studio.js` and
-`frontend/hypothesis-studio.css`, mounted from the existing MSSP navigation as a
-full-screen view, not a `<dialog>`. Every existing MSSP screen is a
-`<dialog>` sized `min(1100px, 94vw)`; the telemetry matrix and the side-by-side
-diff do not fit at 360 px inside one, so the studio takes the content area and keeps
-a back link to the MSSP home. It uses the existing design tokens and **copies the
-per-module `request()` pattern**; there is no shared fetch wrapper in this codebase.
+`frontend/hypothesis-studio.css`. It is a full-screen **section**, not a
+`<dialog>`: the diff and the telemetry matrix cannot fit in the existing MSSP
+dialogs at 360 px. The existing MSSP screens are `<dialog>`s sized
+`min(850px, 90vw)` (`frontend/customer-registry.css:3`),
+`min(900px, 92vw)` (`frontend/customer-context.css:1`) and
+`min(1100px, 94vw)` (`frontend/evidence-library.css:1`); the studio takes the
+content area instead.
 
-Navigation: add the fifth entry `mssp-hypothesis-studio` (label "Hypothesis Studio")
-to the MSSP group in `frontend/top-nav.js:7`. `frontend/test-top-nav-mssp.cjs`
-asserts four buttons today (`:48`); the same change adds the fifth id and asserts
-five entries. A new id without that test edit is a failing test, not a lenient one.
+Integration is fixed:
+
+1. `frontend/index.html` adds a nav button
+   `<button type="button" id="hypothesis-studio-nav" class="customer-registry-nav" hidden>`
+   beside `#evidence-library-nav` (line 132), and a sibling of
+   `#mantis-home-pane` inside `<main class="main-content">` (line 726):
+   `<section id="hypothesis-studio" class="hypothesis-studio" aria-label="Hypothesis Studio" hidden>`.
+   Both start `hidden`.
+   The section is `position: fixed; inset: 0; overflow-y: auto;
+   background: var(--bg-main); z-index: 60`, so it covers the current screen
+   without changing `app.js` tab visibility; closing it reveals the unchanged
+   screen underneath.
+2. `index.html` loads `<link rel="stylesheet" href="hypothesis-studio.css?v=1">`
+   with the other module styles and `<script src="hypothesis-studio.js?v=1"></script>`
+   after `evidence-library.js` (line 5811).
+3. `top-nav.js` only moves the existing node: add `hypothesis-studio-nav` to the
+   `mssp.elements` array (`frontend/top-nav.js:7`). It does not own visibility; its
+   existing `MutationObserver` hides the whole MSSP group while every entry is
+   `hidden`.
+4. `hypothesis-studio.js` owns both `hidden` flags. On `mantis:identity` it reads
+   `window.MantisAuth.getUser()`, calls the existing `GET /api/mssp/registry/context`,
+   and unhides the nav and section only when `result.user_id` equals the current
+   user id — the same `identity()`/`reset()` contract as
+   `customer-context.js:133-148` and `evidence-library.js:1643-1649`. That one
+   response is also the only source of the actor id and `can_administer`: the
+   actor id is `user_id`, and the admin forms are shown only when
+   `can_administer=true`; the server re-checks both on every route. With a null or
+   changed identity it hides both, closes the section and clears every panel.
+   `app.js` does not route it: the entry is a button, not a `.nav-item[data-tab]`.
+5. The nav click opens the section, sets `aria-current="page"`, remembers the
+   invoking element and closes any open MSSP `<dialog>`. **Back** (and Escape when
+   no menu or dialog is open) reverses exactly that: close the section, reopen the
+   remembered MSSP dialog if one was open, otherwise focus the invoking MSSP nav
+   button. There is no "MSSP home" screen and no home link.
+
+The module uses the existing design tokens and one module-local `request()` plus a
+separate `renderError()` layer; it does not copy a request/error pair into every
+panel. There is no shared fetch wrapper in this codebase.
+
+Navigation: add the fifth entry `hypothesis-studio-nav` (label "Hypothesis
+Studio") to the MSSP group in `frontend/top-nav.js:7`. `frontend/test-top-nav-mssp.cjs`
+asserts four buttons today (`:48`); the same change loads
+`hypothesis-studio.js` through `evalFile`, sets `mantis:identity`, and asserts five
+visible entries and that clicking the studio entry opens
+`#hypothesis-studio`. A new id without that test edit is a failing test, not a
+lenient one.
 
 ### Panels and who sees them
+
+The approved scope list is a floor, not a ceiling. Every panel below has one row
+in `scope-m5-hypothesis-studio.md` → "UI panel traceability" naming its workflow
+step or M5 slice; a panel without that row is removed, not kept as an extra.
 
 | Panel | Behaviour | Visible to |
 | --- | --- | --- |
 | Dashboard | List and search hypotheses for the route customer; filters for state, origin kind, trigger type and campaign group. No customer filter and no cross-customer counts: every list route is customer-scoped, and the cross-customer surface is triage, which returns customers rather than hypotheses. `total` and `has_more` come from the list envelope | any granted analyst |
 | Trigger | Select accepted claims, show the bundle digest and the missing-claim reasons | author |
 | Customer | Select only from the actor's authorized list; the selected customer id is never rendered in a prompt preview | author |
-| Authoring | Manual and AI tabs; AI shows "AI proposal — not verified" until approved; a stepper shows the twelve workflow steps | author |
+| Authoring | Manual and AI tabs; AI shows "AI proposal — not verified" until approved; a stepper shows the twelve workflow steps. The author edits; a reviewer gets the same fields in read-only Review mode (title, statement, SMART/ABLE, conditions, claim basis), with no Save or Submit and a link to Compare | author (edit); reviewer (read-only Review) |
 | Evidence | Claim id, Admiralty pair, analyst confidence, independent-line count and `UNKNOWN`; proposition and origin text are read from the M4 bundle at read time (see below), never copied into M5 | any granted analyst |
 | SMART/ABLE | Five SMART fields and four ABLE fields, with per-field completeness and an explicit "actor not asserted" | author |
-| Rubric | Five 1–3 scores, per-score explanation, total, threshold and pass state; AI rows are marked and need a human decision; Accept and Override are separate buttons | author, reviewer |
+| Rubric | Five 1–3 scores, per-score explanation, total, threshold and pass state; AI rows are marked and need a human decision; Accept and Override are separate buttons. With no rubric, the threshold and total are absent | author, reviewer |
 | PIR/relevance | Active PIR revision, applicability, alignment, `assessment_overall` and business impact | any granted analyst |
 | Telemetry | Six dimensions per component, `UNKNOWN` allowed, evidence reference required for a score | author |
 | Feasibility | `GO`, `CONDITIONAL`, `NO_GO`, `UNKNOWN`, `NOT_AUTHORIZED`; the server-generated caveat is shown verbatim | any granted analyst |
-| Challenge | Advisory critique, labelled advisory; the waiver control requires a note and sends `reason_code=CHALLENGE_WAIVER` plus the note in the submit body | author, reviewer |
+| Challenge | Advisory critique, labelled advisory; "Record waiver" is an author-only action that opens a note form and calls `POST …/waiver`; it does not submit the draft. The reviewer reads the note and waiver | author (record waiver); any granted analyst (read) |
 | Review queue | Only `UNDER_REVIEW` hypotheses, excluding the actor's own; shows author and run requester | reviewer |
 | Compare | Revision diff of one hypothesis; no cross-hypothesis or cross-customer comparison | any granted analyst |
 | Audit | Reverse-chronological review and audit rows with `X-Request-ID` | any granted analyst |
@@ -1752,9 +1868,9 @@ five entries. A new id without that test edit is a failing test, not a lenient o
 | Authorization records | History and creation of authorization revisions, with validity, actions and the environment revision they cite | read: any granted analyst; write: admin |
 | Runs | Generation and challenge run list and status, with retry and `error_code` | any granted analyst; create: author |
 | Multi-customer run | Select up to 50 authorized customers; creates one isolated run per customer | author |
-| Triage | Ranked authorized-customer shortlist; select which customers get a run | any granted analyst |
+| Triage | Ranked authorized-customer shortlist; select which customers get a run. Shows "rank N of M" and the reason codes; `rank_key` is never shown as a score | any granted analyst |
 | Handoff | Approved revision and its M6 handoff record | any granted analyst |
-| Actions | Archive, name a successor on approval (the system applies `SUPERSEDE` in the same transaction), request evidence, mark data gap and caveat acknowledgement, each with the reason/note the server requires | per the state matrix |
+| Actions | Persistent bar under the panel: Archive, name a successor on approval (the system applies `SUPERSEDE` in the same transaction), Submit, record waiver, request evidence, mark data gap and caveat acknowledgement, each with the reason/note the server requires. Archive and approve-with-supersede use the danger confirmation | per the state matrix |
 
 ### State × role matrix
 
@@ -1767,44 +1883,71 @@ reviewer role is any other granted analyst.
 | `DRAFT` | edit only through a new revision; save, submit (after a stored challenge or a recorded waiver), archive | request evidence, mark data gap | archive |
 | `NEEDS_EVIDENCE` | new revision; archive; the banner names the missing evidence or `ORIGIN_CHANGED` | request evidence again | archive |
 | `DATA_GAP` | new revision after telemetry changes; archive | mark data gap again | archive |
-| `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | approve, reject, request evidence; approve disabled until every caveat is acknowledged. `MARK_DATA_GAP` is not available here: a telemetry problem in review is `REQUEST_EVIDENCE`, because the data-gap transition does not start from `UNDER_REVIEW` | archive |
+| `UNDER_REVIEW` | read only; cannot approve or reject; "waiting for an independent reviewer" | read every field in Review mode; approve, reject, request evidence; approve disabled until every caveat is acknowledged. `MARK_DATA_GAP` is not available here: a telemetry problem in review is `REQUEST_EVIDENCE`, because the data-gap transition does not start from `UNDER_REVIEW` | archive |
 | `APPROVED` | read; create a successor; archive | read | archive |
 | `REJECTED` | read; create a new hypothesis | read | archive |
 | `ARCHIVED` | read | read | read |
-| `SUPERSEDED` | read; link to successor | read | read |
+| `SUPERSEDED` | read; link to successor via `successor_hypothesis_id` | read | read |
 
 Disabled reasons are explicit, not a grey button: edit is disabled outside `DRAFT`
 ("revisions are immutable; create a new revision"), approve is disabled outside
 `UNDER_REVIEW` ("not under review"), approve is disabled for the author or requester
 ("separation of duties"), approve is disabled with an unacknowledged caveat
 ("acknowledge every caveat first"), submit is disabled without a challenge
-("run the challenge or record a waiver"), a run is disabled with
-`NOT_AUTHORIZED` ("no valid hunting authorization"), and every tab is disabled for
-a customer the actor cannot access ("not available").
+("run the challenge or record a waiver"), and a run is disabled with
+`NOT_AUTHORIZED` ("no valid hunting authorization").
 
-`locked` means the editor is read-only for this actor: the hypothesis is outside
-`DRAFT`, or the actor is not its author. A locked editor renders every stored value
-and the reason and never offers Save.
+`locked` is the **author-facing** state: the hypothesis is outside `DRAFT`, so the
+author may read but not edit. A reviewer is not "locked out": for a reviewer the
+Authoring panel opens in **Review mode**, step 11 of the approved workflow,
+including `UNDER_REVIEW` where the approve and reject actions appear. Review mode
+renders the same stored title, statement, SMART and ABLE fields, conditions, claim
+basis and evidence as read-only text, with no Save, Submit or editable control,
+plus Compare. A reviewer can therefore read everything needed before approve or
+reject. Review mode and the locked editor never show a disabled copy of an input;
+they show text and the reason.
+
+A customer the actor cannot access is never a shell with every tab disabled. The
+studio resolves the customer before rendering the shell: no grant is the uniform
+`404` page state described under "Page-level states".
 
 Empty states name the next action, not a blank region: "No hypotheses for this
 customer yet — create one from a trigger", "No hypotheses are waiting for your
 review", "No challenge has been run — run it or record a waiver", and "No runs for
-this customer yet".
+this customer yet". Every panel has three distinct non-success states: **loading**
+(skeleton with `role="status"` and the panel name), **empty** (the named next
+action), and **no assessment** (the evidence or telemetry row does not exist yet,
+shown as "not assessed", never as `UNKNOWN`). `UNKNOWN` is reserved for a stored
+`UNKNOWN` value; the two are never conflated.
 
-Each panel loads independently. A `404` or `503` in rubric, telemetry, challenge,
-gates, feasibility, runs or handoff replaces only that panel with its error and a
-Retry that repeats the same GET; the shell, dashboard, evidence and the other
-panels stay usable. A panel failure never blanks the studio and never creates a
-run.
+Page-level states render before the shell, with no nav rail, no tabs and no
+disabled controls:
+
+| Response | Page state |
+| --- | --- |
+| `401` | "Sign in to continue" and the existing sign-in path; no data request retried |
+| `403` outside Team Server mode | "Hypothesis Studio requires Team Server mode"; no shell |
+| `404` (unknown, malformed or ungranted customer) | the uniform "Not found" page; no Retry, no tabs, no "not available" tab strip |
+| `503` on the initial store read | "Store unavailable" page with one Retry that repeats the initial read |
+
+A `403 SEPARATION_OF_DUTIES` is not a page state: it is an action banner inside a
+valid shell.
+
+Each panel loads independently. A `503` in rubric, telemetry, challenge, gates,
+feasibility, runs or handoff replaces only that panel with its error and a Retry
+that repeats the same GET; the shell, dashboard, evidence and the other panels stay
+usable. A `404` in a panel replaces only that panel with its not-found state and
+**no Retry**; a `404` never blanks the studio and never creates a run. A panel
+failure never creates a run.
 
 Banners and refusals:
 
 | Signal | UI behaviour |
 | --- | --- |
 | `409 STALE_STATE` | banner "This hypothesis changed; reloaded", refresh the read model, keep the editor text, focus the banner |
-| `409 STALE_INPUT` | banner names `BUNDLE`, `EGRESS_PAYLOAD` or `LOCAL_CONTEXT`; action "create a new revision"; the old revision stays read-only |
+| `409 STALE_INPUT` | banner names `BUNDLE`, `EGRESS_PAYLOAD` or `LOCAL_CONTEXT`; the old revision stays read-only. The only action is "create a successor hypothesis" with the new claim set, enabled for the author only; a reviewer sees the banner and the delta read-only and cannot create it |
 | `403 SEPARATION_OF_DUTIES` | "You cannot review your own proposal"; approve/reject disabled for the actor and the reason shown |
-| `409 CHALLENGE_REQUIRED` | submit stays disabled; banner links to the Challenge panel and the waiver control |
+| `409 CHALLENGE_REQUIRED` | submit stays disabled; banner links to the Challenge panel and the "Record waiver" action |
 | `409 CAVEAT_UNACKNOWLEDGED` | approve stays disabled; the unacknowledged caveat list is shown with a checkbox per code and a note field |
 | `429 RATE_LIMITED` | show `Retry-After` in seconds; retry countdown; no auto-retry |
 | `502 PROVIDER_UNAVAILABLE` | run status panel shows the error code; a manual Retry button creates a new run |
@@ -1816,10 +1959,29 @@ Banners and refusals:
 ### Refusal and detail messages
 
 The refusal body is `{"detail": <human string>, "reason_code": <code>,
-"gate_codes": [<gate code>, …], "field": <field path or null>,
-"request_id": <id>}`. `gate_codes` is where a create-`422` carries the failing
-gates; `detail` is a human sentence. The UI shows `detail`, `reason_code`,
-`request_id` and, when present, the gate list.
+"gate_codes": [<detail code>, …], "field": <JSON Pointer or null>,
+"request_id": <id>}`. `gate_codes` is the single dictionary: for a create `422` it
+contains the failing **detail codes** from the gate table, and for a persisted gate
+run the same values appear as `detail_code`. `detail` is a human sentence.
+
+`field` is an RFC 6901 JSON Pointer into the submitted body, e.g.
+`/revision/able/behavior`, `/revision/smart/time_bound/end`, or
+`/revision/weakening_conditions/2` (arrays are 0-based). `null` means the refusal is
+panel- or page-level. Every input and every dynamic list row carries
+`data-field="<pointer>"`; on a refusal the UI focuses
+`[data-field="<pointer>"]`, and for a row it focuses the row's input, never the
+container. When the target is absent, focus moves to the panel heading with
+`tabindex="-1"`.
+
+A FastAPI validation `detail` can be an array of `{loc, msg, type}` objects. The
+error layer normalises it: the human string is the first three `msg` values joined
+by `; `, and `field` is built from the first `loc` tail as a JSON Pointer after
+removing the request wrapper. A non-string, non-array detail is "Request refused".
+Raw objects are never rendered.
+
+The UI shows `detail`, `reason_code`, `request_id` and, when present, the gate list.
+The table below is the same dictionary as `gate_codes`: there is no second code
+set.
 
 Gate detail codes map to one message, one field or panel, and one focus target:
 
@@ -1887,6 +2049,51 @@ Lifecycle and run codes carry their own message: `STALE_STATE`, `ILLEGAL_TRANSIT
 `EGRESS_POLICY_MISSING`, `PAYLOAD_TOO_LARGE`, `VERSION_LIMIT`. Each is rendered as a
 banner with the `request_id`, never as a generic "error".
 
+The error layer is one function, not a copy inside every panel: `request()` fetches,
+parses and throws a typed error `{status, detail, reason_code, gate_codes, field,
+request_id}`; `renderError(error, scope)` chooses page, panel, banner or inline and
+performs the focus move. `request()` never touches the DOM. The scope has exactly
+four values: `page`, `panel`, `banner`, `inline`.
+
+Every `reason_code` has one surface. The fallback for an unknown or missing code is
+the banner "Request refused", the raw code when it is a string, and the
+`request_id`; the UI never invents a sentence.
+
+| `reason_code` | Surface | UI action |
+| --- | --- | --- |
+| `DEPLOYMENT_MODE` | page | "requires Team Server mode"; no shell |
+| `INVALID_IDENTITY` | page | sign-in state; reset on `mantis:identity` |
+| `CUSTOMER_NOT_FOUND` | page | uniform "Not found"; no Retry |
+| `FORBIDDEN_ROLE` | banner | name the action; refresh the read model |
+| `SEPARATION_OF_DUTIES` | banner | disable approve/reject for the actor |
+| `ILLEGAL_TRANSITION` | banner | refresh state; keep form values |
+| `STALE_STATE` | banner | refresh the read model; keep editor text |
+| `DUPLICATE_HYPOTHESIS` | banner | link the open duplicate |
+| `STALE_INPUT` | banner | successor hypothesis for the author only |
+| `GATES_BLOCKED` | inline + banner | map every `gate_codes` entry to its field |
+| `RUBRIC_BELOW_THRESHOLD` | inline | focus the rubric total; show threshold |
+| `AUTHORIZATION_MISSING` | panel | authorization panel; disable run/submit |
+| `CAVEAT_UNACKNOWLEDGED` | banner | show the caveat checklist |
+| `CHALLENGE_REQUIRED` | banner | link Challenge and "Record waiver" |
+| `WAIVER_NOTE_REQUIRED` | inline | focus the waiver note |
+| `EGRESS_POLICY_MISSING` | page/panel | disable AI actions; no Retry |
+| `EGRESS_PRODUCTION_FORBIDDEN` | panel | refuse the run; keep the form |
+| `EGRESS_IDENTIFIER_LEAK` | inline | map `PAYLOAD_CONTAINS_<KIND>` to the field |
+| `RATE_LIMITED` | banner | show `Retry-After`; countdown; no auto-retry |
+| `RUN_IN_PROGRESS` | banner | link the running run |
+| `PROVIDER_UNAVAILABLE` | panel | Retry creates a new run |
+| `STORE_UNAVAILABLE` | page/panel | Retry repeats the same GET |
+| `VALIDATION` | inline | normalise the FastAPI array; focus `field` |
+| `VERSION_LIMIT` | banner | offer a successor hypothesis |
+| `CONFLICT` | banner | refresh and retry once |
+| `PAYLOAD_TOO_LARGE` | inline | keep values; focus the trigger field |
+| `RUBRIC_ACCEPT_MISMATCH` | inline | keep the rubric values; focus Accept |
+| `CAVEAT_CLIENT_SUPPLIED` | inline | remove the client note; focus the caveat list |
+| `CHALLENGE_RUN_TYPE` | banner | open the Challenge panel |
+
+`AUTHORIZATION_MISSING` and `RUBRIC_BELOW_THRESHOLD` also appear as gate detail
+codes in a persisted run; the surface is the same panel or banner.
+
 ### Response shapes
 
 Every list route returns
@@ -1896,11 +2103,11 @@ object itself. All identifiers are strings; `null` means absent, never `""`.
 
 | Route | Response shape |
 | --- | --- |
-| `GET /customers/{cid}/hypotheses` | envelope of **hypothesis summary**: `id`, `customer_id`, `origin_kind`, `trigger_type`, `trigger_ref`, `proposition_key`, `state`, `state_version`, `current_revision_id`, `current_revision` (`id`, `revision`, `title`, `revision_digest`, `author_kind`, `author_id`, `created_at`), `campaign_group` (`id`, `label` or null), `updated_at`, `updated_by` |
-| `GET /customers/{cid}/hypotheses/{hid}` | the summary plus top-level `revision_digest`, `author_id`, `created_at`, `created_by`, `related_hypotheses` (`id`, `state`, `shared_claim_id`), `generation_run` (`id`, `run_type`, `status`, `provider_kind`, `model_id`, `created_by`, `dataset_version`, `error_code`, `created_at`, `finished_at` or null), `effective_feasibility` (`decision`, `caveat_code`), `acknowledged_caveats` |
+| `GET /customers/{cid}/hypotheses` | envelope of **hypothesis summary**: `id`, `customer_id`, `origin_kind`, `trigger_type`, `trigger_ref`, `proposition_key`, `state`, `state_version`, `current_revision_id`, `current_revision` (`id`, `revision`, `title`, `revision_digest`, `author_kind`, `author_id`, `created_at`), `campaign_group` (`id`, `label` or null), `successor_hypothesis_id` (id or null), `updated_at`, `updated_by` |
+| `GET /customers/{cid}/hypotheses/{hid}` | the summary plus top-level `revision_digest`, `author_id`, `created_at`, `created_by`, `related_hypotheses` (`id`, `state`, `shared_claim_id`), `generation_run` (`id`, `run_type`, `status`, `provider_kind`, `model_id`, `created_by`, `dataset_version`, `error_code`, `created_at`, `finished_at` or null), `effective_feasibility` (`decision`, `caveat_code`), `acknowledged_caveats`, `successor_hypothesis_id` |
 | `GET …/revisions` | envelope of revision rows: `id`, `revision`, `title`, `revision_digest`, `author_kind`, `author_id`, `supersedes_id`, `created_at` |
 | `GET …/revisions/{rid}` | the full revision content (ABLE, SMART, techniques, data components, observation, explanations, conditions, confidence, basis, scope) plus `revision_digest` and the bound ids |
-| `GET …/revisions/{rid}/compare` | `from_revision`, `to_revision`, `fields: [{field, from, to}]`, `changed_count`; only two revisions of this hypothesis |
+| `GET …/revisions/{rid}/compare` | `from_revision`, `to_revision`, `fields: [{field, from, to}]`, `changed_count`; only two revisions of this hypothesis. The optional `?from_revision=<n>` query selects the base; omitted, it defaults to `rid - 1`. Revision 1 with no query is `422 VALIDATION` |
 | `GET …/gates` and `…/gates/{run_id}` | `gate_run_id`, `revision_id`, `run_kind`, `actor_id`, `actor_label`, `created_at`, `results: [{gate_code, verdict, detail_code}]` in the fixed order; `blocked_count`, `caveat_count`, `needs_review_count` |
 | `GET …/rubric` | envelope of `id`, `specificity`, `testability`, `falsifiability`, `relevance`, `pyramid_level_score`, `total_score`, `threshold_total`, `threshold_min`, `passed`, `explanation`, `assessor_kind`, `assessor_id`, `model_id`, `reviews_assessment_id`, `effective`, `created_at` |
 | `GET …/telemetry` | envelope of `id`, `data_component`, `log_source_ref`, six score strings, `retention_days`, `required_days`, `inventory_revision_id`, `evidence_ref`, `created_at`, `created_by` |
@@ -1908,20 +2115,23 @@ object itself. All identifiers are strings; `null` means absent, never `""`.
 | `GET …/challenge` | envelope of `id`, `generation_run_id`, `provider_kind`, `model_id`, `note` (structured challenge), `note_digest`, `waiver` (`reason_code`, `note`, `actor_id` or null), `created_at` |
 | `GET …/hypothesis-review-queue` | envelope of summary rows plus `author_id`, `author_label`, `requester_id`, `requester_label` |
 | `GET …/hypothesis-audit` | envelope of `id`, `action`, `entity_type`, `entity_id`, `revision`, `result`, `reason_code`, `request_id`, `actor_id`, `actor_label`, `created_at` |
-| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `created_by_label`, `finished_at`; the customer token is never returned |
+| `GET …/hypothesis-runs` and `…/{run_id}` | run row: `id`, `customer_id`, `run_type`, `mode`, `status`, `provider_kind`, `provider_id`, `model_id`, `prompt_template_version`, `output_schema_version`, `policy_version`, `dataset_version`, `input_snapshot_id`, `snapshot_digest`, `batch_id`, `error_code`, `token_input`, `token_output`, `duration_ms`, `created_at`, `created_by`, `created_by_label`, `finished_at`; the customer token is never returned |
+| `GET /hypothesis-run-batches/{batch_id}` | `batch_id`, `runs: [run row, …]` for every run in the batch. Every customer grant is re-checked; one revoked or foreign run makes the whole response the uniform `404` |
 | `GET …/handoff` | `id`, `revision_id`, `handoff_code`, `snapshot_digest`, `revision_digest`, `approved_by`, `approved_by_label`, `created_at` |
 | `GET …/authorization-records` | envelope of `id`, `revision`, `status`, `allowed_actions`, `valid_from`, `valid_until`, `environment_revision_id`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/environment-records` | envelope of `id`, `revision`, `environment_type`, `siem_product`, `siem_version`, `edr_product`, `edr_version`, `retention_days`, `telemetry_retention_note`, `roe_reference`, `data_handling`, `escalation_owner`, `data_class`, `supersedes_id`, `created_at`, `created_by` |
 | `GET …/campaign-groups` | envelope of `id`, `label`, `created_at`, `created_by`; used to populate the campaign filter |
-| `POST /hypothesis-triage` | the triage shape already defined, plus `rank_key`, `rank_reason_codes` and `authorization_state` |
+| `POST /hypothesis-triage` | `{items, total, has_more, limit, offset}`; each item is `customer_id`, `pir_alignment`, `applicability`, `business_impact`, `telemetry_feasibility`, `authorization_state`, `rank_key`, `rank_reason_codes` |
 
-The review queue resolves `author_label` and `requester_label` server-side from the
-workforce identity the request already carries: only a username is exposed, no email
-and no display name, and an unresolved id is shown as the raw id. It does not call
-the admin-only user directory. The queue excludes hypotheses whose author or
-requester is the caller. The same lookup fills `actor_label`, `created_by_label`
-and `approved_by_label` in gates, audit, runs and handoff; only a username is
-exposed and an unresolved id stays the raw id.
+The review queue resolves `author_label` and `requester_label` server-side by
+joining the route customer's active `grants` rows to the workforce user record the
+request already carries. The label is that user's display name (`username` in the
+current workforce schema); no email, no role and no other user is returned. The
+join is bounded by the already authorized grant list for this customer; it does not
+enumerate the user directory. An unresolved id is shown as the raw id. The queue
+excludes hypotheses whose author or requester is the caller. The same lookup fills
+`actor_label`, `created_by_label` and `approved_by_label` in gates, audit, runs and
+handoff; an unresolved id stays the raw id.
 
 The evidence panel reads proposition, origin and independent-line values from the
 M4 bundle at read time through the existing
@@ -1934,7 +2144,8 @@ Admiralty pair; it does not copy provider text. A claim in `missing` renders as
 | Route | Body |
 | --- | --- |
 | `POST …/revisions` | the canonical Revision body above; no hypothesis-level field |
-| `POST …/submit` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…", "reason_code": "CHALLENGE_WAIVER", "note": "…"}`; `reason_code` and `note` are optional, `reason_code` may only be `CHALLENGE_WAIVER`, and the code requires a 1–2000 character `note` |
+| `POST …/submit` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…"}`; no decision or challenge field |
+| `POST …/waiver` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…", "reason_code": "CHALLENGE_WAIVER", "note": "…"}`; `note` 1–2000 characters, only `CHALLENGE_WAIVER` accepted |
 | `POST …/archive` | `{"expected_state_version": <int>, "expected_revision_digest": "sha256:…", "reason_code": "…", "note": "…"}` |
 | `POST …/challenge` | `{"provider_kind": "MOCK" \| "LLM", "expected_revision_digest": "sha256:…"}`; returns `202 {"run_id": "…", "status": "RUNNING"}` |
 | `POST …/feasibility` | `{"expected_revision_digest": "sha256:…"}`; the decision is computed, never supplied |
@@ -1946,13 +2157,14 @@ Write responses are exact:
 
 | Route | Status | Body |
 | --- | --- | --- |
-| `POST /customers/{cid}/hypotheses` | `201` | `{hypothesis, revision, gate_run, snapshot_digest}` |
+| `POST /customers/{cid}/hypotheses` | `201` | `{hypothesis, revision, snapshot_digest}` |
 | `POST …/revisions` | `201` | `{revision, gate_run}` |
 | `POST …/submit`, `…/review`, `…/archive` | `200` | `{state, state_version, review, gate_run}`, plus `handoff` on `APPROVE` |
+| `POST …/waiver` | `201` | `{waiver}` |
 | `POST …/rubric`, `…/telemetry`, `…/feasibility` | `201` | `{rubric\|telemetry\|feasibility}` with `effective` where the read shape has it |
 | `POST …/challenge` | `202` | `{run_id, status}` |
 | `POST …/hypothesis-runs` | `202` | `{run_id, status}` |
-| `POST /hypothesis-runs` | `201` | `{runs: [{customer_id, run_id, status}]}` |
+| `POST /hypothesis-runs` | `201` | `{batch_id, runs: [{customer_id, run_id, status}]}` |
 | `POST …/authorization-records`, `…/environment-records` | `201` | `{record}` |
 | `POST /hypothesis-triage` | `200` | `{items, total, has_more, limit, offset}` |
 
@@ -1974,6 +2186,11 @@ note 2000, explanation 500, caveat note 1000, coverage_gap_reason 500,
 scope_environment 200, claim ids 50, techniques 20, data components 20,
 conditions 10 each, scope exclusions 10, research references 20.
 
+The telemetry editor renders `required_days` as read-only text with its source:
+"Inclusive days in the hypothesis window 2026-11-01–2026-11-30: 30", plus the
+effective environment revision and `retention_days` when one exists. It has no
+input, no `maxlength` and no client value.
+
 ### Workflow stepper and manual mode
 
 The twelve-step workflow is a persistent stepper with each step's stored artefact or
@@ -1986,30 +2203,95 @@ marks steps 1–6 as "from trigger" and 7–12 as author actions.
 ### Asynchronous run lifecycle
 
 `POST …/hypothesis-runs` returns `202` with `run_id` and `RUNNING`. The Runs panel
-polls `GET …/runs/{run_id}` every 2 seconds for up to 60 seconds, then shows
-`RUNNING` with a manual refresh; it never polls forever. On `SUCCEEDED` it links to
-the created hypothesis. On `FAILED`, `REFUSED` or `TIMED_OUT` it shows `error_code`,
-the provider and the elapsed time, and a Retry button that creates a new run. A
-`409 RUN_IN_PROGRESS` shows the existing run id and links to it. Multi-customer mode
-shows one row per customer with its own status and its own retry. `POST …/challenge`
-returns the same `202 {run_id, status}` and is polled through the same
-`GET …/hypothesis-runs/{run_id}`; there is no challenge-specific poll route. A
-`503 STORE_UNAVAILABLE` on that GET shows the panel error and a Retry that repeats
-the GET; it does not create a run. A challenge run uses the same panel and statuses
-with `run_type=CHALLENGE`.
+uses **one** timer per visible panel, never one timer per run:
+
+- single customer: every 2 seconds it calls
+  `GET /customers/{cid}/hypothesis-runs?status=RUNNING` and reconciles every row
+  from that one response;
+- multi-customer: it calls `GET /hypothesis-run-batches/{batch_id}` once every 2
+  seconds for all up to 50 runs;
+- challenge: the challenge run is one row in the same list, polled the same way.
+
+It stops after 60 seconds and shows `RUNNING` with a manual refresh; it never polls
+forever. On `SUCCEEDED` it links to the created hypothesis. On `FAILED`, `REFUSED`
+or `TIMED_OUT` it shows `error_code`, the provider and the elapsed time, and a Retry
+button that creates a new run. A `409 RUN_IN_PROGRESS` shows the existing run id and
+links to it. Multi-customer mode shows one row per customer with its own status and
+its own retry. `POST …/challenge` returns the same `202 {run_id, status}` and is
+read through the run list; there is no challenge-specific poll route. A `503
+STORE_UNAVAILABLE` on a poll shows the panel error and a Retry that repeats the
+same GET; it does not create a run. A challenge run uses the same panel and
+statuses with `run_type=CHALLENGE`.
+
+### Information architecture
+
+Twenty panels are rail entries; **Actions** is a persistent action bar, so all
+twenty-one trace rows have a home. One panel is visible at a time; the rail is a
+`<nav aria-label="Hypothesis Studio sections">` with these groups:
+
+| Group | Panels |
+| --- | --- |
+| Overview | Dashboard, Triage, Multi-customer run, Runs, Audit |
+| Compose | Trigger, Customer, PIR/relevance, Evidence |
+| Author | Authoring (edit or Review), SMART/ABLE, Challenge |
+| Assess | Rubric, Telemetry, Feasibility |
+| Review | Review queue, Compare, Handoff |
+| Admin | Environment records, Authorization records |
+
+The Actions bar is always visible under the panel and hosts Archive, Submit,
+Request evidence, Mark data gap, record waiver and Approve/Reject shortcuts; it
+mirrors the state × role matrix and never duplicates a panel's form. The URL hash
+`panel=` selects the entry. On width ≤ 900 px the rail becomes a labelled
+`<select>`; the panel stays one column.
 
 ### Layout, accessibility and tests
 
-The studio is a full-screen view; on width ≤ 720 px the telemetry matrix becomes one
-card per component (label, score, evidence), the diff becomes stacked
-before/after blocks, and table headers stay sticky inside their own scroll box. The
-page never scrolls horizontally at 360 px.
+The studio is a full-screen view. At width ≤ 900 px the rail collapses to the
+`<select>` and every two-column block becomes one column. At width ≤ 720 px the
+telemetry matrix becomes one card per component (label, score, evidence), the diff
+becomes stacked before/after blocks, the stepper collapses to the current step plus
+an overflow list, and table headers stay sticky inside their own scroll box. At
+360 px every panel, form and banner is one column, all interactive targets are at
+least 44×44 px, no element has a fixed width above `100%`, and the page never
+scrolls horizontally; only a data table may scroll inside its own container.
+
+The stylesheet defines no second token set: colour, spacing and type come from the
+existing `:root` in `frontend/styles.css` (`--bg-main`, `--bg-side`, `--bg-card`,
+`--bg-hover`, `--accent`, `--accent-hover`, `--text-main`, `--text-muted`,
+`--border`, `--border-light`, `--danger`, `--success`, `--font-ui`, `--font-mono`).
+New names are layout-only and prefixed `--hs-`; no new colour, radius or font
+value is introduced.
+
+Accessibility is part of the contract:
+
+- Every control is reachable in DOM order; the rail uses roving `tabindex`, and
+  switching a panel moves focus to its heading (`tabindex="-1"`).
+- Loading, saved and empty messages use `role="status"` (`aria-live="polite"`);
+  refusals and banners use `role="alert"` (`aria-live="assertive"`) and contain the
+  `request_id`. A live region is never the only place a value appears.
+- A disabled action never relies on native `disabled` alone when its reason must be
+  announced: it uses `aria-disabled="true"`, stays focusable, points
+  `aria-describedby` at the visible reason element, and ignores activation. Where a
+  native `disabled` is used (a submit while a request is in flight), the reason is
+  adjacent text referenced from the group's `aria-describedby`.
+- Escape closes an open menu or confirmation; it returns to the previous MSSP
+  surface only when no menu is open. Focus returns to the invoking nav button.
+- Archive and approve-with-supersede are irreversible: they open the existing
+  `mantisConfirm` (`frontend/mantis-dialog.js`) with `danger: true`, name the
+  hypothesis title and id and the consequence, and require an explicit confirm.
+  Reversible actions do not add a confirmation step.
+
+Rubric empty state shows only "No rubric yet — score five dimensions"; the
+threshold, total and pass state appear after a rubric row exists. Triage renders the
+ordering as "rank N of M" plus `rank_reason_codes`; `rank_key` is an opaque ordering
+tuple and is never displayed as a score, percentage or probability.
 
 `test-hypothesis-studio.cjs` (jsdom) covers DOM behaviour: loading, empty, error,
-locked and stale states, focus targets, `textContent` rendering and the
-`X-Request-ID` display. jsdom cannot measure layout or contrast, so the 360 px
-no-horizontal-scroll check and the 4.5:1 contrast check run in a browser test (or a
-recorded manual check with the tool and viewport named), not in jsdom.
+locked, Review mode and stale states, focus targets, `aria-describedby` on disabled
+actions, the live regions, `textContent` rendering and the `X-Request-ID` display.
+jsdom cannot measure layout or contrast, so the 360 px no-horizontal-scroll check and
+the 4.5:1 contrast check run in a browser test (or a recorded manual check with the
+tool and viewport named), not in jsdom.
 
 URL hash state
 `#cid=…&hid=…&rid=…&panel=…&state=…&q=…&origin=…&trigger=…&campaign=…` restores the
@@ -2032,6 +2314,19 @@ Metrics are computed from stored rows. There is no placeholder count, no invente
 trend and no chart without a query. The dashboard has no cross-customer count: it
 shows the current customer's `total` from the list envelope, and triage is the only
 cross-customer surface.
+
+### Closed and deferred UI findings
+
+Closed in this revision: P3-24 (the real MSSP dialog widths and files are named
+above), P3-25 (one token set from `styles.css`), P3-26 (`aria-describedby` for a
+disabled reason), P3-27 (keyboard, ARIA, live regions and focus), P3-29 (no
+threshold in the rubric empty state), P3-31 (`rank_key` is not a score) and P3-32
+(confirm for irreversible archive/supersede).
+
+The remaining P3 items from the same review are deferred to M5.7 UI polish. They
+are cosmetic or microcopy details that change no layout, security, data or API
+contract, and A20 covers P0–P2 only. They stay listed in the PR #27 review thread;
+this is not a silent drop.
 
 ### Evaluation dataset
 
@@ -2161,10 +2456,11 @@ real-LLM acceptance run uses the same dataset.
     RELEVANCE_NOT_MATCHED`; `assessment_overall=UNKNOWN` returns `CAVEAT
     RELEVANCE_UNKNOWN`; the reviewer acknowledges with a note before approval; the
     system never rejects on relevance alone. `PARTIALLY_MATCHED` passes.
-35. A gate run persists exactly one row per gate in the fixed order (21 rows),
-    including `PASS`, and never a row for `CHALLENGE_REQUIRED` or
-    `CAVEAT_UNACKNOWLEDGED`; `REPLAY` on the same revision produces the same
-    verdicts and a different run id.
+35. At `SUBMIT` or `APPROVE`, a gate run persists exactly one row per gate in the
+    fixed order (21 rows), including `PASS`, and never a row for
+    `CHALLENGE_REQUIRED` or `CAVEAT_UNACKNOWLEDGED`; a create refusal persists no
+    gate run. `REPLAY` on the same revision produces the same verdicts and a
+    different run id.
 36. The gate function is pure: it writes nothing, calls no model, opens no socket
     and reads no clock outside `now`.
 37. The egress payload contains exactly the allowlist keys; a new M2 field is not
@@ -2188,10 +2484,13 @@ real-LLM acceptance run uses the same dataset.
 43. A challenge note with an unknown key or an over-length string is rejected; a
     valid note is stored with its digest, provider, model, prompt, schema and
     policy versions.
-44. `SUBMIT` without a challenge returns `409 CHALLENGE_REQUIRED`; `submit` with
-    `reason_code=CHALLENGE_WAIVER` and a note succeeds; the same body without a
-    note returns `422 WAIVER_NOTE_REQUIRED` and writes nothing; a note without
-    `reason_code` returns `422 VALIDATION`; the waiver is visible to the reviewer.
+44. `SUBMIT` without a challenge or waiver returns `409 CHALLENGE_REQUIRED`; a
+    separate `POST …/waiver` with `reason_code=CHALLENGE_WAIVER` and a note returns
+    `201`, writes one waiver row and one audit row, and a later `submit` with only
+    the two expected values succeeds; the same waiver body without a note returns
+    `422 WAIVER_NOTE_REQUIRED` and writes nothing; a note with any other code is
+    `422 VALIDATION`; the waiver is visible to the reviewer and is not accepted on
+    submit as a field.
 45. A provider timeout writes `TIMED_OUT`, exactly two audit rows
     (`run.create` allow, `run.finish` deny) and no hypothesis; a retry creates a
     new run and a new customer token. A pre-run policy refusal writes exactly one
@@ -2249,11 +2548,15 @@ real-LLM acceptance run uses the same dataset.
     reach `APPROVED`.
 60. The M1–M4 suites pass unchanged, and the upstream MANTIS regression suite
     passes unchanged.
-61. Frontend: `test-hypothesis-studio.cjs` covers loading, empty, error, locked and
-    stale states, focus targets and `X-Request-ID`; `test-top-nav-mssp.cjs` asserts
-    five nav ids including `mssp-hypothesis-studio`; every string is rendered with
-    `textContent`. The 360 px no-horizontal-scroll check and the 4.5:1 contrast
-    check run in a browser test or a recorded manual check, not in jsdom.
+61. Frontend: `test-hypothesis-studio.cjs` covers loading, empty, error, locked,
+    Review mode and stale states, focus targets, `aria-describedby` on disabled
+    actions, live regions and `X-Request-ID`; `test-top-nav-mssp.cjs` loads
+    `hypothesis-studio.js`, starts with the MSSP group hidden, dispatches
+    `mantis:identity`, then asserts five visible MSSP entries including
+    `hypothesis-studio-nav` and that clicking it opens `#hypothesis-studio`. Every
+    string is rendered with `textContent`. The 360 px no-horizontal-scroll check and
+    the 4.5:1 contrast check run in a browser test or a recorded manual check, not
+    in jsdom.
 62. The dashboard makes no request for a metric absent from the response and
     renders `UNKNOWN` as `UNKNOWN`, never `0`.
 63. A run with 120 claim ids makes three `assessment_bundle()` calls of 50, 50 and
@@ -2289,21 +2592,70 @@ real-LLM acceptance run uses the same dataset.
     `generation_run.created_by`; no route returns a customer token.
 70. The UI contract test covers the state × role matrix: for each lifecycle state
     the author, reviewer and admin see the enabled actions and the disabled reason;
+    the reviewer opens the full revision in Review mode before approve/reject;
     `MARK_DATA_GAP` is absent in `UNDER_REVIEW`; `409 STALE_STATE`, `403
     SEPARATION_OF_DUTIES`, `429`, `502`, `503` on a read, `CHALLENGE_REQUIRED`,
     `CAVEAT_UNACKNOWLEDGED`, `ILLEGAL_TRANSITION`, `RUBRIC_ACCEPT_MISMATCH`,
     `CHALLENGE_RUN_TYPE`, `PAYLOAD_TOO_LARGE`, `DATA_GAP`/`NEEDS_EVIDENCE` and
-    `NOT_AUTHORIZED` render their banner, Retry and focus target. A panel-level
-    `404`/`503` does not blank the studio.
+    `NOT_AUTHORIZED` render their banner, Retry and focus target. A page-level `401`,
+    `403` and ungranted-customer `404` render without the shell and without a tab
+    strip. A panel-level `404` shows no Retry; a panel-level `503` shows Retry; both
+    leave the studio usable. An unknown `reason_code` renders the fallback with the
+    code and `request_id`.
 71. A revision row is created only on Save; Submit on an unsaved draft is
     `404`/`409` and creates nothing; a 422 on Save leaves no row and the editor
     keeps its values; the 50th-revision cap returns `409 VERSION_LIMIT` and offers a
     successor.
-72. The async run panel polls at most 60 seconds, then shows `RUNNING` with manual
-    refresh; on failure it shows `error_code` and Retry creates a new run;
-    multi-customer shows one row per customer; `409 RUN_IN_PROGRESS` links to the
-    running run; `POST …/challenge` returns `202` and is polled through the same
-    `GET …/hypothesis-runs/{run_id}`.
+72. The async run panel uses one poll timer per visible panel: a single-customer
+    list call, or one `GET /hypothesis-run-batches/{batch_id}` for a 50-customer
+    batch; a test counts one timer, not 50. It stops at 60 seconds, then shows
+    `RUNNING` with manual refresh; on failure it shows `error_code` and Retry creates
+    a new run; multi-customer shows one row per customer; `409 RUN_IN_PROGRESS` links
+    to the running run; `POST …/challenge` returns `202` and is read through the same
+    list.
+73. A create with a missing behavior returns `422 GATES_BLOCKED` with
+    `gate_codes=["ABLE_BEHAVIOR_MISSING"]` and `field="/revision/able/behavior"`;
+    no gate run and no hypothesis row exist, and the editor focuses
+    `[data-field="/revision/able/behavior"]`. A dynamic list error uses
+    `/revision/weakening_conditions/2`.
+74. Triage accepts `limit` and `offset`, defaults to 50 and caps at 200; 201 is
+    `422 VALIDATION`; the response envelope and `has_more` match the page.
+75. A create, a single run and a multi-run with the same `campaign_label` reuse one
+    `hypothesis_campaign_groups` row per customer; an empty label is `422`; a label
+    for customer B is a different row.
+76. Compare without `from_revision` uses the preceding revision; revision 1 without
+    the query is `422 VALIDATION`; a `from_revision` from another hypothesis is
+    `404`.
+77. A telemetry row derives `required_days` from the revision time window and
+    rejects a client-supplied `required_days` as an unknown key; the read shows the
+    source window; the environment `retention_days` is shown separately and cannot
+    override it.
+78. The studio reads the actor id and `can_administer` only from
+    `GET /api/mssp/registry/context`; a null or changed `mantis:identity` hides the
+    nav and section and clears the panels, and a mismatched `user_id` does not
+    unhide.
+79. Review-queue `author_label` and `requester_label` resolve from the customer's
+    active grants joined to the workforce user record; no email or non-granted user
+    is returned; an unresolved id is the raw id.
+80. A `STALE_INPUT` refusal offers "create a successor hypothesis" to the author
+    only; the reviewer gets read-only text. After approval with
+    `supersedes_hypothesis_id`, the old hypothesis is `SUPERSEDED` and its read
+    returns `successor_hypothesis_id`; the link resolves.
+81. The error layer normalises a FastAPI `detail` array to one string and one JSON
+    Pointer, renders no raw object, and an unknown `reason_code` shows the fallback,
+    the code and the `request_id`.
+82. Every panel in "Panels and who sees them" has a row in
+    `scope-m5-hypothesis-studio.md` → "UI panel traceability"; a panel without a row
+    fails the test. The information architecture names all twenty rail entries plus
+    the Actions bar.
+83. The P3 UI contract: the stylesheet references only the `styles.css` tokens, the
+    360 px browser check has no horizontal page scroll, a disabled action points
+    `aria-describedby` at its visible reason, the live regions are present, the
+    rubric empty state shows no threshold, triage shows no numeric `rank_key`, and
+    Archive and supersede call the danger confirmation.
+84. The MSSP dialog widths cited in the UI section match
+    `customer-registry.css:3`, `customer-context.css:1` and
+    `evidence-library.css:1`; the studio adds no `<dialog>`.
 
 ## Acceptance criteria
 
@@ -2374,9 +2726,12 @@ feasibility and history, and no context is mixed.
 A16. The UI exposes the dashboard, trigger, customer, manual and AI modes,
 evidence, SMART/ABLE, rubric, PIR/relevance, telemetry, challenge, review queue,
 compare, audit, admin records, runs, multi-customer, triage, handoff and the
-lifecycle actions; all metrics come from stored data; loading, empty, error, locked
-and stale states are covered. Label, keyboard, focus, contrast and 360 px checks
-pass in a browser test or a recorded manual check, not in jsdom.
+lifecycle actions; a reviewer reads the full revision in read-only Review mode
+before approve/reject; page-level 401/403/404 render without the shell and an
+ungranted customer is the uniform 404; all metrics come from stored data; loading,
+empty, no-assessment, error, locked and stale states are covered. Label, keyboard,
+focus, live-region, contrast and 360 px checks pass in a browser test or a recorded
+manual check, not in jsdom.
 
 A17. Every route is under `/api/mssp`, enforces the M2 grant, returns the uniform
 `404`, `no-store` and `X-Request-ID`, and honours the documented roles and limits.

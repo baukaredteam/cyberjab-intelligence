@@ -537,7 +537,8 @@ The studio provides:
 2. intelligence or trigger selection, with the accepted claim set and bundle
    digest visible;
 3. customer selection from the analyst's authorized list only;
-4. manual and AI authoring modes, with the AI label until approval;
+4. manual and AI authoring modes, with the AI label until approval, and a
+   read-only Review mode with the same fields for the second analyst;
 5. an evidence and Admiralty panel, showing unknown states as unknown;
 6. a SMART/ABLE editor with per-field completeness;
 7. a rubric panel with five scores, explanations, total and threshold;
@@ -549,7 +550,41 @@ The studio provides:
 
 Every metric is computed from stored data. There are no placeholder counts, no
 fabricated trends and no chart that is not backed by a query. `UNKNOWN` renders as
-`UNKNOWN`, never as zero.
+`UNKNOWN`, never as zero. This twelve-item list is the approved minimum, not a
+ceiling: a panel beyond it is allowed only when the trace below maps it to an
+approved workflow step or slice.
+
+### UI panel traceability
+
+The specification's panel list is closed over this table. A panel without a row is
+removed.
+
+| Panel | Workflow step | Slice |
+| --- | --- | --- |
+| Dashboard | 1–2 | M5.3 |
+| Trigger | 1–3 | M5.3, M5.4 |
+| Customer | 4 | M5.3 |
+| Authoring (edit; Review mode read-only) | 7 and 11 | M5.3, M5.4, M5.7 |
+| Evidence | 2 | M5.3 |
+| SMART/ABLE | 7 | M5.3 |
+| Rubric | 9 | M5.3 |
+| PIR/relevance | 5 | M5.3 |
+| Telemetry | 10 | M5.3 |
+| Feasibility | 10 | M5.3 |
+| Challenge | 8 | M5.5 |
+| Review queue | 11 | M5.7 |
+| Compare | 11 | M5.6, M5.7 |
+| Audit | 11 | M5.7 |
+| Environment records | 5 (environment metadata) | M5.1 |
+| Authorization records | 4 and 10 | M5.1 |
+| Runs | 6 | M5.4 |
+| Multi-customer run | 6 | M5.6 |
+| Triage | 6 | M5.6 |
+| Handoff | 12 | M5.7 |
+| Actions (persistent bar) | 7, 8, 11, 12 | M5.1, M5.5, M5.7 |
+
+Runs, triage, handoff and both admin forms therefore stay: they trace to steps
+6/7/8/11/12 and M5.4/M5.6/M5.7.
 
 ## Slices
 
