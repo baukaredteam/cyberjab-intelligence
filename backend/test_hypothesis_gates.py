@@ -609,11 +609,41 @@ class EgressMatcherReworkTests(unittest.TestCase):
         self.assert_leak("Synthetic \u0410", "Synthetic A")
 
     def test_a_short_name_survives_a_dotted_second_segment(self):
-        # CTI-67 rework: a dot only contracts a dotted abbreviation when the
-        # segment after it is one or two letters too.  "Ops" is longer, so the
-        # dot stays and the separator pass reads it as a space; dropping it
-        # instead glues the words into "itops" and loses the customer "IT".
+        # CTI-67 rework: a dot contracts only as a literal one-plus-one, so a
+        # dot with a longer segment on either side stays and the separator pass
+        # reads it as a space.  Dropping it glues the words into "itops" and
+        # loses the customer "IT".  One- and two-character segments must be
+        # covered here: a rule that only excludes three or more leaves
+        # "IT.QA" glued.
         self.assert_leak("IT", "IT.Ops")
+        self.assert_leak("IT", "IT.QA")
+        self.assert_leak("IT", "IT.HR")
+        self.assert_leak("IT", "IT.Co")
+
+    def test_a_short_name_survives_a_one_plus_one_dotted_form(self):
+        # CTI-67 F1 regression: with a two-letter run on the left allowed the
+        # matcher glued "IT.QA" into "itqa" and "AB.CD" into "abcd", so a client
+        # called IT or AB was not caught.  The same rule ate the whole dotted
+        # legal form of "IT LLC".
+        self.assert_leak("IT", "IT.QA")
+        self.assert_leak("AB", "AB.CD")
+        self.assert_leak("AB LLC", "AB.CD")
+        self.assert_leak("IT LLC", "IT.L.L.C.")
+        self.assert_leak("IT \u0410\u041e", "IT.\u0410\u041e")
+
+    def test_a_one_plus_one_dot_still_contracts_a_dotted_abbreviation(self):
+        # The narrow rule must not cost the contractions it was written for.
+        self.assert_leak("Acme LLC", "ACME L.L.C.")
+        self.assert_leak("Acme Inc", "Acme I.N.C.")
+        self.assert_leak("Acme USA", "Acme U.S.A.")
+        self.assert_leak("Acme Inc", "Acme Inc.")
+        self.assert_leak("Acme", "Acme.LLC")
+
+    def test_a_one_plus_one_dot_keeps_the_previous_clean_results(self):
+        # Regressions from the earlier fixes stay as they were.
+        self.assert_leak("Group LLC", "Group LLC")
+        self.assert_clean("AB LLC", "ABc")
+        self.assert_clean("IT", "It is likely")
 
     def test_a_short_core_survives_a_dotted_legal_form(self):
         self.assert_leak("IT LLC", "IT.LLC")

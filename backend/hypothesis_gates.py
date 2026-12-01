@@ -161,20 +161,23 @@ def _alnum_run(text, start, cap):
 
 
 def _drop_abbreviation_dots(text):
-    """``L.L.C.`` reads ``LLC`` and ``Inc.`` reads ``Inc``; ``IT.Ops`` keeps a space.
+    """``L.L.C.`` reads ``LLC`` and ``Inc.`` reads ``Inc``; ``IT.QA`` keeps a space.
 
-    A dot between two one- or two-letter segments is the dotted form of an
-    abbreviation that has no dots; a dot that closes a word is its abbreviation
-    point.  Any other dot separates two words and is left for the separator pass,
-    so ``IT.Ops`` reads ``IT Ops`` and ``Acme.LLC`` reads ``Acme LLC``.
+    A dot contracts only as a literal one-plus-one: exactly one alphanumeric on
+    each side.  That is the dotted spelling of a one-letter sequence ``L.L.C.``
+    or ``U.S.A.``, and nothing else.  A dot that closes a word is its
+    abbreviation point (``Inc.``).  Every other dot separates two words and is
+    left for the separator pass, so ``IT.Ops``, ``IT.QA``, ``AB.CD`` and
+    ``Acme.LLC`` all read as a space.  A wider rule glues ``IT.QA`` into
+    ``itqa`` and loses the customer ``IT``.
     """
     out = []
     run = 0
     for index, char in enumerate(text):
         if char == ".":
             following = text[index + 1] if index + 1 < len(text) else ""
-            if 0 < run <= 2 and following.isalnum() \
-                    and _alnum_run(text, index + 1, 3) <= 2:
+            if run == 1 and following.isalnum() \
+                    and _alnum_run(text, index + 1, 3) == 1:
                 run = 0
                 continue
             if 0 < run <= 4 and not (following and following.isalnum()):
