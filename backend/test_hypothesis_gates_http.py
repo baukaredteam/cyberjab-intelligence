@@ -8,6 +8,7 @@ input, telemetry evidence and customer isolation.  No provider, socket or model.
 from contextlib import contextmanager
 import os
 import unittest
+from uuid import uuid4
 from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException, Request
@@ -47,8 +48,8 @@ class GatesHTTPTests(StudioFixture):
                                                        bundle_lookup=self.bundle))
 
     @contextmanager
-    def client(self):
-        with patch.dict(os.environ, {"MANTIS_MODE": "server"}):
+    def client(self, egress="mock"):
+        with patch.dict(os.environ, {"MANTIS_MODE": "server", "M5_EGRESS_MODE": egress}):
             with TestClient(self.app) as client:
                 yield client
 
@@ -254,6 +255,160 @@ class GatesHTTPTests(StudioFixture):
             self.assertTrue({"DIGEST_CLAIM_MISMATCH", "STALE_BUNDLE"} & set(codes), codes)
             still = client.get(self.path(created), headers=auth("analyst_a")).json()
             self.assertEqual(still["state"], "DRAFT")
+
+    def test_create_refusal_carries_field_and_request_id(self):
+        self.ensure_environment(self.a)
+        with self.client() as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"),
+                                  json=self.payload(able={"actor": None, "behavior": "",
+                                                          "location": "Entra ID",
+                                                          "evidence": "Consent audit"}))
+            self.assertEqual(refused.status_code, 422, refused.text)
+            body = refused.json()
+            self.assertEqual(body["gate_codes"], ["ABLE_BEHAVIOR_MISSING"])
+            self.assertEqual(body["field"], "/revision/able/behavior")
+            self.assertEqual(body["request_id"], refused.headers["X-Request-ID"])
+        with self.context.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM hypotheses").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM quality_gate_runs").fetchone()[0], 0)
+
+    def test_create_with_an_unknown_claim_is_a_gate_refusal(self):
+        self.ensure_environment(self.a)
+        with self.client() as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"),
+                                  json=self.payload(claim_ids=[str(uuid4())]))
+            self.assertEqual(refused.status_code, 422, refused.text)
+            body = refused.json()
+            self.assertEqual(body["reason_code"], "GATES_BLOCKED")
+            # gate_codes carries the detail dictionary: the EVIDENCE_REF_UNKNOWN gate
+            # reports REF_CLAIM_UNKNOWN for a claim that is not in the bundle.
+            self.assertEqual(body["gate_codes"], ["REF_CLAIM_UNKNOWN"])
+            self.assertEqual(body["field"], "/revision/claim_ids")
+        with self.context.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM hypotheses").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM quality_gate_runs").fetchone()[0], 0)
+
+    def test_create_refuses_a_customer_name_in_the_egress_payload(self):
+        self.ensure_environment(self.a)
+        self.propositions[self.claim_a]["object_value"] = "Synthetic A"
+        with self.client(egress="llm") as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["gate_codes"],
+                             ["PAYLOAD_CONTAINS_CUSTOMER_NAME"])
+        with self.context.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM hypotheses").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM quality_gate_runs").fetchone()[0], 0)
+        self.propositions[self.claim_a]["object_value"] = self.a
+        with self.client(egress="llm") as client:
+            leaked = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                 headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(leaked.status_code, 422, leaked.text)
+            self.assertEqual(leaked.json()["gate_codes"],
+                             ["PAYLOAD_CONTAINS_CUSTOMER_ID"])
+        self.propositions[self.claim_a]["object_value"] = "Synthetic payload value"
+        with self.client() as client:
+            created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(created.status_code, 201, created.text)
+
+    def test_missing_current_assessment_is_needs_evidence_at_submit(self):
+        self.ensure_environment(self.a)
+        with self.client() as client:
+            created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"), json=self.payload()).json()
+            self.qualify(created)
+            self.assessments = False
+            refused = client.post(self.submit_path(created), headers=auth("analyst_a"),
+                                  json=self.transition(created))
+            self.assertEqual(refused.status_code, 409, refused.text)
+            body = refused.json()
+            self.assertIn("ORIGIN_ASSESSMENT_MISSING", body["gate_codes"])
+            run = client.get(self.path(created, "/gates/" + body["gate_run_id"]),
+                             headers=auth("analyst_a")).json()
+            verdicts = {r["gate_code"]: (r["verdict"], r["detail_code"])
+                        for r in run["results"]}
+            self.assertEqual(verdicts["ORIGIN_CHANGED_STALE"],
+                             ("NEEDS_EVIDENCE", "ORIGIN_ASSESSMENT_MISSING"))
+
+    def test_author_cannot_add_rubric_or_telemetry_under_review(self):
+        self.ensure_environment(self.a)
+        with self.client() as client:
+            created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"), json=self.payload()).json()
+            self.qualify(created)
+            submitted = client.post(self.submit_path(created), headers=auth("analyst_a"),
+                                    json=self.transition(created))
+            self.assertEqual(submitted.status_code, 200, submitted.text)
+            current = submitted.json()
+            self.assertEqual(current["state"], "UNDER_REVIEW")
+            rubrics = client.get(self.path(current, "/rubric"),
+                                 headers=auth("analyst_a")).json()["total"]
+            telemetry = client.get(self.path(current, "/telemetry"),
+                                   headers=auth("analyst_a")).json()["total"]
+            rubric_body = {"specificity": 3, "testability": 3, "falsifiability": 3,
+                           "relevance": 3, "pyramid_level_score": 3,
+                           "explanation": {field: "Synthetic analyst rationale" for field in (
+                               "specificity", "testability", "falsifiability", "relevance",
+                               "pyramid_level_score")}}
+            refused_rubric = client.post(self.path(current, "/rubric"),
+                                         headers=auth("analyst_a"), json=rubric_body)
+            self.assertEqual(refused_rubric.status_code, 409, refused_rubric.text)
+            self.assertEqual(refused_rubric.json()["reason_code"], "ILLEGAL_TRANSITION")
+            refused_telemetry = client.post(
+                self.path(current, "/telemetry"), headers=auth("analyst_a"),
+                json={"data_component": "Application Log: Application Log Content",
+                      "log_source_ref": "synthetic:log-source-late", "visibility": "4",
+                      "device_completeness": "4", "field_completeness": "4",
+                      "timeliness": "4", "parsing_consistency": "4", "retention": "4",
+                      "retention_days": 365,
+                      "inventory_revision_id": self.ensure_inventory(self.a),
+                      "evidence_ref": "synthetic:telemetry-evidence"})
+            self.assertEqual(refused_telemetry.status_code, 409, refused_telemetry.text)
+            self.assertEqual(refused_telemetry.json()["reason_code"], "ILLEGAL_TRANSITION")
+            self.assertEqual(client.get(self.path(current, "/rubric"),
+                                        headers=auth("analyst_a")).json()["total"], rubrics)
+            self.assertEqual(client.get(self.path(current, "/telemetry"),
+                                        headers=auth("analyst_a")).json()["total"], telemetry)
+            self.assertEqual(client.get(self.path(current), headers=auth("analyst_a")
+                                        ).json()["state"], "UNDER_REVIEW")
+            override = client.post(self.path(current, "/rubric"), headers=auth("analyst_b"),
+                                   json=rubric_body)
+            self.assertEqual(override.status_code, 201, override.text)
+            self.assertEqual(override.json()["assessor_kind"], "ANALYST")
+            self.assertEqual(client.get(self.path(current), headers=auth("analyst_a")
+                                        ).json()["state"], "UNDER_REVIEW")
+
+    def test_telemetry_inventory_revision_must_belong_to_the_customer(self):
+        self.ensure_environment(self.a)
+        foreign = self.add_inventory(self.b)
+        own_draft = self.add_inventory(self.a)
+        body = {"data_component": "Application Log: Application Log Content",
+                "log_source_ref": "synthetic:log-source-1", "visibility": "4",
+                "device_completeness": "4", "field_completeness": "4", "timeliness": "4",
+                "parsing_consistency": "4", "retention": "4", "retention_days": 365,
+                "inventory_revision_id": foreign,
+                "evidence_ref": "synthetic:telemetry-evidence"}
+        with self.client() as client:
+            created = client.post("/api/mssp/customers/%s/hypotheses" % self.a,
+                                  headers=auth("analyst_a"), json=self.payload()).json()
+            refused = client.post(self.path(created, "/telemetry"), headers=auth("analyst_a"),
+                                  json=body)
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["reason_code"], "VALIDATION")
+            self.assertEqual(refused.json()["field"], "/telemetry/inventory_revision_id")
+            self.assertEqual(client.get(self.path(created, "/telemetry"),
+                                        headers=auth("analyst_a")).json()["total"], 0)
+            accepted = client.post(self.path(created, "/telemetry"), headers=auth("analyst_a"),
+                                   json=dict(body, inventory_revision_id=own_draft))
+            self.assertEqual(accepted.status_code, 201, accepted.text)
+            verified = client.post(self.path(created, "/telemetry"), headers=auth("analyst_a"),
+                                   json=dict(body, log_source_ref="synthetic:log-source-2",
+                                             inventory_revision_id=self.ensure_inventory(self.a)))
+            self.assertEqual(verified.status_code, 201, verified.text)
 
     def test_foreign_customer_is_uniform_404_and_writes_nothing(self):
         third = self.registry.create("analyst_a", "Synthetic C", "fixture C")["id"]

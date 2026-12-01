@@ -223,7 +223,8 @@ def build_router(get_current_user, context=None, registry=None, bundle_lookup=No
             reason = getattr(error, "reason", None)
             if isinstance(error, ContextError) and reason in M5_REFUSALS:
                 content = {"detail": error.detail, "reason_code": reason,
-                           "field": error.field}
+                           "field": error.field,
+                           "request_id": getattr(request.state, "registry_request_id", None)}
                 gate_codes = getattr(error, "gate_codes", None)
                 if gate_codes is not None:
                     content["gate_codes"] = gate_codes

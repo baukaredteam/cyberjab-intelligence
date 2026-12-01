@@ -13,6 +13,7 @@ the verdicts into the documented refusals.  ``EGRESS_IDENTIFIER_LEAK`` is a pure
 scan over the allowlisted egress payload and performs no model call.
 """
 from datetime import date, datetime
+import unicodedata
 
 GATE_ORDER = (
     "SCHEMA_INVALID",
@@ -102,17 +103,64 @@ def _norm_scores(value):
     return str(value)
 
 
+def _fold(value):
+    """NFKC, casefold, format characters dropped, whitespace runs collapsed."""
+    text = unicodedata.normalize("NFKC", str(value))
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    return " ".join(text.casefold().split())
+
+
+LEGAL_FORMS = frozenset((
+    "ооо", "ао", "тоо", "llp", "llc", "inc", "corp", "corporation", "ltd", "jsc", "pjsc",
+    "gmbh", "company", "group", "holding", "холдинг", "компания"))
+
+
+def _name_forms(value):
+    """Folded name plus its legal-form-free core when that core is 4+ characters."""
+    folded = _fold(value)
+    if not folded:
+        return []
+    forms = [folded]
+    tokens = folded.split(" ")
+    changed = True
+    while changed and tokens:
+        changed = False
+        for form in LEGAL_FORMS:
+            if tokens and tokens[0] == form:
+                tokens.pop(0)
+                changed = True
+            if tokens and tokens[-1] == form:
+                tokens.pop()
+                changed = True
+    core = " ".join(tokens)
+    if core != folded and len(core) >= 4:
+        forms.append(core)
+    return forms
+
+
+def _needle_forms(kind, value):
+    if kind == "CUSTOMER_NAME":
+        return _name_forms(value)
+    folded = _fold(value)
+    return [folded] if folded else []
+
+
 def scan_egress_payload(payload, identifiers):
     """Return the first ``PAYLOAD_CONTAINS_<KIND>`` detail or ``None``.
 
     Walks every string leaf of the allowlisted payload and matches any configured
-    identifier value case-insensitively.  Pure: no model, no socket.
+    identifier.  Both sides are folded the same way (NFKC, casefold, format
+    characters removed, whitespace collapsed) and a customer name also matches
+    its legal-form-free core once that core is at least four characters long.
+    Pure: no model, no socket.
     """
     needles = {}
     for kind, values in (identifiers or {}).items():
-        cleaned = [str(v).strip().lower() for v in _as_list(values) if str(v).strip()]
+        cleaned = []
+        for value in _as_list(values):
+            cleaned.extend(_needle_forms(kind, value))
         if cleaned:
-            needles[kind] = cleaned
+            needles[kind] = sorted(set(cleaned))
 
     strings = []
 
@@ -127,10 +175,10 @@ def scan_egress_payload(payload, identifiers):
             strings.append(node)
 
     walk(payload)
-    lowered = [s.lower() for s in strings]
+    folded = [_fold(value) for value in strings]
     for kind in EGRESS_KIND_ORDER:
         for needle in needles.get(kind, []):
-            if any(needle in value for value in lowered):
+            if any(needle in value for value in folded):
                 return "PAYLOAD_CONTAINS_" + kind
     return None
 
@@ -234,9 +282,8 @@ def _gate_digest(revision, refs):
     bundle_current = _get(refs, "bundle_digest_current")
     if bundle_current is not None and bundle_current != _get(revision, "basis_bundle_digest"):
         return BLOCKED, "DIGEST_BUNDLE_MISMATCH"
-    ttp_current = _get(refs, "ttp_digest_current")
-    if ttp_current is not None and ttp_current != _get(revision, "basis_ttp_digest"):
-        return BLOCKED, "DIGEST_TTP_MISMATCH"
+    # The TTP basis digest is derived from the immutable revision row and is part
+    # of the revision digest, so there is no independent current value to compare.
     return PASS, None
 
 
@@ -309,15 +356,18 @@ def _gate_egress(refs, inputs):
     return PASS, None
 
 
+_SCORE_KEYS = ("visibility", "device_completeness", "field_completeness", "timeliness",
+               "parsing_consistency", "retention")
+
+
 def _scores_unknown(row):
-    return any(_norm_scores(_get(row, key)) == "UNKNOWN"
-               for key in ("visibility", "device_completeness", "field_completeness",
-                           "timeliness", "parsing_consistency", "retention"))
+    return any(_norm_scores(_get(row, key)) == "UNKNOWN" for key in _SCORE_KEYS)
 
 
 def _gate_telemetry_unevidenced(telemetry):
+    """Every non-UNKNOWN score needs an inventory revision and an evidence reference."""
     for row in telemetry:
-        if _scores_unknown(row):
+        if not any(_norm_scores(_get(row, key)) != "UNKNOWN" for key in _SCORE_KEYS):
             continue
         if _blank(_get(row, "inventory_revision_id")) or _blank(_get(row, "evidence_ref")):
             return BLOCKED, "TELEMETRY_SCORE_WITHOUT_EVIDENCE"
@@ -337,11 +387,21 @@ def _gate_telemetry_missing(revision, telemetry):
     return PASS, None
 
 
-def _gate_telemetry_no_go(telemetry):
+def _gate_telemetry_no_go(revision, telemetry):
+    """Only a required component (one named by the revision) can be a no-go."""
+    required = set(_as_list(_get(revision, "data_components")))
     for row in telemetry:
+        if _get(row, "data_component") not in required:
+            continue
         if _norm_scores(_get(row, "visibility")) == "0":
             return DATA_GAP, "TELEMETRY_VISIBILITY_ZERO"
     return PASS, None
+
+
+def _rating(item):
+    reliability = str(_get(item, "source_reliability") or "").strip().upper()
+    credibility = str(_get(item, "information_credibility") or "").strip()
+    return reliability, credibility
 
 
 def _gate_credibility(refs):
@@ -349,9 +409,7 @@ def _gate_credibility(refs):
     contradicted = any(_get(item, "contradicted") is True for item in evidence)
     if contradicted:
         return CAVEAT, "CREDIBILITY_CONTRADICTED"
-    f6 = any(str(_get(item, "source_reliability") or "").upper() == "F"
-             or str(_get(item, "information_credibility") or "") == "6" for item in evidence)
-    if f6:
+    if any(_rating(item) == ("F", "6") for item in evidence):
         return CAVEAT, "CREDIBILITY_F6"
     unrated = any(_blank(_get(item, "source_reliability"))
                   or _blank(_get(item, "information_credibility")) for item in evidence)
@@ -406,7 +464,7 @@ def _gate_relevance(context_ref):
     applicability = _get(context_ref, "applicability")
     if overall == "NOT_MATCHED" or applicability == "NOT_MATCHED":
         return CAVEAT, "RELEVANCE_NOT_MATCHED"
-    if overall == "UNKNOWN" or applicability == "UNKNOWN":
+    if overall in (None, "UNKNOWN") or applicability in (None, "UNKNOWN"):
         return CAVEAT, "RELEVANCE_UNKNOWN"
     return PASS, None
 
@@ -465,7 +523,7 @@ def evaluate_gates(hypothesis, revision, refs, context_ref, rubric, telemetry,
         "EGRESS_IDENTIFIER_LEAK": lambda: _gate_egress(values, inputs),
         "TELEMETRY_UNEVIDENCED": lambda: _gate_telemetry_unevidenced(telemetry or []),
         "TELEMETRY_MISSING": lambda: _gate_telemetry_missing(revision, telemetry or []),
-        "TELEMETRY_NO_GO": lambda: _gate_telemetry_no_go(telemetry or []),
+        "TELEMETRY_NO_GO": lambda: _gate_telemetry_no_go(revision, telemetry or []),
         "CREDIBILITY_UNKNOWN": lambda: _gate_credibility(values),
         "PIR_NOT_ACTIVE": lambda: _gate_pir(values, revision),
         "FALSIFIABILITY_INCOMPLETE": lambda: _gate_falsifiability(revision),

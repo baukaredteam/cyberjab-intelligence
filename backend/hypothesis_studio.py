@@ -43,6 +43,8 @@ STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP", "UNDER_REVIEW", "APPROVED",
           "REJECTED", "ARCHIVED", "SUPERSEDED")
 OPEN_STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP", "UNDER_REVIEW", "APPROVED")
 REVISION_OPEN_STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP")
+TELEMETRY_OPEN_STATES = REVISION_OPEN_STATES
+RUBRIC_CLOSED_STATES = ("APPROVED", "ARCHIVED", "SUPERSEDED")
 PYRAMID_LEVELS = ("TTP", "TOOL", "NETWORK_HOST_ARTIFACT", "DOMAIN", "IP", "HASH")
 CONFIDENCE_LEVELS = ("LOW", "MODERATE", "HIGH")
 REVIEW_DECISIONS = ("APPROVE", "REJECT", "REQUEST_EVIDENCE", "MARK_DATA_GAP")
@@ -128,6 +130,63 @@ def _lenient_text(value, label, maximum):
 
 def _normalize_behavior(value):
     return " ".join(value.lower().split())
+
+
+# Gate detail code -> RFC 6901 pointer into the submitted body.  ``None`` means
+# the refusal is panel- or page-level (the target is not an input of this body).
+GATE_FIELD_POINTERS = {
+    "ABLE_BEHAVIOR_MISSING": "/revision/able/behavior",
+    "ABLE_LOCATION_MISSING": "/revision/able/location",
+    "ABLE_EVIDENCE_MISSING": "/revision/able/evidence",
+    "SMART_SPECIFIC": "/revision/smart/specific",
+    "SMART_MEASURABLE": "/revision/smart/measurable",
+    "SMART_ACHIEVABLE": "/revision/smart/achievable",
+    "SMART_RELEVANT": "/revision/smart/relevant",
+    "SMART_TIME_WINDOW_INVALID": "/revision/smart/time_bound/end",
+    "SMART_WINDOW_EXCEEDS_RETENTION": "/revision/smart/time_bound/start",
+    "SMART_RETENTION_UNKNOWN": None,
+    "SMART_ATTACK_MISSING": "/revision/attack_techniques",
+    "SMART_DATA_COMPONENT_MISSING": "/revision/data_components",
+    "BASIS_NO_REFERENCE": "/revision/claim_ids",
+    "REF_CLAIM_UNKNOWN": "/revision/claim_ids",
+    "REF_ASSESSMENT_UNKNOWN": "/revision/claim_ids",
+    "REF_PIR_UNKNOWN": "/revision/pir_revision_id",
+    "REF_INVENTORY_UNKNOWN": None,
+    "REF_ENVIRONMENT_UNKNOWN": None,
+    "DIGEST_CLAIM_MISMATCH": "/revision/claim_ids",
+    "DIGEST_BUNDLE_MISMATCH": "/revision/claim_ids",
+    "DIGEST_TTP_MISMATCH": "/revision/attack_techniques",
+    "ORIGIN_CHANGED": "/revision/claim_ids",
+    "ORIGIN_ASSESSMENT_MISSING": "/revision/claim_ids",
+    "CREDIBILITY_F6": "/revision/claim_ids",
+    "CREDIBILITY_UNRATED": "/revision/claim_ids",
+    "CREDIBILITY_CONTRADICTED": "/revision/claim_ids",
+    "PIR_INACTIVE": "/revision/pir_revision_id",
+    "PIR_INACTIVE_RISK_BASIS": "/revision/risk_reference",
+    "FALSIFIABILITY_MISSING_OBSERVATION": "/revision/expected_observation",
+    "FALSIFIABILITY_MISSING_WEAKENING": "/revision/weakening_conditions",
+    "FALSIFIABILITY_MISSING_CONTRADICTION": "/revision/contradiction_conditions",
+    "TELEMETRY_SCORE_WITHOUT_EVIDENCE": "/telemetry/inventory_revision_id",
+}
+
+
+def detail_field(detail_code, origin_kind=None):
+    """The deterministic JSON Pointer for one gate detail code."""
+    code = str(detail_code or "")
+    if code == "BASIS_NO_CLAIM_NO_TTP":
+        return ("/revision/attack_techniques" if origin_kind == "TTP_DRIVEN"
+                else "/revision/claim_ids")
+    if code.startswith("SCHEMA_"):
+        return "/revision"
+    return GATE_FIELD_POINTERS.get(code)
+
+
+def gate_refusal(detail_code, detail, origin_kind=None, status=422,
+                 reason="GATES_BLOCKED"):
+    """One pre-gate refusal that still carries its detail code and pointer."""
+    error = ContextError(status, detail, reason, detail_field(detail_code, origin_kind))
+    error.gate_codes = [detail_code]
+    return error
 
 
 class HypothesisStudio:
@@ -254,10 +313,10 @@ class HypothesisStudio:
             raise ContextError(503, "Evidence library unavailable", "STORE_UNAVAILABLE")
         items = {item.get("claim_id"): item for item in bundle["items"]
                  if isinstance(item, dict) and item.get("claim_id")}
-        missing = [claim for claim in claim_ids if claim not in items]
-        if missing or bundle.get("missing"):
-            raise ContextError(422, "Cited claim is not in the evidence bundle", "GATES_BLOCKED")
-        return {"digest": bundle.get("digest"), "items": items, "missing": []}
+        reported = [entry.get("claim_id") for entry in bundle.get("missing") or []
+                    if isinstance(entry, dict) and entry.get("claim_id")]
+        missing = sorted({claim for claim in claim_ids if claim not in items} | set(reported))
+        return {"digest": bundle.get("digest"), "items": items, "missing": missing}
 
     # --- relevance / customer context -------------------------------------
 
@@ -635,19 +694,21 @@ class HypothesisStudio:
         techniques = fields["attack_techniques"]
         if origin == "INTELLIGENCE_DRIVEN":
             if not claims or bundle is None:
-                raise ContextError(422, "Hypothesis basis is unattributed", "GATES_BLOCKED")
+                raise gate_refusal("BASIS_NO_CLAIM_NO_TTP",
+                                   "Hypothesis basis is unattributed", origin)
             if not techniques:
-                raise ContextError(422, "Intelligence-driven hypothesis needs a technique",
-                                   "GATES_BLOCKED")
+                raise gate_refusal("SMART_ATTACK_MISSING",
+                                   "Intelligence-driven hypothesis needs a technique", origin)
             return
         if origin == "TTP_DRIVEN":
             if not techniques:
-                raise ContextError(422, "Hypothesis basis is unattributed", "GATES_BLOCKED")
+                raise gate_refusal("BASIS_NO_CLAIM_NO_TTP",
+                                   "Hypothesis basis is unattributed", origin)
             if claims:
                 return
             if not fields["coverage_gap_reason"]:
-                raise ContextError(422, "Claimless TTP hypothesis needs a coverage gap reason",
-                                   "GATES_BLOCKED")
+                raise gate_refusal("BASIS_NO_CLAIM_NO_TTP",
+                                   "Claimless TTP hypothesis needs a coverage gap reason", origin)
             return
         if claims:
             return
@@ -657,7 +718,7 @@ class HypothesisStudio:
             return
         if self.context._current_verified(db, customer) is not None:
             return
-        raise ContextError(422, "Hypothesis basis is unattributed", "GATES_BLOCKED")
+        raise gate_refusal("BASIS_NO_REFERENCE", "Hypothesis basis is unattributed", origin)
 
     @staticmethod
     def _proposition_key(origin, fields, trigger_ref, bundle):
@@ -784,8 +845,8 @@ class HypothesisStudio:
                 "claim_id": row["claim_id"], "snapshot_present": cur is not None,
                 "item_digest": row["item_digest"],
                 "current_digest": (cur or {}).get("digest") if cur else None,
-                "assessment_present": (row["assessment_id"] is not None
-                                       or row["source_reliability"] is not None),
+                "assessment_ref": row["assessment_id"],
+                "assessment_present": bool(assessment),
                 "origin_changed": assessment.get("origin_changed"),
                 "source_reliability": row["source_reliability"],
                 "information_credibility": row["information_credibility"],
@@ -851,12 +912,17 @@ class HypothesisStudio:
             components.append("LOCAL_CONTEXT")
         return components
 
-    def _egress_inputs(self, bundle, relevance, customer, environment, token):
+    def _egress_inputs(self, bundle, relevance, customer, environment, token,
+                       customer_name=None):
         mode = (os.environ.get("M5_EGRESS_MODE") or "mock").strip().lower()
         if mode not in ("mock", "llm"):
             mode = "mock"
         payload = self._build_egress_payload(token or "run-pending", bundle, relevance)
         identifiers = {"CUSTOMER_ID": [customer]}
+        if customer_name:
+            identifiers["CUSTOMER_NAME"] = [customer_name]
+        # CONTACT has no M2 source: customers are id, display_name and description
+        # and there is no contact table, so the kind stays unimplemented.
         if environment is not None:
             values = [environment["siem_product"], environment["edr_product"]]
             identifiers["ENVIRONMENT_VALUE"] = [value for value in values if value]
@@ -881,7 +947,7 @@ class HypothesisStudio:
         return gate_run_id
 
     def _run_gates(self, db, actor, customer, hypothesis, revision_id, context_ref,
-                   stage, run_kind):
+                   stage, run_kind, customer_name=None):
         revision = self._revision_row(db, customer, hypothesis["id"], revision_id)
         claim_ids = self._claim_ids_for_revision(db, revision["id"])
         gate_revision = self._row_to_gate_revision(revision, claim_ids,
@@ -900,7 +966,6 @@ class HypothesisStudio:
                                  else self._gate_stale(db, customer, revision,
                                                        context_ref, relevance)),
             "bundle_digest_current": live["digest"],
-            "ttp_digest_current": revision["basis_ttp_digest"],
         }
         snapshot = db.execute("SELECT * FROM input_snapshots WHERE id=?",
                               (revision["input_snapshot_id"],)).fetchone()
@@ -911,7 +976,8 @@ class HypothesisStudio:
             except (ValueError, TypeError):
                 token = None
         egress = self._egress_inputs(live, relevance, customer,
-                                     self._environment_record(db, customer), token)
+                                     self._environment_record(db, customer), token,
+                                     customer_name)
         authorization = self._auth_record(db, customer)
         # Customer scope is enforced by the router and _open (uniform 404) before the
         # engine runs, so granted keeps its default; the refusal branch is covered by
@@ -935,18 +1001,24 @@ class HypothesisStudio:
         return db.execute("SELECT 1 FROM hypothesis_waivers WHERE revision_id=?",
                           (revision_id,)).fetchone() is not None
 
-    def _create_gate_check(self, db, customer, origin, fields, bundle, key):
+    def _create_gate_check(self, db, customer, origin, fields, bundle, key,
+                           customer_name=None):
         inventory = self.context._current_verified(db, customer)
         environment = self._environment_record(db, customer)
         relevance = self._relevance_context(db, customer)
         gate_revision = self._gate_revision_from_fields(fields, bundle, origin)
+        items = (bundle or {}).get("items") or {}
         evidence = []
-        for claim_id, item in sorted((bundle or {}).get("items", {}).items()):
-            assessment = item.get("assessment") or {}
+        for claim_id in fields["claim_ids"]:
+            item = items.get(claim_id)
+            assessment = (item or {}).get("assessment") or {}
             evidence.append({
-                "claim_id": claim_id, "snapshot_present": True,
-                "item_digest": item.get("digest"), "current_digest": item.get("digest"),
-                "assessment_present": True, "origin_changed": assessment.get("origin_changed"),
+                "claim_id": claim_id, "snapshot_present": item is not None,
+                "item_digest": (item or {}).get("digest"),
+                "current_digest": (item or {}).get("digest"),
+                "assessment_ref": assessment.get("id"),
+                "assessment_present": bool(assessment),
+                "origin_changed": assessment.get("origin_changed"),
                 "source_reliability": assessment.get("source_reliability"),
                 "information_credibility": assessment.get("information_credibility"),
                 "contradicted": bool(assessment.get("contradicted")),
@@ -966,9 +1038,9 @@ class HypothesisStudio:
             },
             "duplicate_open": False, "stale_components": [],
             "bundle_digest_current": (bundle or {}).get("digest"),
-            "ttp_digest_current": gate_revision["basis_ttp_digest"],
         }
-        egress = self._egress_inputs(bundle, relevance, customer, environment, None)
+        egress = self._egress_inputs(bundle, relevance, customer, environment, None,
+                                     customer_name)
         authorization = self._auth_record(db, customer)
         results = evaluate_gates(
             {"customer_id": customer, "origin_kind": origin, "proposition_key": key},
@@ -980,9 +1052,9 @@ class HypothesisStudio:
             return
         not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
         error = ContextError(409 if not_authorized else 422, "Gate refusal",
-                             "AUTHORIZATION_MISSING" if not_authorized else "GATES_BLOCKED")
-        error.gate_codes = [r["detail_code"] for r in results
-                            if r["verdict"] in ("BLOCKED", "NOT_AUTHORIZED")]
+                             "AUTHORIZATION_MISSING" if not_authorized else "GATES_BLOCKED",
+                             detail_field(blockers[0]["detail_code"], origin))
+        error.gate_codes = [r["detail_code"] for r in blockers]
         raise error
 
     def create_hypothesis(self, actor, customer_id, body, request_id=None):
@@ -990,7 +1062,7 @@ class HypothesisStudio:
         audit_fields = {}
 
         def write(db, rid):
-            self._open(actor, customer_id, rid)
+            customer_row = self._open(actor, customer_id, rid)
             self._actor(actor)
             customer = _canonical_uuid(customer_id)
             if customer is None:
@@ -1018,7 +1090,8 @@ class HypothesisStudio:
                 (customer, key)).fetchone()
             if duplicate is not None:
                 raise ContextError(409, "Hypothesis already exists", "DUPLICATE_HYPOTHESIS")
-            self._create_gate_check(db, customer, origin, fields, bundle, key)
+            self._create_gate_check(db, customer, origin, fields, bundle, key,
+                                    (customer_row or {}).get("display_name"))
             group = self._campaign_group(db, customer, label, actor)
             now = self.context.now()
             db.execute("INSERT INTO hypotheses(id,customer_id,campaign_group_id,origin_kind,"
@@ -1248,6 +1321,9 @@ class HypothesisStudio:
                 raise ContextError(422, "A revision keeps the claimed evidence set",
                                    "VALIDATION")
             bundle = self._bundle(fields["claim_ids"])
+            if bundle is not None and bundle["missing"]:
+                raise gate_refusal("REF_CLAIM_UNKNOWN",
+                                   "Cited claim is not in the evidence bundle")
             pir_row = self._pir(db, customer, fields["pir_revision_id"])
             self._basis(db, customer, hypothesis["origin_kind"], fields, bundle, pir_row)
             from_state = hypothesis["state"]
@@ -1278,7 +1354,7 @@ class HypothesisStudio:
 
     def submit(self, actor, customer_id, hypothesis_id, revision_id, body, request_id=None):
         def write(db, rid):
-            self._open(actor, customer_id, rid)
+            customer_row = self._open(actor, customer_id, rid)
             self._actor(actor)
             customer = _canonical_uuid(customer_id)
             if customer is None:
@@ -1295,9 +1371,9 @@ class HypothesisStudio:
             if actor != revision["author_id"]:
                 raise ContextError(403, "Submit requires the author", "FORBIDDEN_ROLE")
             context_ref = self._context_row(db, revision["id"])
-            results, gate_run_id = self._run_gates(db, actor, customer, hypothesis,
-                                                   revision["id"], context_ref,
-                                                   "SUBMIT", "SUBMIT")
+            results, gate_run_id = self._run_gates(
+                db, actor, customer, hypothesis, revision["id"], context_ref, "SUBMIT", "SUBMIT",
+                (customer_row or {}).get("display_name"))
             blockers = [r for r in results if is_blocking(r)]
             if blockers:
                 not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
@@ -1305,7 +1381,9 @@ class HypothesisStudio:
                                   and r["detail_code"] != "RUBRIC_MISSING" for r in blockers)
                 reason = ("AUTHORIZATION_MISSING" if not_authorized
                           else "RUBRIC_BELOW_THRESHOLD" if rubric_fail else "GATES_BLOCKED")
-                error = ContextError(409, "Gate refusal", reason)
+                error = ContextError(409, "Gate refusal", reason,
+                                     detail_field(blockers[0]["detail_code"],
+                                                  hypothesis["origin_kind"]))
                 error.gate_codes = [r["detail_code"] for r in blockers]
                 error.gate_run_id = gate_run_id
                 db.commit()
@@ -1329,7 +1407,7 @@ class HypothesisStudio:
 
     def review(self, actor, customer_id, hypothesis_id, revision_id, body, request_id=None):
         def write(db, rid):
-            self._open(actor, customer_id, rid)
+            customer_row = self._open(actor, customer_id, rid)
             self._actor(actor)
             customer = _canonical_uuid(customer_id)
             if customer is None:
@@ -1384,9 +1462,9 @@ class HypothesisStudio:
             gate_run_id = None
             if decision == "APPROVE":
                 context_ref = self._context_row(db, revision["id"])
-                results, gate_run_id = self._run_gates(db, actor, customer, hypothesis,
-                                                       revision["id"], context_ref,
-                                                       "APPROVE", "APPROVE")
+                results, gate_run_id = self._run_gates(
+                    db, actor, customer, hypothesis, revision["id"], context_ref, "APPROVE",
+                    "APPROVE", (customer_row or {}).get("display_name"))
                 blockers = [r for r in results if is_blocking(r)]
                 if blockers:
                     not_authorized = any(r["verdict"] == "NOT_AUTHORIZED" for r in results)
@@ -1394,7 +1472,9 @@ class HypothesisStudio:
                                       and r["detail_code"] != "RUBRIC_MISSING" for r in blockers)
                     reason = ("AUTHORIZATION_MISSING" if not_authorized
                               else "RUBRIC_BELOW_THRESHOLD" if rubric_fail else "GATES_BLOCKED")
-                    error = ContextError(409, "Gate refusal", reason)
+                    error = ContextError(409, "Gate refusal", reason,
+                                         detail_field(blockers[0]["detail_code"],
+                                                      hypothesis["origin_kind"]))
                     error.gate_codes = [r["detail_code"] for r in blockers]
                     error.gate_run_id = gate_run_id
                     db.commit()
@@ -1404,7 +1484,8 @@ class HypothesisStudio:
                 missing = [code for code in caveat_codes if code not in acknowledged]
                 if missing:
                     error = ContextError(409, "Caveats must be acknowledged",
-                                         "CAVEAT_UNACKNOWLEDGED")
+                                         "CAVEAT_UNACKNOWLEDGED",
+                                         detail_field(missing[0], hypothesis["origin_kind"]))
                     error.gate_codes = missing
                     error.gate_run_id = gate_run_id
                     db.commit()
@@ -1561,7 +1642,7 @@ class HypothesisStudio:
 
     _SCORES = ("0", "1", "2", "3", "4", "5", "UNKNOWN")
 
-    def _telemetry_payload(self, body, revision):
+    def _telemetry_payload(self, db, customer, body, revision):
         body = _mapping(body, "Telemetry assessment", {
             "data_component", "log_source_ref", "visibility", "device_completeness",
             "field_completeness", "timeliness", "parsing_consistency", "retention",
@@ -1584,12 +1665,19 @@ class HypothesisStudio:
         if inventory is not None:
             inventory = _canonical_uuid(inventory)
             if inventory is None:
-                raise ContextError(422, "Invalid inventory_revision_id", "VALIDATION")
+                raise ContextError(422, "Invalid inventory_revision_id", "VALIDATION",
+                                   "/telemetry/inventory_revision_id")
+            known = db.execute("SELECT 1 FROM inventory_revisions WHERE id=? AND customer_id=?",
+                               (inventory, customer)).fetchone()
+            if known is None:
+                raise ContextError(422, "Unknown inventory revision for this customer",
+                                   "VALIDATION", "/telemetry/inventory_revision_id")
         evidence = _optional_text(body.get("evidence_ref"), "evidence_ref", 200)
         scored = any(value != "UNKNOWN" for value in scores.values())
         if scored and (inventory is None or evidence is None):
             error = ContextError(422, "A score needs an inventory revision and evidence",
-                                 "GATES_BLOCKED")
+                                 "GATES_BLOCKED",
+                                 detail_field("TELEMETRY_SCORE_WITHOUT_EVIDENCE"))
             error.gate_codes = ["TELEMETRY_SCORE_WITHOUT_EVIDENCE"]
             raise error
         start = _iso_date(revision["time_bound_start"])
@@ -1629,9 +1717,12 @@ class HypothesisStudio:
             revision = self._revision_row(db, customer, hypothesis["id"], reference)
             if hypothesis["current_revision_id"] != revision["id"]:
                 raise ContextError(409, "Revision is not current", "STALE_STATE")
+            if hypothesis["state"] not in TELEMETRY_OPEN_STATES:
+                raise ContextError(409, "Telemetry is read-only in this state",
+                                   "ILLEGAL_TRANSITION")
             if actor != revision["author_id"]:
                 raise ContextError(403, "Telemetry requires the author", "FORBIDDEN_ROLE")
-            fields = self._telemetry_payload(body, revision)
+            fields = self._telemetry_payload(db, customer, body, revision)
             existing = db.execute(
                 "SELECT 1 FROM telemetry_assessments WHERE revision_id=? AND data_component=? "
                 "AND log_source_ref=?", (revision["id"], fields["data_component"],
@@ -1737,6 +1828,18 @@ class HypothesisStudio:
             revision = self._revision_row(db, customer, hypothesis["id"], reference)
             if hypothesis["current_revision_id"] != revision["id"]:
                 raise ContextError(409, "Revision is not current", "STALE_STATE")
+            state = hypothesis["state"]
+            if state in RUBRIC_CLOSED_STATES:
+                raise ContextError(409, "Rubric is read-only in this state",
+                                   "ILLEGAL_TRANSITION")
+            if state == "UNDER_REVIEW":
+                # Spec: a reviewer writes the overriding rubric while the revision
+                # is under review; the author may not move the bar there.
+                if actor == revision["author_id"]:
+                    raise ContextError(409, "The author may not write the rubric under review",
+                                       "ILLEGAL_TRANSITION")
+            elif actor != revision["author_id"]:
+                raise ContextError(403, "Rubric requires the author", "FORBIDDEN_ROLE")
             fields = self._rubric_payload(body, db, revision, actor)
             db.execute(
                 "INSERT INTO rubric_assessments(id,hypothesis_id,revision_id,customer_id,"

@@ -67,6 +67,8 @@ class StudioFixture(unittest.TestCase):
             self.registry.set_grant("admin", customer, "analyst_b", True)
         self._seeded_environment = set()
         self._qualified = set()
+        self._inventory = {}
+        self.assessments = True
 
     def ensure_environment(self, customer):
         if customer in self._seeded_environment:
@@ -82,6 +84,45 @@ class StudioFixture(unittest.TestCase):
             "status": "AUTHORIZED", "allowed_actions": ["query"],
             "valid_from": "2026-11-01", "valid_until": "2027-11-01",
             "environment_revision_id": environment["id"]})
+        # The inventory revision exists before the first snapshot: a late one would
+        # legitimately change the local-context digest (STALE_LOCAL_CONTEXT).
+        self.ensure_inventory(customer)
+
+    def ensure_inventory(self, customer, status="VERIFIED"):
+        """One synthetic inventory revision per customer, so telemetry can cite it."""
+        if customer in self._inventory:
+            return self._inventory[customer]
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            row = db.execute("SELECT id FROM inventory_revisions WHERE customer_id=? "
+                             "ORDER BY revision DESC LIMIT 1", (customer,)).fetchone()
+            if row is not None:
+                revision_id = row[0]
+            else:
+                revision_id = str(uuid4())
+                db.execute(
+                    "INSERT INTO inventory_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (revision_id, customer, 1, status, "Synthetic inventory fixture",
+                     "sha256:synthetic-inventory", FIXED_NOW.isoformat(), "analyst_a",
+                     FIXED_NOW.isoformat() if status == "VERIFIED" else None,
+                     "admin2" if status == "VERIFIED" else None,
+                     "Synthetic verification" if status == "VERIFIED" else None))
+        self._inventory[customer] = revision_id
+        return revision_id
+
+    def add_inventory(self, customer, status="DRAFT"):
+        """An extra synthetic inventory revision (a foreign one, or a draft)."""
+        revision_id = str(uuid4())
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            number = db.execute("SELECT coalesce(max(revision),0)+1 FROM inventory_revisions "
+                                "WHERE customer_id=?", (customer,)).fetchone()[0]
+            db.execute(
+                "INSERT INTO inventory_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (revision_id, customer, number, status, "Synthetic inventory fixture",
+                 "sha256:" + revision_id, FIXED_NOW.isoformat(), "analyst_a",
+                 FIXED_NOW.isoformat() if status == "VERIFIED" else None,
+                 "admin2" if status == "VERIFIED" else None,
+                 "Synthetic verification" if status == "VERIFIED" else None))
+        return revision_id
 
     def tearDown(self):
         self.folder.cleanup()
@@ -105,6 +146,8 @@ class StudioFixture(unittest.TestCase):
                                                        "origin_kind": "THREAT"},
                 "proposition_independent_lines": 1, "claim_review_state": "ACCEPTED",
             }
+            if not self.assessments:
+                item["assessment"] = None
             item["digest"] = digest("sha256:", {"claim_id": claim_id,
                                                 "proposition": item["proposition"]})
             items.append(item)
@@ -160,12 +203,13 @@ class StudioFixture(unittest.TestCase):
         revision = hypothesis["revision"]
         if revision["id"] in self._qualified:
             return
+        inventory_id = self.ensure_inventory(self.a)
         for component in revision["data_components"]:
             self.studio.create_telemetry(actor, self.a, hypothesis["id"], revision["id"], {
                 "data_component": component, "log_source_ref": "synthetic:log-source",
                 "visibility": "4", "device_completeness": "4", "field_completeness": "4",
                 "timeliness": "4", "parsing_consistency": "4", "retention": "4",
-                "retention_days": 365, "inventory_revision_id": str(uuid4()),
+                "retention_days": 365, "inventory_revision_id": inventory_id,
                 "evidence_ref": "synthetic:telemetry-evidence"})
         self.studio.create_rubric(actor, self.a, hypothesis["id"], revision["id"], {
             "specificity": 3, "testability": 3, "falsifiability": 3, "relevance": 3,
@@ -644,6 +688,8 @@ class IsolationAndRecordTests(StudioFixture):
             self.create(claim_ids=[str(uuid4())])
         self.assertEqual((refused.exception.status, refused.exception.reason),
                          (422, "GATES_BLOCKED"))
+        self.assertEqual(refused.exception.gate_codes, ["REF_CLAIM_UNKNOWN"])
+        self.assertEqual(refused.exception.field, "/revision/claim_ids")
         with closing(sqlite3.connect(self.root / "context.db")) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM hypotheses").fetchone()[0], 0)
 

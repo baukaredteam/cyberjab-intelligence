@@ -300,12 +300,16 @@ class GateEngineTests(unittest.TestCase):
                           "detail_code": "TELEMETRY_VISIBILITY_ZERO"})
 
     def test_credibility(self):
-        data = baseline(); data["refs"]["evidence"][0]["source_reliability"] = "F"
+        data = baseline()
+        item = data["refs"]["evidence"][0]
+        item["source_reliability"] = "F"; item["information_credibility"] = "3"
+        self.assertEqual(by_gate(compute(data), "CREDIBILITY_UNKNOWN")["verdict"], "PASS")
+        item["information_credibility"] = "6"
         self.assertEqual(by_gate(compute(data), "CREDIBILITY_UNKNOWN"),
                          {"gate_code": "CREDIBILITY_UNKNOWN", "verdict": "CAVEAT",
                           "detail_code": "CREDIBILITY_F6"})
-        data = baseline(); data["refs"]["evidence"][0]["information_credibility"] = "6"
-        self.assertEqual(by_gate(compute(data), "CREDIBILITY_UNKNOWN")["detail_code"], "CREDIBILITY_F6")
+        item["source_reliability"] = "B"
+        self.assertEqual(by_gate(compute(data), "CREDIBILITY_UNKNOWN")["verdict"], "PASS")
         data = baseline(); data["refs"]["evidence"][0]["contradicted"] = True
         self.assertEqual(by_gate(compute(data), "CREDIBILITY_UNKNOWN")["detail_code"],
                          "CREDIBILITY_CONTRADICTED")
@@ -401,6 +405,78 @@ class GateEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GateReworkTests(unittest.TestCase):
+    """CTI-67 rework contracts: P1-1, P1-4, P1-5, P2-6, P2-9, P2-10, P3-13."""
+
+    maxDiff = None
+
+    def test_egress_name_matches_the_legal_form_core(self):
+        # display_name "Acme Corporation", payload only says "Acme": the core is
+        # four characters, so it is compared.
+        payload = {"claims": [{"proposition": {"object_value": "Acme and partners"}}]}
+        self.assertEqual(scan_egress_payload(payload, {"CUSTOMER_NAME": ["Acme Corporation"]}),
+                         "PAYLOAD_CONTAINS_CUSTOMER_NAME")
+
+    def test_egress_name_ignores_format_characters_and_width(self):
+        for value in ("A\u200bcme", "\uff21\uff43\uff4d\uff45  \uff23\uff4f\uff52\uff50",
+                      "ACME\u00a0CORP\u200dORATION"):
+            payload = {"claims": [{"proposition": {"object_value": value}}]}
+            self.assertEqual(
+                scan_egress_payload(payload, {"CUSTOMER_NAME": ["acme corporation"]}),
+                "PAYLOAD_CONTAINS_CUSTOMER_NAME", repr(value))
+
+    def test_egress_name_skips_a_short_core(self):
+        self.assertIsNone(scan_egress_payload({"v": "ab world"},
+                                              {"CUSTOMER_NAME": ["AB LLC"]}))
+
+    def test_egress_other_kinds_fold_without_legal_forms(self):
+        self.assertEqual(scan_egress_payload({"v": "SECOPS@Example.COM"},
+                                             {"CONTACT": ["secops@example.com"]}),
+                         "PAYLOAD_CONTAINS_CONTACT")
+        self.assertIsNone(scan_egress_payload({"v": "ltd"}, {"CUSTOMER_NAME": ["Acme Ltd"]}))
+
+    def test_telemetry_unevidenced_checks_every_non_unknown_score(self):
+        data = baseline()
+        data["telemetry"][0].update(visibility="4", retention="UNKNOWN",
+                                    inventory_revision_id=None, evidence_ref=None)
+        self.assertEqual(by_gate(compute(data), "TELEMETRY_UNEVIDENCED"),
+                         {"gate_code": "TELEMETRY_UNEVIDENCED", "verdict": "BLOCKED",
+                          "detail_code": "TELEMETRY_SCORE_WITHOUT_EVIDENCE"})
+
+    def test_telemetry_no_go_only_counts_required_components(self):
+        data = baseline()
+        data["telemetry"].append({
+            "data_component": "Optional Comp", "log_source_ref": "ls-9",
+            "visibility": "0", "device_completeness": "4", "field_completeness": "4",
+            "timeliness": "4", "parsing_consistency": "4", "retention": "4",
+            "inventory_revision_id": "inv-1", "evidence_ref": "ev-9"})
+        self.assertEqual(by_gate(compute(data), "TELEMETRY_NO_GO")["verdict"], "PASS")
+        data["telemetry"][0]["visibility"] = "0"
+        self.assertEqual(by_gate(compute(data), "TELEMETRY_NO_GO"),
+                         {"gate_code": "TELEMETRY_NO_GO", "verdict": "DATA_GAP",
+                          "detail_code": "TELEMETRY_VISIBILITY_ZERO"})
+
+    def test_relevance_missing_assessment_is_unknown(self):
+        data = baseline()
+        data["context_ref"] = {"assessment_overall": None, "applicability": "MATCHED"}
+        self.assertEqual(by_gate(compute(data), "RELEVANCE_NOT_MATCHED"),
+                         {"gate_code": "RELEVANCE_NOT_MATCHED", "verdict": "CAVEAT",
+                          "detail_code": "RELEVANCE_UNKNOWN"})
+        data = baseline()
+        data["context_ref"] = {"assessment_overall": "MATCHED"}
+        self.assertEqual(by_gate(compute(data), "RELEVANCE_NOT_MATCHED")["detail_code"],
+                         "RELEVANCE_UNKNOWN")
+
+    def test_ttp_digest_is_not_compared_with_itself(self):
+        data = baseline()
+        data["revision"]["basis_ttp_digest"] = "sha256:ttp"
+        data["refs"].pop("ttp_digest_current", None)
+        self.assertEqual(by_gate(compute(data), "EVIDENCE_DIGEST_MISMATCH")["verdict"], "PASS")
+        data["refs"]["bundle_digest_current"] = "sha256:changed"
+        self.assertEqual(by_gate(compute(data), "EVIDENCE_DIGEST_MISMATCH")["detail_code"],
+                         "DIGEST_BUNDLE_MISMATCH")
 
 
 class GateOrderingContractTests(unittest.TestCase):
