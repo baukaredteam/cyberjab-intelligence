@@ -13,6 +13,7 @@ the verdicts into the documented refusals.  ``EGRESS_IDENTIFIER_LEAK`` is a pure
 scan over the allowlisted egress payload and performs no model call.
 """
 from datetime import date, datetime
+import re
 import unicodedata
 
 GATE_ORDER = (
@@ -114,35 +115,97 @@ LEGAL_FORMS = frozenset((
     "ооо", "ао", "тоо", "llp", "llc", "inc", "corp", "corporation", "ltd", "jsc", "pjsc",
     "gmbh", "company", "group", "holding", "холдинг", "компания"))
 
+# Punctuation a token may carry at its edge while the word inside it is still the
+# legal form: "Acme, Inc." and "(LLC)" name the same suffix as "inc" and "llc".
+_TOKEN_EDGE_PUNCTUATION = ".,;:!?()[]{}\"'«»„“”‘’"
 
-def _name_forms(value):
-    """Folded name plus its legal-form-free core when that core is 4+ characters."""
-    folded = _fold(value)
-    if not folded:
-        return []
-    forms = [folded]
-    tokens = folded.split(" ")
-    changed = True
-    while changed and tokens:
-        changed = False
-        for form in LEGAL_FORMS:
-            if tokens and tokens[0] == form:
-                tokens.pop(0)
-                changed = True
-            if tokens and tokens[-1] == form:
-                tokens.pop()
-                changed = True
-    core = " ".join(tokens)
-    if core != folded and len(core) >= 4:
-        forms.append(core)
-    return forms
+# The Cyrillic letters that read as Latin ones when a name is copied from a
+# mixed-script document.  Deliberately short: the letters that show up in a
+# company name, not the whole confusables range.
+_HOMOGLYPHS = str.maketrans({
+    "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x",
+})
+
+# A needle this short is only trusted as a whole word: "AB" is a name, "AB" in
+# "ABc" is not.
+WORD_NEEDLE_MAX = 3
+
+_LEGAL_FORM_ALT = "|".join(sorted((re.escape(form) for form in LEGAL_FORMS),
+                                 key=len, reverse=True))
+_LEGAL_SEPARATOR = r"[\s,;:.\-]+"
+
+
+def _dehomoglyph(text):
+    """Fold the listed Cyrillic look-alikes onto their Latin reading."""
+    return text.translate(_HOMOGLYPHS)
+
+
+def _token_edge(token):
+    return token.strip(_TOKEN_EDGE_PUNCTUATION)
 
 
 def _needle_forms(kind, value):
-    if kind == "CUSTOMER_NAME":
-        return _name_forms(value)
+    """``(needle, mode)`` pairs for one configured identifier.
+
+    ``mode`` is ``substring`` (the historical comparison), ``word`` (the needle
+    must stand as a whole word) or ``legal_form`` (the name is nothing but legal
+    forms, so it only counts next to another legal form).
+    """
     folded = _fold(value)
-    return [folded] if folded else []
+    if not folded:
+        return []
+    if kind != "CUSTOMER_NAME":
+        return [(_dehomoglyph(folded), "substring")]
+    return _name_needles(folded)
+
+
+def _name_needles(folded):
+    """Name needles, derived after the legal forms are removed from the core.
+
+    The full folded name is compared as a substring.  The legal-form-free core
+    is compared too once it is at least two characters long; a needle of
+    ``WORD_NEEDLE_MAX`` characters or fewer must stand as a whole word, so
+    ``AB LLC`` catches the payload ``AB`` and ``AB testing`` but not ``ABc``.
+    Legal-form edges may carry punctuation ("Synthetic A, Inc."), and the
+    homoglyph fold runs here, after the core is cut, so a Cyrillic legal form
+    ("ООО") is still recognised as one.  A name of a single character yields no
+    needle at all: a one-letter matcher would flag ordinary prose, so that name
+    is documented as not protected by this scan.
+    """
+    tokens = [_token_edge(token) for token in folded.split(" ") if _token_edge(token)]
+    while tokens and tokens[0] in LEGAL_FORMS:
+        tokens.pop(0)
+    while tokens and tokens[-1] in LEGAL_FORMS:
+        tokens.pop()
+    core = " ".join(tokens)
+    pairs = []
+    if not core:
+        pairs.append((folded, "legal_form"))
+    elif core != folded:
+        pairs.append((core, "word" if len(core) <= WORD_NEEDLE_MAX else "substring"))
+        pairs.append((folded, "substring"))
+    else:
+        pairs.append((folded, "word" if len(folded) <= WORD_NEEDLE_MAX else "substring"))
+    cleaned = []
+    for needle, mode in pairs:
+        needle = _dehomoglyph(needle)
+        if len(needle) >= 2:
+            cleaned.append((needle, mode))
+    return cleaned
+
+
+def _needle_matches(needle, mode, values):
+    if mode == "substring":
+        return any(needle in value for value in values)
+    escaped = re.escape(needle)
+    if mode == "word":
+        pattern = r"(?<!\w)" + escaped + r"(?!\w)"
+    else:
+        pattern = (r"(?<!\w)(?:" + escaped + _LEGAL_SEPARATOR
+                   + r"(?:" + _LEGAL_FORM_ALT + r")|(?:" + _LEGAL_FORM_ALT + r")"
+                   + _LEGAL_SEPARATOR + escaped + r")(?!\w)")
+    return any(re.search(pattern, value) for value in values)
 
 
 def scan_egress_payload(payload, identifiers):
@@ -150,17 +213,18 @@ def scan_egress_payload(payload, identifiers):
 
     Walks every string leaf of the allowlisted payload and matches any configured
     identifier.  Both sides are folded the same way (NFKC, casefold, format
-    characters removed, whitespace collapsed) and a customer name also matches
-    its legal-form-free core once that core is at least four characters long.
-    Pure: no model, no socket.
+    characters removed, whitespace collapsed) and then read through the short
+    homoglyph table, so a Cyrillic letter in a copied name does not slip past.
+    A customer name also matches its legal-form-free core once that core is at
+    least two characters long.  Pure: no model, no socket.
     """
     needles = {}
     for kind, values in (identifiers or {}).items():
-        cleaned = []
+        pairs = set()
         for value in _as_list(values):
-            cleaned.extend(_needle_forms(kind, value))
-        if cleaned:
-            needles[kind] = sorted(set(cleaned))
+            pairs.update(_needle_forms(kind, value))
+        if pairs:
+            needles[kind] = sorted(pairs)
 
     strings = []
 
@@ -175,10 +239,10 @@ def scan_egress_payload(payload, identifiers):
             strings.append(node)
 
     walk(payload)
-    folded = [_fold(value) for value in strings]
+    folded = [_dehomoglyph(_fold(value)) for value in strings]
     for kind in EGRESS_KIND_ORDER:
-        for needle in needles.get(kind, []):
-            if any(needle in value for value in folded):
+        for needle, mode in needles.get(kind, []):
+            if _needle_matches(needle, mode, folded):
                 return "PAYLOAD_CONTAINS_" + kind
     return None
 

@@ -403,9 +403,6 @@ class GateEngineTests(unittest.TestCase):
                             verdict)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class GateReworkTests(unittest.TestCase):
     """CTI-67 rework contracts: P1-1, P1-4, P1-5, P2-6, P2-9, P2-10, P3-13."""
@@ -427,8 +424,14 @@ class GateReworkTests(unittest.TestCase):
                 scan_egress_payload(payload, {"CUSTOMER_NAME": ["acme corporation"]}),
                 "PAYLOAD_CONTAINS_CUSTOMER_NAME", repr(value))
 
-    def test_egress_name_skips_a_short_core(self):
-        self.assertIsNone(scan_egress_payload({"v": "ab world"},
+    def test_egress_short_core_matches_only_a_whole_word(self):
+        # The core of "AB LLC" is two characters and is compared; a needle that
+        # short is only trusted as a word.
+        for value in ("AB", "AB testing", "our AB team"):
+            self.assertEqual(scan_egress_payload({"v": value},
+                                                 {"CUSTOMER_NAME": ["AB LLC"]}),
+                             "PAYLOAD_CONTAINS_CUSTOMER_NAME", value)
+        self.assertIsNone(scan_egress_payload({"v": "ABc"},
                                               {"CUSTOMER_NAME": ["AB LLC"]}))
 
     def test_egress_other_kinds_fold_without_legal_forms(self):
@@ -506,3 +509,68 @@ class GateOrderingContractTests(unittest.TestCase):
             self.assertIn(gate, failed)
         order = [g for g in GATE_ORDER if g in failed]
         self.assertEqual(failed, order)
+
+
+class EgressMatcherReworkTests(unittest.TestCase):
+    """CTI-67 rework: punctuation, short names and homoglyphs in the egress scan."""
+
+    maxDiff = None
+
+    def assert_leak(self, name, value):
+        self.assertEqual(scan_egress_payload({"v": value}, {"CUSTOMER_NAME": [name]}),
+                         "PAYLOAD_CONTAINS_CUSTOMER_NAME", (name, value))
+
+    def assert_clean(self, name, value):
+        self.assertIsNone(scan_egress_payload({"v": value}, {"CUSTOMER_NAME": [name]}),
+                          (name, value))
+
+    def test_punctuated_legal_form_is_removed_before_the_core_is_compared(self):
+        # "Synthetic A, Inc." loses the punctuated "Inc." token, so the core is
+        # "synthetic a" and a proposition carrying only "Synthetic A" is a leak.
+        data = baseline()
+        data["egress"] = {"mode": "llm",
+                          "payload": {"claims": [{"proposition":
+                                                  {"object_value": "Synthetic A"}}]},
+                          "identifiers": {"CUSTOMER_NAME": ["Synthetic A, Inc."]}}
+        self.assertEqual(by_gate(compute(data), "EGRESS_IDENTIFIER_LEAK"),
+                         {"gate_code": "EGRESS_IDENTIFIER_LEAK", "verdict": "BLOCKED",
+                          "detail_code": "PAYLOAD_CONTAINS_CUSTOMER_NAME"})
+        self.assert_leak("Synthetic A, Inc.", "Synthetic A")
+        self.assert_leak("Acme, Inc.", "Acme")
+        self.assert_leak("(Acme) (LLC)", "Acme")
+
+    def test_short_core_is_compared_on_a_word_boundary(self):
+        self.assert_leak("AB LLC", "AB")
+        self.assert_leak("AB LLC", "AB testing")
+        self.assert_leak("ABC Group", "ABC")
+        self.assert_leak("AB LLC", "AB, a partner")
+        self.assert_clean("AB LLC", "ABc")
+        self.assert_clean("ABC Group", "ABCD")
+
+    def test_short_name_does_not_match_inside_a_longer_word(self):
+        self.assert_clean("IT", "with security events")
+        self.assert_leak("IT", "the IT team")
+
+    def test_a_legal_form_only_name_needs_another_legal_form(self):
+        # "Group" is nothing but a legal form: on its own it is an ordinary
+        # word, so only a company-looking phrase is a hit.
+        self.assert_clean("Group", "group")
+        self.assert_clean("Group", "our group is here")
+        self.assert_leak("Group", "Group LLC")
+        self.assert_leak("Group", "Acme Group, Inc.")
+
+    def test_cyrillic_homoglyph_in_the_payload_is_folded(self):
+        self.assert_leak("Synthetic A", "Synthetic \u0410")
+        self.assert_leak("Synthetic A", "synthetic \u0430")
+        self.assert_leak("Synthetic A", "Synth\u0435tic \u0410")
+        self.assert_leak("Synthetic \u0410", "Synthetic A")
+
+    def test_a_one_character_name_is_not_matched(self):
+        # Documented limitation: a one-letter customer name would flag ordinary
+        # prose, so the text matcher does not protect it.
+        self.assert_clean("A", "a cat")
+        self.assert_clean("A", "a")
+
+
+if __name__ == "__main__":
+    unittest.main()

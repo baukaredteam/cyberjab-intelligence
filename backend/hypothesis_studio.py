@@ -44,7 +44,7 @@ STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP", "UNDER_REVIEW", "APPROVED",
 OPEN_STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP", "UNDER_REVIEW", "APPROVED")
 REVISION_OPEN_STATES = ("DRAFT", "NEEDS_EVIDENCE", "DATA_GAP")
 TELEMETRY_OPEN_STATES = REVISION_OPEN_STATES
-RUBRIC_CLOSED_STATES = ("APPROVED", "ARCHIVED", "SUPERSEDED")
+RUBRIC_CLOSED_STATES = ("APPROVED", "REJECTED", "ARCHIVED", "SUPERSEDED")
 PYRAMID_LEVELS = ("TTP", "TOOL", "NETWORK_HOST_ARTIFACT", "DOMAIN", "IP", "HASH")
 CONFIDENCE_LEVELS = ("LOW", "MODERATE", "HIGH")
 REVIEW_DECISIONS = ("APPROVE", "REJECT", "REQUEST_EVIDENCE", "MARK_DATA_GAP")
@@ -182,9 +182,15 @@ def detail_field(detail_code, origin_kind=None):
 
 
 def gate_refusal(detail_code, detail, origin_kind=None, status=422,
-                 reason="GATES_BLOCKED"):
-    """One pre-gate refusal that still carries its detail code and pointer."""
-    error = ContextError(status, detail, reason, detail_field(detail_code, origin_kind))
+                 reason="GATES_BLOCKED", field=None):
+    """One pre-gate refusal that still carries its detail code and pointer.
+
+    ``field`` overrides the pointer dictionary where one detail code covers more
+    than one input: the pointer then names the input the refusal actually
+    blocked, not the first code that fired.
+    """
+    pointer = field if field is not None else detail_field(detail_code, origin_kind)
+    error = ContextError(status, detail, reason, pointer)
     error.gate_codes = [detail_code]
     return error
 
@@ -708,7 +714,8 @@ class HypothesisStudio:
                 return
             if not fields["coverage_gap_reason"]:
                 raise gate_refusal("BASIS_NO_CLAIM_NO_TTP",
-                                   "Claimless TTP hypothesis needs a coverage gap reason", origin)
+                                   "Claimless TTP hypothesis needs a coverage gap reason", origin,
+                                   field="/revision/coverage_gap_reason")
             return
         if claims:
             return
@@ -1675,9 +1682,12 @@ class HypothesisStudio:
         evidence = _optional_text(body.get("evidence_ref"), "evidence_ref", 200)
         scored = any(value != "UNKNOWN" for value in scores.values())
         if scored and (inventory is None or evidence is None):
+            # One detail code covers both inputs; the pointer names the one that
+            # is actually missing so the panel highlights the right field.
+            missing_field = ("/telemetry/inventory_revision_id" if inventory is None
+                             else "/telemetry/evidence_ref")
             error = ContextError(422, "A score needs an inventory revision and evidence",
-                                 "GATES_BLOCKED",
-                                 detail_field("TELEMETRY_SCORE_WITHOUT_EVIDENCE"))
+                                 "GATES_BLOCKED", missing_field)
             error.gate_codes = ["TELEMETRY_SCORE_WITHOUT_EVIDENCE"]
             raise error
         start = _iso_date(revision["time_bound_start"])
