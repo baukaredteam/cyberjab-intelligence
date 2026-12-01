@@ -13,7 +13,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from customer_context import CustomerContext, ContextError, SCHEMA
 from customer_registry import CustomerRegistry
@@ -65,6 +65,64 @@ class StudioFixture(unittest.TestCase):
             self.registry.set_grant("admin", customer, "admin2", True)
             self.registry.set_grant("admin", customer, "analyst_a", True)
             self.registry.set_grant("admin", customer, "analyst_b", True)
+        self._seeded_environment = set()
+        self._qualified = set()
+        self._inventory = {}
+        self.assessments = True
+
+    def ensure_environment(self, customer):
+        if customer in self._seeded_environment:
+            return
+        self._seeded_environment.add(customer)
+        environment = self.studio.create_environment("admin2", customer, {
+            "environment_type": "HYBRID", "retention_days": 365,
+            "roe_reference": "ROE-2026-01", "escalation_owner": "soc-lead",
+            "data_class": "SYNTHETIC",
+            "data_handling": {"egress_allowed": False, "allowed_fields": [],
+                              "residency": "KZ"}})
+        self.studio.create_authorization("admin2", customer, {
+            "status": "AUTHORIZED", "allowed_actions": ["query"],
+            "valid_from": "2026-11-01", "valid_until": "2027-11-01",
+            "environment_revision_id": environment["id"]})
+        # The inventory revision exists before the first snapshot: a late one would
+        # legitimately change the local-context digest (STALE_LOCAL_CONTEXT).
+        self.ensure_inventory(customer)
+
+    def ensure_inventory(self, customer, status="VERIFIED"):
+        """One synthetic inventory revision per customer, so telemetry can cite it."""
+        if customer in self._inventory:
+            return self._inventory[customer]
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            row = db.execute("SELECT id FROM inventory_revisions WHERE customer_id=? "
+                             "ORDER BY revision DESC LIMIT 1", (customer,)).fetchone()
+            if row is not None:
+                revision_id = row[0]
+            else:
+                revision_id = str(uuid4())
+                db.execute(
+                    "INSERT INTO inventory_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (revision_id, customer, 1, status, "Synthetic inventory fixture",
+                     "sha256:synthetic-inventory", FIXED_NOW.isoformat(), "analyst_a",
+                     FIXED_NOW.isoformat() if status == "VERIFIED" else None,
+                     "admin2" if status == "VERIFIED" else None,
+                     "Synthetic verification" if status == "VERIFIED" else None))
+        self._inventory[customer] = revision_id
+        return revision_id
+
+    def add_inventory(self, customer, status="DRAFT"):
+        """An extra synthetic inventory revision (a foreign one, or a draft)."""
+        revision_id = str(uuid4())
+        with closing(sqlite3.connect(self.root / "context.db")) as db, db:
+            number = db.execute("SELECT coalesce(max(revision),0)+1 FROM inventory_revisions "
+                                "WHERE customer_id=?", (customer,)).fetchone()[0]
+            db.execute(
+                "INSERT INTO inventory_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (revision_id, customer, number, status, "Synthetic inventory fixture",
+                 "sha256:" + revision_id, FIXED_NOW.isoformat(), "analyst_a",
+                 FIXED_NOW.isoformat() if status == "VERIFIED" else None,
+                 "admin2" if status == "VERIFIED" else None,
+                 "Synthetic verification" if status == "VERIFIED" else None))
+        return revision_id
 
     def tearDown(self):
         self.folder.cleanup()
@@ -75,18 +133,21 @@ class StudioFixture(unittest.TestCase):
             if claim_id not in self.propositions:
                 missing.append({"claim_id": claim_id, "reason": "UNKNOWN"})
                 continue
+            stable = lambda tag: str(uuid5(NAMESPACE_URL, "m5:" + claim_id + ":" + tag))
             item = {
                 "claim_id": claim_id,
-                "evidence_record_id": str(uuid4()),
+                "evidence_record_id": stable("evidence"),
                 "proposition": self.propositions[claim_id],
-                "assessment": {"id": str(uuid4()), "version": 2, "source_reliability": "B",
+                "assessment": {"id": stable("assessment"), "version": 2, "source_reliability": "B",
                                "information_credibility": "3", "analyst_confidence": "MODERATE",
                                "review_state": "ACCEPTED", "origin_changed": False},
-                "assessment_state": "RATED", "origin": {"origin_id": str(uuid4()),
+                "assessment_state": "RATED", "origin": {"origin_id": stable("origin"),
                                                        "origin_key": "threadlinqs:THREAT:TL-2026-0001",
                                                        "origin_kind": "THREAT"},
                 "proposition_independent_lines": 1, "claim_review_state": "ACCEPTED",
             }
+            if not self.assessments:
+                item["assessment"] = None
             item["digest"] = digest("sha256:", {"claim_id": claim_id,
                                                 "proposition": item["proposition"]})
             items.append(item)
@@ -112,12 +173,13 @@ class StudioFixture(unittest.TestCase):
             "confidence": {"level": "MODERATE", "rationale": "One accepted claim"},
             "scope": {"environment": "M365 tenant", "exclusions": ["Break-glass accounts"]},
             "claim_ids": [self.claim_a], "pir_revision_id": None,
-            "research_references": [], "coverage_gap_reason": None, "risk_reference": None,
+            "research_references": [], "coverage_gap_reason": None, "risk_reference": "RISK-2026-01",
         }
         values.update(changes)
         return values
 
     def create(self, actor="analyst_a", customer=None, **changes):
+        self.ensure_environment(customer or self.a)
         payload = {"origin_kind": "TTP_DRIVEN", "trigger_type": "CTI",
                    "trigger_ref": "TL-2026-0001", "campaign_label": "oauth-abuse"}
         for key in ("origin_kind", "trigger_type", "trigger_ref", "campaign_label"):
@@ -130,7 +192,35 @@ class StudioFixture(unittest.TestCase):
         return {"expected_state_version": hypothesis["state_version"],
                 "expected_revision_digest": digest or hypothesis["revision"]["revision_digest"]}
 
+    def qualify(self, hypothesis, actor="analyst_a"):
+        """Seed the minimum valid telemetry and rubric the SUBMIT gates require.
+
+        M5.2 evaluates TELEMETRY_MISSING and RUBRIC_BELOW_THRESHOLD, so a
+        lifecycle fixture that expects SUBMIT/APPROVE to succeed must carry one
+        assessed row per required data component and an ANALYST rubric above
+        the threshold.  Never relaxed by the gates themselves.
+        """
+        revision = hypothesis["revision"]
+        if revision["id"] in self._qualified:
+            return
+        inventory_id = self.ensure_inventory(self.a)
+        for component in revision["data_components"]:
+            self.studio.create_telemetry(actor, self.a, hypothesis["id"], revision["id"], {
+                "data_component": component, "log_source_ref": "synthetic:log-source",
+                "visibility": "4", "device_completeness": "4", "field_completeness": "4",
+                "timeliness": "4", "parsing_consistency": "4", "retention": "4",
+                "retention_days": 365, "inventory_revision_id": inventory_id,
+                "evidence_ref": "synthetic:telemetry-evidence"})
+        self.studio.create_rubric(actor, self.a, hypothesis["id"], revision["id"], {
+            "specificity": 3, "testability": 3, "falsifiability": 3, "relevance": 3,
+            "pyramid_level_score": 3,
+            "explanation": {field: "Synthetic analyst rationale"
+                            for field in ("specificity", "testability", "falsifiability",
+                                          "relevance", "pyramid_level_score")}})
+        self._qualified.add(revision["id"])
+
     def submit(self, hypothesis, actor="analyst_a"):
+        self.qualify(hypothesis, actor)
         body = self.transition_body(hypothesis)
         return self.studio.submit(actor, self.a, hypothesis["id"],
                                   hypothesis["current_revision_id"], body)
@@ -267,7 +357,9 @@ class LifecycleTests(StudioFixture):
         return self.studio.get_hypothesis("analyst_a", customer or self.a, hypothesis_id)
 
     def approve(self, hypothesis, actor="analyst_b", **changes):
-        body = {"decision": "APPROVE"}
+        body = {"decision": "APPROVE",
+                "caveat_acknowledgements": ["RELEVANCE_UNKNOWN",
+                                            "PIR_INACTIVE_RISK_BASIS"]}
         body.update(self.transition_body(hypothesis))
         body.update(changes)
         return self.studio.review(actor, self.a, hypothesis["id"],
@@ -596,6 +688,8 @@ class IsolationAndRecordTests(StudioFixture):
             self.create(claim_ids=[str(uuid4())])
         self.assertEqual((refused.exception.status, refused.exception.reason),
                          (422, "GATES_BLOCKED"))
+        self.assertEqual(refused.exception.gate_codes, ["REF_CLAIM_UNKNOWN"])
+        self.assertEqual(refused.exception.field, "/revision/claim_ids")
         with closing(sqlite3.connect(self.root / "context.db")) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM hypotheses").fetchone()[0], 0)
 

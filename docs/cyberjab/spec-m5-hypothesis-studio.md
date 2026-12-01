@@ -2064,7 +2064,7 @@ Gate detail codes map to one message, one field or panel, and one focus target:
 | `SMART_RETENTION_UNKNOWN` | "The customer retention is unknown; the window cannot be confirmed." | SMART | retention link |
 | `SMART_ATTACK_MISSING` | "At least one ATT&CK technique is required." | Authoring | technique field |
 | `SMART_DATA_COMPONENT_MISSING` | "At least one data component is required." | Authoring | data-component field |
-| `BASIS_NO_CLAIM_NO_TTP` | "A TTP hypothesis needs a technique reference." | Trigger | technique list |
+| `BASIS_NO_CLAIM_NO_TTP` | "A TTP hypothesis needs a technique reference." | Trigger | technique list, or — for a claimless `TTP_DRIVEN` body without a gap reason — the `coverage_gap_reason` input (`/revision/coverage_gap_reason`) |
 | `BASIS_NO_REFERENCE` | "A hypothesis needs a claim, TTP or risk reference." | Trigger | claim selector |
 | `REF_CLAIM_UNKNOWN` | "A cited claim is not in this snapshot." | Evidence | claim ref |
 | `REF_ASSESSMENT_UNKNOWN` | "A cited assessment is not in this snapshot." | Evidence | claim ref |
@@ -2091,7 +2091,7 @@ Gate detail codes map to one message, one field or panel, and one focus target:
 | `PAYLOAD_CONTAINS_CUSTOMER_ID` | "The payload contains a customer id and was not sent." | Trigger | PIR/claim field |
 | `PAYLOAD_CONTAINS_ENVIRONMENT_VALUE` | "The payload contains an environment value and was not sent." | Trigger | claim field |
 | `PAYLOAD_CONTAINS_ROE` | "The payload contains a rules-of-engagement reference and was not sent." | Trigger | claim field |
-| `TELEMETRY_SCORE_WITHOUT_EVIDENCE` | "A score needs an inventory revision and evidence." | Telemetry | first scored row |
+| `TELEMETRY_SCORE_WITHOUT_EVIDENCE` | "A score needs an inventory revision and evidence." | Telemetry | the missing input of the first scored row: `/telemetry/inventory_revision_id` or `/telemetry/evidence_ref` |
 | `TELEMETRY_COMPONENT_MISSING` | "A required component has no assessment." | Telemetry | first missing row |
 | `TELEMETRY_COMPONENT_UNKNOWN` | "A required component is unknown." | Telemetry | first unknown row |
 | `TELEMETRY_VISIBILITY_ZERO` | "A required component has no visibility." | Telemetry | zero row |
