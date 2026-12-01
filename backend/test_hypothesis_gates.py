@@ -559,6 +559,49 @@ class EgressMatcherReworkTests(unittest.TestCase):
         self.assert_leak("Group", "Group LLC")
         self.assert_leak("Group", "Acme Group, Inc.")
 
+    def test_a_legal_form_only_name_matches_itself(self):
+        # CTI-67 F1: a name made only of legal forms has no core to fall back
+        # on, so the whole phrase is the needle and a client called "Group LLC"
+        # is caught when the payload repeats it.
+        self.assert_leak("Group LLC", "Group LLC")
+        self.assert_leak("Holding Company", "Holding Company")
+        self.assert_leak("Group LLC", "group llc")
+        # A Cyrillic legal form is still a legal form after the homoglyph fold.
+        self.assert_leak("\u041e\u041e\u041e", "\u041e\u041e\u041e Acme")
+        # The ordinary-word forms stay prose on their own.
+        self.assert_clean("Group", "group")
+        self.assert_clean("Group LLC", "group")
+
+    def test_punctuated_separators_are_normalised_before_the_core(self):
+        # CTI-67 F2: the punctuation a name is copied with must not hide it.
+        for name in ("ACME, L.L.C.", "Acme I.N.C.", "Acme - LLC", "Acme\u2013LLC",
+                     "Acme-Inc", "Acme,Inc.", "Acme / LLC", "Acme & LLC"):
+            self.assert_leak(name, "Acme")
+
+    def test_a_short_name_is_matched_in_its_own_case(self):
+        # CTI-67 F3: "IT" is a realistic customer; "It is likely" is prose.
+        self.assert_clean("IT", "It is likely")
+        self.assert_leak("IT", "IT department")
+        self.assert_leak("AB", "AB")
+        self.assert_clean("AB", "ABc")
+
+    def test_a_token_boundary_is_not_an_underscore(self):
+        # CTI-67 F4: "AB" in "AB_test" is the customer token.
+        self.assert_leak("AB", "AB_test")
+        self.assert_leak("AB", "AB_test failed")
+        self.assert_clean("AB", "ABc_test")
+
+    def test_the_gate_refuses_a_legal_form_only_or_punctuated_name(self):
+        for name, value in (("Group LLC", "Group LLC"), ("ACME, L.L.C.", "Acme")):
+            data = baseline()
+            data["egress"] = {
+                "mode": "llm",
+                "payload": {"claims": [{"proposition": {"object_value": value}}]},
+                "identifiers": {"CUSTOMER_NAME": [name]}}
+            self.assertEqual(by_gate(compute(data), "EGRESS_IDENTIFIER_LEAK"),
+                             {"gate_code": "EGRESS_IDENTIFIER_LEAK", "verdict": "BLOCKED",
+                              "detail_code": "PAYLOAD_CONTAINS_CUSTOMER_NAME"}, name)
+
     def test_cyrillic_homoglyph_in_the_payload_is_folded(self):
         self.assert_leak("Synthetic A", "Synthetic \u0410")
         self.assert_leak("Synthetic A", "synthetic \u0430")

@@ -115,25 +115,36 @@ LEGAL_FORMS = frozenset((
     "ооо", "ао", "тоо", "llp", "llc", "inc", "corp", "corporation", "ltd", "jsc", "pjsc",
     "gmbh", "company", "group", "holding", "холдинг", "компания"))
 
-# Punctuation a token may carry at its edge while the word inside it is still the
-# legal form: "Acme, Inc." and "(LLC)" name the same suffix as "inc" and "llc".
-_TOKEN_EDGE_PUNCTUATION = ".,;:!?()[]{}\"'«»„“”‘’"
+# Legal forms that are also ordinary words of a company name.  "Group" on its
+# own is prose ("our group is here"), so such a token counts only next to
+# another legal form; the abbreviations below are not words in either language
+# and stand on their own.
+LEGAL_FORM_WORDS = frozenset((
+    "group", "company", "holding", "corporation", "холдинг", "компания"))
 
 # The Cyrillic letters that read as Latin ones when a name is copied from a
 # mixed-script document.  Deliberately short: the letters that show up in a
-# company name, not the whole confusables range.
+# company name, not the whole confusables range.  The upper-case entries matter
+# because a name keeps its case while short needles are compared.
 _HOMOGLYPHS = str.maketrans({
     "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o",
     "р": "p", "с": "c", "т": "t", "у": "y", "х": "x",
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O",
+    "Р": "P", "С": "C", "Т": "T", "У": "Y", "Х": "X",
 })
 
-# A needle this short is only trusted as a whole word: "AB" is a name, "AB" in
-# "ABc" is not.
+# A needle this short is only trusted as a whole token, and only in the case it
+# was written in: "IT" is a customer, "It is likely" is prose.  A name of a
+# single character yields no needle at all.
 WORD_NEEDLE_MAX = 3
 
-_LEGAL_FORM_ALT = "|".join(sorted((re.escape(form) for form in LEGAL_FORMS),
-                                 key=len, reverse=True))
-_LEGAL_SEPARATOR = r"[\s,;:.\-]+"
+# Characters that separate the words of a name in a payload.  A name is copied
+# as "ACME, L.L.C." as often as "Acme LLC", so dashes, slashes, the ampersand
+# and the rest read as a space before the tokens are compared.
+_NAME_SEPARATORS = re.compile(
+    "[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\\-/_\\\\&+,;:!?()\\[\\]{}"
+    "\"'«»„“”‘’_.~|]+")
+_WORD_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def _dehomoglyph(text):
@@ -141,71 +152,150 @@ def _dehomoglyph(text):
     return text.translate(_HOMOGLYPHS)
 
 
-def _token_edge(token):
-    return token.strip(_TOKEN_EDGE_PUNCTUATION)
+def _drop_abbreviation_dots(text):
+    """``L.L.C.`` reads ``LLC`` and ``Inc.`` reads ``Inc``; ``Acme.LLC`` keeps it.
+
+    A dot between two short segments is the dotted form of an abbreviation that
+    has no dots; a dot that closes a word is its abbreviation point.  Any other
+    dot separates two words and is left for the separator pass.
+    """
+    out = []
+    run = 0
+    for index, char in enumerate(text):
+        if char == ".":
+            following = text[index + 1] if index + 1 < len(text) else ""
+            if 0 < run <= 2 and following.isalnum():
+                run = 0
+                continue
+            if 0 < run <= 4 and not (following and following.isalnum()):
+                run = 0
+                continue
+        out.append(char)
+        run = run + 1 if char.isalnum() else 0
+    return "".join(out)
+
+
+def _harden(value, casefold=True):
+    """The comparable form of a name: NFKC, no format characters, one spelling.
+
+    Case is folded for comparison and kept for the case-sensitive short needles.
+    Dehomoglyphing runs after the fold, so a Cyrillic legal form is still read as
+    one, and the homoglyph table covers both cases because the cased form skips
+    the fold.
+    """
+    text = unicodedata.normalize("NFKC", str(value))
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    if casefold:
+        text = text.casefold()
+    text = _dehomoglyph(text)
+    text = _drop_abbreviation_dots(text)
+    return " ".join(_NAME_SEPARATORS.sub(" ", text).split())
+
+
+_LEGAL_FORMS_HARDENED = frozenset(_dehomoglyph(form) for form in LEGAL_FORMS)
+_LEGAL_FORM_WORDS_HARDENED = frozenset(_dehomoglyph(word) for word in LEGAL_FORM_WORDS)
 
 
 def _needle_forms(kind, value):
-    """``(needle, mode)`` pairs for one configured identifier.
+    """``(mode, value, cased)`` needles for one configured identifier.
 
-    ``mode`` is ``substring`` (the historical comparison), ``word`` (the needle
-    must stand as a whole word) or ``legal_form`` (the name is nothing but legal
-    forms, so it only counts next to another legal form).
+    ``mode`` is ``substring`` (the historical comparison), ``word`` (one token,
+    case-sensitive while it is short), ``phrase`` (a run of tokens) or
+    ``legal_form`` (the name is nothing but an ordinary-word legal form, so it
+    only counts next to another legal form).
     """
-    folded = _fold(value)
-    if not folded:
-        return []
     if kind != "CUSTOMER_NAME":
-        return [(_dehomoglyph(folded), "substring")]
-    return _name_needles(folded)
+        folded = _fold(value)
+        return [("substring", _dehomoglyph(folded), None)] if folded else []
+    return _name_needles(value)
 
 
-def _name_needles(folded):
-    """Name needles, derived after the legal forms are removed from the core.
+def _name_needles(value):
+    """Name needles, derived after the legal forms are removed from the edges.
 
-    The full folded name is compared as a substring.  The legal-form-free core
-    is compared too once it is at least two characters long; a needle of
-    ``WORD_NEEDLE_MAX`` characters or fewer must stand as a whole word, so
-    ``AB LLC`` catches the payload ``AB`` and ``AB testing`` but not ``ABc``.
-    Legal-form edges may carry punctuation ("Synthetic A, Inc."), and the
-    homoglyph fold runs here, after the core is cut, so a Cyrillic legal form
-    ("ООО") is still recognised as one.  A name of a single character yields no
-    needle at all: a one-letter matcher would flag ordinary prose, so that name
-    is documented as not protected by this scan.
+    The full hardened name is compared as a substring.  The legal-form-free core
+    is compared too once it is at least two characters long; a core of
+    ``WORD_NEEDLE_MAX`` characters or fewer must stand as a whole token in its
+    own case, so ``AB LLC`` catches ``AB`` and ``AB_test`` but not ``ABc``, and
+    ``IT`` catches ``IT department`` but not ``It is likely``.  A name that is
+    nothing but legal forms keeps the whole phrase (``Group LLC``) or, for a
+    single unambiguous form, the token itself (``ООО``); a single ordinary-word
+    form (``Group``) stays prose.  A one-character name yields no needle: a
+    one-letter matcher would flag ordinary text, so that name is documented as
+    not protected by this scan.
     """
-    tokens = [_token_edge(token) for token in folded.split(" ") if _token_edge(token)]
-    while tokens and tokens[0] in LEGAL_FORMS:
-        tokens.pop(0)
-    while tokens and tokens[-1] in LEGAL_FORMS:
-        tokens.pop()
-    core = " ".join(tokens)
-    pairs = []
+    folded = _harden(value)
+    tokens = _WORD_TOKEN.findall(folded)
+    if not tokens:
+        return []
+    cased_tokens = _WORD_TOKEN.findall(_harden(value, casefold=False))
+    if len(cased_tokens) != len(tokens):
+        cased_tokens = list(tokens)
+
+    start, end = 0, len(tokens)
+    while start < end and tokens[start] in _LEGAL_FORMS_HARDENED:
+        start += 1
+    while end > start and tokens[end - 1] in _LEGAL_FORMS_HARDENED:
+        end -= 1
+    core = tuple(tokens[start:end])
+    cased_core = tuple(cased_tokens[start:end])
+
     if not core:
-        pairs.append((folded, "legal_form"))
-    elif core != folded:
-        pairs.append((core, "word" if len(core) <= WORD_NEEDLE_MAX else "substring"))
-        pairs.append((folded, "substring"))
+        if len(tokens) == 1:
+            mode = "legal_form" if tokens[0] in _LEGAL_FORM_WORDS_HARDENED else "word"
+            return _decent_needles([(mode, (tokens[0],), (cased_tokens[0],))])
+        return _decent_needles([("phrase", tuple(tokens), tuple(cased_tokens))])
+
+    needles = []
+    core_text = " ".join(core)
+    if len(core) == 1 and len(core_text) <= WORD_NEEDLE_MAX:
+        needles.append(("word", core, cased_core))
     else:
-        pairs.append((folded, "word" if len(folded) <= WORD_NEEDLE_MAX else "substring"))
-    cleaned = []
-    for needle, mode in pairs:
-        needle = _dehomoglyph(needle)
-        if len(needle) >= 2:
-            cleaned.append((needle, mode))
-    return cleaned
+        needles.append(("substring", core_text, None))
+    full_text = " ".join(tokens)
+    if full_text != core_text:
+        needles.append(("substring", full_text, None))
+    return _decent_needles(needles)
 
 
-def _needle_matches(needle, mode, values):
+def _decent_needles(needles):
+    """Drop the needles too short to mean anything (a one-character name)."""
+    kept = []
+    for mode, value, cased in needles:
+        text = value if isinstance(value, str) else " ".join(value)
+        if len(text) >= 2:
+            kept.append((mode, value, cased))
+    return kept
+
+
+def _needle_matches(needle, view):
+    mode, value, cased = needle
     if mode == "substring":
-        return any(needle in value for value in values)
-    escaped = re.escape(needle)
+        return value in view["text"]
+    tokens = view["tokens"]
+    if mode == "phrase":
+        width = len(value)
+        return any(tuple(tokens[index:index + width]) == value
+                   for index in range(len(tokens) - width + 1))
     if mode == "word":
-        pattern = r"(?<!\w)" + escaped + r"(?!\w)"
-    else:
-        pattern = (r"(?<!\w)(?:" + escaped + _LEGAL_SEPARATOR
-                   + r"(?:" + _LEGAL_FORM_ALT + r")|(?:" + _LEGAL_FORM_ALT + r")"
-                   + _LEGAL_SEPARATOR + escaped + r")(?!\w)")
-    return any(re.search(pattern, value) for value in values)
+        if len(value[0]) <= WORD_NEEDLE_MAX:
+            return cased[0] in view["cased"]
+        return value[0] in tokens
+    for index, token in enumerate(tokens):
+        if token != value[0]:
+            continue
+        before = tokens[index - 1] if index else None
+        after = tokens[index + 1] if index + 1 < len(tokens) else None
+        if before in _LEGAL_FORMS_HARDENED or after in _LEGAL_FORMS_HARDENED:
+            return True
+    return False
+
+
+def _payload_view(value):
+    """The hardened, tokenised reading of one payload string."""
+    return {"text": _harden(value),
+            "tokens": _WORD_TOKEN.findall(_harden(value)),
+            "cased": _WORD_TOKEN.findall(_harden(value, casefold=False))}
 
 
 def scan_egress_payload(payload, identifiers):
@@ -213,10 +303,12 @@ def scan_egress_payload(payload, identifiers):
 
     Walks every string leaf of the allowlisted payload and matches any configured
     identifier.  Both sides are folded the same way (NFKC, casefold, format
-    characters removed, whitespace collapsed) and then read through the short
-    homoglyph table, so a Cyrillic letter in a copied name does not slip past.
-    A customer name also matches its legal-form-free core once that core is at
-    least two characters long.  Pure: no model, no socket.
+    characters removed, whitespace collapsed, listed homoglyphs read as Latin);
+    a customer name is additionally read with its punctuation separators and its
+    dotted abbreviations normalised, and compared by tokens so that ``AB_test``
+    and ``Acme-Inc`` are seen as two words.  A customer name also matches its
+    legal-form-free core once that core is at least two characters long.  Pure:
+    no model, no socket.
     """
     needles = {}
     for kind, values in (identifiers or {}).items():
@@ -224,7 +316,7 @@ def scan_egress_payload(payload, identifiers):
         for value in _as_list(values):
             pairs.update(_needle_forms(kind, value))
         if pairs:
-            needles[kind] = sorted(pairs)
+            needles[kind] = sorted(pairs, key=repr)
 
     strings = []
 
@@ -240,9 +332,16 @@ def scan_egress_payload(payload, identifiers):
 
     walk(payload)
     folded = [_dehomoglyph(_fold(value)) for value in strings]
+    views = None
     for kind in EGRESS_KIND_ORDER:
-        for needle, mode in needles.get(kind, []):
-            if _needle_matches(needle, mode, folded):
+        for needle in needles.get(kind, ()):
+            if kind == "CUSTOMER_NAME":
+                if views is None:
+                    views = [_payload_view(value) for value in strings]
+                hit = any(_needle_matches(needle, view) for view in views)
+            else:
+                hit = any(needle[1] in value for value in folded)
+            if hit:
                 return "PAYLOAD_CONTAINS_" + kind
     return None
 

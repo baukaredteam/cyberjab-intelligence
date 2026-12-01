@@ -521,6 +521,37 @@ class GatesHTTPTests(StudioFixture):
             self.assertEqual(listed.json()["total"], 0)
 
 
+    def test_create_refuses_a_legal_form_only_name(self):
+        # CTI-67 F1: "Group LLC" is only legal forms, so the whole phrase is the
+        # needle; repeating it in the payload is refused at CREATE.
+        named = self.registry.create("analyst_a", "Group LLC", "fixture D")["id"]
+        self.registry.set_grant("admin", named, "analyst_a", True)
+        self.registry.set_grant("admin", named, "admin2", True)
+        self.ensure_environment(named)
+        self.propositions[self.claim_a]["object_value"] = "Group LLC"
+        with self.client(egress="llm") as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % named,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["gate_codes"], ["PAYLOAD_CONTAINS_CUSTOMER_NAME"])
+            listed = client.get("/api/mssp/customers/%s/hypotheses" % named,
+                                headers=auth("analyst_a"))
+            self.assertEqual(listed.json()["total"], 0)
+
+    def test_create_refuses_a_dotted_abbreviation_name(self):
+        # CTI-67 F2: "ACME, L.L.C." is copied with punctuation and dotted
+        # abbreviations; the payload carrying only the core is still a leak.
+        named = self.registry.create("analyst_a", "ACME, L.L.C.", "fixture D")["id"]
+        self.registry.set_grant("admin", named, "analyst_a", True)
+        self.registry.set_grant("admin", named, "admin2", True)
+        self.ensure_environment(named)
+        self.propositions[self.claim_a]["object_value"] = "Acme"
+        with self.client(egress="llm") as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % named,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["gate_codes"], ["PAYLOAD_CONTAINS_CUSTOMER_NAME"])
+
 
 if __name__ == "__main__":
     unittest.main()
