@@ -552,6 +552,27 @@ class GatesHTTPTests(StudioFixture):
             self.assertEqual(refused.status_code, 422, refused.text)
             self.assertEqual(refused.json()["gate_codes"], ["PAYLOAD_CONTAINS_CUSTOMER_NAME"])
 
+    def test_create_refuses_a_dotted_second_segment_name(self):
+        # CTI-67 rework: a client called "IT" is caught when the payload carries
+        # "IT.Ops" -- the dot separates two words, it does not contract them.
+        named = self.registry.create("analyst_a", "IT", "fixture D")["id"]
+        self.registry.set_grant("admin", named, "analyst_a", True)
+        self.registry.set_grant("admin", named, "admin2", True)
+        self.ensure_environment(named)
+        self.propositions[self.claim_a]["object_value"] = "IT.Ops"
+        with self.client(egress="llm") as client:
+            refused = client.post("/api/mssp/customers/%s/hypotheses" % named,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["gate_codes"], ["PAYLOAD_CONTAINS_CUSTOMER_NAME"])
+            listed = client.get("/api/mssp/customers/%s/hypotheses" % named,
+                                headers=auth("analyst_a"))
+            self.assertEqual(listed.json()["total"], 0)
+        with self.client(egress="mock") as client:
+            created = client.post("/api/mssp/customers/%s/hypotheses" % named,
+                                  headers=auth("analyst_a"), json=self.payload())
+            self.assertEqual(created.status_code, 201, created.text)
+
 
 if __name__ == "__main__":
     unittest.main()

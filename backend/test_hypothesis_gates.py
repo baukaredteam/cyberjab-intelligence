@@ -575,7 +575,7 @@ class EgressMatcherReworkTests(unittest.TestCase):
     def test_punctuated_separators_are_normalised_before_the_core(self):
         # CTI-67 F2: the punctuation a name is copied with must not hide it.
         for name in ("ACME, L.L.C.", "Acme I.N.C.", "Acme - LLC", "Acme\u2013LLC",
-                     "Acme-Inc", "Acme,Inc.", "Acme / LLC", "Acme & LLC"):
+                     "Acme-Inc", "Acme,Inc.", "Acme / LLC", "Acme & LLC", "Acme.LLC"):
             self.assert_leak(name, "Acme")
 
     def test_a_short_name_is_matched_in_its_own_case(self):
@@ -607,6 +607,22 @@ class EgressMatcherReworkTests(unittest.TestCase):
         self.assert_leak("Synthetic A", "synthetic \u0430")
         self.assert_leak("Synthetic A", "Synth\u0435tic \u0410")
         self.assert_leak("Synthetic \u0410", "Synthetic A")
+
+    def test_a_short_name_survives_a_dotted_second_segment(self):
+        # CTI-67 rework: a dot only contracts a dotted abbreviation when the
+        # segment after it is one or two letters too.  "Ops" is longer, so the
+        # dot stays and the separator pass reads it as a space; dropping it
+        # instead glues the words into "itops" and loses the customer "IT".
+        self.assert_leak("IT", "IT.Ops")
+
+    def test_a_short_core_survives_a_dotted_legal_form(self):
+        self.assert_leak("IT LLC", "IT.LLC")
+
+    def test_a_two_letter_name_survives_dotted_payload_punctuation(self):
+        self.assert_leak("AB", "AB.Test")
+
+    def test_a_short_core_survives_a_dotted_legal_form_on_the_right(self):
+        self.assert_leak("AB LLC", "AB.LLC")
 
     def test_a_one_character_name_is_not_matched(self):
         # Documented limitation: a one-letter customer name would flag ordinary
