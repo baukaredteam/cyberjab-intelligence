@@ -52,7 +52,7 @@ $env:PGPASSWORD = '<cyberjab_app password from pgpass>'
 & "C:\Program Files\PostgreSQL\18\bin\psql.exe" -h localhost -U cyberjab_app -d cyberjab_dev -c "select has_table_privilege(current_user,'governance.audit_events','UPDATE');"
 ```
 
-Expected: `current_user = cyberjab_app`, PostgreSQL 18.x, a real query succeeds, and the privilege check returns `f`. The role check (`rolsuper = false`, `rolbypassrls = false`) is also enforced by application startup (ADR-003).
+Expected: `current_user = cyberjab_app`, PostgreSQL 18.x, a real query succeeds, and the privilege check returns `f`. The same role check (`rolsuper = false`, `rolbypassrls = false`, no table ownership) runs automatically at backend startup when `DATABASE_URL` is set (`assert_unprivileged_runtime_role`), and `/ready` reports database reachability.
 
 ## Network exposure
 

@@ -19,6 +19,8 @@ dev = [
   "httpx>=0.29.0",
   "ruff>=0.17.6",
   "mypy>=2.4.1",
+  "import-linter>=2.0",
+  "pip-audit>=2.7",
 ]
 
 [tool.uv]
@@ -40,3 +42,21 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 python_version = "3.11"
 strict = true
 warn_unreachable = true
+
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture: interfaces -> modules -> core"
+type = "layers"
+layers = [
+  "app.interfaces",
+  "app.modules",
+  "app.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Modules never import the HTTP interface layer"
+type = "forbidden"
+source_modules = ["app.modules"]
+forbidden_modules = ["app.interfaces"]

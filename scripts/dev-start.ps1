@@ -80,4 +80,18 @@ if (-not $healthy) {
 }
 
 Write-Host "Backend healthy: http://127.0.0.1:$BackendPort" -ForegroundColor Green
+if ($env:DATABASE_URL) {
+    try {
+        $ready = Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/ready" -UseBasicParsing -TimeoutSec 5
+        if ($ready.StatusCode -ne 200) { throw "ready returned $($ready.StatusCode)" }
+        Write-Host "Database ready (runtime role verified)." -ForegroundColor Green
+    } catch {
+        Write-Host "Backend is up but /ready failed: $($_.Exception.Message)" -ForegroundColor Red
+        Get-Content $backendErr -Tail 40 -ErrorAction SilentlyContinue
+        & (Join-Path $PSScriptRoot 'dev-stop.ps1') -RepoRoot $RepoRoot
+        throw 'Startup failed: database readiness check did not pass.'
+    }
+} else {
+    Write-Warning 'DATABASE_URL is not set: /ready is not checked and DB-backed endpoints will fail.'
+}
 Write-Host "Frontend:        http://127.0.0.1:$FrontendPort" -ForegroundColor Green

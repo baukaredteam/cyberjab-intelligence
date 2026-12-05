@@ -1,4 +1,4 @@
-"""Initial domain schemas.
+"""Initial domain schemas and least-privilege grants.
 
 Revision ID: 0001
 Revises:
@@ -39,8 +39,13 @@ def upgrade() -> None:
             f'ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA "{schema}" '
             "GRANT USAGE, SELECT ON SEQUENCES TO cyberjab_app"
         )
+        op.execute(
+            f'ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA "{schema}" '
+            "REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
+        )
+    op.execute("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA app FROM PUBLIC")
 
 
 def downgrade() -> None:
     for schema in reversed(SCHEMAS):
-        op.execute(f'DROP SCHEMA IF EXISTS "{schema}"')
+        op.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')

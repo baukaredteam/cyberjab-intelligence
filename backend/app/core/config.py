@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     database_url_migrator: str | None = None
     enable_dev_identity: bool = False
     session_secret: str = DEFAULT_DEV_SESSION_SECRET
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     @model_validator(mode="after")
     def _validate_fail_closed(self) -> Self:
@@ -50,6 +50,8 @@ class Settings(BaseSettings):
                 raise ValueError("AUTH_MODE=mock is forbidden in production")
             if self.enable_dev_identity:
                 raise ValueError("ENABLE_DEV_IDENTITY is forbidden in production")
+            if not self.database_url:
+                raise ValueError("DATABASE_URL is required in production")
             if (
                 self.session_secret == DEFAULT_DEV_SESSION_SECRET
                 or len(self.session_secret) < 16

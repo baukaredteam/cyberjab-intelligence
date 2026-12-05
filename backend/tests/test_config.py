@@ -55,6 +55,17 @@ def test_production_refuses_unsafe_configuration(
             AUTH_MODE=auth_mode,
             ENABLE_DEV_IDENTITY=dev_identity,
             SESSION_SECRET=secret,
+            DATABASE_URL="postgresql+psycopg://cyberjab_app@localhost/cyberjab_dev",
+        )
+
+
+def test_production_without_database_url_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValidationError):
+        _settings(
+            monkeypatch,
+            APP_ENV="production",
+            AUTH_MODE="oidc",
+            SESSION_SECRET=VALID_SECRET,
         )
 
 
@@ -66,9 +77,20 @@ def test_production_with_oidc_and_strong_secret_is_accepted(
         APP_ENV="production",
         AUTH_MODE="oidc",
         SESSION_SECRET=VALID_SECRET,
+        DATABASE_URL="postgresql+psycopg://cyberjab_app@localhost/cyberjab_dev",
     )
     assert settings.app_env is AppEnv.PRODUCTION
     assert settings.auth_mode is AuthMode.OIDC
+
+
+def test_unknown_log_level_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValidationError):
+        _settings(
+            monkeypatch,
+            APP_ENV="development",
+            AUTH_MODE="mock",
+            LOG_LEVEL="LOUD",
+        )
 
 
 def test_development_allows_mock_identity(monkeypatch: pytest.MonkeyPatch) -> None:

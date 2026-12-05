@@ -50,6 +50,18 @@ CREATE SCHEMA IF NOT EXISTS governance    AUTHORIZATION cyberjab_migrator;
 CREATE SCHEMA IF NOT EXISTS app           AUTHORIZATION cyberjab_migrator;
 
 GRANT USAGE ON SCHEMA identity, customers, intelligence, relevance, analysis, review, products, governance, app TO cyberjab_app;
+ALTER SCHEMA identity OWNER TO cyberjab_migrator;
+ALTER SCHEMA customers OWNER TO cyberjab_migrator;
+ALTER SCHEMA intelligence OWNER TO cyberjab_migrator;
+ALTER SCHEMA relevance OWNER TO cyberjab_migrator;
+ALTER SCHEMA analysis OWNER TO cyberjab_migrator;
+ALTER SCHEMA review OWNER TO cyberjab_migrator;
+ALTER SCHEMA products OWNER TO cyberjab_migrator;
+ALTER SCHEMA governance OWNER TO cyberjab_migrator;
+ALTER SCHEMA app OWNER TO cyberjab_migrator;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA app FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA app
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 -- Read baseline for every future table created by the migrator; no write defaults.
 ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA identity
@@ -107,6 +119,18 @@ CREATE SCHEMA IF NOT EXISTS governance    AUTHORIZATION cyberjab_migrator;
 CREATE SCHEMA IF NOT EXISTS app           AUTHORIZATION cyberjab_migrator;
 
 GRANT USAGE ON SCHEMA identity, customers, intelligence, relevance, analysis, review, products, governance, app TO cyberjab_app;
+ALTER SCHEMA identity OWNER TO cyberjab_migrator;
+ALTER SCHEMA customers OWNER TO cyberjab_migrator;
+ALTER SCHEMA intelligence OWNER TO cyberjab_migrator;
+ALTER SCHEMA relevance OWNER TO cyberjab_migrator;
+ALTER SCHEMA analysis OWNER TO cyberjab_migrator;
+ALTER SCHEMA review OWNER TO cyberjab_migrator;
+ALTER SCHEMA products OWNER TO cyberjab_migrator;
+ALTER SCHEMA governance OWNER TO cyberjab_migrator;
+ALTER SCHEMA app OWNER TO cyberjab_migrator;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA app FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA app
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA identity
   GRANT SELECT ON TABLES TO cyberjab_app;

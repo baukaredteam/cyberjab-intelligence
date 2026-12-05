@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app.core.config import AppEnv, Settings
-from app.core.errors import install_error_handlers
+from app.core.db import (
+    assert_unprivileged_runtime_role,
+    create_db_engine,
+    database_is_reachable,
+)
+from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
 
 
@@ -13,21 +22,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the analyst API. Settings are validated before anything is served."""
     resolved = settings or Settings()  # type: ignore[call-arg]
     configure_logging(resolved.log_level)
+    engine = (
+        create_db_engine(resolved.database_url) if resolved.database_url else None
+    )
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if engine is not None:
+            assert_unprivileged_runtime_role(engine)
+        yield
+        if engine is not None:
+            engine.dispose()
+
+    is_production = resolved.app_env is AppEnv.PRODUCTION
     app = FastAPI(
         title="CyberJab Analyst API",
         version="0.1.0",
-        docs_url=None if resolved.app_env is AppEnv.PRODUCTION else "/docs",
+        docs_url=None if is_production else "/docs",
         redoc_url=None,
-        openapi_url="/openapi.json",
+        openapi_url=None if is_production else "/openapi.json",
+        lifespan=lifespan,
     )
     app.state.settings = resolved
+    app.state.engine = engine
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
 
-    @app.get("/health", tags=["health"])
+    @app.get(
+        "/health",
+        tags=["health"],
+        responses={500: {"model": ErrorEnvelope}},
+    )
     def health() -> dict[str, str]:
-        """Liveness check. DB readiness is added with the first DB-backed slice."""
-        return {"status": "ok", "env": resolved.app_env.value}
+        """Liveness: the process is up. Dependency checks live on /ready."""
+        return {"status": "ok"}
+
+    @app.get(
+        "/ready",
+        tags=["health"],
+        responses={503: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+    )
+    def ready(request: Request) -> JSONResponse:
+        """Readiness: the database is configured, reachable and safely scoped."""
+        current_engine = request.app.state.engine
+        if current_engine is None:
+            return JSONResponse(
+                status_code=503, content={"status": "not_configured"}
+            )
+        if not database_is_reachable(current_engine):
+            return JSONResponse(status_code=503, content={"status": "unreachable"})
+        return JSONResponse(status_code=200, content={"status": "ready"})
 
     return app

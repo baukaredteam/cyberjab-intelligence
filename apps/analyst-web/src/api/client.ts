@@ -1,7 +1,5 @@
 import type { paths } from "./generated";
 
-const ANALYST_BASE = import.meta.env.VITE_API_BASE ?? "/api/analyst/v1";
-
 export type Health =
   paths["/health"]["get"]["responses"]["200"]["content"]["application/json"];
 
@@ -39,19 +37,4 @@ export async function getHealth(): Promise<Health> {
     throw await parseError(response);
   }
   return (await response.json()) as Health;
-}
-
-export async function analystRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${ANALYST_BASE}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      ...init?.headers,
-    },
-  });
-  if (!response.ok) {
-    throw await parseError(response);
-  }
-  return (await response.json()) as T;
 }

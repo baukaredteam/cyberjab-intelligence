@@ -20,4 +20,17 @@ pnpm install
 
 The application connects as `cyberjab_app` (no superuser, no `BYPASSRLS`); migrations run as `cyberjab_migrator`. See `db/README.md`.
 
+## Required environment
+
+| Variable | Values | Notes |
+|---|---|---|
+| `APP_ENV` | `development`, `test`, `production` | Required; no default |
+| `AUTH_MODE` | `mock`, `oidc` | Required; `mock` is refused in production |
+| `DATABASE_URL` | `postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_dev` | Required in production; runtime role |
+| `DATABASE_URL_MIGRATOR` | `postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_dev` | Required for Alembic |
+| `ENABLE_DEV_IDENTITY` | `0`/`1` | Only allowed with `APP_ENV=development` |
+| `SESSION_SECRET` | ≥16 chars, non-default | Required in production |
+
+Passwords are read from `%APPDATA%\postgresql\pgpass.conf` (see `scripts/register-pgpass.ps1`), never from the repository.
+
 M1 is a demo-grade vertical slice on synthetic data. No real customer data, provider integrations or external AI calls.

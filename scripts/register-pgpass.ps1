@@ -3,8 +3,9 @@
 .SYNOPSIS
   Writes CyberJab role passwords into %APPDATA%\postgresql\pgpass.conf.
 .DESCRIPTION
-  Prompts once per role with hidden input and writes one line per database.
-  Passwords never appear in the console history or in this repository.
+  Prompts once per role with hidden input. Only entries for the CyberJab
+  databases and roles are replaced; every other line in pgpass.conf is kept.
+  The file is written as UTF-8 without BOM and restricted to the current user.
 #>
 [CmdletBinding()]
 param(
@@ -35,10 +36,14 @@ foreach ($user in $Users) {
     }
 }
 
-$header = @()
+$managed = '^' + [regex]::Escape($PgHost) + ':' + $Port + ':(' + (($Databases | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):(' + (($Users | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):'
+
+$keep = @()
 if (Test-Path $file) {
-    $header = @(Get-Content $file | Where-Object { $_ -match '^\s*#' })
+    $keep = @(Get-Content $file | Where-Object { $_ -notmatch $managed })
 }
-$header += '# Written by scripts/register-pgpass.ps1'
-Set-Content -Path $file -Value ($header + $entries) -Encoding UTF8
-Write-Host "Updated $file with $($entries.Count) entries." -ForegroundColor Green
+
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllLines($file, ($keep + $entries), $utf8NoBom)
+& icacls $file /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+Write-Host "Updated $file with $($entries.Count) entries; $($keep.Count) existing lines kept." -ForegroundColor Green

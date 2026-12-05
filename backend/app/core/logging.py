@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 import uuid
 
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 CORRELATION_HEADER = "X-Request-ID"
-_MAX_CORRELATION_ID_LENGTH = 128
+_ALLOWED_CORRELATION_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 correlation_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "correlation_id", default=""
@@ -22,8 +23,20 @@ def get_correlation_id() -> str:
     return correlation_id.get()
 
 
+class CorrelationIdFilter(logging.Filter):
+    """Attach the current correlation ID to every log record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.correlation_id = get_correlation_id() or "-"
+        return True
+
+
 class CorrelationIdMiddleware:
-    """Accept or generate a correlation ID and echo it on the response."""
+    """Accept or generate a correlation ID and echo it on the response.
+
+    The ID is stored on the ASGI scope so that error handlers running outside
+    this middleware (the server error middleware) can still report it.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -36,9 +49,11 @@ class CorrelationIdMiddleware:
         incoming = Headers(scope=scope).get(CORRELATION_HEADER)
         cid = (
             incoming
-            if incoming and len(incoming) <= _MAX_CORRELATION_ID_LENGTH
+            if incoming and _ALLOWED_CORRELATION_ID.fullmatch(incoming)
             else str(uuid.uuid4())
         )
+        state = scope.setdefault("state", {})
+        state["correlation_id"] = cid
         token = correlation_id.set(cid)
 
         async def send_with_header(message: Message) -> None:
@@ -56,8 +71,15 @@ class CorrelationIdMiddleware:
 
 
 def configure_logging(level: str) -> None:
-    """Configure process-wide logging once."""
-    logging.basicConfig(
-        level=level.upper(),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    """Configure process-wide logging once, with correlation IDs."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s [%(correlation_id)s] %(message)s"
+        )
     )
+    handler.addFilter(CorrelationIdFilter())
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(level.upper())
