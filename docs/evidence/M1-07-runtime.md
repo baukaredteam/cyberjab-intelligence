@@ -1,103 +1,88 @@
 # M1-07 Runtime Verification & Release Gate
 
-- Ticket: M1-07 (Runtime verification and release gate)
-- Verified commit: `12123b7450100a4bf14305b63004383c7b8d0795` (`m1`)
+- Ticket: M1-07 (Runtime verification and release gate), rework after independent review
+- Verified commit: `786bb07e995c58d3f306c3066af1a93616fe770e` (`m1`)
 - Base commit: `19fa9945c2daade1656278a4d2443edf24d67886` (migrations at `0011`)
-- Run id: `release-12123b7`
-- Started / finished: 2026-12-05 11:16:40–11:16:59 America/Los_Angeles (UTC-08:00)
+- Primary run: `release-786bb07` — 2026-12-05 11:40:00–11:40:18 America/Los_Angeles (UTC-08:00)
+- CI-auth simulation: `ci-simulation-786bb07` — 2026-12-05 11:40:42–11:41:00 Pacific
+- Negative gate run: `negative-sql-failure-786bb07` — 2026-12-05 11:41:38–11:41:55 Pacific
 - Environment: Windows Server 2022, PostgreSQL 18.4 native, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Python `3.11.9`
 - Database: disposable `cyberjab_test`, roles `cyberjab_migrator` (schema owner) and `cyberjab_app` (runtime), rebuilt from `alembic downgrade base` → `upgrade head` → seed → fixtures → relevance recompute.
-- Verdict: **GO** — no P0/P1/P2 findings. Owner merge decision is still required separately.
+- Working tree at summary time: **clean** (`working_tree_dirty: false`) in all three runs.
+- Verdict: **GO** — P1 and both P2 findings are fixed and proven; no P0/P1/P2 remains. Owner merge decision is still required separately.
 
-## Scope of this run
+## Rework disposition
 
-The Playwright harness did not exist in the repository. This run adds it under
-`apps/analyst-web/e2e`, adds the missing stable selectors with a minimal diff,
-and runs the runbook scenario steps 1–12 plus console/network assertions and the
-AC-15 denylist scan.
+| ID | Finding | Fix | Proof |
+|---|---|---|---|
+| P1-1 | `psqlEnv()` did not pass a URL password, so CI (`PGPASSWORD=postgres`, role password `ci-migrator`) failed SQL snapshots; SQL failure could not fail the gate | URL password → `PGPASSWORD=decodeURIComponent(url.password)`; no URL password → delete `PGPASSWORD` and use pgpass; `psql -w`; SQL/auth failure feeds the computed verdict and the test exits non-zero | Two full runs on the verified SHA: `release-786bb07` exercises the no-password pgpass path and the pgpass-derived URL password path; `ci-simulation-786bb07` runs with `PGPASSWORD=postgres` in the environment and URL passwords from pgpass (`password_source: url`). `negative-sql-failure-786bb07` exits 1 with `verdict: FAIL` |
+| P2-1 | Evidence cited revision `aaa15f81…`, absent from every artifact | Replaced with the revision actually present in `products.csv` / `hypothesis_revisions.csv` / `products-after-restart.json` for this run | Approved revision `ebe1941e-2a2e-45dc-932f-7cd404e72050`; product `a5f05747-2b90-4999-bf91-919f648c40fd` |
+| P2-2 | `summary.json` could say PASS when a step failed or the SQL snapshot failed | Verdict is computed from all step statuses, `sqlOk`, psql-auth failures and unexpected console/network messages (`computeGateVerdict`); `afterAll` throws when the verdict is not PASS | 5 verdict unit tests; `negative-sql-failure-786bb07` summary `verdict: FAIL`, `gate_failures: ["sql snapshot failed or wrote no files"]`, runner exit 1 |
 
-## Reproduction
+## psql authentication proof (P1)
 
-```powershell
-# from the repository root on m1
-node scripts/m1-e2e-prepare.mjs
-pnpm --dir apps/analyst-web build
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-m1-e2e.ps1 `
-  -RunId release-12123b7 -SkipBuild
-```
+The gate exercises the exact `psqlEnvironment()` used by the SQL snapshots:
 
-The runner rebuilds the database, runs Playwright, copies `trace.zip`, and runs
-the denylist scan against API JSON, OpenAPI, the production bundle and backend
-logs. It starts/stops `uvicorn` and Vite with `Start-Process`-style detached
-processes and kills the process tree, so no `.run` PID files are involved.
+| Run | Environment | Case | Result |
+|---|---|---|---|
+| `release-786bb07` | no password in DSN, normal env | URL without password → `PGPASSWORD` removed, pgpass used | status 0, `pgpassword_removed: true` |
+| `release-786bb07` | no password in DSN, poisoned `PGPASSWORD` | password placed in the URL from pgpass → URL wins | status 0, `pgpassword_from_url: true` |
+| `ci-simulation-786bb07` | `PGPASSWORD=postgres`, URL password from pgpass (CI-style DSN) | URL password wins over the environment | status 0, `password_source: "url"`, `pgpassword_from_url: true` |
 
-Supporting gates:
-
-```powershell
-uv run --directory backend ruff check .
-uv run --directory backend mypy app
-uv run --directory backend lint-imports
-$env:TEST_DATABASE_URL='postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_test'
-$env:TEST_DATABASE_URL_MIGRATOR='postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_test'
-uv run --directory backend pytest          # clean database: 108 passed
-pnpm --dir apps/analyst-web lint
-pnpm --dir apps/analyst-web test           # 2 passed
-pnpm --dir apps/analyst-web build
-pnpm --dir apps/analyst-web generate:api   # no diff against contracts/analyst/openapi.json
-pnpm audit --prod --audit-level high       # no known vulnerabilities
-```
+Artifacts: [psql-env.json (normal)](../../../M1-07-artifacts/release-786bb07/psql-env.json),
+[psql-env.json (CI simulation)](../../../M1-07-artifacts/ci-simulation-786bb07/psql-env.json),
+[summary.json (CI simulation)](../../../M1-07-artifacts/ci-simulation-786bb07/summary.json).
 
 ## Playwright result
 
-`1 passed (22.3s)`, 13/13 recorded steps passed. Two consecutive clean passes
-on the same final source tree were produced before the evidence commit
-(`local-10`, `local-11`), then the exact commit run `release-12123b7`.
+`1 passed`, 13/13 recorded steps passed, 21.3 s.
 
 | # | Step | Result | Duration |
 |---|---|---|---|
-| 1 | Clean start, `/health`, `/ready`, `/me`, seeded scope, matrix A/B | PASS | 1095 ms |
-| 2 | Library A: R1 visible, R2 absent | PASS | 330 ms |
-| 3 | Switch to B: R2 in feed, R1 only in needs-context as UNKNOWN | PASS | 263 ms |
-| 4 | Detail drawer: four tabs, cited platform/sector reasons, limitations, keyboard tab navigation | PASS | 471 ms |
-| 5 | Edit hypothesis → revision 2; stale CAS returns 409 | PASS | 665 ms |
-| 6 | Submit exact revision → `UNDER_REVIEW` | PASS | 181 ms |
-| 7 | Reviewer approves exact revision | PASS | 585 ms |
-| 8 | Analyst sees `APPROVED`, revision 2, review + submit history | PASS | 759 ms |
-| 9 | Product draft references the approved revision; no send control | PASS | 353 ms |
-| 10 | Negative: author self-approval 403; stale decision 409 | PASS | 753 ms |
-| 11 | Isolation: limited identity gets 404 for every B endpoint; UI scope has only A | PASS | 871 ms |
-| 12 | Restart backend+frontend on the same DB; feed, match, revision, decision, product restored; localStorage cleared | PASS | 6077 ms |
-| 13 | Console has 0 errors; page network has 0 unexpected 4xx/5xx | PASS | 208 ms |
+| 1 | Clean start, `/health`, `/ready`, `/me`, seeded scope, matrix A/B | PASS | 971 ms |
+| 2 | Library A: R1 visible, R2 absent | PASS | 269 ms |
+| 3 | Switch to B: R2 in feed, R1 only in needs-context as UNKNOWN | PASS | 243 ms |
+| 4 | Detail drawer: four tabs, cited platform/sector reasons, limitations, keyboard tab navigation; screenshot taken on Overview | PASS | 480 ms |
+| 5 | Edit hypothesis → revision 2; stale CAS returns 409 | PASS | 564 ms |
+| 6 | Submit exact revision → `UNDER_REVIEW` | PASS | 172 ms |
+| 7 | Reviewer approves exact revision | PASS | 607 ms |
+| 8 | Analyst sees `APPROVED`, revision 2, review + submit history | PASS | 741 ms |
+| 9 | Product draft references the approved revision; no send control | PASS | 371 ms |
+| 10 | Negative: author self-approval 403; stale decision 409 | PASS | 684 ms |
+| 11 | Isolation: limited identity gets 404 for every B endpoint; UI scope has only A | PASS | 740 ms |
+| 12 | Restart backend+frontend on the same DB; feed, match, revision, decision, product restored; localStorage cleared | PASS | 5857 ms |
+| 13 | Console has 0 errors; page network has 0 unexpected 4xx/5xx | PASS | 196 ms |
 
 Evidence:
 
-- [summary.json](../../../M1-07-artifacts/release-12123b7/summary.json)
-- [trace.zip](../../../M1-07-artifacts/release-12123b7/trace.zip)
-- [console.log](../../../M1-07-artifacts/release-12123b7/console.log) — 9 messages, 0 errors
-- [network.log](../../../M1-07-artifacts/release-12123b7/network.log) — 40 API/document entries; the single `ERR_ABORTED` is the deliberate restart transition, recorded separately in `expected_transition_events`
-- [screenshots](../../../M1-07-artifacts/release-12123b7/screenshots) — 12 checkpoints (`01-library-a` … `12-final`)
-- [backend.out.log](../../../M1-07-artifacts/release-12123b7/backend.out.log), [backend.err.log](../../../M1-07-artifacts/release-12123b7/backend.err.log)
-- [API JSON snapshots](../../../M1-07-artifacts/release-12123b7/api-json)
-- [SQL snapshots](../../../M1-07-artifacts/release-12123b7/sql)
-- [denylist report](../../../M1-07-artifacts/release-12123b7/denylist-report.json)
+- [summary.json](../../../M1-07-artifacts/release-786bb07/summary.json) — `verdict: PASS`, `working_tree_dirty: false`
+- [trace.zip](../../../M1-07-artifacts/release-786bb07/trace.zip)
+- [console.log](../../../M1-07-artifacts/release-786bb07/console.log) — 9 messages, 0 errors
+- [network.log](../../../M1-07-artifacts/release-786bb07/network.log) — 40 entries; the single `ERR_ABORTED` is the deliberate restart transition, recorded in `expected_transition_events`
+- [screenshots](../../../M1-07-artifacts/release-786bb07/screenshots) — 12 checkpoints; `03-detail-overview.png` is the Overview tab
+- [backend.out.log](../../../M1-07-artifacts/release-786bb07/backend.out.log), [backend.err.log](../../../M1-07-artifacts/release-786bb07/backend.err.log)
+- [API JSON snapshots](../../../M1-07-artifacts/release-786bb07/api-json) — 34 responses
+- [SQL snapshots](../../../M1-07-artifacts/release-786bb07/sql)
+- [denylist report](../../../M1-07-artifacts/release-786bb07/denylist-report.json)
 
 ## Persistence (AC-10 / AC-11)
 
-The process was stopped and restarted against the same PostgreSQL database. The
-page was reloaded after `localStorage.clear()`.
+The backend and frontend were stopped and restarted against the same PostgreSQL
+database. The page was reloaded after `localStorage.clear()`.
 
 | Item | Evidence | Result |
 |---|---|---|
 | Feed | A shows R1, not R2 after reload | PASS |
 | Match explanation | platform `windows` reason rendered again | PASS |
-| Hypothesis revision | `APPROVED`, revision 2, same revision id and edited statement | PASS |
-| Review decision | History shows `hypothesis.review.approve`; SQL has the reviewer decision | PASS |
-| Product draft | `/reports` shows the draft; `GET /products` returns the same revision id, title, body and hypothesis source ref | PASS |
+| Hypothesis revision | `APPROVED`, revision 2, id `ebe1941e-2a2e-45dc-932f-7cd404e72050`, edited statement | PASS |
+| Review decision | History shows `hypothesis.review.approve`; SQL decision `7d4a7724-9ba2-41ed-9466-288a289b3a27` | PASS |
+| Product draft | `/reports` shows the draft; `GET /products` returns product `a5f05747-2b90-4999-bf91-919f648c40fd`, hypothesis source ref `ebe1941e-2a2e-45dc-932f-7cd404e72050` | PASS |
 | localStorage authority | `localStorage.length === 0` after reload; app fully usable | PASS |
 
 SQL snapshot (`sql/counts.json`): 2 analyses, 4 hypothesis revisions, 2 review
-decisions, 2 products, 10 audit events. The approved product cites the exact
-hypothesis revision `aaa15f81-3ef6-4e74-bad1-b1068a9a4858` (revision 2).
+decisions, 2 products, 10 audit events. The main product cites the exact
+approved revision `ebe1941e-2a2e-45dc-932f-7cd404e72050`; the Beta-scope product
+`7c06de89-ff05-48fa-b1e9-1085dd2c1f0f` is used only for isolation checks.
 
 ## Isolation (AC-12 / AC-14)
 
@@ -133,7 +118,7 @@ supplied via `DENYLIST_TERMS` / `DENYLIST_FILE`). The list is not committed.
 | Target | Files | Hits |
 |---|---|---|
 | `contracts/analyst/openapi.json` | 1 | 0 |
-| `apps/analyst-web/dist` (production bundle) | 3 | 0 |
+| `apps/analyst-web/dist` (production bundle) | 4 | 0 |
 | `artifacts/api-json` (all captured API responses) | 34 | 0 |
 | `artifacts/backend.out.log` | 1 | 0 |
 | `artifacts/backend.err.log` | 1 | 0 |
@@ -144,7 +129,7 @@ echoed). Result: `DENYLIST PASS: 0 hits; 5 term(s) across 41 text file(s).`
 
 ## Release gate (AC-23 / AC-24)
 
-- `.github/workflows/ci.yml` now has an `e2e` job: PostgreSQL service, clean
+- `.github/workflows/ci.yml` has an `e2e` job: PostgreSQL service, clean
   database, production build, Playwright Chromium, Playwright E2E, denylist
   scan (`--require-all`), and artifact upload (`.github/workflows/ci.yml:74`).
 - The E2E job fails closed if the `DENYLIST_TERMS` repository secret is absent.
@@ -156,16 +141,36 @@ echoed). Result: `DENYLIST PASS: 0 hits; 5 term(s) across 41 text file(s).`
 
 ## Findings
 
-| ID | Sev | Finding | Evidence / disposition |
+| ID | Sev | Finding | Disposition |
 |---|---|---|---|
 | P0 | — | None | — |
-| P1 | — | None | — |
-| P2 | — | None | — |
-| P3-1 | P3 | Backend integration tests assume a clean database. Re-running `pytest` after E2E against the same non-reset DB produced 2 failures because `_fresh_match_revision()` only refreshes R1, so the second B/R2 test reuses an analysis created by E2E. A clean-DB run is 108/108 passed; CI resets the DB first. | `backend/tests/test_review_and_products.py:186`; tracked for test hygiene, not a product defect. |
-| P3-2 | P3 | The deliberate restart aborts one in-flight page request. The gate records it as `expected_transition_events` and requires every entry to be `ERR_ABORTED`; the post-restart phase is asserted clean. | `apps/analyst-web/e2e/m1-runtime.spec.ts:571`, `apps/analyst-web/e2e/support/evidence.ts:146` |
+| P1 | — | None | P1-1 fixed and proven above. |
+| P2 | — | None | P2-1 and P2-2 fixed and proven above. |
+| P3-1 | P3 | Backend integration tests assume a clean database. Re-running `pytest` after E2E against the same non-reset DB produced 2 failures because `_fresh_match_revision()` only refreshes R1, so a later B/R2 test reuses an analysis created by E2E. A clean-DB run is 108/108 passed; CI resets the DB first. | Tracked; not rewritten in this rework. `backend/tests/test_review_and_products.py:186` |
+| P3-2 | P3 | The deliberate restart aborts one in-flight page request. The gate records it as `expected_transition_events`, requires every entry to be `ERR_ABORTED`, and asserts the post-restart phase clean. | `apps/analyst-web/e2e/m1-runtime.spec.ts:571`, `apps/analyst-web/e2e/support/evidence.ts:146` |
 | P3-3 | P3 | The CI E2E job needs the private `DENYLIST_TERMS` secret; without it the job fails by design. | `.github/workflows/ci.yml:74` |
 | P3-4 | P3 | The Feature Map lives outside the repository in the handoff packet; it was updated there with M1-07 evidence IDs and is not part of the repo commit. | `cyberjab-m0-handoff/m0-packet/feature-map.md` |
 | P3-5 | P3 | E2E runs the Vite dev server because the identity switcher exists only in development builds. The production bundle is built and denylist-scanned, but not exercised end-to-end. | By design (ADR-003 dev-only identity). |
+
+Resolved cheap P3 items from the review: `summary.json` now carries
+`working_tree_dirty` (false in all three final runs); the denylist table counts
+the 4 dist files correctly (1 + 4 + 34 + 1 + 1 = 41); `03-detail-overview.png`
+is captured on the Overview tab; the earlier `local-10/11` claim was removed
+and replaced by the two exact-SHA runs above.
+
+## Verdict failure proof (P2-2)
+
+`negative-sql-failure-786bb07` runs the same gate with a simulated SQL snapshot
+failure:
+
+- runner exit: **1**
+- [summary.json](../../../M1-07-artifacts/negative-sql-failure-786bb07/summary.json): `verdict: FAIL`,
+  `gate_failures: ["sql snapshot failed or wrote no files"]`, `sql.ok: false`
+- Playwright fails in `afterAll` with `Evidence gate FAIL`, so a missing SQL
+  snapshot can never be published as PASS.
+
+Verdict unit tests (`e2e/support/verdict.test.ts`): 5 cases, including failed
+step, missing SQL, auth failure and unexpected console/network output.
 
 ## Not verified
 
@@ -182,7 +187,7 @@ echoed). Result: `DENYLIST PASS: 0 hits; 5 term(s) across 41 text file(s).`
 | AC | Result | Evidence |
 |---|---|---|
 | AC-01–AC-03 | PASS | E2E steps 2–3; `feed-a`, `feed-b`, `needs-context-b` JSON |
-| AC-04–AC-05 | PASS | E2E step 4; screenshot `03-detail-overview.png` |
+| AC-04–AC-05 | PASS | E2E step 4; `03-detail-overview.png` |
 | AC-06–AC-07 | PASS | E2E steps 5–6; SQL revisions 1→2 |
 | AC-08 | PASS | E2E steps 7, 10; 403/409 JSON responses |
 | AC-09 | PASS | E2E step 9; product source refs and no send control |
