@@ -30,6 +30,15 @@ SCHEMAS = (
 def upgrade() -> None:
     for schema in SCHEMAS:
         op.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        op.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO cyberjab_app')
+        op.execute(
+            f'ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA "{schema}" '
+            "GRANT SELECT ON TABLES TO cyberjab_app"
+        )
+        op.execute(
+            f'ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator IN SCHEMA "{schema}" '
+            "GRANT USAGE, SELECT ON SEQUENCES TO cyberjab_app"
+        )
 
 
 def downgrade() -> None:
