@@ -31,6 +31,21 @@
 | Product get/list and cross-tenant access | 200 for owner scope, 404 for limited on Organization B |
 | Frontend eslint, vitest, tsc + vite build | PASS |
 
+## Review findings (Reviewer FAIL) and disposition
+
+| ID | Sev | Finding | Disposition |
+|---|---|---|---|
+| P1-1 | P1 | A reviewer could edit an analyst's hypothesis and approve that revision, because only the hypothesis creator was checked | **Fixed**: edit and submit require the hypothesis author; a decision also rejects the revision's own author. Tests cover the reviewer-edit chain |
+| P1-2 | P1 | `source_refs` cited the current match report revision instead of the analysis' exact report revision | **Fixed**: migration `0011` adds `intelligence.report_revision_meta(revision_id)` authorized through historical match revisions; the product cites `match.report_revision_id`. A reimport test asserts revision 2 cites the same report revision as revision 1 |
+| P2-1 | P2 | After `REQUEST_CHANGES`, the same revision could be resubmitted, then deadlocked | **Fixed**: submit rejects a revision that already has a decision (409); test added |
+| P2-2 | P2 | Product INSERT policies were not tenant-tied to their parent | **Fixed** in `0011`; cross-tenant inserts for products and product revisions are denied by test |
+| P2-3 | P2 | `downgrade 0009` dropped the child table before its FK | **Fixed**: the FK is dropped first |
+| P3 | P3 | Two E501 lines, missing products model import, queue without role gate, weak source assertions | **Fixed**: ruff clean, `products.models` imported in `app.main`, queue requires REVIEWER (403 for analyst), the product test compares exact revision ids and digests |
+
+## Updated verification
+
+`pytest` with real PostgreSQL: **108 passed**; `ruff`, `mypy --strict`, `lint-imports`, frontend eslint/vitest/build all pass.
+
 ## Notes
 
 - The decision binds the exact `revision_id` (and stores the revision digest on the revision row); a newer revision cannot be approved by an old decision.

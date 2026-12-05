@@ -47,6 +47,8 @@ def decide(
     revision = session.get(HypothesisRevision, revision_id)
     if revision is None:
         raise ConflictError("Revision not found")
+    if revision.author_id == identity.user_id:
+        raise ForbiddenError("The author of the revision cannot review it")
 
     existing = session.execute(
         select(ReviewDecision.id).where(

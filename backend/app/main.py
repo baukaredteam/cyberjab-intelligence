@@ -30,6 +30,7 @@ from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.customers import models as _customers_models  # noqa: F401
 from app.modules.identity import models as _identity_models  # noqa: F401
 from app.modules.intelligence import models as _intelligence_models  # noqa: F401
+from app.modules.products import models as _products_models  # noqa: F401
 from app.modules.relevance import models as _relevance_models  # noqa: F401
 from app.modules.review import models as _review_models  # noqa: F401
 

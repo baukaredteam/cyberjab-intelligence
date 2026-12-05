@@ -131,8 +131,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TABLE products.product_revisions")
     op.execute(
         "ALTER TABLE products.products DROP CONSTRAINT IF EXISTS fk_products_current_revision"
     )
+    op.execute("DROP TABLE products.product_revisions")
     op.execute("DROP TABLE products.products")

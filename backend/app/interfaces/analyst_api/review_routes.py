@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from sqlalchemy import text
 
 from app.core.errors import ErrorEnvelope
+from app.core.policy import require_role
 from app.interfaces.analyst_api.analysis_schemas import (
     ProductDraftRequest,
     ProductOut,
@@ -45,6 +46,7 @@ def _report_title(session: SessionDep, customer_id: uuid.UUID, report_id: uuid.U
 
 @router.get("/reviews/queue", response_model=list[ReviewQueueItem], responses=RESPONSES)
 def review_queue(identity: IdentityDep, session: SessionDep) -> list[ReviewQueueItem]:
+    require_role(identity, "REVIEWER")
     return [
         ReviewQueueItem(
             **row,  # type: ignore[arg-type]

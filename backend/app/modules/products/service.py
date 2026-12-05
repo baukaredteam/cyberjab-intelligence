@@ -24,12 +24,11 @@ def _source_refs(session: Session, analysis: Analysis, hypothesis: Hypothesis,
     profile = session.get(ProfileRevision, analysis.profile_revision_id)
     report = session.execute(
         text(
-            "SELECT report_revision_id, content_digest "
-            "FROM intelligence.authorized_report_feed() "
-            "WHERE customer_id = :c AND report_id = :r"
+            "SELECT id AS report_revision_id, content_digest "
+            "FROM intelligence.report_revision_meta(:revision_id)"
         ),
-        {"c": analysis.customer_id, "r": analysis.report_id},
-    ).mappings().one_or_none()
+        {"revision_id": str(match.report_revision_id)},
+    ).mappings().one_or_none() if match else None
     if match is None or profile is None or report is None:
         raise ConflictError("Analysis provenance is incomplete")
     return [
@@ -40,7 +39,11 @@ def _source_refs(session: Session, analysis: Analysis, hypothesis: Hypothesis,
         },
         {"entity": "profile", "revision_id": str(profile.id), "digest": profile.content_digest},
         {"entity": "match", "revision_id": str(match.id), "digest": match.content_digest},
-        {"entity": "hypothesis", "revision_id": str(revision.id), "digest": revision.content_digest},
+        {
+            "entity": "hypothesis",
+            "revision_id": str(revision.id),
+            "digest": revision.content_digest,
+        },
     ]
 
 

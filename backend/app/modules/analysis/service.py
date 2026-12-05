@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.modules.analysis.models import (
     Analysis,
     AnalysisStep,
@@ -20,6 +20,7 @@ from app.modules.analysis.models import (
 from app.modules.audit.service import record
 from app.modules.customers.importing import canonical_digest
 from app.modules.relevance.models import MatchRevision
+from app.modules.review.models import ReviewDecision
 
 STEP_TITLES = ("Relevance review", "Hypothesis", "Limitations", "Independent review")
 
@@ -220,6 +221,8 @@ def edit_hypothesis(
     hypothesis = _locked_hypothesis(session, analysis_id)
     if hypothesis.customer_id not in identity.customer_ids:
         raise NotFoundError("Analysis not found")
+    if hypothesis.author_id != identity.user_id:
+        raise ForbiddenError("Only the hypothesis author can edit it")
     if hypothesis.status != "DRAFT":
         raise ConflictError(f"Hypothesis is {hypothesis.status}; edits are not allowed")
     current = _current_revision(session, hypothesis)
@@ -269,6 +272,8 @@ def submit_hypothesis(
     hypothesis = _locked_hypothesis(session, analysis_id)
     if hypothesis.customer_id not in identity.customer_ids:
         raise NotFoundError("Analysis not found")
+    if hypothesis.author_id != identity.user_id:
+        raise ForbiddenError("Only the hypothesis author can submit it")
     if hypothesis.status != "DRAFT":
         raise ConflictError(f"Hypothesis is {hypothesis.status}; cannot submit")
     current = _current_revision(session, hypothesis)
@@ -276,6 +281,13 @@ def submit_hypothesis(
         raise ConflictError(
             f"Stale revision: expected {expected_revision}, current {current.revision_no}"
         )
+    decided = session.execute(
+        select(ReviewDecision.id).where(
+            ReviewDecision.hypothesis_revision_id == current.id
+        )
+    ).scalar_one_or_none()
+    if decided is not None:
+        raise ConflictError("This revision already has a review decision; create a new revision")
     hypothesis.status = "UNDER_REVIEW"
     session.flush()
     record(
