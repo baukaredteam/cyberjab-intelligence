@@ -60,9 +60,5 @@ def downgrade() -> None:
         "ON governance.audit_events"
     )
     op.execute("DROP INDEX IF EXISTS governance.ix_audit_events_analysis")
-    op.create_unique_constraint(
-        "uq_hypothesis_revisions_digest",
-        "hypothesis_revisions",
-        ["hypothesis_id", "content_digest"],
-        schema="analysis",
-    )
+    # Forward-only for the digest uniqueness: A -> B -> A is legitimate history,
+    # so the old constraint cannot be recreated without destroying revisions.

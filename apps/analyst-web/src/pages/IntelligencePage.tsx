@@ -178,6 +178,7 @@ function AnalysisPanel({
           expected_revision: current.hypothesis.current_revision.revision_no,
           ...form,
         });
+        setAnalysis(current);
       }
       setAnalysis(
         await submitHypothesis(

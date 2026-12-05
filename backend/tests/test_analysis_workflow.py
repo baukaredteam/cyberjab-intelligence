@@ -356,14 +356,15 @@ def test_history_contains_all_transitions(client: TestClient) -> None:
 
 
 def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
-    """A runtime role scoped to A cannot attach a revision to B's hypothesis."""
+    """Even with both tenants in scope, a child row must match its parent tenant."""
     assert MIGRATOR_URL and RUNTIME_URL
+    org_a = _org_id(client, ANALYST, "Northwind Aviation")
     org_b = _org_id(client, ANALYST, "Meridian Fintech")
-    match_revision = _match_revision(client, org_b, ANALYST)
+    match_b = _match_revision(client, org_b, ANALYST)
     created = client.post(
         f"{BASE}/analyses",
         json={
-            "match_revision_id": match_revision,
+            "match_revision_id": match_b,
             "title": "Tenant B",
             "statement": "B",
             "rationale": "B",
@@ -380,11 +381,16 @@ def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
                 text("SELECT id FROM analysis.hypotheses WHERE analysis_id = :id"),
                 {"id": created["id"]},
             ).scalar_one()
-            org_a = connection.execute(
-                text("SELECT id FROM customers.organizations WHERE name = 'Northwind Aviation'")
-            ).scalar_one()
             analyst = connection.execute(
                 text("SELECT id FROM identity.users WHERE email = 'analyst@cyberjab.local'")
+            ).scalar_one()
+            other_b_match = connection.execute(
+                text(
+                    "SELECT mr.id FROM relevance.matches m "
+                    "JOIN relevance.match_revisions mr ON mr.id = m.current_revision_id "
+                    "WHERE m.customer_id = :c AND m.report_id <> :r LIMIT 1"
+                ),
+                {"c": org_b, "r": created["report_id"]},
             ).scalar_one()
     finally:
         migrator.dispose()
@@ -397,7 +403,8 @@ def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
                 text("SELECT set_config('app.user_id', :v, true)"), {"v": str(analyst)}
             )
             connection.execute(
-                text("SELECT set_config('app.customer_ids', :v, true)"), {"v": str(org_a)}
+                text("SELECT set_config('app.customer_ids', :v, true)"),
+                {"v": f"{org_a},{org_b}"},
             )
             with pytest.raises(DBAPIError):
                 connection.execute(
@@ -405,14 +412,33 @@ def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
                         "INSERT INTO analysis.hypothesis_revisions "
                         "(id, hypothesis_id, customer_id, revision_no, statement, rationale, "
                         "alternatives, criteria, content_digest, author_id) "
-                        "VALUES (gen_random_uuid(), :h, :c, 999, 'x', 'x', '', '', :d, :a)"
+                        "VALUES (gen_random_uuid(), :h, :c, 998, 'x', 'x', '', '', :d, :a)"
                     ),
                     {
                         "h": str(hypothesis_b),
                         "c": str(org_a),
-                        "d": "0" * 64,
+                        "d": "1" * 64,
                         "a": str(analyst),
                     },
+                )
+            transaction.rollback()
+
+            transaction = connection.begin()
+            connection.execute(
+                text("SELECT set_config('app.customer_ids', :v, true)"),
+                {"v": f"{org_a},{org_b}"},
+            )
+            with pytest.raises(DBAPIError):
+                connection.execute(
+                    text(
+                        "INSERT INTO analysis.analyses "
+                        "(id, customer_id, report_id, match_revision_id, "
+                        "profile_revision_id, title, created_by) "
+                        "SELECT gen_random_uuid(), :c, mr.report_id, mr.id, "
+                        "mr.profile_revision_id, 'Cross', :a "
+                        "FROM relevance.match_revisions mr WHERE mr.id = :m"
+                    ),
+                    {"c": str(org_a), "a": str(analyst), "m": str(other_b_match)},
                 )
             transaction.rollback()
     finally:

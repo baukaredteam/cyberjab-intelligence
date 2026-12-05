@@ -65,6 +65,10 @@ def start_analysis(
     match_revision = session.get(MatchRevision, match_revision_id)
     if match_revision is None or match_revision.customer_id not in identity.customer_ids:
         raise NotFoundError("Match revision not found in this customer scope")
+    if match_revision.outcome != "MATCH":
+        raise ConflictError(
+            "Analysis can only start from a MATCH route; use the needs-context queue otherwise"
+        )
     customer_id = match_revision.customer_id
     report_id = match_revision.report_id
     profile_revision_id = match_revision.profile_revision_id

@@ -44,6 +44,14 @@
 
 `pytest` with real PostgreSQL: **93 passed**; `ruff`, `mypy --strict`, `lint-imports`, frontend eslint/vitest/build all pass.
 
+## Second review pass (PASS WITH FINDINGS, 2 P2) and disposition
+
+| ID | Sev | Finding | Disposition |
+|---|---|---|---|
+| P2-1 | P2 | The RLS parent tie was a tautology (`h.customer_id = customer_id` resolved to the inner column), and `analyses`/`hypotheses`/`review_decisions` insert policies were not parent-tied | **Fixed** in migration `0007`: every outer reference is qualified and each child row must match its parent's tenant; the cross-tenant test now runs with **both** tenants in scope and covers revisions and analyses |
+| P2-2 | P2 | `0006` downgrade failed after an A→B→A history because it recreated the digest uniqueness | **Fixed**: `0006` is forward-only for that constraint (documented in the migration); the rest of the downgrade still works |
+| P3 | P3 | UI kept the old revision after a save succeeded but submit failed; no server-side route gate; stale counts in evidence | **Fixed**: state is updated after the save, and `start_analysis` refuses a non-`MATCH` route; counts updated |
+
 ## Live HTTP smoke: inconclusive
 
 Starting the dev stack from the agent shell hung twice (the wrapper never returned), so no live HTTP transcript is claimed for this slice. The same endpoints were exercised through TestClient against the real PostgreSQL, which is the evidence above. The dev-start hang is tracked for M1-07 (likely a log-file handle held by an orphaned process); ports were cleaned afterwards.
