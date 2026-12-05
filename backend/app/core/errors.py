@@ -58,6 +58,12 @@ class ConflictError(AppError):
     message = "Conflict"
 
 
+class ServiceUnavailableError(AppError):
+    status_code = 503
+    code = "SERVICE_UNAVAILABLE"
+    message = "Service unavailable"
+
+
 def _correlation_id(request: Request) -> str:
     state = request.scope.get("state") or {}
     value = state.get("correlation_id")

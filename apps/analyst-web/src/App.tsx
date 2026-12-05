@@ -1,14 +1,18 @@
-import { useEffect, useState } from "react";
+import { NavLink, Navigate, Route, Routes } from "react-router";
 
-import { getHealth, type Health } from "./api/client";
+import { IntelligencePage } from "./pages/IntelligencePage";
+import { OrganizationsPage } from "./pages/OrganizationsPage";
+import { ReportsPage } from "./pages/ReportsPage";
+import { ReviewsPage } from "./pages/ReviewsPage";
+import { IDENTITIES, useWorkspace, type IdentityKey } from "./workspace";
 
-export type NavItem = {
+type NavItem = {
   readonly label: string;
   readonly path: string;
   readonly inM1: boolean;
 };
 
-/** Seven navigation items of the approved reference; non-M1 items are shown disabled. */
+/** Seven navigation items of the approved reference; non-M1 items are visible but disabled. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Разведка", path: "/intelligence", inM1: true },
   { label: "Гипотезы", path: "/work", inM1: false },
@@ -19,57 +23,109 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: "AI Studio", path: "/ai", inM1: false },
 ];
 
-export function App() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getHealth()
-      .then(setHealth)
-      .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : "health check failed");
-      });
-  }, []);
-
+function Sidebar() {
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">◈</span>
-          <div>
-            <strong>CyberJab</strong>
-            <small>INTELLIGENCE CENTER</small>
-          </div>
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="brand-mark">◈</span>
+        <div>
+          <strong>CyberJab</strong>
+          <small>INTELLIGENCE CENTER</small>
         </div>
-        <nav aria-label="Основная навигация">
-          {NAV_ITEMS.map((item) => (
+      </div>
+      <nav aria-label="Основная навигация">
+        {NAV_ITEMS.map((item) =>
+          item.inM1 ? (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) => (isActive ? "nav-item nav-item--active" : "nav-item")}
+            >
+              {item.label}
+            </NavLink>
+          ) : (
             <button
               key={item.path}
               type="button"
-              className={item.inM1 ? "nav-item" : "nav-item nav-item--disabled"}
-              disabled={!item.inM1}
-              title={item.inM1 ? item.label : `${item.label}: not in M1`}
+              className="nav-item nav-item--disabled"
+              disabled
+              title={`${item.label}: not in M1`}
             >
               {item.label}
-              {!item.inM1 && <span className="nav-badge">not in M1</span>}
+              <span className="nav-badge">not in M1</span>
+            </button>
+          ),
+        )}
+      </nav>
+      <footer className="sidebar-footer">
+        <span>Учебная среда</span>
+        <small>Синтетические данные</small>
+      </footer>
+    </aside>
+  );
+}
+
+function Topbar() {
+  const { identity, setIdentity, customers, customerId, setCustomerId } = useWorkspace();
+  return (
+    <header className="topbar">
+      <div className="scope">
+        <label htmlFor="scope-select">Организация</label>
+        <select
+          id="scope-select"
+          data-testid="org-selector"
+          value={customerId ?? ""}
+          onChange={(event) => setCustomerId(event.target.value)}
+        >
+          {customers.map((customer) => (
+            <option key={customer.id} value={customer.id}>
+              {customer.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {import.meta.env.DEV && (
+        <div className="identity-switcher" aria-label="DEV identity">
+          <span className="dev-badge">DEV</span>
+          {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              data-testid={`auth-switch-${key}`}
+              className={identity === key ? "chip chip--active" : "chip"}
+              onClick={() => setIdentity(key)}
+            >
+              {IDENTITIES[key].label}
             </button>
           ))}
-        </nav>
-        <footer className="sidebar-footer">
-          <span>Учебная среда</span>
-          <small>Синтетические данные</small>
-        </footer>
-      </aside>
+        </div>
+      )}
+    </header>
+  );
+}
+
+export function App() {
+  return (
+    <div className="shell">
+      <Sidebar />
       <main className="main">
-        <header className="topbar">
-          <h1>Релевантная разведка</h1>
-          <span className={health ? "status status--ok" : "status"}>
-            {health ? `API: ${health.status}` : error ? `API: ${error}` : "API: проверка…"}
-          </span>
-        </header>
-        <section className="placeholder">
-          <p>Библиотека релевантных разведматериалов появится в M1-05.</p>
-        </section>
+        <Topbar />
+        <Routes>
+          <Route path="/" element={<Navigate to="/intelligence" replace />} />
+          <Route path="/intelligence" element={<IntelligencePage />} />
+          <Route path="/intelligence/:reportId" element={<IntelligencePage />} />
+          <Route path="/organizations" element={<OrganizationsPage />} />
+          <Route path="/reviews" element={<ReviewsPage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route
+            path="*"
+            element={
+              <div className="page">
+                <h1>Страница не найдена</h1>
+              </div>
+            }
+          />
+        </Routes>
       </main>
     </div>
   );

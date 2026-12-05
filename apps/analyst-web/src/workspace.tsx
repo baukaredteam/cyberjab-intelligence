@@ -1,0 +1,64 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+
+import { useCustomers } from "./api/hooks";
+import type { Customer } from "./api/client";
+
+export type IdentityKey = "analyst" | "reviewer" | "limited";
+
+export const IDENTITIES: Record<IdentityKey, { label: string; email: string }> = {
+  analyst: { label: "Аналитик", email: "analyst@cyberjab.local" },
+  reviewer: { label: "Ревьюер", email: "reviewer@cyberjab.local" },
+  limited: { label: "Аналитик (только A)", email: "limited@cyberjab.local" },
+};
+
+type Workspace = {
+  identity: IdentityKey;
+  setIdentity: (identity: IdentityKey) => void;
+  devEmail: string;
+  customerId: string | null;
+  setCustomerId: (id: string) => void;
+  customers: Customer[];
+  customersStatus: "pending" | "error" | "success";
+};
+
+const WorkspaceContext = createContext<Workspace | null>(null);
+
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const [identity, setIdentity] = useState<IdentityKey>("analyst");
+  const [customerId, setCustomerId] = useState<string | null>(null);
+  const devEmail = IDENTITIES[identity].email;
+  const customersQuery = useCustomers({ identity, devEmail });
+  const customers = customersQuery.data ?? [];
+
+  useEffect(() => {
+    if (customers.length === 0) {
+      return;
+    }
+    if (!customerId || !customers.some((customer) => customer.id === customerId)) {
+      setCustomerId(customers[0]!.id);
+    }
+  }, [customers, customerId]);
+
+  const value = useMemo<Workspace>(
+    () => ({
+      identity,
+      setIdentity,
+      devEmail,
+      customerId,
+      setCustomerId,
+      customers,
+      customersStatus: customersQuery.status,
+    }),
+    [identity, devEmail, customerId, customers, customersQuery.status],
+  );
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+}
+
+export function useWorkspace(): Workspace {
+  const workspace = useContext(WorkspaceContext);
+  if (!workspace) {
+    throw new Error("useWorkspace must be used inside WorkspaceProvider");
+  }
+  return workspace;
+}

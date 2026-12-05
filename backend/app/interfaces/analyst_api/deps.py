@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import Settings
+from app.core.errors import ServiceUnavailableError
 from app.modules.identity.scope import resolve_identity
 
 
@@ -22,7 +23,7 @@ def get_session(request: Request) -> Iterator[Session]:
     """Open one transaction per request; scope settings are transaction-local."""
     factory = request.app.state.session_factory
     if factory is None:
-        raise RuntimeError("DATABASE_URL is not configured")
+        raise ServiceUnavailableError("DATABASE_URL is not configured")
     session: Session = factory()
     try:
         with session.begin():
