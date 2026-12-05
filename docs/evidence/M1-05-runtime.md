@@ -30,7 +30,7 @@
 |---|---|---|---|
 | P2-1 | P2 | `/customers` failure left the library in an endless loading state | **Fixed**: the workspace exposes `customersError`; the library renders `ErrorBanner`/`LoadingState` per customer status |
 | P2-2 | P2 | The 503 `SERVICE_UNAVAILABLE` response was not in the frozen contract | **Fixed**: 503 `ErrorEnvelope` declared on every analyst route; contract regenerated |
-| P2-3 | P2 | Drawer accessibility: focus stayed on the card, tabs lacked `aria-controls`/tabpanel and arrow keys, no focus trap in the overlay | **Fixed**: focus moves to the drawer close button and returns on unmount, Tab is trapped inside the drawer, `role=tablist/tab/tabpanel` with ids, Arrow/Home/End navigation, Escape scoped to the drawer |
+| P2-3 | P2 | Drawer accessibility: focus stayed on the card, tabs lacked `aria-controls`/tabpanel and arrow keys, no focus trap in the overlay | **Fixed**: focus moves to the drawer close button and returns on unmount, `role=tablist/tab/tabpanel` with ids, Arrow/Home/End navigation, Escape scoped to the drawer, trap only in the overlay and only over tabbable elements; the active panel is focusable (`tabIndex=0`) so it can be scrolled by keyboard (close → active tab → panel → close) |
 | P3-2 | P3 | Dev e-mails remained in the production bundle | **Fixed**: the identity map is a `import.meta.env.DEV` branch, so production builds strip the e-mails |
 | P3 | P3 | Others (debounce, pagination, more tests, retry button, English enums) | Tracked for M1-06/M1-07 |
 

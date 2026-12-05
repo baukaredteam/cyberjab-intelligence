@@ -166,7 +166,11 @@ function DetailDrawer() {
   const onDrawerKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     if (event.key === "Escape") {
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) {
+      if (
+        event.defaultPrevented ||
+        target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+      ) {
         return;
       }
       event.stopPropagation();
@@ -269,6 +273,7 @@ function DetailDrawer() {
           id={`panel-${entry.key}`}
           aria-labelledby={`tab-${entry.key}`}
           hidden={tab !== entry.key}
+          tabIndex={tab === entry.key ? 0 : -1}
         >
           {tab === entry.key && (
             <>
@@ -344,6 +349,7 @@ export function IntelligencePage() {
             />
           ))}
         </div>
+        {needsContext.isPending && ready && <LoadingState label="Загрузка вторичной очереди…" />}
         {needsContext.isError && <ErrorBanner error={needsContext.error} />}
         {needsContext.data && needsContext.data.length > 0 && (
           <details className="needs-context">
