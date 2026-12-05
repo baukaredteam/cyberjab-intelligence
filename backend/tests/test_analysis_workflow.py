@@ -441,6 +441,47 @@ def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
                     {"c": str(org_a), "a": str(analyst), "m": str(other_b_match)},
                 )
             transaction.rollback()
+
+            # A profile revision from another tenant must not be attached.
+            transaction = connection.begin()
+            connection.execute(
+                text("SELECT set_config('app.customer_ids', :v, true)"),
+                {"v": f"{org_a},{org_b}"},
+            )
+            with pytest.raises(DBAPIError):
+                connection.execute(
+                    text(
+                        "INSERT INTO analysis.analyses "
+                        "(id, customer_id, report_id, match_revision_id, "
+                        "profile_revision_id, title, created_by) "
+                        "SELECT gen_random_uuid(), mr.customer_id, mr.report_id, mr.id, "
+                        "pr.id, 'Cross profile', :a "
+                        "FROM relevance.match_revisions mr, customers.profile_revisions pr "
+                        "WHERE mr.id = :m AND pr.customer_id = :a_org LIMIT 1"
+                    ),
+                    {"a": str(analyst), "m": str(other_b_match), "a_org": str(org_a)},
+                )
+            transaction.rollback()
+
+            # A review decision must bind a revision of the same hypothesis.
+            transaction = connection.begin()
+            connection.execute(
+                text("SELECT set_config('app.customer_ids', :v, true)"),
+                {"v": f"{org_a},{org_b}"},
+            )
+            with pytest.raises(DBAPIError):
+                connection.execute(
+                    text(
+                        "INSERT INTO review.review_decisions "
+                        "(id, hypothesis_id, hypothesis_revision_id, reviewer_id, "
+                        "decision, rationale) "
+                        "SELECT gen_random_uuid(), h.id, r.id, :a, 'APPROVE', 'cross' "
+                        "FROM analysis.hypotheses h, analysis.hypothesis_revisions r "
+                        "WHERE h.customer_id = :a_org AND r.customer_id = :b_org LIMIT 1"
+                    ),
+                    {"a": str(analyst), "a_org": str(org_a), "b_org": str(org_b)},
+                )
+            transaction.rollback()
     finally:
         runtime.dispose()
 

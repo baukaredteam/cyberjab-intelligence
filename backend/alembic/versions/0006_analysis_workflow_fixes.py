@@ -17,12 +17,11 @@ depends_on = None
 
 def upgrade() -> None:
     # A hypothesis can return to an earlier content (A -> B -> A); revision_no
-    # remains the CAS guard, so the digest is not unique.
-    op.drop_constraint(
-        "uq_hypothesis_revisions_digest",
-        "hypothesis_revisions",
-        schema="analysis",
-        type_="unique",
+    # remains the CAS guard, so the digest is not unique. IF EXISTS keeps the
+    # upgrade idempotent after a downgrade that intentionally does not restore it.
+    op.execute(
+        "ALTER TABLE analysis.hypothesis_revisions "
+        "DROP CONSTRAINT IF EXISTS uq_hypothesis_revisions_digest"
     )
     op.execute(
         "CREATE INDEX ix_audit_events_analysis "

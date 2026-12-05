@@ -17,7 +17,7 @@
 | `alembic upgrade head` (0005) on dev and test DB | PASS |
 | Migration downgrade 0005 → 0004 → upgrade | PASS |
 | `ruff`, `mypy --strict` (40 files), `lint-imports` (2 kept) | PASS |
-| `pytest` with real PostgreSQL | **88 passed** |
+| `pytest` with real PostgreSQL | **93 passed** (count at the current SHA; earlier rows describe the first pass) |
 | Start is idempotent per match revision | PASS |
 | Edit creates revision N+1 | PASS |
 | Stale expected revision → 409 | PASS |
@@ -51,6 +51,13 @@
 | P2-1 | P2 | The RLS parent tie was a tautology (`h.customer_id = customer_id` resolved to the inner column), and `analyses`/`hypotheses`/`review_decisions` insert policies were not parent-tied | **Fixed** in migration `0007`: every outer reference is qualified and each child row must match its parent's tenant; the cross-tenant test now runs with **both** tenants in scope and covers revisions and analyses |
 | P2-2 | P2 | `0006` downgrade failed after an A→B→A history because it recreated the digest uniqueness | **Fixed**: `0006` is forward-only for that constraint (documented in the migration); the rest of the downgrade still works |
 | P3 | P3 | UI kept the old revision after a save succeeded but submit failed; no server-side route gate; stale counts in evidence | **Fixed**: state is updated after the save, and `start_analysis` refuses a non-`MATCH` route; counts updated |
+
+## Third review pass (PASS WITH FINDINGS, 2 P2) and disposition
+
+| ID | Sev | Finding | Disposition |
+|---|---|---|---|
+| P2-1 | P2 | `analyses_insert` did not tie `profile_revision_id` to the tenant; `review_decisions_insert` used an unqualified `h.id = hypothesis_id` that resolved inside the subquery | **Fixed** in migration `0008`: the profile revision must belong to the analysis customer, and the decision must bind `review_decisions.hypothesis_id` to `review_decisions.hypothesis_revision_id` with `r.customer_id = h.customer_id`. Tests cover both with two tenants in scope |
+| P2-2 | P2 | `downgrade 0005` followed by `upgrade head` failed because `0006` dropped the digest constraint unconditionally | **Fixed**: `DROP CONSTRAINT IF EXISTS`; verified with a real round-trip `downgrade 0005 → upgrade head → 0008 (head)` |
 
 ## Live HTTP smoke: inconclusive
 
