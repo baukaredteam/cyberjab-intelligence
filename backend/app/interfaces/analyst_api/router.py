@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from sqlalchemy import select
 
+from app.core.errors import ErrorEnvelope
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.schemas import CustomerSummary, MeResponse
 from app.modules.customers.models import Organization
@@ -12,7 +13,11 @@ from app.modules.customers.models import Organization
 router = APIRouter(prefix="/api/analyst/v1", tags=["analyst"])
 
 
-@router.get("/me", response_model=MeResponse)
+@router.get(
+    "/me",
+    response_model=MeResponse,
+    responses={401: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+)
 def me(identity: IdentityDep) -> MeResponse:
     return MeResponse(
         id=identity.user_id,
@@ -23,7 +28,11 @@ def me(identity: IdentityDep) -> MeResponse:
     )
 
 
-@router.get("/customers", response_model=list[CustomerSummary])
+@router.get(
+    "/customers",
+    response_model=list[CustomerSummary],
+    responses={401: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+)
 def customers(identity: IdentityDep, session: SessionDep) -> list[CustomerSummary]:
     """Authorized organizations only; RLS filters again as defense in depth."""
     rows = session.execute(

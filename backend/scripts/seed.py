@@ -124,6 +124,27 @@ def main() -> None:
                             "customer_id": stable_id("organization", org_key),
                         },
                     )
+                # Idempotent also for removals: stale rows for seeded users go away.
+                connection.execute(
+                    text(
+                        "DELETE FROM identity.customer_access "
+                        "WHERE user_id = :user_id AND customer_id <> ALL(:keep)"
+                    ),
+                    {
+                        "user_id": stable_id("user", user["key"]),
+                        "keep": [stable_id("organization", key) for key in user["orgs"]],
+                    },
+                )
+                connection.execute(
+                    text(
+                        "DELETE FROM identity.user_roles "
+                        "WHERE user_id = :user_id AND role_name <> ALL(:keep)"
+                    ),
+                    {
+                        "user_id": stable_id("user", user["key"]),
+                        "keep": user["roles"],
+                    },
+                )
     finally:
         engine.dispose()
     print("seed complete")

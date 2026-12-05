@@ -205,6 +205,61 @@ def test_scope_rows_cannot_be_tampered_by_app_role(client: TestClient) -> None:
         engine.dispose()  # type: ignore[union-attr]
 
 
+def test_customer_access_rls_denies_without_scope(client: TestClient) -> None:
+    engine = _app_engine()
+    try:
+        with engine.connect() as connection:  # type: ignore[union-attr]
+            rows = connection.execute(
+                text("SELECT count(*) FROM identity.customer_access")
+            ).scalar_one()
+    finally:
+        engine.dispose()  # type: ignore[union-attr]
+    assert rows == 0
+
+
+@pytest.mark.parametrize(
+    ("email", "expected"),
+    [("limited@cyberjab.local", 1), ("analyst@cyberjab.local", 2)],
+)
+def test_customer_access_rls_shows_only_own_rows(
+    client: TestClient, email: str, expected: int
+) -> None:
+    assert MIGRATOR_URL
+    migrator = create_engine(MIGRATOR_URL)
+    try:
+        with migrator.connect() as connection:
+            user_id = connection.execute(
+                text("SELECT id FROM identity.users WHERE email = :email"),
+                {"email": email},
+            ).scalar_one()
+    finally:
+        migrator.dispose()
+
+    engine = _app_engine()
+    try:
+        with engine.connect() as connection:  # type: ignore[union-attr]
+            transaction = connection.begin()
+            connection.execute(
+                text("SELECT set_config('app.user_id', :v, true)"),
+                {"v": str(user_id)},
+            )
+            rows = connection.execute(
+                text("SELECT count(*) FROM identity.customer_access")
+            ).scalar_one()
+            foreign = connection.execute(
+                text(
+                    "SELECT count(*) FROM identity.customer_access "
+                    "WHERE user_id <> :v"
+                ),
+                {"v": str(user_id)},
+            ).scalar_one()
+            transaction.rollback()
+    finally:
+        engine.dispose()  # type: ignore[union-attr]
+    assert rows == expected
+    assert foreign == 0
+
+
 def test_audit_timestamp_is_utc(client: TestClient) -> None:
     """Sanity check that the server stores timestamptz in UTC."""
     engine = _app_engine()

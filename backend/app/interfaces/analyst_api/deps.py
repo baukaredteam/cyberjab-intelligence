@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from app.core.auth import Identity, resolve_identity
+from app.core.auth import Identity
 from app.core.config import Settings
+from app.modules.identity.scope import resolve_identity
 
 
 def get_settings(request: Request) -> Settings:
