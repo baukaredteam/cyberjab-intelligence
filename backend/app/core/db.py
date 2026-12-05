@@ -11,9 +11,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import Engine, create_engine, text
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 _ALLOWED_URL_PREFIX = "postgresql+psycopg://"
+
+
+class Base(DeclarativeBase):
+    """Declarative base for all ORM models."""
 
 
 def create_db_engine(database_url: str) -> Engine:

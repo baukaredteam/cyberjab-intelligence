@@ -45,6 +45,7 @@ jobs:
       - run: uv run --directory backend alembic upgrade head
       - run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
+      - run: uv run --directory backend python scripts/seed.py
       - run: uv run --directory backend pytest
       - run: uv pip check --directory backend
       - run: uv run --directory backend pip-audit

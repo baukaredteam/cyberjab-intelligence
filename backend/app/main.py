@@ -14,10 +14,12 @@ from app.core.config import AppEnv, Settings
 from app.core.db import (
     assert_unprivileged_runtime_role,
     create_db_engine,
+    create_session_factory,
     database_is_reachable,
 )
 from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.interfaces.analyst_api.router import router as analyst_router
 
 
 class ReadyStatus(BaseModel):
@@ -53,8 +55,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.session_factory = create_session_factory(engine) if engine else None
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
+    app.include_router(analyst_router)
 
     @app.get(
         "/health",

@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "CustomerSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sector"
+        ],
+        "title": "CustomerSummary",
+        "type": "object"
+      },
       "ErrorEnvelope": {
         "description": "The only error shape the analyst contract exposes.",
         "properties": {
@@ -25,10 +57,57 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "MeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Customer Ids",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "roles",
+          "customer_ids"
+        ],
+        "title": "MeResponse",
+        "type": "object"
+      },
       "ReadyStatus": {
         "description": "Readiness answer; 503 means the database is not usable yet.",
         "properties": {
           "status": {
+            "enum": [
+              "ready",
+              "not_configured",
+              "unreachable"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -47,6 +126,53 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/analyst/v1/customers": {
+      "get": {
+        "description": "Authorized organizations only; RLS filters again as defense in depth.",
+        "operationId": "customers_api_analyst_v1_customers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CustomerSummary"
+                  },
+                  "title": "Response Customers Api Analyst V1 Customers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Customers",
+        "tags": [
+          "analyst"
+        ]
+      }
+    },
+    "/api/analyst/v1/me": {
+      "get": {
+        "operationId": "me_api_analyst_v1_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "analyst"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "description": "Liveness: the process is up. Dependency checks live on /ready.",

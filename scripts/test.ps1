@@ -22,6 +22,10 @@ $frontendDir = Join-Path $RepoRoot 'apps\analyst-web'
 
 Push-Location $backendDir
 try {
+    if ($DbTests) {
+        uv run python scripts/seed.py
+        if ($LASTEXITCODE -ne 0) { throw "Seed failed with exit code $LASTEXITCODE" }
+    }
     uv run pytest
     if ($LASTEXITCODE -ne 0) { throw "Backend tests failed with exit code $LASTEXITCODE" }
 } finally { Pop-Location }

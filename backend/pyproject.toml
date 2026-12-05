@@ -60,3 +60,6 @@ name = "Modules never import the HTTP interface layer"
 type = "forbidden"
 source_modules = ["app.modules"]
 forbidden_modules = ["app.interfaces"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/modules/*/models.py" = ["RUF012"]

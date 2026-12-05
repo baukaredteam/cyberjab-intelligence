@@ -127,6 +127,8 @@ def test_default_privileges_grant_no_write_to_runtime_role(migrator_engine: Engi
 
 
 def test_every_private_table_has_forced_row_level_security(runtime_engine: Engine) -> None:
+    # Workforce directory tables are not customer data; everything else is.
+    workforce = {("identity", "users"), ("identity", "roles"), ("identity", "user_roles")}
     with runtime_engine.connect() as connection:
         rows = connection.execute(
             text(
@@ -136,6 +138,11 @@ def test_every_private_table_has_forced_row_level_security(runtime_engine: Engin
             ),
             {"schemas": list(PRIVATE_SCHEMAS)},
         ).all()
+    checked = 0
     for schema, table, enabled, forced in rows:
+        if (schema, table) in workforce:
+            continue
+        checked += 1
         assert enabled, f"{schema}.{table}: ROW LEVEL SECURITY must be enabled"
         assert forced, f"{schema}.{table}: ROW LEVEL SECURITY must be forced"
+    assert checked >= 2, "expected at least organizations and customer_access"
