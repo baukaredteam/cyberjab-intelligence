@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
+import {
+  editHypothesis,
+  fetchHistory,
+  startAnalysis,
+  submitHypothesis,
+  type Analysis,
+  type HistoryEntry,
+} from "../api/analysis";
 import { useFeed, useIntelligenceDetail, useMatchDetail, useNeedsContext } from "../api/hooks";
 import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
@@ -77,7 +85,237 @@ function FactorList({ match }: { match: MatchDetail }) {
   );
 }
 
-function DrawerContent({ match, item, tab }: { match: MatchDetail; item: IntelligenceItem; tab: Tab }) {
+function AnalysisPanel({
+  match,
+  item,
+  analysis,
+  setAnalysis,
+}: {
+  match: MatchDetail;
+  item: IntelligenceItem;
+  analysis: Analysis | null;
+  setAnalysis: (analysis: Analysis) => void;
+}) {
+  const { identity, devEmail } = useWorkspace();
+  const context = { identity, devEmail };
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    statement: "",
+    rationale: "",
+    alternatives: "",
+    criteria: "",
+  });
+
+  useEffect(() => {
+    if (analysis) {
+      const revision = analysis.hypothesis.current_revision;
+      setForm({
+        statement: revision.statement,
+        rationale: revision.rationale,
+        alternatives: revision.alternatives,
+        criteria: revision.criteria,
+      });
+    }
+  }, [analysis]);
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await startAnalysis(context, {
+        match_revision_id: match.revision_id,
+        title: item.title,
+        statement: match.prepared_card.hypothesis_brief.statement,
+        rationale: match.prepared_card.hypothesis_brief.rationale,
+      });
+      setAnalysis(created);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!analysis) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAnalysis(
+        await editHypothesis(context, analysis.id, {
+          expected_revision: analysis.hypothesis.current_revision.revision_no,
+          ...form,
+        }),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async () => {
+    if (!analysis) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAnalysis(
+        await submitHypothesis(
+          context,
+          analysis.id,
+          analysis.hypothesis.current_revision.revision_no,
+        ),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!analysis) {
+    return (
+      <>
+        <p className="muted">
+          Анализ начнётся из точной ревизии отчёта, профиля и match-ревизии, показанных
+          в этом разборе.
+        </p>
+        <button type="button" className="primary" onClick={start} disabled={busy}>
+          Начать анализ
+        </button>
+        {error && <ErrorBanner error={new Error(error)} />}
+      </>
+    );
+  }
+
+  const revision = analysis.hypothesis.current_revision;
+  const editable = analysis.hypothesis.status === "DRAFT";
+  return (
+    <>
+      <div className="row spread">
+        <span className={`pill pill--${analysis.hypothesis.status === "UNDER_REVIEW" ? "unknown" : "match"}`}>
+          {analysis.hypothesis.status}
+        </span>
+        <small className="mono">ревизия {revision.revision_no}</small>
+      </div>
+      <label className="field">
+        Формулировка
+        <textarea
+          data-testid="hypothesis-editor"
+          value={form.statement}
+          readOnly={!editable}
+          onChange={(event) => setForm({ ...form, statement: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        Обоснование
+        <textarea
+          value={form.rationale}
+          readOnly={!editable}
+          onChange={(event) => setForm({ ...form, rationale: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        Альтернативы
+        <textarea
+          value={form.alternatives}
+          readOnly={!editable}
+          onChange={(event) => setForm({ ...form, alternatives: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        Критерии проверки
+        <textarea
+          value={form.criteria}
+          readOnly={!editable}
+          onChange={(event) => setForm({ ...form, criteria: event.target.value })}
+        />
+      </label>
+      {error && <ErrorBanner error={new Error(error)} />}
+      <div className="row">
+        <button
+          type="button"
+          data-testid="hypothesis-save"
+          onClick={save}
+          disabled={busy || !editable}
+        >
+          Сохранить ревизию
+        </button>
+        <button
+          type="button"
+          data-testid="hypothesis-submit"
+          className="primary"
+          onClick={submit}
+          disabled={busy || !editable}
+        >
+          Передать на ревью
+        </button>
+      </div>
+    </>
+  );
+}
+
+function HistoryPanel({ analysis }: { analysis: Analysis | null }) {
+  const { identity, devEmail } = useWorkspace();
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!analysis) {
+      setEntries(null);
+      return;
+    }
+    let cancelled = false;
+    fetchHistory({ devEmail }, analysis.id)
+      .then((rows) => {
+        if (!cancelled) setEntries(rows);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "Ошибка");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [analysis, identity, devEmail]);
+
+  if (!analysis) {
+    return <EmptyState title="История появится после старта анализа" />;
+  }
+  if (error) {
+    return <ErrorBanner error={new Error(error)} />;
+  }
+  if (!entries) {
+    return <LoadingState />;
+  }
+  return (
+    <ul className="history">
+      {entries.map((entry) => (
+        <li key={entry.id}>
+          <strong>{entry.action}</strong>
+          <small>
+            {new Date(entry.occurred_at).toLocaleString()} · {entry.actor_email ?? "system"} ·{" "}
+            {entry.correlation_id}
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DrawerContent({
+  match,
+  item,
+  tab,
+  analysis,
+  setAnalysis,
+}: {
+  match: MatchDetail;
+  item: IntelligenceItem;
+  tab: Tab;
+  analysis: Analysis | null;
+  setAnalysis: (analysis: Analysis) => void;
+}) {
   const card = match.prepared_card;
   switch (tab) {
     case "overview":
@@ -102,16 +340,18 @@ function DrawerContent({ match, item, tab }: { match: MatchDetail; item: Intelli
         <>
           <h3>Подготовленный маршрут</h3>
           <p>Рекомендация: {ROUTE_LABEL[card.recommended_route] ?? card.recommended_route}</p>
+          <AnalysisPanel
+            match={match}
+            item={item}
+            analysis={analysis}
+            setAnalysis={setAnalysis}
+          />
           <h3>Альтернативы</h3>
           <ul className="limitations">
             {card.hypothesis_brief.alternatives.map((alternative) => (
               <li key={alternative}>{alternative}</li>
             ))}
           </ul>
-          <EmptyState
-            title="Редактор гипотезы появится в M1-06"
-            hint="Здесь будут ревизии гипотезы, CAS-сохранение и передача на ревью."
-          />
         </>
       );
     case "evidence":
@@ -131,12 +371,7 @@ function DrawerContent({ match, item, tab }: { match: MatchDetail; item: Intelli
         </>
       );
     case "history":
-      return (
-        <EmptyState
-          title="История появится в M1-06"
-          hint="Журнал переходов: автор, точная ревизия, решение ревьюера, время."
-        />
-      );
+      return <HistoryPanel analysis={analysis} />;
   }
 }
 
@@ -145,6 +380,7 @@ function DetailDrawer() {
   const navigate = useNavigate();
   const { customerId, identity, devEmail } = useWorkspace();
   const [tab, setTab] = useState<Tab>("overview");
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const context = { identity, devEmail };
@@ -153,6 +389,7 @@ function DetailDrawer() {
 
   useEffect(() => {
     setTab("overview");
+    setAnalysis(null);
   }, [reportId]);
 
   useEffect(() => {
@@ -282,7 +519,13 @@ function DetailDrawer() {
               {detail.data && match.isPending && <LoadingState />}
               {detail.data && match.isError && <ErrorBanner error={match.error} />}
               {detail.data && match.data && (
-                <DrawerContent match={match.data} item={detail.data} tab={tab} />
+                <DrawerContent
+                  match={match.data}
+                  item={detail.data}
+                  tab={tab}
+                  analysis={analysis}
+                  setAnalysis={setAnalysis}
+                />
               )}
             </>
           )}
@@ -292,7 +535,17 @@ function DetailDrawer() {
         <span className="muted">
           {match.data ? `Маршрут: ${ROUTE_LABEL[match.data.prepared_card.recommended_route]}` : "…"}
         </span>
-        <button type="button" className="primary" disabled title="Появится в M1-06">
+        <button
+          type="button"
+          className="primary"
+          disabled={!match.data || match.data.prepared_card.recommended_route !== "START_ANALYSIS"}
+          title={
+            match.data && match.data.prepared_card.recommended_route !== "START_ANALYSIS"
+              ? "Анализ доступен только для маршрута START_ANALYSIS"
+              : undefined
+          }
+          onClick={() => setTab("analysis")}
+        >
           {match.data ? ROUTE_LABEL[match.data.prepared_card.recommended_route] : "Действие"}
         </button>
       </footer>

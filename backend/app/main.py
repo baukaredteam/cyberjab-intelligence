@@ -19,6 +19,7 @@ from app.core.db import (
 )
 from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.interfaces.analyst_api.analysis_routes import router as analysis_router
 from app.interfaces.analyst_api.router import router as analyst_router
 
 
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
     app.include_router(analyst_router)
+    app.include_router(analysis_router)
 
     @app.get(
         "/health",
