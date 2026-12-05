@@ -65,6 +65,12 @@ def load_bounded_yaml(raw: bytes) -> dict[str, Any]:
         raise BoundedParseError(f"document exceeds {MAX_BYTES} bytes")
     try:
         data = yaml.load(raw, Loader=_NoAliasesLoader)
+    except BoundedParseError:
+        raise
+    except RecursionError as exc:
+        raise BoundedParseError(f"YAML nesting exceeds {MAX_DEPTH} levels") from exc
+    except TypeError as exc:
+        raise BoundedParseError(f"unsupported YAML structure: {exc}") from exc
     except yaml.YAMLError as exc:
         raise BoundedParseError(f"invalid YAML: {exc}") from exc
     if data is None:

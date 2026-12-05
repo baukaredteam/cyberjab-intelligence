@@ -7,20 +7,46 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.core.config import AppEnv
 from app.main import create_app
+from app.modules.customers.importing import import_profile, parse_profile_file
+from app.modules.intelligence.importing import import_report, parse_report_file
+from app.modules.relevance.service import recompute_all
 from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
+MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 pytestmark = pytest.mark.skipif(not RUNTIME_URL, reason="TEST_DATABASE_URL is not set")
 
 ANALYST = {"X-Dev-User": "analyst@cyberjab.local"}
 LIMITED = {"X-Dev-User": "limited@cyberjab.local"}
 BASE = "/api/analyst/v1"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def prepared_data() -> None:
+    """Make the suite order-independent: import fixtures and recompute if possible."""
+    if not MIGRATOR_URL:
+        return
+    engine = create_engine(MIGRATOR_URL)
+    try:
+        with Session(engine) as session, session.begin():
+            for path in sorted((FIXTURES / "organizations").glob("*.yaml")):
+                import_profile(session, parse_profile_file(path))
+            for path in sorted((FIXTURES / "reports").glob("*.yaml")):
+                import_report(session, parse_report_file(path))
+        with Session(engine) as session, session.begin():
+            recompute_all(session)
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture(scope="module")

@@ -59,6 +59,7 @@ def recompute_all(session: Session) -> int:
 
     for organization in organizations:
         profile = _latest_profile(session, organization.id)
+        declared = profile.content
         for report in reports:
             revision = _latest_report(session, report.id)
             data = RelevanceInput(
@@ -66,9 +67,9 @@ def recompute_all(session: Session) -> int:
                 applicability=revision.applicability,  # type: ignore[arg-type]
                 sectors=tuple(revision.sectors),
                 geography=tuple(revision.geography),
-                org_platforms=tuple(organization.platforms),
-                org_sector=organization.sector,
-                org_geo=tuple(organization.geo),
+                org_platforms=tuple(declared.get("platforms") or []),
+                org_sector=declared.get("sector"),
+                org_geo=tuple(declared.get("geo") or []),
             )
             result = evaluate(data)
             digest = canonical_digest(

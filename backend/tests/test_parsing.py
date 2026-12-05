@@ -34,6 +34,17 @@ def test_duplicate_keys_are_rejected() -> None:
         load_bounded_yaml(b"a: 1\na: 2\n")
 
 
+def test_extreme_flow_nesting_is_rejected() -> None:
+    document = "a: " + "[" * 1500 + "]" * 1500 + "\n"
+    with pytest.raises(BoundedParseError):
+        load_bounded_yaml(document.encode())
+
+
+def test_unhashable_key_is_rejected() -> None:
+    with pytest.raises(BoundedParseError):
+        load_bounded_yaml(b"? [a, b]: 1\n")
+
+
 def test_non_mapping_root_is_rejected() -> None:
     with pytest.raises(BoundedParseError, match="mapping"):
         load_bounded_yaml(b"- 1\n- 2\n")

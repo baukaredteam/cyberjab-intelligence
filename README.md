@@ -34,3 +34,16 @@ The application connects as `cyberjab_app` (no superuser, no `BYPASSRLS`); migra
 Passwords are read from `%APPDATA%\postgresql\pgpass.conf` (see `scripts/register-pgpass.ps1`), never from the repository.
 
 M1 is a demo-grade vertical slice on synthetic data. No real customer data, provider integrations or external AI calls.
+
+## Database data order
+
+After provisioning and migrations, synthetic data is prepared in this order (also used by CI and `scripts/test.ps1 -DbTests`):
+
+```powershell
+$env:DATABASE_URL_MIGRATOR = 'postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_dev'
+uv run --directory backend python scripts/seed.py              # identities and organizations
+uv run --directory backend python scripts/import_fixtures.py   # profiles and reports as revisions
+uv run --directory backend python scripts/recompute_relevance.py  # matches and prepared cards
+```
+
+All three are idempotent; re-running them creates no duplicates.

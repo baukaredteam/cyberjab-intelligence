@@ -93,20 +93,21 @@ def test_report_identity_is_stable(migrator_engine: Engine) -> None:
 def test_changed_body_creates_a_new_revision(migrator_engine: Engine) -> None:
     data = parse_report_file(FIXTURES / "reports" / "R2.yaml")
     with Session(migrator_engine) as session:
+        transaction = session.begin()
         report_id, _ = import_report(session, data)
-        session.commit()
+        session.flush()
         before = session.execute(
             text("SELECT count(*) FROM intelligence.report_revisions WHERE report_id = :id"),
             {"id": report_id},
         ).scalar_one()
         changed = {**data, "summary": data["summary"] + f" (changed {uuid.uuid4()})"}
         _, created = import_report(session, changed)
-        session.commit()
+        session.flush()
         after = session.execute(
             text("SELECT count(*) FROM intelligence.report_revisions WHERE report_id = :id"),
             {"id": report_id},
         ).scalar_one()
-        session.rollback()
+        transaction.rollback()
     assert created is True
     assert after == before + 1
 
