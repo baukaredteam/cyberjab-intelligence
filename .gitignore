@@ -19,6 +19,9 @@ coverage/
 .env.*
 !.env.example
 *.log
+.denylist-terms
+test-results/
+playwright-report/
 
 # OS / editors
 .DS_Store

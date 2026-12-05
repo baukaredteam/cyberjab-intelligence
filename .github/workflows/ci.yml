@@ -70,3 +70,79 @@ jobs:
       - run: pnpm --dir apps/analyst-web test
       - run: pnpm --dir apps/analyst-web build
       - run: pnpm audit --prod --audit-level high
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cyberjab_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: development
+      AUTH_MODE: mock
+      ENABLE_DEV_IDENTITY: "1"
+      PGPASSWORD: postgres
+      DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
+      DATABASE_URL: postgresql+psycopg://cyberjab_app:ci-app@localhost:5432/cyberjab_ci
+      M1_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      M1_ARTIFACTS_DIR: ${{ github.workspace }}/M1-07-artifacts/${{ github.run_id }}-${{ github.run_attempt }}
+      M1_COMMIT_SHA: ${{ github.sha }}
+      DENYLIST_TERMS: ${{ secrets.DENYLIST_TERMS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --directory backend --group dev
+      - name: Provision CI roles
+        run: |
+          psql -h localhost -U postgres -d cyberjab_ci -v ON_ERROR_STOP=1 -f db/ci-bootstrap.sql
+      - name: Prepare clean M1 database
+        run: pnpm --dir apps/analyst-web test:e2e:prepare
+      - name: Build production frontend (denylist target)
+        run: pnpm --dir apps/analyst-web build
+      - name: Install Playwright Chromium
+        run: pnpm --dir apps/analyst-web exec playwright install --with-deps chromium
+      - name: Require the denylist secret
+        run: |
+          if [ -z "$DENYLIST_TERMS" ]; then
+            echo "::error::DENYLIST_TERMS repository secret is required for the AC-15 release gate."
+            exit 1
+          fi
+      - name: Playwright E2E (M1-07)
+        run: pnpm --dir apps/analyst-web test:e2e
+      - name: Denylist scan (AC-15)
+        run: |
+          node scripts/denylist-scan.mjs --require-all \
+            --out "$M1_ARTIFACTS_DIR/denylist-report.json" \
+            contracts/analyst/openapi.json \
+            apps/analyst-web/dist \
+            "$M1_ARTIFACTS_DIR/api-json" \
+            "$M1_ARTIFACTS_DIR/backend.out.log" \
+            "$M1_ARTIFACTS_DIR/backend.err.log"
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: M1-07-runtime-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: M1-07-artifacts
+          if-no-files-found: warn
+

@@ -38,9 +38,9 @@ export function ReportsPage() {
           hint="Утверди гипотезу на ревью и создай черновик уведомления из разбора материала."
         />
       )}
-      <div className="intel-list">
+      <div className="intel-list" data-testid="product-list">
         {items?.map((product) => (
-          <article key={product.id} className="card">
+          <article key={product.id} className="card" data-testid="product-card">
             <small>Черновик · ревизия {product.current_revision.revision_no}</small>
             <h2>{product.current_revision.title}</h2>
             <p>{product.current_revision.body}</p>

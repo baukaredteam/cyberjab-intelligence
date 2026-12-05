@@ -67,7 +67,7 @@ export function ReviewsPage() {
       {items && items.length > 0 && (
         <div className="workspace workspace--with-drawer">
           <section className="library" aria-label="Очередь ревью">
-            <div className="intel-list">
+            <div className="intel-list" data-testid="review-queue">
               {items.map((item) => (
                 <button
                   key={item.revision_id}
@@ -83,7 +83,7 @@ export function ReviewsPage() {
               ))}
             </div>
           </section>
-          <aside className="drawer" aria-label="Решение ревью">
+          <aside className="drawer" aria-label="Решение ревью" data-testid="review-drawer">
             {!current && <EmptyState title="Выбери ревизию из очереди" />}
             {current && (
               <>
@@ -102,6 +102,7 @@ export function ReviewsPage() {
                   <label className="field">
                     Комментарий ревьюера
                     <textarea
+                      data-testid="review-rationale"
                       value={rationale}
                       onChange={(event) => setRationale(event.target.value)}
                     />

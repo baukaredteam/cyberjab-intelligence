@@ -8,6 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:prepare": "node ../../scripts/m1-e2e-prepare.mjs",
+    "denylist:scan": "node ../../scripts/denylist-scan.mjs",
     "lint": "eslint .",
     "generate:api": "openapi-typescript ../../contracts/analyst/openapi.json -o src/api/generated.ts"
   },
@@ -19,6 +22,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
+    "@playwright/test": "1.57.0",
+    "@types/node": "22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",

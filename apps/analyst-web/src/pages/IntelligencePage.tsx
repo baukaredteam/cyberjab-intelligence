@@ -202,7 +202,8 @@ function AnalysisPanel({
           Анализ начнётся из точной ревизии отчёта, профиля и match-ревизии, показанных
           в этом разборе.
         </p>
-        <button type="button" className="primary" onClick={start} disabled={busy || !canStart}
+        <button type="button" data-testid="analysis-start" className="primary" onClick={start}
+          disabled={busy || !canStart}
           title={canStart ? undefined : "Анализ доступен только для маршрута START_ANALYSIS"}>
           Начать анализ
         </button>
@@ -216,10 +217,15 @@ function AnalysisPanel({
   return (
     <>
       <div className="row spread">
-        <span className={`pill pill--${analysis.hypothesis.status === "UNDER_REVIEW" ? "unknown" : "match"}`}>
+        <span
+          className={`pill pill--${analysis.hypothesis.status === "UNDER_REVIEW" ? "unknown" : "match"}`}
+          data-testid="hypothesis-status"
+        >
           {analysis.hypothesis.status}
         </span>
-        <small className="mono">ревизия {revision.revision_no}</small>
+        <small className="mono" data-testid="hypothesis-revision">
+          ревизия {revision.revision_no}
+        </small>
       </div>
       <label className="field">
         Формулировка
@@ -350,20 +356,29 @@ function ProductDraftForm({ analysisId }: { analysisId: string }) {
       <h3>Черновик уведомления</h3>
       <label className="field">
         Заголовок
-        <textarea value={title} onChange={(event) => setTitle(event.target.value)} />
+        <textarea
+          data-testid="product-draft-title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+        />
       </label>
       <label className="field">
         Текст
-        <textarea value={body} onChange={(event) => setBody(event.target.value)} />
+        <textarea
+          data-testid="product-draft-body"
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+        />
       </label>
       {error && <ErrorBanner error={new Error(error)} />}
       {created && (
-        <p className="muted">
+        <p className="muted" data-testid="product-draft-result">
           Создан черновик ревизии {created.current_revision.revision_no}. Отправка недоступна.
         </p>
       )}
       <button
         type="button"
+        data-testid="product-draft-create"
         className="primary"
         disabled={busy || title.trim().length === 0 || body.trim().length === 0}
         onClick={create}
@@ -680,7 +695,7 @@ export function IntelligencePage() {
         {needsContext.isPending && ready && <LoadingState label="Загрузка вторичной очереди…" />}
         {needsContext.isError && <ErrorBanner error={needsContext.error} />}
         {needsContext.data && needsContext.data.length > 0 && (
-          <details className="needs-context">
+          <details className="needs-context" data-testid="needs-context">
             <summary>Требует контекста ({needsContext.data.length})</summary>
             {needsContext.data.map((item) => (
               <ItemButton
