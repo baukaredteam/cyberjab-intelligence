@@ -60,6 +60,14 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * ReadyStatus
+         * @description Readiness answer; 503 means the database is not usable yet.
+         */
+        ReadyStatus: {
+            /** Status */
+            status: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -115,7 +123,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ReadyStatus"];
                 };
             };
             /** @description Internal Server Error */
@@ -133,7 +141,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
+                    "application/json": components["schemas"]["ReadyStatus"];
                 };
             };
         };

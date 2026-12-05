@@ -1,13 +1,9 @@
-import type { paths } from "./generated";
+import type { components, paths } from "./generated";
 
 export type Health =
   paths["/health"]["get"]["responses"]["200"]["content"]["application/json"];
 
-export type ApiErrorBody = {
-  readonly code: string;
-  readonly message: string;
-  readonly correlation_id: string;
-};
+export type ApiErrorBody = components["schemas"]["ErrorEnvelope"];
 
 export class ApiError extends Error {
   constructor(

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.logging import correlation_id
 
 logger = logging.getLogger(__name__)
 
@@ -67,13 +70,20 @@ def error_body(code: str, message: str, correlation: str) -> dict[str, str]:
 
 
 def _json_error(
-    status_code: int, code: str, message: str, request: Request
+    status_code: int,
+    code: str,
+    message: str,
+    request: Request,
+    extra_headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     correlation = _correlation_id(request)
+    headers = dict(extra_headers or {})
+    if correlation:
+        headers["X-Request-ID"] = correlation
     return JSONResponse(
         status_code=status_code,
         content=error_body(code, message, correlation),
-        headers={"X-Request-ID": correlation} if correlation else None,
+        headers=headers or None,
     )
 
 
@@ -108,16 +118,27 @@ def install_error_handlers(app: FastAPI) -> None:
             405: "Method not allowed",
             409: "Conflict",
         }.get(exc.status_code, "Request failed")
-        return _json_error(exc.status_code, code, message, request)
+        return _json_error(exc.status_code, code, message, request, exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        logger.info("Validation error fields: %s", sorted({str(e["loc"]) for e in exc.errors()}))
+        logger.info(
+            "Validation error fields: %s", sorted({str(e["loc"]) for e in exc.errors()})
+        )
         return _json_error(422, "VALIDATION", "Request validation failed", request)
 
     @app.exception_handler(Exception)
     async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled error: %s", type(exc).__name__)
+        cid = _correlation_id(request)
+        token = correlation_id.set(cid or "-")
+        try:
+            logger.exception(
+                "Unhandled error: %s",
+                type(exc).__name__,
+                extra={"correlation_id": cid or "-"},
+            )
+        finally:
+            correlation_id.reset(token)
         return _json_error(500, "INTERNAL", "Internal server error", request)

@@ -16,6 +16,10 @@ def build_settings(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "app_env": AppEnv.TEST,
         "auth_mode": AuthMode.MOCK,
+        "database_url": None,
+        "database_url_migrator": None,
+        "enable_dev_identity": False,
+        "log_level": "INFO",
         "_env_file": None,
     }
     values.update(overrides)

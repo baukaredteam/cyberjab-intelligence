@@ -6,6 +6,7 @@ separate migrator DSN. No connection is opened at import time.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -42,8 +43,9 @@ def assert_unprivileged_runtime_role(engine: Engine) -> None:
     with engine.connect() as connection:
         row = connection.execute(
             text(
-                "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole "
-                "FROM pg_roles WHERE rolname = current_user"
+                "SELECT session_user, current_user, r.rolsuper, r.rolbypassrls, "
+                "r.rolcreatedb, r.rolcreaterole "
+                "FROM pg_roles r WHERE r.rolname = current_user"
             )
         ).one()
         owned = connection.execute(
@@ -55,7 +57,10 @@ def assert_unprivileged_runtime_role(engine: Engine) -> None:
                 "AND pg_get_userbyid(c.relowner) = current_user"
             )
         ).scalar_one()
-    if any(row):
+    session_user, current_user, *flags = row
+    if session_user != current_user:
+        raise RuntimeError("The runtime must not use SET ROLE to change identity")
+    if any(flags):
         raise RuntimeError(
             "The runtime role must not be superuser, bypass RLS, create DBs or roles"
         )
@@ -64,10 +69,11 @@ def assert_unprivileged_runtime_role(engine: Engine) -> None:
 
 
 def database_is_reachable(engine: Engine) -> bool:
-    """Return True when a trivial query succeeds."""
+    """Return True when a trivial query succeeds; failures are logged, not hidden."""
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return True
     except Exception:
+        logging.getLogger(__name__).warning("Database readiness probe failed", exc_info=True)
         return False

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from app.core.config import AppEnv, Settings
 from app.core.db import (
@@ -16,6 +17,12 @@ from app.core.db import (
 )
 from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+
+
+class ReadyStatus(BaseModel):
+    """Readiness answer; 503 means the database is not usable yet."""
+
+    status: str
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -60,17 +67,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get(
         "/ready",
         tags=["health"],
-        responses={503: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+        responses={
+            200: {"model": ReadyStatus},
+            503: {"model": ReadyStatus},
+            500: {"model": ErrorEnvelope},
+        },
     )
     def ready(request: Request) -> JSONResponse:
         """Readiness: the database is configured, reachable and safely scoped."""
         current_engine = request.app.state.engine
         if current_engine is None:
             return JSONResponse(
-                status_code=503, content={"status": "not_configured"}
+                status_code=503, content=ReadyStatus(status="not_configured").model_dump()
             )
         if not database_is_reachable(current_engine):
-            return JSONResponse(status_code=503, content={"status": "unreachable"})
-        return JSONResponse(status_code=200, content={"status": "ready"})
+            return JSONResponse(
+                status_code=503, content=ReadyStatus(status="unreachable").model_dump()
+            )
+        return JSONResponse(status_code=200, content=ReadyStatus(status="ready").model_dump())
 
     return app

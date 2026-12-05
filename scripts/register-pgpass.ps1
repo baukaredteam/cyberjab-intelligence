@@ -36,7 +36,7 @@ foreach ($user in $Users) {
     }
 }
 
-$managed = '^' + [regex]::Escape($PgHost) + ':' + $Port + ':(' + (($Databases | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):(' + (($Users | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):'
+$managed = '^' + '(localhost|127\.0\.0\.1)' + ':' + $Port + ':(' + (($Databases | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):(' + (($Users | ForEach-Object { [regex]::Escape($_) }) -join '|') + '):'
 
 $keep = @()
 if (Test-Path $file) {
@@ -45,5 +45,7 @@ if (Test-Path $file) {
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllLines($file, ($keep + $entries), $utf8NoBom)
+if (-not $env:USERNAME) { throw 'USERNAME is not set; cannot restrict the pgpass ACL' }
 & icacls $file /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit code $LASTEXITCODE" }
 Write-Host "Updated $file with $($entries.Count) entries; $($keep.Count) existing lines kept." -ForegroundColor Green

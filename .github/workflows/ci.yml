@@ -38,11 +38,7 @@ jobs:
       - run: uv sync --directory backend --group dev
       - name: Provision CI roles
         run: |
-          psql -h localhost -U postgres -d cyberjab_ci -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE cyberjab_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD 'ci-migrator';
-          CREATE ROLE cyberjab_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-app';
-          ALTER DATABASE cyberjab_ci OWNER TO cyberjab_migrator;
-          SQL
+          psql -h localhost -U postgres -d cyberjab_ci -v ON_ERROR_STOP=1 -f db/ci-bootstrap.sql
       - run: uv run --directory backend ruff check .
       - run: uv run --directory backend mypy app
       - run: uv run --directory backend lint-imports
@@ -50,6 +46,7 @@ jobs:
       - run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
       - run: uv run --directory backend pytest
+      - run: uv pip check --directory backend
       - run: uv run --directory backend pip-audit
 
   frontend:

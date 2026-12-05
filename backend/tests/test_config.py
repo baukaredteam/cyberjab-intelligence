@@ -11,7 +11,13 @@ VALID_SECRET = "a" * 32
 
 
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str | None) -> Settings:
-    for key in ("APP_ENV", "AUTH_MODE", "ENABLE_DEV_IDENTITY", "SESSION_SECRET"):
+    for key in (
+        "APP_ENV",
+        "AUTH_MODE",
+        "ENABLE_DEV_IDENTITY",
+        "SESSION_SECRET",
+        "DATABASE_URL",
+    ):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         if value is not None:

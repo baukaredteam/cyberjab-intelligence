@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -36,16 +39,35 @@ def test_correlation_id_with_header_injection_is_replaced(client: TestClient) ->
     assert response.headers["x-request-id"] != "bad id with spaces"
 
 
-def test_unexpected_error_has_envelope_and_correlation_header() -> None:
+def test_correlation_id_is_not_duplicated(client: TestClient) -> None:
+    response = client.get("/does-not-exist", headers={"X-Request-ID": "cid-404"})
+    assert response.headers.get_list("x-request-id") == ["cid-404"]
+
+
+def test_method_not_allowed_keeps_allow_header(client: TestClient) -> None:
+    response = client.post("/health")
+    assert response.status_code == 405
+    assert response.headers.get("allow") == "GET"
+
+
+def test_unexpected_error_has_envelope_and_correlation_header(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     app: FastAPI = create_app(build_settings())
     app.add_api_route("/boom", _boom, methods=["GET"])
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        caplog.at_level(logging.ERROR),
+    ):
         response = client.get("/boom", headers={"X-Request-ID": "boom-id"})
     assert response.status_code == 500
     body = response.json()
     assert body["code"] == "INTERNAL"
     assert body["correlation_id"] == "boom-id"
     assert response.headers["x-request-id"] == "boom-id"
+    records = [r for r in caplog.records if r.getMessage().startswith("Unhandled error")]
+    assert records, "the 500 must be logged"
+    assert getattr(records[0], "correlation_id", None) == "boom-id"
 
 
 def test_not_found_uses_envelope(client: TestClient) -> None:

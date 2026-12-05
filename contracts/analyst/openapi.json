@@ -24,6 +24,20 @@
         ],
         "title": "ErrorEnvelope",
         "type": "object"
+      },
+      "ReadyStatus": {
+        "description": "Readiness answer; 503 means the database is not usable yet.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ReadyStatus",
+        "type": "object"
       }
     }
   },
@@ -77,7 +91,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -96,7 +112,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
+                  "$ref": "#/components/schemas/ReadyStatus"
                 }
               }
             },

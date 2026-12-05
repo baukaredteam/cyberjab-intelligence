@@ -48,4 +48,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for schema in reversed(SCHEMAS):
-        op.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        op.execute(f'DROP SCHEMA IF EXISTS "{schema}"')

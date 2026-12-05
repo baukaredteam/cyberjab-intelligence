@@ -58,10 +58,13 @@ class CorrelationIdMiddleware:
 
         async def send_with_header(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [
-                    *message.get("headers", []),
-                    (CORRELATION_HEADER.lower().encode(), cid.encode()),
+                headers = [
+                    (key, value)
+                    for key, value in message.get("headers", [])
+                    if key.lower() != CORRELATION_HEADER.lower().encode()
                 ]
+                headers.append((CORRELATION_HEADER.lower().encode(), cid.encode()))
+                message["headers"] = headers
             await send(message)
 
         try:
@@ -72,14 +75,15 @@ class CorrelationIdMiddleware:
 
 def configure_logging(level: str) -> None:
     """Configure process-wide logging once, with correlation IDs."""
-    handler = logging.StreamHandler()
-    handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s %(levelname)s %(name)s [%(correlation_id)s] %(message)s"
-        )
-    )
-    handler.addFilter(CorrelationIdFilter())
     root = logging.getLogger()
-    root.handlers.clear()
-    root.addHandler(handler)
+    if not any(getattr(handler, "_cyberjab", False) for handler in root.handlers):
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter(
+                "%(asctime)s %(levelname)s %(name)s [%(correlation_id)s] %(message)s"
+            )
+        )
+        handler.addFilter(CorrelationIdFilter())
+        setattr(handler, "_cyberjab", True)  # noqa: B010 - marker attribute
+        root.addHandler(handler)
     root.setLevel(level.upper())
