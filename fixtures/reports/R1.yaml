@@ -1,0 +1,16 @@
+# Synthetic intelligence report. Not real intelligence.
+source_key: synthetic-advisory-corpus/R1
+title: Endpoint hardening policy review
+summary: >-
+  Synthetic review of endpoint hardening policy gaps. It describes a policy
+  problem and does not assert that any organization is compromised.
+affected_platforms: [windows]
+applicability: partial
+sectors: []
+geography: []
+claims:
+  - Access policy should have documented exceptions.
+  - Using a platform does not prove a specific control is missing.
+needs:
+  - Policy document
+  - Approved exceptions list

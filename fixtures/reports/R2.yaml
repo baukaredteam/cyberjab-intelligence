@@ -1,0 +1,16 @@
+# Synthetic intelligence report. Not real intelligence.
+source_key: synthetic-advisory-corpus/R2
+title: macOS credential stealer campaign
+summary: >-
+  Synthetic exhaustive advisory about a credential stealer affecting macOS.
+  It is a teaching fixture, not a claim about any organization.
+affected_platforms: [macos]
+applicability: exhaustive
+sectors: []
+geography: []
+claims:
+  - Platform use does not establish compromise.
+  - An up-to-date inventory is required to assess exposure.
+needs:
+  - Version inventory
+  - Update policy

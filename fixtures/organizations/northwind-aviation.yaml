@@ -1,0 +1,10 @@
+# Synthetic organization profile (subset of organization-context/v1).
+# Not a real customer.
+profile:
+  schema: organization-context/v1
+  company: Northwind Aviation
+  updated: "2026-12-05"
+  sector: aviation
+  geo: [Kazakhstan]
+  platforms: [windows]
+  siem: qradar
