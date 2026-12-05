@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import { useFeed, useIntelligenceDetail, useMatchDetail, useNeedsContext } from "../api/hooks";
@@ -136,6 +136,8 @@ function DetailDrawer() {
   const navigate = useNavigate();
   const { customerId, identity, devEmail } = useWorkspace();
   const [tab, setTab] = useState<Tab>("overview");
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const context = { identity, devEmail };
   const detail = useIntelligenceDetail(reportId, customerId, context);
   const match = useMatchDetail(reportId, customerId, context);
@@ -145,35 +147,93 @@ function DetailDrawer() {
   }, [reportId]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        navigate("/intelligence");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+    const previous = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => previous?.focus();
+  }, [reportId]);
 
   const close = () => navigate("/intelligence");
 
+  const onDrawerKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key !== "Tab" || !drawerRef.current) {
+      return;
+    }
+    const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) {
+      return;
+    }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const onTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex((entry) => entry.key === tab);
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = TABS[(index + delta + TABS.length) % TABS.length]!;
+      setTab(next.key);
+      document.getElementById(`tab-${next.key}`)?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const next = event.key === "Home" ? TABS[0]! : TABS[TABS.length - 1]!;
+      setTab(next.key);
+      document.getElementById(`tab-${next.key}`)?.focus();
+    }
+  };
+
   return (
-    <aside className="drawer" data-testid="detail-drawer" aria-label="Разбор материала">
+    <aside
+      className="drawer"
+      data-testid="detail-drawer"
+      aria-label="Разбор материала"
+      ref={drawerRef}
+      onKeyDown={onDrawerKeyDown}
+    >
       <header className="drawer__head">
         <div>
           <small>Разбор материала</small>
           <h2>{detail.data?.title ?? "…"}</h2>
         </div>
-        <button type="button" className="ghost" onClick={close} aria-label="Закрыть разбор">
+        <button
+          type="button"
+          className="ghost"
+          onClick={close}
+          aria-label="Закрыть разбор"
+          ref={closeRef}
+        >
           ✕
         </button>
       </header>
-      <div className="tabs" role="tablist">
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Разделы разбора"
+        onKeyDown={onTabListKeyDown}
+      >
         {TABS.map((entry) => (
           <button
             key={entry.key}
             type="button"
             role="tab"
+            id={`tab-${entry.key}`}
             aria-selected={tab === entry.key}
+            aria-controls={`panel-${entry.key}`}
+            tabIndex={tab === entry.key ? 0 : -1}
             data-testid={`tab-${entry.key}`}
             className={tab === entry.key ? "tab tab--active" : "tab"}
             onClick={() => setTab(entry.key)}
@@ -182,7 +242,12 @@ function DetailDrawer() {
           </button>
         ))}
       </div>
-      <div className="drawer__body">
+      <div
+        className="drawer__body"
+        role="tabpanel"
+        id={`panel-${tab}`}
+        aria-labelledby={`tab-${tab}`}
+      >
         {detail.isPending && <LoadingState />}
         {detail.isError && <ErrorBanner error={detail.error} />}
         {detail.data && match.isPending && <LoadingState />}
@@ -193,7 +258,7 @@ function DetailDrawer() {
         <span className="muted">
           {match.data ? `Маршрут: ${ROUTE_LABEL[match.data.prepared_card.recommended_route]}` : "…"}
         </span>
-        <button type="button" className="primary" disabled title=" Появится в M1-06">
+        <button type="button" className="primary" disabled title="Появится в M1-06">
           {match.data ? ROUTE_LABEL[match.data.prepared_card.recommended_route] : "Действие"}
         </button>
       </footer>
@@ -204,7 +269,7 @@ function DetailDrawer() {
 export function IntelligencePage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
-  const { customerId, identity, devEmail } = useWorkspace();
+  const { customerId, identity, devEmail, customersStatus, customersError } = useWorkspace();
   const [search, setSearch] = useState("");
   const context = { identity, devEmail };
   const feed = useFeed(customerId, context, search);
@@ -225,7 +290,9 @@ export function IntelligencePage() {
             aria-label="Поиск"
           />
         </div>
-        {feed.isPending && <LoadingState />}
+        {customersStatus === "error" && <ErrorBanner error={customersError} />}
+        {customersStatus === "pending" && <LoadingState label="Загрузка организаций…" />}
+        {customersStatus === "success" && feed.isPending && <LoadingState />}
         {feed.isError && <ErrorBanner error={feed.error} />}
         {feed.data && feed.data.length === 0 && (
           <EmptyState title="Нет релевантных материалов" hint="Измени организацию или запрос." />

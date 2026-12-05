@@ -5,11 +5,14 @@ import type { Customer } from "./api/client";
 
 export type IdentityKey = "analyst" | "reviewer" | "limited";
 
-export const IDENTITIES: Record<IdentityKey, { label: string; email: string }> = {
-  analyst: { label: "Аналитик", email: "analyst@cyberjab.local" },
-  reviewer: { label: "Ревьюер", email: "reviewer@cyberjab.local" },
-  limited: { label: "Аналитик (только A)", email: "limited@cyberjab.local" },
-};
+export const IDENTITIES: Record<IdentityKey, { label: string; email: string }> =
+  import.meta.env.DEV
+    ? {
+        analyst: { label: "Аналитик", email: "analyst@cyberjab.local" },
+        reviewer: { label: "Ревьюер", email: "reviewer@cyberjab.local" },
+        limited: { label: "Аналитик (только A)", email: "limited@cyberjab.local" },
+      }
+    : ({} as Record<IdentityKey, { label: string; email: string }>);
 
 type Workspace = {
   identity: IdentityKey;
@@ -19,6 +22,7 @@ type Workspace = {
   setCustomerId: (id: string) => void;
   customers: Customer[];
   customersStatus: "pending" | "error" | "success";
+  customersError: unknown;
 };
 
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -26,7 +30,7 @@ const WorkspaceContext = createContext<Workspace | null>(null);
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<IdentityKey>("analyst");
   const [customerId, setCustomerId] = useState<string | null>(null);
-  const devEmail = IDENTITIES[identity].email;
+  const devEmail = import.meta.env.DEV ? IDENTITIES[identity].email : "";
   const customersQuery = useCustomers({ identity, devEmail });
   const customers = customersQuery.data ?? [];
 
@@ -48,8 +52,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setCustomerId,
       customers,
       customersStatus: customersQuery.status,
+      customersError: customersQuery.error,
     }),
-    [identity, devEmail, customerId, customers, customersQuery.status],
+    [identity, devEmail, customerId, customers, customersQuery.status, customersQuery.error],
   );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

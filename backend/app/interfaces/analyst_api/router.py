@@ -32,6 +32,7 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorEnvelope},
     404: {"model": ErrorEnvelope},
     500: {"model": ErrorEnvelope},
+    503: {"model": ErrorEnvelope},
 }
 
 
@@ -42,7 +43,7 @@ def _escape_like(value: str) -> str:
 @router.get(
     "/me",
     response_model=MeResponse,
-    responses={401: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+    responses=ERROR_RESPONSES,
 )
 def me(identity: IdentityDep) -> MeResponse:
     return MeResponse(
@@ -57,7 +58,7 @@ def me(identity: IdentityDep) -> MeResponse:
 @router.get(
     "/customers",
     response_model=list[CustomerSummary],
-    responses={401: {"model": ErrorEnvelope}, 500: {"model": ErrorEnvelope}},
+    responses=ERROR_RESPONSES,
 )
 def customers(identity: IdentityDep, session: SessionDep) -> list[CustomerSummary]:
     """Authorized organizations only; RLS filters again as defense in depth."""
