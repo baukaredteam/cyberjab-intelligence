@@ -24,6 +24,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/intelligence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Intelligence Feed
+         * @description Main feed: MATCH only for the selected organization.
+         */
+        get: operations["intelligence_feed_api_analyst_v1_intelligence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/intelligence/needs-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Needs Context */
+        get: operations["needs_context_api_analyst_v1_intelligence_needs_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/intelligence/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Intelligence Detail */
+        get: operations["intelligence_detail_api_analyst_v1_intelligence__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/intelligence/{report_id}/matches/{customer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Match Detail */
+        get: operations["match_detail_api_analyst_v1_intelligence__report_id__matches__customer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/me": {
         parameters: {
             query?: never;
@@ -109,6 +180,94 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** EvidencePointer */
+        EvidencePointer: {
+            /** Field */
+            field: string;
+            /** Source */
+            source: string;
+            /** Value */
+            value: string;
+        };
+        /** FactorOut */
+        FactorOut: {
+            /** Evidence Field */
+            evidence_field: string;
+            /** Evidence Value */
+            evidence_value: string;
+            /** Explanation */
+            explanation: string;
+            /** Factor */
+            factor: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "MATCH" | "NO_MATCH" | "UNKNOWN" | "NOT_APPLICABLE";
+        };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HypothesisBrief */
+        HypothesisBrief: {
+            /** Alternatives */
+            alternatives: string[];
+            /** Rationale */
+            rationale: string;
+            /** Statement */
+            statement: string;
+        };
+        /** IntelligenceItem */
+        IntelligenceItem: {
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /** MatchDetail */
+        MatchDetail: {
+            /** Factors */
+            factors: components["schemas"]["FactorOut"][];
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+            prepared_card: components["schemas"]["PreparedCard"];
+            /** Rationale */
+            rationale: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+            /** Revision No */
+            revision_no: number;
+            /** Rule Version */
+            rule_version: string;
+        };
         /** MeResponse */
         MeResponse: {
             /** Customer Ids */
@@ -125,6 +284,30 @@ export interface components {
             /** Roles */
             roles: string[];
         };
+        /** PreparedCard */
+        PreparedCard: {
+            /** Evidence Pointers */
+            evidence_pointers: components["schemas"]["EvidencePointer"][];
+            hypothesis_brief: components["schemas"]["HypothesisBrief"];
+            /** Limitations */
+            limitations: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+            /**
+             * Recommended Route
+             * @enum {string}
+             */
+            recommended_route: "START_ANALYSIS" | "NEEDS_CONTEXT" | "ARCHIVE";
+            /** Relevance Summary */
+            relevance_summary: components["schemas"]["FactorOut"][];
+            /** Rule Version */
+            rule_version: string;
+            /** Template Version */
+            template_version: string;
+        };
         /**
          * ReadyStatus
          * @description Readiness answer; 503 means the database is not usable yet.
@@ -135,6 +318,19 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_configured" | "unreachable";
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
         };
     };
     responses: never;
@@ -170,6 +366,246 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    intelligence_feed_api_analyst_v1_intelligence_get: {
+        parameters: {
+            query: {
+                customer_id: string;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntelligenceItem"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    needs_context_api_analyst_v1_intelligence_needs_context_get: {
+        parameters: {
+            query: {
+                customer_id: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntelligenceItem"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    intelligence_detail_api_analyst_v1_intelligence__report_id__get: {
+        parameters: {
+            query: {
+                customer_id: string;
+            };
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntelligenceItem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    match_detail_api_analyst_v1_intelligence__report_id__matches__customer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Internal Server Error */
