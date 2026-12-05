@@ -20,6 +20,9 @@ export function computeGateVerdict(input: {
   unexpected: string[];
 }): GateVerdict {
   const failures: string[] = [];
+  if (input.steps.length === 0) {
+    failures.push("no runtime steps recorded");
+  }
   for (const step of input.steps) {
     if (step.status !== "passed") {
       failures.push(`step ${step.status}: ${step.name}`);

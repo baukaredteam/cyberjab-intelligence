@@ -15,6 +15,17 @@ describe("computeGateVerdict", () => {
     expect(result).toEqual({ verdict: "PASS", failures: [] });
   });
 
+  it("returns FAIL when no runtime step was recorded", () => {
+    const result = computeGateVerdict({
+      steps: [],
+      sqlOk: true,
+      authFailures: [],
+      unexpected: [],
+    });
+    expect(result.verdict).toBe("FAIL");
+    expect(result.failures).toContain("no runtime steps recorded");
+  });
+
   it("returns FAIL for a failed runtime step", () => {
     const result = computeGateVerdict({
       steps: [passed, { status: "failed", name: "step 5" }],
