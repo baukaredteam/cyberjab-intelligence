@@ -107,9 +107,6 @@ class HypothesisRevision(Base):
     __tablename__ = "hypothesis_revisions"
     __table_args__ = (
         UniqueConstraint("hypothesis_id", "revision_no", name="uq_hypothesis_revisions_no"),
-        UniqueConstraint(
-            "hypothesis_id", "content_digest", name="uq_hypothesis_revisions_digest"
-        ),
         {"schema": "analysis"},
     )
 

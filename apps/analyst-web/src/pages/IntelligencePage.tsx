@@ -90,11 +90,13 @@ function AnalysisPanel({
   item,
   analysis,
   setAnalysis,
+  canStart,
 }: {
   match: MatchDetail;
   item: IntelligenceItem;
   analysis: Analysis | null;
   setAnalysis: (analysis: Analysis) => void;
+  canStart: boolean;
 }) {
   const { identity, devEmail } = useWorkspace();
   const context = { identity, devEmail };
@@ -119,7 +121,7 @@ function AnalysisPanel({
     }
   }, [analysis]);
 
-  const start = async () => {
+    const start = async () => {
     setBusy(true);
     setError(null);
     try {
@@ -135,6 +137,16 @@ function AnalysisPanel({
     } finally {
       setBusy(false);
     }
+  };
+
+  const isDirty = (current: Analysis): boolean => {
+    const revision = current.hypothesis.current_revision;
+    return (
+      revision.statement !== form.statement ||
+      revision.rationale !== form.rationale ||
+      revision.alternatives !== form.alternatives ||
+      revision.criteria !== form.criteria
+    );
   };
 
   const save = async () => {
@@ -160,11 +172,18 @@ function AnalysisPanel({
     setBusy(true);
     setError(null);
     try {
+      let current = analysis;
+      if (isDirty(current)) {
+        current = await editHypothesis(context, analysis.id, {
+          expected_revision: current.hypothesis.current_revision.revision_no,
+          ...form,
+        });
+      }
       setAnalysis(
         await submitHypothesis(
           context,
-          analysis.id,
-          analysis.hypothesis.current_revision.revision_no,
+          current.id,
+          current.hypothesis.current_revision.revision_no,
         ),
       );
     } catch (cause) {
@@ -181,7 +200,8 @@ function AnalysisPanel({
           Анализ начнётся из точной ревизии отчёта, профиля и match-ревизии, показанных
           в этом разборе.
         </p>
-        <button type="button" className="primary" onClick={start} disabled={busy}>
+        <button type="button" className="primary" onClick={start} disabled={busy || !canStart}
+          title={canStart ? undefined : "Анализ доступен только для маршрута START_ANALYSIS"}>
           Начать анализ
         </button>
         {error && <ErrorBanner error={new Error(error)} />}
@@ -345,6 +365,7 @@ function DrawerContent({
             item={item}
             analysis={analysis}
             setAnalysis={setAnalysis}
+            canStart={card.recommended_route === "START_ANALYSIS"}
           />
           <h3>Альтернативы</h3>
           <ul className="limitations">

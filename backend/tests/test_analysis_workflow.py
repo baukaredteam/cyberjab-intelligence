@@ -252,3 +252,200 @@ def test_history_records_transitions_with_correlation(client: TestClient) -> Non
 def test_unknown_analysis_is_not_found(client: TestClient) -> None:
     response = client.get(f"{BASE}/analyses/{uuid.uuid4()}", headers=ANALYST)
     assert response.status_code == 404
+
+
+def test_reverting_to_earlier_content_is_allowed(client: TestClient) -> None:
+    """A -> B -> A must not violate a digest uniqueness rule."""
+    data = _start(client, ANALYST)
+    original = data["hypothesis"]["current_revision"]
+    first = client.patch(
+        f"{BASE}/analyses/{data['id']}/hypothesis",
+        json={
+            "expected_revision": original["revision_no"],
+            "statement": f"B {uuid.uuid4()}",
+            "rationale": "B",
+        },
+        headers=ANALYST,
+    )
+    assert first.status_code == 200
+    back = client.patch(
+        f"{BASE}/analyses/{data['id']}/hypothesis",
+        json={
+            "expected_revision": first.json()["hypothesis"]["current_revision"]["revision_no"],
+            "statement": original["statement"],
+            "rationale": original["rationale"],
+            "alternatives": original["alternatives"],
+            "criteria": original["criteria"],
+        },
+        headers=ANALYST,
+    )
+    assert back.status_code == 200, back.text
+
+
+def test_concurrent_start_returns_one_analysis(client: TestClient) -> None:
+    assert MIGRATOR_URL
+    engine = create_engine(MIGRATOR_URL)
+    try:
+        with Session(engine) as session, session.begin():
+            data = parse_report_file(FIXTURES / "reports" / "R1.yaml")
+            import_report(
+                session,
+                {**data, "summary": data["summary"] + f" (race {uuid.uuid4()})"},
+            )
+        with Session(engine) as session, session.begin():
+            recompute_all(session)
+        with engine.connect() as connection:
+            match_revision = connection.execute(
+                text(
+                    "SELECT mr.id FROM relevance.matches m "
+                    "JOIN relevance.match_revisions mr ON mr.id = m.current_revision_id "
+                    "JOIN customers.organizations o ON o.id = m.customer_id "
+                    "JOIN intelligence.reports r ON r.id = m.report_id "
+                    "WHERE o.name = 'Northwind Aviation' AND r.source_key LIKE '%/R1'"
+                )
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    def start(index: int) -> tuple[int, str]:
+        response = client.post(
+            f"{BASE}/analyses",
+            json={
+                "match_revision_id": str(match_revision),
+                "title": f"Race {index}",
+                "statement": "Race statement",
+                "rationale": "Race rationale",
+            },
+            headers=ANALYST,
+        )
+        body = response.json()
+        return response.status_code, body.get("id", "")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(start, range(8)))
+    assert [status for status, _ in results] == [200] * 8
+    assert len({analysis_id for _, analysis_id in results}) == 1
+
+
+def test_history_contains_all_transitions(client: TestClient) -> None:
+    data = _start(client, ANALYST)
+    revision = data["hypothesis"]["current_revision"]
+    edited = client.patch(
+        f"{BASE}/analyses/{data['id']}/hypothesis",
+        json={
+            "expected_revision": revision["revision_no"],
+            "statement": f"History {uuid.uuid4()}",
+            "rationale": "History",
+        },
+        headers=ANALYST,
+    ).json()
+    client.post(
+        f"{BASE}/analyses/{data['id']}/submit",
+        json={
+            "expected_revision": edited["hypothesis"]["current_revision"]["revision_no"]
+        },
+        headers=ANALYST,
+    )
+    actions = {
+        entry["action"]
+        for entry in client.get(
+            f"{BASE}/analyses/{data['id']}/history", headers=ANALYST
+        ).json()
+    }
+    assert {"analysis.started", "hypothesis.revised", "hypothesis.submitted"} <= actions
+
+
+def test_cross_tenant_revision_insert_is_denied(client: TestClient) -> None:
+    """A runtime role scoped to A cannot attach a revision to B's hypothesis."""
+    assert MIGRATOR_URL and RUNTIME_URL
+    org_b = _org_id(client, ANALYST, "Meridian Fintech")
+    match_revision = _match_revision(client, org_b, ANALYST)
+    created = client.post(
+        f"{BASE}/analyses",
+        json={
+            "match_revision_id": match_revision,
+            "title": "Tenant B",
+            "statement": "B",
+            "rationale": "B",
+        },
+        headers=ANALYST,
+    ).json()
+
+    from sqlalchemy.exc import DBAPIError
+
+    migrator = create_engine(MIGRATOR_URL)
+    try:
+        with migrator.connect() as connection:
+            hypothesis_b = connection.execute(
+                text("SELECT id FROM analysis.hypotheses WHERE analysis_id = :id"),
+                {"id": created["id"]},
+            ).scalar_one()
+            org_a = connection.execute(
+                text("SELECT id FROM customers.organizations WHERE name = 'Northwind Aviation'")
+            ).scalar_one()
+            analyst = connection.execute(
+                text("SELECT id FROM identity.users WHERE email = 'analyst@cyberjab.local'")
+            ).scalar_one()
+    finally:
+        migrator.dispose()
+
+    runtime = create_engine(RUNTIME_URL)
+    try:
+        with runtime.connect() as connection:
+            transaction = connection.begin()
+            connection.execute(
+                text("SELECT set_config('app.user_id', :v, true)"), {"v": str(analyst)}
+            )
+            connection.execute(
+                text("SELECT set_config('app.customer_ids', :v, true)"), {"v": str(org_a)}
+            )
+            with pytest.raises(DBAPIError):
+                connection.execute(
+                    text(
+                        "INSERT INTO analysis.hypothesis_revisions "
+                        "(id, hypothesis_id, customer_id, revision_no, statement, rationale, "
+                        "alternatives, criteria, content_digest, author_id) "
+                        "VALUES (gen_random_uuid(), :h, :c, 999, 'x', 'x', '', '', :d, :a)"
+                    ),
+                    {
+                        "h": str(hypothesis_b),
+                        "c": str(org_a),
+                        "d": "0" * 64,
+                        "a": str(analyst),
+                    },
+                )
+            transaction.rollback()
+    finally:
+        runtime.dispose()
+
+
+def test_production_import_graph_has_all_tables() -> None:
+    """The real process imports app.main only; every mapped table must exist."""
+    import subprocess
+    import sys
+
+    code = (
+        "import app.main\n"
+        "from app.core.db import Base\n"
+        "print(','.join(sorted(Base.metadata.tables)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=str(FIXTURES.parent / "backend"),
+        env={**os.environ, "APP_ENV": "test", "AUTH_MODE": "mock"},
+    )
+    tables = result.stdout.strip()
+    for expected in (
+        "analysis.analyses",
+        "analysis.hypotheses",
+        "customers.organizations",
+        "governance.audit_events",
+        "identity.users",
+        "intelligence.reports",
+        "relevance.matches",
+        "review.review_decisions",
+    ):
+        assert expected in tables, f"{expected} missing from the production import graph"

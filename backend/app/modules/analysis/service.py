@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -90,8 +91,25 @@ def start_analysis(
         title=title,
         created_by=identity.user_id,
     )
-    session.add(analysis)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(analysis)
+            session.flush()
+    except IntegrityError:
+        # A concurrent request created the same analysis first.
+        existing = session.execute(
+            select(Analysis).where(
+                Analysis.customer_id == customer_id,
+                Analysis.report_id == report_id,
+                Analysis.match_revision_id == match_revision_id,
+            )
+        ).scalar_one()
+        hypothesis = session.execute(
+            select(Hypothesis).where(Hypothesis.analysis_id == existing.id)
+        ).scalar_one()
+        return StartedAnalysis(
+            existing, hypothesis, _current_revision(session, hypothesis)
+        )
     for index, step_title in enumerate(STEP_TITLES, start=1):
         session.add(
             AnalysisStep(
@@ -236,7 +254,7 @@ def edit_hypothesis(
         object_id=hypothesis.id,
         customer_id=hypothesis.customer_id,
         revision_id=revision.id,
-        payload={"revision_no": revision.revision_no},
+        payload={"analysis_id": str(hypothesis.analysis_id), "revision_no": revision.revision_no},
     )
     return revision
 
@@ -264,7 +282,7 @@ def submit_hypothesis(
         object_id=hypothesis.id,
         customer_id=hypothesis.customer_id,
         revision_id=current.id,
-        payload={"revision_no": current.revision_no},
+        payload={"analysis_id": str(hypothesis.analysis_id), "revision_no": current.revision_no},
     )
     return hypothesis
 

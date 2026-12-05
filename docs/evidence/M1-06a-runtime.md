@@ -28,6 +28,22 @@
 | Frontend eslint, vitest, tsc + vite build | PASS |
 | OpenAPI snapshot and generated client regenerated | PASS, no drift |
 
+## Review findings (Reviewer FAIL) and disposition
+
+| ID | Sev | Finding | Disposition |
+|---|---|---|---|
+| P0 | P0 | `app.main` did not import all ORM models, so `POST /analyses` failed in the real process with `NoReferencedTableError`; pytest masked it because tests imported the missing modules | **Fixed**: `app.main` imports every model module; a subprocess test imports only `app.main` and asserts the full metadata |
+| P1 | P1 | Returning a hypothesis to earlier content (A→B→A) hit `uq_hypothesis_revisions_digest` and returned 500 | **Fixed**: migration `0006` drops the digest uniqueness (revision_no remains the CAS guard); A→B→A test passes |
+| P2 | P2 | History showed only `analysis.started` | **Fixed**: hypothesis events carry `analysis_id`; the test asserts all three actions |
+| P2 | P2 | Concurrent start returned one 500 from `uq_analyses_match` | **Fixed**: the insert runs in a savepoint; on `IntegrityError` the existing analysis is returned. 8 parallel starts → 8 × 200, one id |
+| P2 | P2 | The submit button could send an old revision and lose edits | **Fixed**: submit saves the dirty form first, then submits the new revision number |
+| P2 | P2 | RLS insert policy did not tie a revision to its parent tenant's customer | **Fixed**: the insert policy requires `h.id = hypothesis_id AND h.customer_id = customer_id`; a cross-tenant insert is denied by test |
+| P3 | P3 | No immutable trigger on audit events; no analysis index; UI could start outside START_ANALYSIS; no UI tests | **Partly fixed**: audit trigger, expression index, UI start guard. UI tests remain tracked for M1-07 |
+
+## Updated verification
+
+`pytest` with real PostgreSQL: **93 passed**; `ruff`, `mypy --strict`, `lint-imports`, frontend eslint/vitest/build all pass.
+
 ## Live HTTP smoke: inconclusive
 
 Starting the dev stack from the agent shell hung twice (the wrapper never returned), so no live HTTP transcript is claimed for this slice. The same endpoints were exercised through TestClient against the real PostgreSQL, which is the evidence above. The dev-start hang is tracked for M1-07 (likely a log-file handle held by an orphaned process); ports were cleaned afterwards.

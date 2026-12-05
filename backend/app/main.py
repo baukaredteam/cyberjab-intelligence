@@ -22,6 +22,16 @@ from app.core.logging import CorrelationIdMiddleware, configure_logging
 from app.interfaces.analyst_api.analysis_routes import router as analysis_router
 from app.interfaces.analyst_api.router import router as analyst_router
 
+# Import every ORM model module so the declarative registry is complete in the
+# real process (not only incidentally through tests).
+from app.modules.analysis import models as _analysis_models  # noqa: F401
+from app.modules.audit import models as _audit_models  # noqa: F401
+from app.modules.customers import models as _customers_models  # noqa: F401
+from app.modules.identity import models as _identity_models  # noqa: F401
+from app.modules.intelligence import models as _intelligence_models  # noqa: F401
+from app.modules.relevance import models as _relevance_models  # noqa: F401
+from app.modules.review import models as _review_models  # noqa: F401
+
 
 class ReadyStatus(BaseModel):
     """Readiness answer; 503 means the database is not usable yet."""
