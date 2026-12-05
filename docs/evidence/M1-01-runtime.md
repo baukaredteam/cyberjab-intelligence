@@ -32,7 +32,7 @@
 | `ruff check .` | PASS |
 | `mypy app` (strict) | PASS, 10 files |
 | `lint-imports` (layers + forbidden contracts) | 2 kept, 0 broken |
-| `pytest` without DB | 24 passed, 5 skipped (DB tests need DSNs) |
+| `pytest` without DB | 26 passed, 5 skipped (DB tests need DSNs) |
 | `pytest` in the CI-like environment (ambient `DATABASE_URL` set) | **31 passed** |
 | `eslint .` | PASS |
 | `vitest run` | 1 passed |

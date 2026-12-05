@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -22,7 +23,7 @@ from app.core.logging import CorrelationIdMiddleware, configure_logging
 class ReadyStatus(BaseModel):
     """Readiness answer; 503 means the database is not usable yet."""
 
-    status: str
+    status: Literal["ready", "not_configured", "unreachable"]
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
