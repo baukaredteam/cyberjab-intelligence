@@ -114,21 +114,25 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (analystApi) {
-    await analystApi.dispose();
+  try {
+    if (analystApi) {
+      await analystApi.dispose();
+    }
+    if (reviewerApi) {
+      await reviewerApi.dispose();
+    }
+    if (limitedApi) {
+      await limitedApi.dispose();
+    }
+    const { path: summaryPath, summary } = finalizeEvidence();
+    if (summary.verdict !== "PASS") {
+      throw new Error(
+        `Evidence gate FAIL: ${summary.gate_failures.join("; ")} (${summaryPath})`,
+      );
+    }
+  } finally {
+    await stopAll();
   }
-  if (reviewerApi) {
-    await reviewerApi.dispose();
-  }
-  if (limitedApi) {
-    await limitedApi.dispose();
-  }
-  const failed = unexpectedMessages();
-  finalizeEvidence({
-    verdict: failed.length === 0 ? "PASS" : "FAIL",
-    unexpected_errors: failed,
-  });
-  await stopAll();
 });
 
 test("M1-07 runtime release gate", async ({ page }) => {
@@ -241,11 +245,11 @@ test("M1-07 runtime release gate", async ({ page }) => {
     await expect(reasons).toContainText("aviation");
     await expect(drawer).toContainText("Declared inventory is not verified.");
     await expect(drawer).toContainText("Маршрут: Начать анализ");
+    await screenshot(page, "03-detail-overview");
 
     await drawer.getByTestId("tab-overview").focus();
     await page.keyboard.press("ArrowRight");
     await expect(drawer.getByTestId("tab-analysis")).toHaveAttribute("aria-selected", "true");
-    await screenshot(page, "03-detail-overview");
   });
 
   await runStep("step 5: edit hypothesis creates a new revision (CAS)", async () => {

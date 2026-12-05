@@ -13,6 +13,7 @@ import {
   repoRoot,
   runId,
 } from "./env";
+import { computeGateVerdict } from "./verdict";
 
 export type StepRecord = {
   name: string;
@@ -191,24 +192,186 @@ function gitSha(): string {
   return result.status === 0 ? result.stdout.trim() : "unknown";
 }
 
-function psqlEnv(): NodeJS.ProcessEnv {
-  const raw = databaseUrlMigrator.replace("postgresql+psycopg://", "postgresql://");
-  const url = new URL(raw);
-  return {
-    ...process.env,
+function gitDirty(): boolean {
+  const result = spawnSync("git", ["status", "--porcelain"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  return result.status !== 0 || result.stdout.trim().length > 0;
+}
+
+function databaseUrlParts(databaseUrl: string): URL {
+  return new URL(databaseUrl.replace("postgresql+psycopg://", "postgresql://"));
+}
+
+/** libpq environment for one database URL. A URL password always wins; without one PGPASSWORD is removed so pgpass applies. */
+export function psqlEnvironment(
+  databaseUrl: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const url = databaseUrlParts(databaseUrl);
+  const env: NodeJS.ProcessEnv = {
+    ...baseEnv,
     PGHOST: url.hostname,
     PGPORT: url.port || "5432",
     PGUSER: decodeURIComponent(url.username),
     PGDATABASE: url.pathname.replace(/^\//, ""),
   };
+  if (url.password) {
+    env.PGPASSWORD = decodeURIComponent(url.password);
+  } else {
+    // A stale PGPASSWORD in the shell must not override the pgpass lookup.
+    delete env.PGPASSWORD;
+  }
+  return env;
+}
+
+function runPsqlProcess(
+  databaseUrl: string,
+  args: string[],
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(
+    psqlBinary(),
+    ["-X", "-w", "-v", "ON_ERROR_STOP=1", ...args],
+    { encoding: "utf8", env: psqlEnvironment(databaseUrl, baseEnv), windowsHide: true },
+  );
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+function pgpassPath(): string | null {
+  if (process.env.PGPASSFILE) {
+    return process.env.PGPASSFILE;
+  }
+  if (process.env.APPDATA) {
+    return path.join(process.env.APPDATA, "postgresql", "pgpass.conf");
+  }
+  if (process.env.HOME) {
+    return path.join(process.env.HOME, ".pgpass");
+  }
+  return null;
+}
+
+function splitPgpassLine(line: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "\\" && index + 1 < line.length) {
+      current += line[index + 1];
+      index += 1;
+    } else if (char === ":") {
+      fields.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  fields.push(current);
+  return fields;
+}
+
+function pgpassPassword(host: string, port: string, database: string, user: string): string | null {
+  const file = pgpassPath();
+  if (!file || !fs.existsSync(file)) {
+    return null;
+  }
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    const fields = splitPgpassLine(line);
+    if (fields.length !== 5) {
+      continue;
+    }
+    const [entryHost, entryPort, entryDatabase, entryUser, password] = fields;
+    const matches = (pattern: string, value: string) => pattern === "*" || pattern === value;
+    if (
+      matches(entryHost ?? "", host) &&
+      matches(entryPort ?? "", port) &&
+      matches(entryDatabase ?? "", database) &&
+      matches(entryUser ?? "", user)
+    ) {
+      return password ?? null;
+    }
+  }
+  return null;
+}
+
+function withPassword(databaseUrl: string, password: string): string {
+  const url = databaseUrlParts(databaseUrl);
+  url.password = password;
+  return url.toString();
+}
+
+/**
+ * Prove the two libpq credential paths the release gate relies on:
+ * a password in the URL wins over a stale PGPASSWORD, and a URL without a
+ * password falls back to pgpass after PGPASSWORD is removed.
+ * Passwords are never written to the artifact.
+ */
+export function verifyPsqlAuthentication(): Record<string, unknown> {
+  const url = databaseUrlParts(databaseUrlMigrator);
+  const host = url.hostname;
+  const port = url.port || "5432";
+  const database = url.pathname.replace(/^\//, "");
+  const user = decodeURIComponent(url.username);
+  const urlPassword = url.password ? decodeURIComponent(url.password) : null;
+  const pgpass = urlPassword ? null : pgpassPassword(host, port, database, user);
+  const poisoned = { ...process.env, PGPASSWORD: "definitely-wrong-password" };
+  const cases: Record<string, unknown> = {};
+  const failures: string[] = [];
+
+  if (pgpass) {
+    const noPasswordUrl = withPassword(databaseUrlMigrator, "");
+    const env = psqlEnvironment(noPasswordUrl, poisoned);
+    const result = runPsqlProcess(noPasswordUrl, ["-tA", "-c", "select 1"], poisoned);
+    const passed = result.status === 0 && result.stdout.trim() === "1" && !("PGPASSWORD" in env);
+    cases.no_password_pgpass = {
+      status: result.status,
+      pgpassword_removed: !("PGPASSWORD" in env),
+      passed,
+    };
+    if (!passed) {
+      failures.push("pgpass fallback failed");
+    }
+  } else {
+    cases.no_password_pgpass = { skipped: "no pgpass entry for this connection" };
+  }
+
+  const effectivePassword = urlPassword ?? pgpass;
+  if (effectivePassword) {
+    const passwordUrl = withPassword(databaseUrlMigrator, effectivePassword);
+    const env = psqlEnvironment(passwordUrl, poisoned);
+    const result = runPsqlProcess(passwordUrl, ["-tA", "-c", "select 1"], poisoned);
+    const passed =
+      result.status === 0 &&
+      result.stdout.trim() === "1" &&
+      env.PGPASSWORD === effectivePassword;
+    cases.url_password = {
+      password_source: urlPassword ? "url" : "pgpass",
+      status: result.status,
+      pgpassword_from_url: env.PGPASSWORD === effectivePassword,
+      passed,
+    };
+    if (!passed) {
+      failures.push("URL password path failed");
+    }
+  } else {
+    cases.url_password = { skipped: "no password in URL and no pgpass entry" };
+    failures.push("no password source available for psql");
+  }
+
+  return { cases, failures };
 }
 
 function runSql(label: string, sql: string): string {
-  const result = spawnSync(
-    psqlBinary(),
-    ["-X", "-v", "ON_ERROR_STOP=1", "-c", sql],
-    { encoding: "utf8", env: psqlEnv(), windowsHide: true },
-  );
+  const result = runPsqlProcess(databaseUrlMigrator, ["-c", sql]);
   if (result.status !== 0) {
     throw new Error(`psql ${label} failed: ${result.stderr}`);
   }
@@ -220,6 +383,9 @@ export function executeSql(sql: string): string {
 }
 
 export function snapshotSql(): string[] {
+  if (process.env.M1_TEST_SQL_FAILURE === "1") {
+    throw new Error("simulated SQL snapshot failure");
+  }
   const written: string[] = [];
   const snapshots: { name: string; query: string }[] = [
     {
@@ -290,7 +456,15 @@ export function snapshotSql(): string[] {
   return written;
 }
 
-export function finalizeEvidence(extra: Record<string, unknown>): string {
+export type EvidenceSummary = {
+  verdict: "PASS" | "FAIL";
+  gate_failures: string[];
+  [key: string]: unknown;
+};
+
+export function finalizeEvidence(
+  extra: Record<string, unknown> = {},
+): { path: string; summary: EvidenceSummary } {
   fs.mkdirSync(artifactsDir, { recursive: true });
   fs.writeFileSync(
     path.join(artifactsDir, "console.log"),
@@ -312,6 +486,9 @@ export function finalizeEvidence(extra: Record<string, unknown>): string {
       .join("\n")}\n`,
     "utf8",
   );
+
+  const psqlAuth = verifyPsqlAuthentication();
+  const authFailures = (psqlAuth["failures"] as string[] | undefined) ?? [];
   let sqlFiles: string[] = [];
   let sqlError: string | null = null;
   try {
@@ -319,9 +496,18 @@ export function finalizeEvidence(extra: Record<string, unknown>): string {
   } catch (cause) {
     sqlError = cause instanceof Error ? cause.message : String(cause);
   }
-  const summary = {
+
+  const gate = computeGateVerdict({
+    steps,
+    sqlOk: sqlError === null && sqlFiles.length > 0,
+    authFailures,
+    unexpected,
+  });
+
+  const summary: EvidenceSummary = {
     run_id: runId,
     commit_sha: gitSha(),
+    working_tree_dirty: gitDirty(),
     branch: commandVersion("git", ["branch", "--show-current"]),
     started_at: startedAt.toISOString(),
     finished_at: new Date().toISOString(),
@@ -342,13 +528,20 @@ export function finalizeEvidence(extra: Record<string, unknown>): string {
     network: {
       total: networkRecords.length,
       failed: networkRecords.filter((entry) => entry.status === null).length,
-      http_4xx: networkRecords.filter((entry) => (entry.status ?? 0) >= 400 && (entry.status ?? 0) < 500).length,
+      http_4xx: networkRecords.filter(
+        (entry) => (entry.status ?? 0) >= 400 && (entry.status ?? 0) < 500,
+      ).length,
       http_5xx: networkRecords.filter((entry) => (entry.status ?? 0) >= 500).length,
     },
     unexpected_errors: unexpected,
     expected_transition_events: expectedTransitions,
-    sql: { files: sqlFiles, error: sqlError },
+    psql_authentication: psqlAuth,
+    sql: { files: sqlFiles, error: sqlError, ok: sqlError === null && sqlFiles.length > 0 },
     ...extra,
+    verdict: gate.verdict,
+    gate_failures: gate.failures,
   };
-  return writeJsonArtifact("summary.json", summary);
+  writeJsonArtifact("psql-env.json", psqlAuth);
+  const summaryPath = writeJsonArtifact("summary.json", summary);
+  return { path: summaryPath, summary };
 }

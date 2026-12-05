@@ -11,6 +11,7 @@ const channel = process.env.PLAYWRIGHT_CHANNEL;
 
 export default defineConfig({
   testDir: "./e2e",
+  testMatch: "**/*.spec.ts",
   timeout: 180_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
