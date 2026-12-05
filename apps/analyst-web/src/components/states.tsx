@@ -10,7 +10,7 @@ export function LoadingState({ label = "Загрузка…" }: { label?: string
 
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="state state--empty" data-testid="empty-state">
+    <div className="state state--empty" data-testid="empty-state" role="status">
       <strong>{title}</strong>
       {hint && <span>{hint}</span>}
     </div>

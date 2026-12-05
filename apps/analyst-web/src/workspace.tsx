@@ -28,11 +28,16 @@ type Workspace = {
 const WorkspaceContext = createContext<Workspace | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [identity, setIdentity] = useState<IdentityKey>("analyst");
+  const [identity, setIdentityState] = useState<IdentityKey>("analyst");
   const [customerId, setCustomerId] = useState<string | null>(null);
   const devEmail = import.meta.env.DEV ? IDENTITIES[identity].email : "";
   const customersQuery = useCustomers({ identity, devEmail });
   const customers = customersQuery.data ?? [];
+
+  const setIdentity = (next: IdentityKey) => {
+    setCustomerId(null);
+    setIdentityState(next);
+  };
 
   useEffect(() => {
     if (customers.length === 0) {

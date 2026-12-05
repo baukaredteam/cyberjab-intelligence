@@ -465,16 +465,6 @@
             },
             "description": "Unauthorized"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
           "500": {
             "content": {
               "application/json": {
@@ -949,16 +939,6 @@
               }
             },
             "description": "Unauthorized"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not Found"
           },
           "500": {
             "content": {

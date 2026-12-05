@@ -1,12 +1,5 @@
-import type { components, paths } from "./generated";
+import type { components } from "./generated";
 
-type OkResponse<T> = T extends {
-  responses: { 200: { content: { "application/json": infer R } } };
-}
-  ? R
-  : never;
-
-export type Me = OkResponse<paths["/api/analyst/v1/me"]["get"]>;
 export type Customer = components["schemas"]["CustomerSummary"];
 export type IntelligenceItem = components["schemas"]["IntelligenceItem"];
 export type MatchDetail = components["schemas"]["MatchDetail"];

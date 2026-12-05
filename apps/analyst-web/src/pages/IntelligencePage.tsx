@@ -21,6 +21,15 @@ const ROUTE_LABEL: Record<string, string> = {
   ARCHIVE: "В архив",
 };
 
+function useDebounced<T>(value: T, delay = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
 function outcomeLabel(outcome: string): string {
   return outcome === "MATCH" ? "Соответствие" : outcome === "UNKNOWN" ? "Неизвестно" : "Не соответствует";
 }
@@ -155,7 +164,11 @@ function DetailDrawer() {
   const close = () => navigate("/intelligence");
 
   const onDrawerKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
     if (event.key === "Escape") {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) {
+        return;
+      }
       event.stopPropagation();
       close();
       return;
@@ -163,9 +176,15 @@ function DetailDrawer() {
     if (event.key !== "Tab" || !drawerRef.current) {
       return;
     }
-    const focusable = drawerRef.current.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
+    const overlay = window.matchMedia("(max-width: 1000px)").matches;
+    if (!overlay) {
+      return;
+    }
+    const focusable = Array.from(
+      drawerRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.tabIndex !== -1 && !element.hidden);
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (!first || !last) {
@@ -242,18 +261,28 @@ function DetailDrawer() {
           </button>
         ))}
       </div>
-      <div
-        className="drawer__body"
-        role="tabpanel"
-        id={`panel-${tab}`}
-        aria-labelledby={`tab-${tab}`}
-      >
-        {detail.isPending && <LoadingState />}
-        {detail.isError && <ErrorBanner error={detail.error} />}
-        {detail.data && match.isPending && <LoadingState />}
-        {detail.data && match.isError && <ErrorBanner error={match.error} />}
-        {detail.data && match.data && <DrawerContent match={match.data} item={detail.data} tab={tab} />}
-      </div>
+      {TABS.map((entry) => (
+        <div
+          key={entry.key}
+          className="drawer__body"
+          role="tabpanel"
+          id={`panel-${entry.key}`}
+          aria-labelledby={`tab-${entry.key}`}
+          hidden={tab !== entry.key}
+        >
+          {tab === entry.key && (
+            <>
+              {detail.isPending && <LoadingState />}
+              {detail.isError && <ErrorBanner error={detail.error} />}
+              {detail.data && match.isPending && <LoadingState />}
+              {detail.data && match.isError && <ErrorBanner error={match.error} />}
+              {detail.data && match.data && (
+                <DrawerContent match={match.data} item={detail.data} tab={tab} />
+              )}
+            </>
+          )}
+        </div>
+      ))}
       <footer className="drawer__foot">
         <span className="muted">
           {match.data ? `Маршрут: ${ROUTE_LABEL[match.data.prepared_card.recommended_route]}` : "…"}
@@ -269,11 +298,13 @@ function DetailDrawer() {
 export function IntelligencePage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
-  const { customerId, identity, devEmail, customersStatus, customersError } = useWorkspace();
+  const { customerId, identity, devEmail, customersStatus, customersError, customers } = useWorkspace();
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounced(search);
   const context = { identity, devEmail };
-  const feed = useFeed(customerId, context, search);
-  const needsContext = useNeedsContext(customerId, context);
+  const ready = customersStatus === "success" && customers.length > 0;
+  const feed = useFeed(customerId, context, debouncedSearch, ready);
+  const needsContext = useNeedsContext(customerId, context, ready);
 
   const select = (item: IntelligenceItem) => navigate(`/intelligence/${item.report_id}`);
 
@@ -292,7 +323,13 @@ export function IntelligencePage() {
         </div>
         {customersStatus === "error" && <ErrorBanner error={customersError} />}
         {customersStatus === "pending" && <LoadingState label="Загрузка организаций…" />}
-        {customersStatus === "success" && feed.isPending && <LoadingState />}
+        {customersStatus === "success" && customers.length === 0 && (
+          <EmptyState
+            title="Нет доступных организаций"
+            hint="У учётной записи нет доступа ни к одной организации."
+          />
+        )}
+        {ready && feed.isPending && <LoadingState />}
         {feed.isError && <ErrorBanner error={feed.error} />}
         {feed.data && feed.data.length === 0 && (
           <EmptyState title="Нет релевантных материалов" hint="Измени организацию или запрос." />
@@ -307,6 +344,7 @@ export function IntelligencePage() {
             />
           ))}
         </div>
+        {needsContext.isError && <ErrorBanner error={needsContext.error} />}
         {needsContext.data && needsContext.data.length > 0 && (
           <details className="needs-context">
             <summary>Требует контекста ({needsContext.data.length})</summary>

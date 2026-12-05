@@ -5,7 +5,6 @@ import {
   type Customer,
   type IntelligenceItem,
   type MatchDetail,
-  type Me,
 } from "./client";
 
 export type QueryContext = {
@@ -14,14 +13,6 @@ export type QueryContext = {
 };
 
 const API = "/api/analyst/v1";
-
-export function useMe(context: QueryContext): UseQueryResult<Me> {
-  return useQuery({
-    queryKey: ["me", context.identity],
-    queryFn: () => request<Me>(`${API}/me`, context),
-    retry: false,
-  });
-}
 
 export function useCustomers(context: QueryContext): UseQueryResult<Customer[]> {
   return useQuery({
@@ -35,6 +26,7 @@ export function useFeed(
   customerId: string | null,
   context: QueryContext,
   search: string,
+  enabled: boolean,
 ): UseQueryResult<IntelligenceItem[]> {
   return useQuery({
     queryKey: ["feed", context.identity, customerId, search],
@@ -43,7 +35,7 @@ export function useFeed(
         customer_id: customerId ?? undefined,
         q: search || undefined,
       }),
-    enabled: Boolean(customerId),
+    enabled: enabled && Boolean(customerId),
     retry: false,
   });
 }
@@ -51,6 +43,7 @@ export function useFeed(
 export function useNeedsContext(
   customerId: string | null,
   context: QueryContext,
+  enabled: boolean,
 ): UseQueryResult<IntelligenceItem[]> {
   return useQuery({
     queryKey: ["needs-context", context.identity, customerId],
@@ -58,7 +51,7 @@ export function useNeedsContext(
       request<IntelligenceItem[]>(`${API}/intelligence/needs-context`, context, {
         customer_id: customerId ?? undefined,
       }),
-    enabled: Boolean(customerId),
+    enabled: enabled && Boolean(customerId),
     retry: false,
   });
 }

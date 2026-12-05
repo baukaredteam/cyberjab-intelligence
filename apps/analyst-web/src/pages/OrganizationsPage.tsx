@@ -2,12 +2,12 @@ import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { useWorkspace } from "../workspace";
 
 export function OrganizationsPage() {
-  const { customers, customersStatus } = useWorkspace();
+  const { customers, customersStatus, customersError } = useWorkspace();
   if (customersStatus === "pending") {
     return <LoadingState />;
   }
   if (customersStatus === "error") {
-    return <ErrorBanner error={new Error("Не удалось загрузить организации")} />;
+    return <ErrorBanner error={customersError} />;
   }
   if (customers.length === 0) {
     return <EmptyState title="Нет доступных организаций" />;
