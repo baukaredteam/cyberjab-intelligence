@@ -9,6 +9,7 @@ import {
   type Analysis,
   type HistoryEntry,
 } from "../api/analysis";
+import { createProductDraft, type Product } from "../api/review";
 import { useFeed, useIntelligenceDetail, useMatchDetail, useNeedsContext } from "../api/hooks";
 import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
@@ -324,6 +325,55 @@ function HistoryPanel({ analysis }: { analysis: Analysis | null }) {
   );
 }
 
+function ProductDraftForm({ analysisId }: { analysisId: string }) {
+  const { devEmail } = useWorkspace();
+  const [title, setTitle] = useState("Уведомление по утверждённой гипотезе");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<Product | null>(null);
+
+  const create = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setCreated(await createProductDraft({ devEmail }, analysisId, title, body));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h3>Черновик уведомления</h3>
+      <label className="field">
+        Заголовок
+        <textarea value={title} onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <label className="field">
+        Текст
+        <textarea value={body} onChange={(event) => setBody(event.target.value)} />
+      </label>
+      {error && <ErrorBanner error={new Error(error)} />}
+      {created && (
+        <p className="muted">
+          Создан черновик ревизии {created.current_revision.revision_no}. Отправка недоступна.
+        </p>
+      )}
+      <button
+        type="button"
+        className="primary"
+        disabled={busy || title.trim().length === 0 || body.trim().length === 0}
+        onClick={create}
+      >
+        Создать черновик
+      </button>
+    </>
+  );
+}
+
 function DrawerContent({
   match,
   item,
@@ -368,6 +418,9 @@ function DrawerContent({
             setAnalysis={setAnalysis}
             canStart={card.recommended_route === "START_ANALYSIS"}
           />
+          {analysis?.hypothesis.status === "APPROVED" && (
+            <ProductDraftForm analysisId={analysis.id} />
+          )}
           <h3>Альтернативы</h3>
           <ul className="limitations">
             {card.hypothesis_brief.alternatives.map((alternative) => (
