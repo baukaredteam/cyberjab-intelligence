@@ -74,5 +74,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS intelligence.report_revision_meta(uuid)")
+    # Restore the 0009 insert policies so the previous version keeps working
+    # after a downgrade instead of failing closed on every product draft.
     op.execute("DROP POLICY IF EXISTS products_insert ON products.products")
+    op.execute(
+        "CREATE POLICY products_insert ON products.products FOR INSERT "
+        "WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
+    )
     op.execute("DROP POLICY IF EXISTS product_revisions_insert ON products.product_revisions")
+    op.execute(
+        "CREATE POLICY product_revisions_insert ON products.product_revisions "
+        "FOR INSERT WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
+    )
