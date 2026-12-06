@@ -615,7 +615,6 @@ def _content_at_depth(target: int) -> dict[str, Any]:
         while "nested" in cursor:
             cursor = cursor["nested"]
         cursor["nested"] = child
-        cursor = child
     assert _measure_depth({"profile": content}) == target
     return content
 
