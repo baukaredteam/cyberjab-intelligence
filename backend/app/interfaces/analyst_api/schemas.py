@@ -88,7 +88,7 @@ class MatchDetail(BaseModel):
     factors: list[FactorOut]
     prepared_card: PreparedCard
     report_revision_id: uuid.UUID
-    profile_revision_id: uuid.UUID
+    profile_revision_id: uuid.UUID | None
     pir_revision_id: uuid.UUID | None
     inventory_revision_id: uuid.UUID | None
     content_digest: str
@@ -105,7 +105,7 @@ class MatchRevisionOut(BaseModel):
     customer_id: uuid.UUID
     report_id: uuid.UUID
     report_revision_id: uuid.UUID
-    profile_revision_id: uuid.UUID
+    profile_revision_id: uuid.UUID | None
     pir_revision_id: uuid.UUID | None
     inventory_revision_id: uuid.UUID | None
     overrides_revision_id: uuid.UUID | None

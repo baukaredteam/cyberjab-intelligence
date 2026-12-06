@@ -76,12 +76,12 @@ class MatchRevision(Base):
         ),
         nullable=False,
     )
-    profile_revision_id: Mapped[uuid.UUID] = mapped_column(
+    profile_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(
             "customers.profile_revisions.id", name="fk_match_revisions_profile_revision"
         ),
-        nullable=False,
+        nullable=True,
     )
     pir_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

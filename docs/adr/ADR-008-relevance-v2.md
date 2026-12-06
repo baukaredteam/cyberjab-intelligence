@@ -30,8 +30,9 @@ profile/PIR/inventory-ревизиях. В M2 контекст клиента с
    + approved inventory_revision_id + rule_version`. Digest покрывает ключ,
    outcome, факторы и метаданные report-ревизии. Одобренной считается ревизия,
    у которой `APPROVED`-решение относится к текущей голове сущности (та же
-   семантика, что в `approval_service`). PIR/inventory-колонки nullable: v1-строки
-   не переписываются.
+   семантика, что в `approval_service`). Для неполного v2-контекста
+   `profile_revision_id` может быть NULL: неодобренная ревизия не выдаётся за
+   одобренную. PIR/inventory-колонки nullable: v1-строки не переписываются.
 
 4. **Неполный контекст никогда не NO_MATCH (AC-40).** Если хотя бы одной
    одобренной ревизии нет, outcome принудительно `UNKNOWN`, все факторы

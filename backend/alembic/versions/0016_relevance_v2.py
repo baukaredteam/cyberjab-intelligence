@@ -137,6 +137,16 @@ def upgrade() -> None:
         schema="relevance",
     )
 
+    # A v2 revision with incomplete context has no approved profile to point at.
+    # The original NOT NULL stays the rule for v1 rows; v2 may use NULL.
+    op.alter_column(
+        "match_revisions",
+        "profile_revision_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=True,
+        schema="relevance",
+    )
+
     # 0007 pattern: an append is allowed only for the caller's tenant and only
     # when every referenced revision belongs to that same tenant.
     op.execute(
@@ -164,10 +174,10 @@ def upgrade() -> None:
         "SELECT 1 FROM relevance.matches m WHERE m.id = match_id "
         "AND m.customer_id = match_revisions.customer_id "
         "AND m.report_id = match_revisions.report_id) "
-        "AND EXISTS ("
+        "AND (profile_revision_id IS NULL OR EXISTS ("
         "SELECT 1 FROM customers.profile_revisions p "
         "WHERE p.id = profile_revision_id "
-        "AND p.customer_id = match_revisions.customer_id) "
+        "AND p.customer_id = match_revisions.customer_id)) "
         "AND (pir_revision_id IS NULL OR EXISTS ("
         "SELECT 1 FROM customers.pir_revisions p "
         "WHERE p.id = pir_revision_id "
@@ -197,8 +207,27 @@ def upgrade() -> None:
 
     _replace_feed_function(effective=True)
 
+    # Denial audit needs the tenant of a row RLS hides from the caller. The
+    # function exposes only the customer id, never match content.
+    op.execute(
+        """
+        CREATE FUNCTION relevance.match_tenant(match_id uuid)
+        RETURNS uuid
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = relevance, pg_catalog
+        AS $$
+          SELECT customer_id FROM relevance.matches WHERE id = match_id
+        $$
+        """
+    )
+    op.execute("REVOKE ALL ON FUNCTION relevance.match_tenant(uuid) FROM PUBLIC")
+    op.execute(
+        "GRANT EXECUTE ON FUNCTION relevance.match_tenant(uuid) TO cyberjab_app"
+    )
+
 
 def downgrade() -> None:
+    op.execute("DROP FUNCTION IF EXISTS relevance.match_tenant(uuid)")
     _replace_feed_function(effective=False)
 
     op.execute(
@@ -215,6 +244,31 @@ def downgrade() -> None:
     )
     op.execute("DROP POLICY IF EXISTS matches_update ON relevance.matches")
     op.execute("DROP POLICY IF EXISTS matches_insert ON relevance.matches")
+
+    # v2 UNKNOWN revisions may have no approved profile. Restore the v1
+    # NOT NULL shape by anchoring them to the customer's latest profile.
+    op.execute(
+        "ALTER TABLE relevance.match_revisions "
+        "DISABLE TRIGGER trg_relevance_match_revisions_immutable"
+    )
+    op.execute(
+        "UPDATE relevance.match_revisions mr SET profile_revision_id = ("
+        "SELECT pr.id FROM customers.profile_revisions pr "
+        "WHERE pr.customer_id = mr.customer_id "
+        "ORDER BY pr.revision_no DESC LIMIT 1) "
+        "WHERE mr.profile_revision_id IS NULL"
+    )
+    op.execute(
+        "ALTER TABLE relevance.match_revisions "
+        "ENABLE TRIGGER trg_relevance_match_revisions_immutable"
+    )
+    op.alter_column(
+        "match_revisions",
+        "profile_revision_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=False,
+        schema="relevance",
+    )
 
     op.drop_constraint(
         "ck_match_revisions_actor", "match_revisions", schema="relevance", type_="check"

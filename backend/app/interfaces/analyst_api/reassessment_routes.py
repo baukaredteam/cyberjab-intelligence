@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter
-from sqlalchemy import select
+from fastapi import APIRouter, Request
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ErrorEnvelope, NotFoundError
+from app.interfaces.analyst_api.customer_routes import ensure_customer_access
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.match_presenter import match_detail, revision_out
 from app.interfaces.analyst_api.schemas import MatchDetail, MatchRevisionOut, ReassessRequest
@@ -31,15 +32,24 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 def _match(
+    request: Request,
     identity: Identity,
     session: Session,
     match_id: uuid.UUID,
 ) -> Match:
-    """RLS already hides another tenant's match, so a miss is the same 404."""
+    """A foreign match is hidden by RLS; the denial is still recorded."""
     match = session.execute(select(Match).where(Match.id == match_id)).scalar_one_or_none()
-    if match is None or match.customer_id not in identity.customer_ids:
-        raise NotFoundError("Match not found")
-    return match
+    if match is not None:
+        ensure_customer_access(request, identity, match.customer_id)
+        return match
+
+    tenant = session.execute(
+        text("SELECT relevance.match_tenant(:match_id)"), {"match_id": match_id}
+    ).scalar_one_or_none()
+    if tenant is not None:
+        # Raises 404 and writes CUSTOMER_ACCESS_DENIED for a foreign tenant.
+        ensure_customer_access(request, identity, tenant)
+    raise NotFoundError("Match not found")
 
 
 @router.post(
@@ -48,12 +58,13 @@ def _match(
     responses=RESPONSES,
 )
 def reassess_match(
+    request: Request,
     match_id: uuid.UUID,
     body: ReassessRequest,
     identity: IdentityDep,
     session: SessionDep,
 ) -> MatchDetail:
-    match = _match(identity, session, match_id)
+    match = _match(request, identity, session, match_id)
     outcome = reassessment_service.reassess(
         session,
         identity,
@@ -74,11 +85,12 @@ def reassess_match(
     responses=RESPONSES,
 )
 def match_revisions(
+    request: Request,
     match_id: uuid.UUID,
     identity: IdentityDep,
     session: SessionDep,
 ) -> list[MatchRevisionOut]:
-    match = _match(identity, session, match_id)
+    match = _match(request, identity, session, match_id)
     revisions = reassessment_service.list_match_revisions(session, identity, match_id)
     current_id = match.effective_revision_id or match.current_revision_id
     return [revision_out(revision, current_id=current_id) for revision in revisions]

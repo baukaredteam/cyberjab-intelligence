@@ -364,6 +364,7 @@ def _setup(
     client: TestClient,
     *,
     full_context: bool = True,
+    profile_approved: bool = True,
     foreign: bool = False,
 ) -> dict[str, Any]:
     suffix = uuid.uuid4().hex[:10]
@@ -411,7 +412,8 @@ def _setup(
     finally:
         engine.dispose()
 
-    _approve(client, org_id, "profile", profile_revision_id, reviewer)
+    if profile_approved:
+        _approve(client, org_id, "profile", profile_revision_id, reviewer)
     pir_revision_id = None
     inventory_revision_id = None
     if full_context:
@@ -605,8 +607,10 @@ def test_missing_approved_context_is_unknown_and_never_no_match(
     body = response.json()
     assert body["outcome"] == "UNKNOWN"
     assert body["rule_version"] == "relevance-v2"
+    assert body["profile_revision_id"] == str(data["profile_revision_id"])
     assert body["pir_revision_id"] is None
     assert body["inventory_revision_id"] is None
+    assert body["reassessment_required"] is True
     assert all(factor["state"] == "UNKNOWN" for factor in body["factors"])
 
     needs_context = client.get(
@@ -618,6 +622,41 @@ def test_missing_approved_context_is_unknown_and_never_no_match(
     assert str(data["report_id"]) in {item["report_id"] for item in needs_context.json()}
 
 
+def test_unapproved_profile_keeps_reassessment_required_until_forced(
+    client: TestClient,
+) -> None:
+    """P1-1: a v2 UNKNOWN must not borrow an unapproved profile revision."""
+    data = _setup(client, profile_approved=False)
+    first = _reassess(client, data["match_id"], data["analyst"], 1)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["outcome"] == "UNKNOWN"
+    assert body["profile_revision_id"] is None
+    assert body["reassessment_required"] is True
+
+    _approve(
+        client,
+        data["org_id"],
+        "profile",
+        data["profile_revision_id"],
+        data["reviewer"],
+    )
+    detail = client.get(
+        f"{BASE}/intelligence/{data['report_id']}/matches/{data['org_id']}",
+        headers=data["analyst"],
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["revision_no"] == 2
+    assert detail.json()["reassessment_required"] is True
+
+    second = _reassess(client, data["match_id"], data["analyst"], 2)
+    assert second.status_code == 200, second.text
+    assert second.json()["revision_no"] == 3
+    assert second.json()["outcome"] == "MATCH"
+    assert second.json()["profile_revision_id"] == str(data["profile_revision_id"])
+    assert second.json()["reassessment_required"] is False
+
+
 def test_cross_customer_match_is_not_found_and_logs_a_denial(
     client: TestClient,
 ) -> None:
@@ -627,6 +666,7 @@ def test_cross_customer_match_is_not_found_and_logs_a_denial(
     response = _reassess(client, data["match_id"], outsider, 1)
     assert response.status_code == 404
     assert _counts(data["org_id"])[:2] == (1, 0)
+    assert _counts(data["org_id"])[2] == 1
 
 
 def test_new_approval_marks_reassessment_without_recomputing(

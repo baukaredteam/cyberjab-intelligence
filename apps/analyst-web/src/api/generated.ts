@@ -1066,11 +1066,8 @@ export interface components {
             /** Pir Revision Id */
             pir_revision_id: string | null;
             prepared_card: components["schemas"]["PreparedCard"];
-            /**
-             * Profile Revision Id
-             * Format: uuid
-             */
-            profile_revision_id: string;
+            /** Profile Revision Id */
+            profile_revision_id: string | null;
             /** Rationale */
             rationale: string;
             /** Reassessment Required */
@@ -1131,11 +1128,8 @@ export interface components {
             overrides_revision_id: string | null;
             /** Pir Revision Id */
             pir_revision_id: string | null;
-            /**
-             * Profile Revision Id
-             * Format: uuid
-             */
-            profile_revision_id: string;
+            /** Profile Revision Id */
+            profile_revision_id: string | null;
             /** Rationale */
             rationale: string;
             /**

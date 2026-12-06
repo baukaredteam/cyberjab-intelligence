@@ -1290,9 +1290,16 @@
             "$ref": "#/components/schemas/PreparedCard"
           },
           "profile_revision_id": {
-            "format": "uuid",
-            "title": "Profile Revision Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Revision Id"
           },
           "rationale": {
             "title": "Rationale",
@@ -1430,9 +1437,16 @@
             "title": "Pir Revision Id"
           },
           "profile_revision_id": {
-            "format": "uuid",
-            "title": "Profile Revision Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Revision Id"
           },
           "rationale": {
             "title": "Rationale",

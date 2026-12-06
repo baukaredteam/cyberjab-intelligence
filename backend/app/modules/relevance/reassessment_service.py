@@ -257,11 +257,7 @@ def reassess(
             customer_id=match.customer_id,
             report_id=match.report_id,
             report_revision_id=cast(uuid.UUID, feed["report_revision_id"]),
-            profile_revision_id=(
-                context.profile.id
-                if context.profile is not None
-                else current.profile_revision_id
-            ),
+            profile_revision_id=context.profile.id if context.profile is not None else None,
             pir_revision_id=context.pir.id if context.pir is not None else None,
             inventory_revision_id=(
                 context.inventory.id if context.inventory is not None else None
@@ -319,8 +315,16 @@ def reassess(
 def requires_reassessment(
     session: Session, customer_id: uuid.UUID, revision: MatchRevision
 ) -> bool:
-    """True when the head is v1 or was bound to older approved context."""
+    """True when the head is v1, incomplete, or bound to older approved context."""
     if revision.rule_version != RULE_VERSION_V2:
+        return True
+    # Any NULL id means that context type was not approved when this revision
+    # was created; absence must keep asking for a reassessment.
+    if (
+        revision.profile_revision_id is None
+        or revision.pir_revision_id is None
+        or revision.inventory_revision_id is None
+    ):
         return True
     return (
         revision.profile_revision_id
