@@ -179,6 +179,46 @@ function RequirementEditor({
   );
 }
 
+function PirEditorForm({
+  requirements,
+  disabled,
+  error,
+  onSubmit,
+  onChange,
+  onCancel,
+}: {
+  readonly requirements: readonly PirRequirement[];
+  readonly disabled: boolean;
+  readonly error?: unknown;
+  readonly onSubmit: () => void;
+  readonly onChange: (requirements: PirRequirement[]) => void;
+  readonly onCancel: () => void;
+}) {
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <RequirementEditor
+        requirements={requirements}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      <div className="row">
+        <button type="submit" className="primary" disabled={disabled}>
+          Сохранить PIR
+        </button>
+        <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>
+          Отмена
+        </button>
+      </div>
+      {error ? <ErrorBanner error={error} /> : null}
+    </form>
+  );
+}
+
 export function PirPanel({
   status,
   error,
@@ -233,32 +273,14 @@ export function PirPanel({
           </button>
         ) : null}
         {canWrite && editing ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              onCommit?.(draft);
-            }}
-          >
-            <RequirementEditor
-              requirements={draft}
-              disabled={committing}
-              onChange={setDraft}
-            />
-            <div className="row">
-              <button type="submit" className="primary" disabled={committing}>
-                Сохранить PIR
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={committing}
-                onClick={() => setEditing(false)}
-              >
-                Отмена
-              </button>
-            </div>
-            {commitError ? <ErrorBanner error={commitError} /> : null}
-          </form>
+          <PirEditorForm
+            requirements={draft}
+            disabled={committing}
+            error={commitError}
+            onSubmit={() => onCommit?.(draft)}
+            onChange={setDraft}
+            onCancel={() => setEditing(false)}
+          />
         ) : null}
       </div>
     );
@@ -301,32 +323,14 @@ export function PirPanel({
       ) : null}
 
       {canWrite && editing ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            onCommit?.(draft);
-          }}
-        >
-          <RequirementEditor
-            requirements={draft}
-            disabled={committing}
-            onChange={setDraft}
-          />
-          <div className="row">
-            <button type="submit" className="primary" disabled={committing}>
-              Сохранить PIR
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={committing}
-              onClick={() => setEditing(false)}
-            >
-              Отмена
-            </button>
-          </div>
-          {commitError ? <ErrorBanner error={commitError} /> : null}
-        </form>
+        <PirEditorForm
+          requirements={draft}
+          disabled={committing}
+          error={commitError}
+          onSubmit={() => onCommit?.(draft)}
+          onChange={setDraft}
+          onCancel={() => setEditing(false)}
+        />
       ) : null}
 
       {canApprove && !isAuthor && !current.approval?.active && onApprove ? (
