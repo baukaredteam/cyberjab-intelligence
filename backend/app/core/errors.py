@@ -40,6 +40,12 @@ class AppError(Exception):
         super().__init__(detail or self.message)
 
 
+class ValidationError(AppError):
+    status_code = 422
+    code = "VALIDATION"
+    message = "Validation failed"
+
+
 class NotFoundError(AppError):
     status_code = 404
     code = "NOT_FOUND"

@@ -27,6 +27,26 @@ EntityType: TypeAlias = Literal["profile", "pir", "inventory"]
 
 ENTITY_MODELS: dict[str, type[ProfileRevision]] = {"profile": ProfileRevision}
 
+REVISION_LOCK_PREFIX = "revision-approval"
+HISTORY_DEFAULT_LIMIT = 100
+
+
+def revision_lock_key(customer_id: uuid.UUID, entity_type: str) -> str:
+    """One advisory-lock key shared by every writer of an entity's revisions."""
+    return f"{REVISION_LOCK_PREFIX}:{customer_id}:{entity_type}"
+
+
+def lock_revision_writes(session: Session, customer_id: uuid.UUID, entity_type: str) -> None:
+    """Serialize revision writes and approvals per (customer, entity).
+
+    Transaction-scoped, so a rolled-back request releases it without cleanup.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": revision_lock_key(customer_id, entity_type)},
+    )
+
+
 PROFILE_KNOWN_KEYS = frozenset(
     {"schema", "company", "updated", "sector", "geo", "platforms", "siem"}
 )
@@ -237,11 +257,8 @@ def approve(
     require_role(identity, "REVIEWER")
 
     # Serialize decisions per (customer, entity) without writing to the
-    # append-only revision table. The lock is transaction-scoped.
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"revision-approval:{customer_id}:{entity_type}"},
-    )
+    # append-only revision table.
+    lock_revision_writes(session, customer_id, entity_type)
     revision = _get_revision(session, customer_id, entity_type, revision_id)
     states = _states(session, customer_id, entity_type)
     current = states[0] if states else None
@@ -329,6 +346,29 @@ def _unknown_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return sorted(unknown)
 
 
+def diff_entries(
+    before_content: dict[str, Any], after_content: dict[str, Any]
+) -> tuple[list[DiffEntryData], list[str]]:
+    """Deterministic path diff plus the unknown profile keys found on both sides."""
+    before: dict[str, str] = {}
+    after: dict[str, str] = {}
+    _flatten(before_content, "", before)
+    _flatten(after_content, "", after)
+
+    entries: list[DiffEntryData] = []
+    for field in sorted(set(before) | set(after)):
+        old = before.get(field)
+        new = after.get(field)
+        if old is None:
+            entries.append(DiffEntryData(field, "added", None, new))
+        elif new is None:
+            entries.append(DiffEntryData(field, "removed", old, None))
+        elif old != new:
+            entries.append(DiffEntryData(field, "changed", old, new))
+
+    return entries, _unknown_keys(before_content, after_content)
+
+
 def compute_diff(
     session: Session,
     identity: Identity,
@@ -348,25 +388,9 @@ def compute_diff(
     else:
         target_revision = _get_revision(session, customer_id, entity_type, to_revision_id)
 
-    before: dict[str, str] = {}
-    after: dict[str, str] = {}
-    _flatten(source.content, "", before)
-    _flatten(target_revision.content, "", after)
-
-    entries: list[DiffEntryData] = []
-    for field in sorted(set(before) | set(after)):
-        old = before.get(field)
-        new = after.get(field)
-        if old is None:
-            entries.append(DiffEntryData(field, "added", None, new))
-        elif new is None:
-            entries.append(DiffEntryData(field, "removed", old, None))
-        elif old != new:
-            entries.append(DiffEntryData(field, "changed", old, new))
-
-    unknown: list[str] = []
-    if entity_type == "profile":
-        unknown = _unknown_keys(source.content, target_revision.content)
+    entries, unknown = diff_entries(source.content, target_revision.content)
+    if entity_type != "profile":
+        unknown = []
 
     return DiffData(
         from_revision_id=source.id,
@@ -379,11 +403,16 @@ def compute_diff(
 
 
 def history(
-    session: Session, identity: Identity, customer_id: uuid.UUID
+    session: Session,
+    identity: Identity,
+    customer_id: uuid.UUID,
+    limit: int = HISTORY_DEFAULT_LIMIT,
 ) -> list[HistoryRecord]:
     require_customer_access(identity, customer_id)
     states = _states(session, customer_id, "profile")
 
+    # Newest-first scan bounded by the index on (customer_id, occurred_at, id);
+    # the merged result is returned oldest-first for a stable timeline.
     audit_rows = list(
         session.execute(
             text(
@@ -392,9 +421,9 @@ def history(
                 "FROM governance.audit_events e "
                 "LEFT JOIN identity.users u ON u.id = e.actor_id "
                 "WHERE e.customer_id = :customer_id "
-                "ORDER BY e.occurred_at, e.id"
+                "ORDER BY e.occurred_at DESC, e.id DESC LIMIT :limit"
             ),
-            {"customer_id": customer_id},
+            {"customer_id": customer_id, "limit": limit},
         ).mappings()
     )
     # Only commit actions identify the author. REVISION_APPROVE/REJECT rows
@@ -439,4 +468,4 @@ def history(
         for row in audit_rows
     )
     records.sort(key=lambda record: (record.occurred_at, str(record.id)))
-    return records
+    return records[-limit:]

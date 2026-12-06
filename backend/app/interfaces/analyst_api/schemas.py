@@ -155,6 +155,40 @@ class DiffRequest(BaseModel):
     to_revision_id: uuid.UUID | None = None
 
 
+class ImportIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: str | None
+    code: str
+    message: str
+
+
+class ProfileImportPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    yaml: str
+
+
+class ProfileImportRequest(ProfileImportPreviewRequest):
+    expected_revision: int = Field(ge=0)
+
+
+class ProfileContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+
+
+class ImportPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    normalized: dict[str, Any]
+    diff: DiffResponse
+    issues: list[ImportIssue]
+    accepted: bool
+
+
 class ApproveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

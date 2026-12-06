@@ -1,20 +1,58 @@
-"""Import organization profiles from bounded YAML as immutable revisions."""
+"""Import organization profiles from bounded YAML as immutable revisions.
+
+Parsing keeps the M0 limits in `app.core.parsing` (1 MiB, depth 20, 10k keys,
+no aliases, duplicate-key rejection). The commit path and approval share one
+advisory lock key and write author audit in the same transaction.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.core.parsing import load_bounded_yaml
+from app.core.errors import ConflictError
+from app.core.parsing import BoundedParseError, load_bounded_yaml
+from app.modules.audit.service import record
+from app.modules.customers.approval_service import lock_revision_writes
 from app.modules.customers.models import Organization, ProfileRevision
 
 NAMESPACE = uuid.UUID("6f1c6f8e-2d5a-4f5e-9c1e-1d2a3b4c5d6e")
+
+PROFILE_IMPORT_ACTION = "PROFILE_IMPORT_COMMIT"
+PROFILE_FORM_ACTION = "PROFILE_FORM_COMMIT"
+
+# Imported text is data. These markers make a document unusable as a profile
+# rather than something the UI would render; unknown keys never widen trust.
+UNSAFE_TEXT_MARKERS = (
+    "<script",
+    "</script",
+    "javascript:",
+    "ignore previous instructions",
+    "ignore all previous instructions",
+    "disregard previous instructions",
+    "system prompt",
+    "reveal your instructions",
+)
+
+
+@dataclass(frozen=True)
+class ProfileIssue:
+    field: str | None
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class CommitOutcome:
+    revision: ProfileRevision
+    created: bool
 
 
 def canonical_digest(payload: object) -> str:
@@ -26,21 +64,191 @@ def organization_id(name: str) -> uuid.UUID:
     return uuid.uuid5(NAMESPACE, f"organization:{name}")
 
 
-def parse_profile_file(path: Path) -> dict[str, Any]:
-    data = load_bounded_yaml(path.read_bytes())
+def decode_yaml_text(document: str) -> bytes:
+    """A JSON string can carry lone surrogates; they are not valid UTF-8."""
+    try:
+        return document.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise BoundedParseError("document is not valid UTF-8") from exc
+
+
+def _unsafe_value(value: object, path: str) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _unsafe_value(key, f"{path} key" if path else "key")
+            _unsafe_value(item, f"{path}.{key}" if path else str(key))
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _unsafe_value(item, f"{path}[{index}]")
+        return
+    if isinstance(value, str):
+        lowered = value.lower()
+        for marker in UNSAFE_TEXT_MARKERS:
+            if marker in lowered:
+                raise BoundedParseError(f"unsafe text at {path or 'document'}")
+
+
+def assert_safe_content(content: dict[str, Any]) -> None:
+    """Reject embedded script and instruction-like text before it can reach the UI."""
+    _unsafe_value(content, "")
+
+
+def parse_profile_document(raw: bytes) -> dict[str, Any]:
+    """Parse bounded YAML and return the `profile` mapping unchanged."""
+    data = load_bounded_yaml(raw)
     profile = data.get("profile")
-    if not isinstance(profile, dict):
-        raise ValueError(f"{path.name}: missing 'profile' mapping")
-    company = profile.get("company")
-    if not isinstance(company, str) or not company:
-        raise ValueError(f"{path.name}: missing 'profile.company'")
+    if not isinstance(profile, dict) or not profile:
+        raise BoundedParseError("document must contain a non-empty 'profile' mapping")
+    assert_safe_content(profile)
     return profile
 
 
-def import_profile(session: Session, profile: dict[str, Any]) -> tuple[uuid.UUID, bool]:
-    """Upsert the organization and add a revision only when content changed."""
+def parse_profile_file(path: Path) -> dict[str, Any]:
+    try:
+        return parse_profile_document(path.read_bytes())
+    except BoundedParseError as exc:
+        raise BoundedParseError(f"{path.name}: {exc}") from exc
+
+
+def validate_profile(profile: dict[str, Any]) -> list[ProfileIssue]:
+    """Blocking semantic issues; unknown keys are preserved and never block."""
+    issues: list[ProfileIssue] = []
+    company = profile.get("company")
+    if not isinstance(company, str) or not company.strip():
+        issues.append(
+            ProfileIssue(
+                field="company",
+                code="PROFILE_COMPANY_REQUIRED",
+                message="profile.company must be a non-empty string",
+            )
+        )
+
+    for field in ("schema", "sector", "siem", "updated"):
+        value = profile.get(field)
+        if value is not None and not isinstance(value, str):
+            issues.append(
+                ProfileIssue(
+                    field=field,
+                    code="PROFILE_FIELD_TYPE",
+                    message=f"profile.{field} must be a string",
+                )
+            )
+
+    for field in ("geo", "platforms"):
+        value = profile.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            issues.append(
+                ProfileIssue(
+                    field=field,
+                    code="PROFILE_FIELD_TYPE",
+                    message=f"profile.{field} must be a list of strings",
+                )
+            )
+    return issues
+
+
+def latest_revision(session: Session, customer_id: uuid.UUID) -> ProfileRevision | None:
+    return session.execute(
+        select(ProfileRevision)
+        .where(ProfileRevision.customer_id == customer_id)
+        .order_by(ProfileRevision.revision_no.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _commit_locked(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    profile: dict[str, Any],
+    expected_revision: int | None,
+    actor_id: uuid.UUID | None,
+    action: str,
+) -> CommitOutcome:
+    current = latest_revision(session, customer_id)
+    current_no = current.revision_no if current is not None else 0
+    if expected_revision is not None and expected_revision != current_no:
+        raise ConflictError("Stale revision: a newer revision exists")
+
+    digest = canonical_digest(profile)
+    existing = session.execute(
+        select(ProfileRevision).where(
+            ProfileRevision.customer_id == customer_id,
+            ProfileRevision.content_digest == digest,
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return CommitOutcome(existing, False)
+
+    revision = ProfileRevision(
+        id=uuid.uuid4(),
+        customer_id=customer_id,
+        revision_no=current_no + 1,
+        content=profile,
+        content_digest=digest,
+    )
+    session.add(revision)
+    session.flush()
+
+    if actor_id is not None:
+        record(
+            session,
+            actor_id=actor_id,
+            action=action,
+            object_type="profile_revision",
+            object_id=revision.id,
+            customer_id=customer_id,
+            revision_id=revision.id,
+            payload={
+                "revision_no": revision.revision_no,
+                "content_digest": revision.content_digest,
+            },
+        )
+    return CommitOutcome(revision, True)
+
+
+def commit_profile_revision(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    profile: dict[str, Any],
+    expected_revision: int | None,
+    actor_id: uuid.UUID | None,
+    action: str,
+) -> CommitOutcome:
+    """Append the next revision under CAS and the shared revision lock."""
+    lock_revision_writes(session, customer_id, "profile")
+    return _commit_locked(
+        session,
+        customer_id=customer_id,
+        profile=profile,
+        expected_revision=expected_revision,
+        actor_id=actor_id,
+        action=action,
+    )
+
+
+def import_profile(
+    session: Session,
+    profile: dict[str, Any],
+    *,
+    actor_id: uuid.UUID | None = None,
+    action: str = PROFILE_IMPORT_ACTION,
+) -> tuple[uuid.UUID, bool]:
+    """CLI/fixture import: upsert the organization, then add a revision if changed."""
     name = str(profile["company"])
-    org_id = organization_id(name)
+    existing_id = session.execute(
+        select(Organization.id).where(Organization.name == name)
+    ).scalar_one_or_none()
+    org_id = existing_id or organization_id(name)
+
+    # The lock is taken before the organization upsert so two writers cannot
+    # interleave in opposite lock order (advisory key first, row locks second).
+    lock_revision_writes(session, org_id, "profile")
+
     session.execute(
         text(
             "INSERT INTO customers.organizations (id, name, sector, geo, platforms, siem) "
@@ -61,38 +269,12 @@ def import_profile(session: Session, profile: dict[str, Any]) -> tuple[uuid.UUID
         select(Organization.id).where(Organization.name == name)
     ).scalar_one()
 
-    # Approval reads the current revision under this same key. Serializing the
-    # write path with approve prevents a revision commit from racing a stale
-    # approval of the previous revision.
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"revision-approval:{org_id}:profile"},
+    outcome = _commit_locked(
+        session,
+        customer_id=org_id,
+        profile=profile,
+        expected_revision=None,
+        actor_id=actor_id,
+        action=action,
     )
-
-    digest = canonical_digest(profile)
-    existing = session.execute(
-        select(ProfileRevision.id).where(
-            ProfileRevision.customer_id == org_id,
-            ProfileRevision.content_digest == digest,
-        )
-    ).scalar_one_or_none()
-    if existing is not None:
-        return org_id, False
-
-    next_no = (
-        session.execute(
-            select(func.coalesce(func.max(ProfileRevision.revision_no), 0) + 1).where(
-                ProfileRevision.customer_id == org_id
-            )
-        ).scalar_one()
-    )
-    session.add(
-        ProfileRevision(
-            id=uuid.uuid4(),
-            customer_id=org_id,
-            revision_no=next_no,
-            content=profile,
-            content_digest=digest,
-        )
-    )
-    return org_id, True
+    return org_id, outcome.created

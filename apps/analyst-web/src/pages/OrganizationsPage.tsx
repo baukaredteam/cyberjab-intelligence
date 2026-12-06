@@ -1,8 +1,24 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
-import { useApproveRevision, useCustomerHistory, useProfile } from "../api/hooks";
+import {
+  useApproveRevision,
+  useCommitProfileImport,
+  useCustomerHistory,
+  usePreviewProfileImport,
+  useProfile,
+  useUpdateProfile,
+} from "../api/hooks";
 import { HistoryPanel } from "../features/customers/HistoryPanel";
+import {
+  EMPTY_FORM_VALUES,
+  ImportDialog,
+  contentFromFormValues,
+  draftYaml,
+  formValuesFromContent,
+  type ImportMode,
+  type ProfileFormValues,
+} from "../features/customers/ImportDialog";
 import { ProfilePanel } from "../features/customers/ProfilePanel";
 import {
   MOVEMENT_KEYS,
@@ -27,11 +43,18 @@ export function OrganizationsPage() {
 
   const [activeTab, setActiveTab] = useState<OrganizationTabKey>("overview");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [dialogMode, setDialogMode] = useState<ImportMode | null>(null);
+  const [importYaml, setImportYaml] = useState("");
+  const [baseContent, setBaseContent] = useState<Record<string, unknown>>({});
+  const [formValues, setFormValues] = useState<ProfileFormValues>(EMPTY_FORM_VALUES);
 
   const context = { identity, devEmail };
   const profile = useProfile(customerId, context);
   const history = useCustomerHistory(customerId, context);
   const approve = useApproveRevision(context);
+  const previewImport = usePreviewProfileImport(context);
+  const commitImport = useCommitProfileImport(context);
+  const updateProfile = useUpdateProfile(context);
 
   if (customersStatus === "pending" || meStatus === "pending") {
     return <LoadingState label="Загрузка организаций…" />;
@@ -67,6 +90,56 @@ export function OrganizationsPage() {
     approve.mutate({ customerId, revisionId, rationale });
   };
 
+  const currentRevision = profile.data?.current_revision ?? null;
+  const expectedRevision = currentRevision?.revision_no ?? 0;
+  const formContent = contentFromFormValues(baseContent, formValues);
+  const previewDocument =
+    dialogMode === "form" ? draftYaml(formContent, selected?.name ?? "") : importYaml;
+
+  const resetDialogMutations = () => {
+    previewImport.reset();
+    commitImport.reset();
+    updateProfile.reset();
+  };
+
+  const openDialog = (mode: ImportMode) => {
+    const content = currentRevision?.content ?? {};
+    setBaseContent(content);
+    setFormValues(formValuesFromContent(content));
+    setImportYaml(draftYaml(content, selected?.name ?? ""));
+    resetDialogMutations();
+    setDialogMode(mode);
+  };
+
+  const closeDialog = () => {
+    setDialogMode(null);
+    resetDialogMutations();
+  };
+
+  const handlePreview = () => {
+    if (!customerId || !dialogMode) {
+      return;
+    }
+    previewImport.mutate({ customerId, yaml: previewDocument });
+  };
+
+  const handleCommit = () => {
+    if (!customerId || !dialogMode) {
+      return;
+    }
+    if (dialogMode === "yaml") {
+      commitImport.mutate(
+        { customerId, yaml: importYaml, expectedRevision },
+        { onSuccess: closeDialog },
+      );
+      return;
+    }
+    updateProfile.mutate(
+      { customerId, content: formContent, expectedRevision },
+      { onSuccess: closeDialog },
+    );
+  };
+
   return (
     <div className="page">
       <h1>Организации</h1>
@@ -89,7 +162,11 @@ export function OrganizationsPage() {
                     : "org-list__item"
                 }
                 aria-pressed={customer.id === selected?.id}
-                onClick={() => setCustomerId(customer.id)}
+                onClick={() => {
+                  setCustomerId(customer.id);
+                  setDialogMode(null);
+                  resetDialogMutations();
+                }}
               >
                 <strong>{customer.name}</strong>
                 <small>{customer.sector ?? "неизвестно"}</small>
@@ -171,16 +248,51 @@ export function OrganizationsPage() {
               ) : null}
 
               {activeTab === "profile" ? (
-                <ProfilePanel
-                  status={profile.status}
-                  error={profile.error}
-                  profile={profile.data}
-                  canApprove={canApprove}
-                  currentUserEmail={devEmail}
-                  approving={approve.isPending}
-                  approveError={approve.error}
-                  onApprove={onApprove}
-                />
+                <>
+                  <ProfilePanel
+                    status={profile.status}
+                    error={profile.error}
+                    profile={profile.data}
+                    canApprove={canApprove}
+                    canEdit={canEdit}
+                    currentUserEmail={devEmail}
+                    approving={approve.isPending}
+                    approveError={approve.error}
+                    onApprove={onApprove}
+                    onOpenImport={() => openDialog("yaml")}
+                    onOpenEditor={() => openDialog("form")}
+                  />
+                  {dialogMode ? (
+                    <ImportDialog
+                      mode={dialogMode}
+                      yaml={importYaml}
+                      values={formValues}
+                      currentRevision={currentRevision}
+                      preview={previewImport.data}
+                      previewing={previewImport.isPending}
+                      previewError={previewImport.error}
+                      committing={commitImport.isPending || updateProfile.isPending}
+                      commitError={
+                        dialogMode === "yaml" ? commitImport.error : updateProfile.error
+                      }
+                      onModeChange={(mode) => {
+                        setDialogMode(mode);
+                        previewImport.reset();
+                      }}
+                      onYamlChange={(value) => {
+                        setImportYaml(value);
+                        previewImport.reset();
+                      }}
+                      onFormChange={(field, value) => {
+                        setFormValues((previous) => ({ ...previous, [field]: value }));
+                        previewImport.reset();
+                      }}
+                      onPreview={handlePreview}
+                      onCommit={handleCommit}
+                      onCancel={closeDialog}
+                    />
+                  ) : null}
+                </>
               ) : null}
 
               {activeTab === "pir" ? (

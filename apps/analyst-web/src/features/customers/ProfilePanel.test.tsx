@@ -86,6 +86,45 @@ describe("ProfilePanel", () => {
       render({ status: "success", profile: undefined, canApprove: false, approving: false }),
     ).toContain("Профиль ещё не загружен");
   });
+
+  it("shows import and editor controls only to a customer steward", () => {
+    const steward = render({
+      status: "success",
+      profile: PROFILE,
+      canApprove: false,
+      canEdit: true,
+      approving: false,
+      onOpenImport: () => undefined,
+      onOpenEditor: () => undefined,
+    });
+    expect(steward).toContain("Импорт YAML");
+    expect(steward).toContain("Редактировать форму");
+
+    const readOnly = render({
+      status: "success",
+      profile: PROFILE,
+      canApprove: false,
+      canEdit: false,
+      approving: false,
+      onOpenImport: () => undefined,
+      onOpenEditor: () => undefined,
+    });
+    expect(readOnly).not.toContain("Импорт YAML");
+    expect(readOnly).not.toContain("Редактировать форму");
+  });
+
+  it("lets a steward import the first revision of an empty profile", () => {
+    const html = render({
+      status: "success",
+      profile: undefined,
+      canApprove: false,
+      canEdit: true,
+      approving: false,
+      onOpenImport: () => undefined,
+    });
+    expect(html).toContain("Профиль ещё не загружен");
+    expect(html).toContain("Импорт YAML");
+  });
 });
 
 describe("organization tabs", () => {

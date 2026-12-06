@@ -7,10 +7,12 @@ import {
 } from "@tanstack/react-query";
 
 import {
+  patchJson,
   postJson,
   request,
   type Customer,
   type CustomerHistoryEntry,
+  type ImportPreview,
   type IntelligenceItem,
   type MatchDetail,
   type Me,
@@ -146,6 +148,82 @@ export function useApproveRevision(
         context,
         { revision_id: variables.revisionId, rationale: variables.rationale },
       ),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["profile", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
+export type PreviewImportVariables = {
+  readonly customerId: string;
+  readonly yaml: string;
+};
+
+export function usePreviewProfileImport(
+  context: QueryContext,
+): UseMutationResult<ImportPreview, Error, PreviewImportVariables> {
+  return useMutation({
+    mutationFn: (variables: PreviewImportVariables) =>
+      postJson<ImportPreview>(
+        `${API}/customers/${variables.customerId}/profile-imports:preview`,
+        context,
+        { yaml: variables.yaml },
+      ),
+    retry: false,
+  });
+}
+
+export type CommitImportVariables = {
+  readonly customerId: string;
+  readonly yaml: string;
+  readonly expectedRevision: number;
+};
+
+export function useCommitProfileImport(
+  context: QueryContext,
+): UseMutationResult<RevisionOut, Error, CommitImportVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: CommitImportVariables) =>
+      postJson<RevisionOut>(
+        `${API}/customers/${variables.customerId}/profile-imports`,
+        context,
+        { yaml: variables.yaml, expected_revision: variables.expectedRevision },
+      ),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["profile", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
+export type UpdateProfileVariables = {
+  readonly customerId: string;
+  readonly content: Record<string, unknown>;
+  readonly expectedRevision: number;
+};
+
+export function useUpdateProfile(
+  context: QueryContext,
+): UseMutationResult<RevisionOut, Error, UpdateProfileVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: UpdateProfileVariables) =>
+      patchJson<RevisionOut>(`${API}/customers/${variables.customerId}/profile`, context, {
+        content: variables.content,
+        expected_revision: variables.expectedRevision,
+      }),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({
         queryKey: ["profile", context.identity, variables.customerId],

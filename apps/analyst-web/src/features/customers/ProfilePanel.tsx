@@ -10,10 +10,13 @@ export type ProfilePanelProps = {
   readonly error?: unknown;
   readonly profile?: ProfileResponse | undefined;
   readonly canApprove: boolean;
+  readonly canEdit?: boolean;
   readonly currentUserEmail?: string | undefined;
   readonly approving: boolean;
   readonly approveError?: unknown;
   readonly onApprove?: ((revisionId: string, rationale: string) => void) | undefined;
+  readonly onOpenImport?: (() => void) | undefined;
+  readonly onOpenEditor?: (() => void) | undefined;
 };
 
 const KNOWN_FIELDS: readonly { readonly key: string; readonly label: string }[] = [
@@ -36,15 +39,46 @@ function statusLabel(revision: RevisionDetailOut): string {
   return APPROVAL_LABELS.pending;
 }
 
+function EditorControls({
+  canEdit,
+  onOpenImport,
+  onOpenEditor,
+}: {
+  readonly canEdit: boolean;
+  readonly onOpenImport?: (() => void) | undefined;
+  readonly onOpenEditor?: (() => void) | undefined;
+}) {
+  if (!canEdit) {
+    return null;
+  }
+  return (
+    <div className="row">
+      {onOpenImport ? (
+        <button type="button" onClick={onOpenImport}>
+          Импорт YAML
+        </button>
+      ) : null}
+      {onOpenEditor ? (
+        <button type="button" className="secondary" onClick={onOpenEditor}>
+          Редактировать форму
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ProfilePanel({
   status,
   error,
   profile,
   canApprove,
+  canEdit = false,
   currentUserEmail,
   approving,
   approveError,
   onApprove,
+  onOpenImport,
+  onOpenEditor,
 }: ProfilePanelProps) {
   if (status === "pending") {
     return <LoadingState label="Загрузка профиля…" />;
@@ -55,10 +89,17 @@ export function ProfilePanel({
   const current = profile?.current_revision ?? null;
   if (!current) {
     return (
-      <EmptyState
-        title="Профиль ещё не загружен"
-        hint="Для этой организации нет ни одной ревизии профиля."
-      />
+      <div className="panel" data-testid="profile-panel">
+        <EmptyState
+          title="Профиль ещё не загружен"
+          hint="Для этой организации нет ни одной ревизии профиля."
+        />
+        <EditorControls
+          canEdit={canEdit}
+          onOpenImport={onOpenImport}
+          onOpenEditor={onOpenEditor}
+        />
+      </div>
     );
   }
 
@@ -112,6 +153,12 @@ export function ProfilePanel({
       ) : null}
 
       <p className="mono muted">digest: {current.content_digest}</p>
+
+      <EditorControls
+        canEdit={canEdit}
+        onOpenImport={onOpenImport}
+        onOpenEditor={onOpenEditor}
+      />
 
       {canApprove && !isAuthor && !current.approval?.active && onApprove ? (
         <ApprovalBar

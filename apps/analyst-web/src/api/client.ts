@@ -11,6 +11,10 @@ export type RevisionOut = components["schemas"]["RevisionOut"];
 export type RevisionDetailOut = components["schemas"]["RevisionDetailOut"];
 export type ApprovalOut = components["schemas"]["ApprovalOut"];
 export type CustomerHistoryEntry = components["schemas"]["CustomerHistoryEntry"];
+export type DiffResponse = components["schemas"]["DiffResponse"];
+export type DiffEntry = components["schemas"]["DiffEntry"];
+export type ImportIssue = components["schemas"]["ImportIssue"];
+export type ImportPreview = components["schemas"]["ImportPreview"];
 
 export class ApiError extends Error {
   constructor(
@@ -70,9 +74,26 @@ export async function postJson<T>(
   context: RequestContext,
   body: unknown,
 ): Promise<T> {
+  return sendJson<T>("POST", path, context, body);
+}
+
+export async function patchJson<T>(
+  path: string,
+  context: RequestContext,
+  body: unknown,
+): Promise<T> {
+  return sendJson<T>("PATCH", path, context, body);
+}
+
+async function sendJson<T>(
+  method: "POST" | "PATCH",
+  path: string,
+  context: RequestContext,
+  body: unknown,
+): Promise<T> {
   const headers = { ...baseHeaders(context), "Content-Type": "application/json" };
   const response = await fetch(path, {
-    method: "POST",
+    method,
     headers,
     body: JSON.stringify(body),
   });

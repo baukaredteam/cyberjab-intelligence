@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -41,7 +41,7 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _ensure_access(
+def ensure_customer_access(
     request: Request, identity: Identity, customer_id: uuid.UUID
 ) -> None:
     """404-equivalent for a foreign customer; the denial survives the rollback."""
@@ -71,7 +71,7 @@ def _approval_out(session: Session, state: RevisionState) -> ApprovalOut | None:
     )
 
 
-def _revision_out(session: Session, state: RevisionState, entity_type: str) -> RevisionOut:
+def revision_out(session: Session, state: RevisionState, entity_type: str) -> RevisionOut:
     return RevisionOut(
         id=state.revision.id,
         customer_id=state.revision.customer_id,
@@ -89,7 +89,7 @@ def _revision_out(session: Session, state: RevisionState, entity_type: str) -> R
 def _revision_detail(
     session: Session, state: RevisionState, entity_type: str
 ) -> RevisionDetailOut:
-    base = _revision_out(session, state, entity_type)
+    base = revision_out(session, state, entity_type)
     return RevisionDetailOut(**base.model_dump(), content=state.revision.content)
 
 
@@ -105,7 +105,7 @@ def get_profile(
     session: SessionDep,
 ) -> ProfileResponse:
     """Current (possibly proposed) and current approved profile revisions."""
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     state = approval_service.profile_state(session, identity, customer_id)
     return ProfileResponse(
         customer_id=customer_id,
@@ -133,9 +133,9 @@ def list_profile_revisions(
     identity: IdentityDep,
     session: SessionDep,
 ) -> list[RevisionOut]:
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     states = approval_service.list_revisions(session, identity, customer_id, "profile")
-    return [_revision_out(session, state, "profile") for state in states]
+    return [revision_out(session, state, "profile") for state in states]
 
 
 @router.get(
@@ -148,10 +148,13 @@ def customer_history(
     customer_id: uuid.UUID,
     identity: IdentityDep,
     session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = approval_service.HISTORY_DEFAULT_LIMIT,
 ) -> list[CustomerHistoryEntry]:
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     entries: list[CustomerHistoryEntry] = []
-    for history_record in approval_service.history(session, identity, customer_id):
+    for history_record in approval_service.history(
+        session, identity, customer_id, limit=limit
+    ):
         entries.append(
             CustomerHistoryEntry(
                 id=history_record.id,
@@ -191,7 +194,7 @@ def get_revision(
     identity: IdentityDep,
     session: SessionDep,
 ) -> RevisionDetailOut:
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     state = approval_service.revision_state(
         session, identity, customer_id, entity_type, revision_id
     )
@@ -211,7 +214,7 @@ def approve_revision(
     identity: IdentityDep,
     session: SessionDep,
 ) -> RevisionOut:
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     state = approval_service.approve(
         session,
         identity,
@@ -220,7 +223,7 @@ def approve_revision(
         revision_id=body.revision_id,
         rationale=body.rationale,
     )
-    return _revision_out(session, state, entity_type)
+    return revision_out(session, state, entity_type)
 
 
 @router.post(
@@ -236,7 +239,7 @@ def diff_revisions(
     identity: IdentityDep,
     session: SessionDep,
 ) -> DiffResponse:
-    _ensure_access(request, identity, customer_id)
+    ensure_customer_access(request, identity, customer_id)
     diff = approval_service.compute_diff(
         session,
         identity,
