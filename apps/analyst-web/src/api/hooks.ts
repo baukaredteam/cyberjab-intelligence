@@ -139,6 +139,38 @@ export function useReassessMatch(
   });
 }
 
+export type OverrideVariables = {
+  readonly customerId: string;
+  readonly matchId: string;
+  readonly expectedRevision: number;
+  readonly outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+  readonly rationale: string;
+};
+
+export function useOverrideMatch(
+  context: QueryContext,
+): UseMutationResult<MatchDetail, Error, OverrideVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: OverrideVariables) =>
+      postJson<MatchDetail>(`${API}/matches/${variables.matchId}/override`, context, {
+        expected_revision: variables.expectedRevision,
+        outcome: variables.outcome,
+        rationale: variables.rationale,
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["match"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["feed", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["needs-context", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
 export function useProfile(
   customerId: string | null,
   context: QueryContext,

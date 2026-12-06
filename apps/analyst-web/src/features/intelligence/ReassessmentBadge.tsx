@@ -4,6 +4,7 @@ export type ReassessmentBadgeProps = {
   readonly canReassess: boolean;
   readonly busy: boolean;
   readonly onReassess?: () => void;
+  readonly overrideStale?: boolean;
 };
 
 export function ReassessmentBadge({
@@ -12,6 +13,7 @@ export function ReassessmentBadge({
   canReassess,
   busy,
   onReassess,
+  overrideStale = false,
 }: ReassessmentBadgeProps) {
   if (!required) {
     return null;
@@ -21,9 +23,15 @@ export function ReassessmentBadge({
       <div>
         <strong>Требуется переоценка</strong>
         <p className="muted">
-          После одобрения новой ревизии профиля, PIR или инвентаря контекст
-          изменился. Лента обновится только после явного пересчёта.
+          {overrideStale
+            ? "После изменения профиля, PIR или инвентаря ваше человеческое решение устарело. Переоцените материал и подтвердите вывод заново."
+            : "После одобрения новой ревизии профиля, PIR или инвентаря контекст изменился. Лента обновится только после явного пересчёта."}
         </p>
+        {!canReassess && (
+          <p className="muted" data-testid="reassessment-role-hint">
+            Пересчёт доступен аналитику, стюарду или ревьюеру.
+          </p>
+        )}
       </div>
       {canReassess && onReassess && (
         <button

@@ -41,7 +41,21 @@ describe("ReassessmentBadge", () => {
       onReassess: () => undefined,
     });
     expect(html).toContain("Требуется переоценка");
+    expect(html).toContain("Пересчёт доступен аналитику, стюарду или ревьюеру");
     expect(html).not.toContain("Переоценить ревизию");
+  });
+
+  it("explains a stale human decision", () => {
+    const html = render({
+      required: true,
+      revisionNo: 5,
+      canReassess: true,
+      busy: false,
+      onReassess: () => undefined,
+      overrideStale: true,
+    });
+    expect(html).toContain("человеческое решение устарело");
+    expect(html).toContain("подтвердите вывод заново");
   });
 
   it("disables the action while a reassessment is running", () => {

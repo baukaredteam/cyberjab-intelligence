@@ -16,7 +16,7 @@ from app.interfaces.analyst_api.schemas import (
     PreparedCard,
 )
 from app.modules.customers.models import Organization
-from app.modules.relevance import reassessment_service
+from app.modules.relevance import override_service, reassessment_service
 from app.modules.relevance.engine import (
     FactorResult,
     FactorState,
@@ -159,6 +159,9 @@ def match_detail(
         created_at=revision.created_at,
         reassessment_required=reassessment_service.requires_reassessment(
             session, customer_id, revision
+        ),
+        override_stale=override_service.override_is_stale(
+            session, customer_id, revision.match_id
         ),
         head_revision_no=head.revision_no,
         effective_revision_no=effective_no,

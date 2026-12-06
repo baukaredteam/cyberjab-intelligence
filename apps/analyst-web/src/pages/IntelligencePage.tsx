@@ -15,14 +15,18 @@ import {
   useIntelligenceDetail,
   useMatchDetail,
   useNeedsContext,
+  useOverrideMatch,
   useReassessMatch,
 } from "../api/hooks";
 import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
 import { useWorkspace } from "../workspace";
 
 type Tab = "overview" | "analysis" | "evidence" | "history";
+
+const DECISION_ROLES: readonly string[] = ["ANALYST", "CUSTOMER_STEWARD", "REVIEWER"];
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Обзор" },
@@ -409,8 +413,12 @@ function DrawerContent({
   analysis: Analysis | null;
   setAnalysis: (analysis: Analysis) => void;
 }) {
-  const { customerId, identity, devEmail } = useWorkspace();
+  const { customerId, identity, devEmail, roles } = useWorkspace();
   const reassess = useReassessMatch({ identity, devEmail });
+  const override = useOverrideMatch({ identity, devEmail });
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const canDecide = roles.some((role) => DECISION_ROLES.includes(role));
+  const canReassess = Boolean(customerId) && canDecide;
   const card = match.prepared_card;
   switch (tab) {
     case "overview":
@@ -419,8 +427,9 @@ function DrawerContent({
           <ReassessmentBadge
             required={match.reassessment_required}
             revisionNo={match.head_revision_no}
-            canReassess={Boolean(customerId)}
+            canReassess={canReassess}
             busy={reassess.isPending}
+            overrideStale={match.override_stale}
             onReassess={() => {
               if (!customerId) return;
               reassess.mutate({
@@ -431,6 +440,54 @@ function DrawerContent({
             }}
           />
           {reassess.isError && <ErrorBanner error={reassess.error} />}
+          {match.override_stale && !match.reassessment_required && (
+            <div className="reassessment" data-testid="override-stale-notice">
+              <div>
+                <strong>Человеческое решение устарело</strong>
+                <p className="muted">
+                  Контекст изменился после вашего решения. Проверьте факторы и
+                  подтвердите вывод заново.
+                </p>
+              </div>
+            </div>
+          )}
+          {canDecide && (
+            <div className="row">
+              <button
+                type="button"
+                data-testid="override-open"
+                onClick={() => setOverrideOpen(true)}
+              >
+                {match.actor === "human" || match.override_stale
+                  ? "Подтвердить решение заново"
+                  : "Изменить решение"}
+              </button>
+              <span className="muted">
+                Решение человека фиксируется с обоснованием и не перезаписывается пересчётом.
+              </span>
+            </div>
+          )}
+          <OverrideDialog
+            open={overrideOpen}
+            currentOutcome={match.outcome}
+            stale={match.override_stale}
+            busy={override.isPending}
+            error={override.error}
+            onCancel={() => setOverrideOpen(false)}
+            onSubmit={(outcome, rationale) => {
+              if (!customerId) return;
+              override.mutate(
+                {
+                  customerId,
+                  matchId: match.match_id,
+                  expectedRevision: match.head_revision_no,
+                  outcome,
+                  rationale,
+                },
+                { onSuccess: () => setOverrideOpen(false) },
+              );
+            }}
+          />
           <p className="muted">{item.summary}</p>
           <h3>Объяснение релевантности</h3>
           <FactorList match={match} />

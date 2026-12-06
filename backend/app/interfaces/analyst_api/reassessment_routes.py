@@ -31,7 +31,7 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _match(
+def match_for_request(
     request: Request,
     identity: Identity,
     session: Session,
@@ -64,18 +64,18 @@ def reassess_match(
     identity: IdentityDep,
     session: SessionDep,
 ) -> MatchDetail:
-    match = _match(request, identity, session, match_id)
-    outcome = reassessment_service.reassess(
+    match = match_for_request(request, identity, session, match_id)
+    reassessment_service.reassess(
         session,
         identity,
         match_id=match.id,
         expected_revision=body.expected_revision,
     )
+    # The effective revision may still be an earlier human decision.
     return match_detail(
         session,
         customer_id=match.customer_id,
         report_id=match.report_id,
-        revision_id=outcome.revision_id,
     )
 
 
@@ -90,7 +90,7 @@ def match_revisions(
     identity: IdentityDep,
     session: SessionDep,
 ) -> list[MatchRevisionOut]:
-    match = _match(request, identity, session, match_id)
+    match = match_for_request(request, identity, session, match_id)
     revisions = reassessment_service.list_match_revisions(session, identity, match_id)
     current_id = match.effective_revision_id or match.current_revision_id
     return [revision_out(revision, current_id=current_id) for revision in revisions]

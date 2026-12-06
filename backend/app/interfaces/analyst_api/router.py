@@ -14,6 +14,7 @@ from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
+from app.interfaces.analyst_api.override_routes import router as override_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
 from app.interfaces.analyst_api.profile_import_routes import router as profile_import_router
 from app.interfaces.analyst_api.reassessment_routes import router as reassessment_router
@@ -31,6 +32,7 @@ router.include_router(profile_import_router)
 router.include_router(pir_router)
 router.include_router(inventory_router)
 router.include_router(reassessment_router)
+router.include_router(override_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

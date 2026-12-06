@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class MeResponse(BaseModel):
@@ -95,6 +95,7 @@ class MatchDetail(BaseModel):
     actor: str
     created_at: datetime
     reassessment_required: bool
+    override_stale: bool
     head_revision_no: int
     effective_revision_no: int
 
@@ -126,6 +127,22 @@ class ReassessRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_revision: int = Field(ge=0)
+
+
+class OverrideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+    outcome: Literal["MATCH", "NO_MATCH", "UNKNOWN"]
+    rationale: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("rationale")
+    @classmethod
+    def _require_visible_rationale(cls, value: str) -> str:
+        rationale = value.strip()
+        if not rationale:
+            raise ValueError("rationale must not be blank")
+        return rationale
 
 
 EntityType = Literal["profile", "pir", "inventory"]
