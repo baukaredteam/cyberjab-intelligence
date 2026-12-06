@@ -26,12 +26,13 @@ from sqlalchemy.orm import Session
 
 from app.core.body_limit import MAX_JSON_BODY_BYTES, BodySizeLimitMiddleware
 from app.core.config import AppEnv
-from app.core.parsing import MAX_BYTES, MAX_DEPTH, MAX_KEYS
+from app.core.parsing import MAX_BYTES, MAX_DEPTH, MAX_KEYS, BoundedParseError
 from app.main import create_app
 from app.modules.customers.importing import (
     PROFILE_IMPORT_ACTION,
     canonical_digest,
     import_profile,
+    normalize_profile_content,
 )
 from tests.conftest import build_settings
 
@@ -640,6 +641,21 @@ def _many_key_document(extra_keys: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _deep_profile_body(levels: int, company: str, expected_revision: int) -> bytes:
+    """Raw JSON PATCH body with `levels` nested mappings (deep enough to break json=)."""
+    prefix = (
+        '{"schema": "organization-context/v1", '
+        f'"company": "{company}", "nested": '
+    )
+    content = (
+        prefix
+        + '{"nested": ' * (levels - 2)
+        + '{"leaf": "x"}'
+        + "}" * (levels - 1)
+    )
+    return f'{{"content": {content}, "expected_revision": {expected_revision}}}'.encode()
+
+
 def test_import_negative_http_suite_is_bounded_and_atomic(client: TestClient) -> None:
     fixture = _setup()
     before = _counts(fixture["org_id"])
@@ -836,6 +852,52 @@ def test_form_patch_rejects_non_finite_numbers(client: TestClient) -> None:
         fixture["steward"],
     )
     assert accepted.status_code == 200, accepted.text
+
+
+def test_form_patch_depth_is_capped(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    fixture = _setup()
+    headers = {**fixture["steward"], "Content-Type": "application/json"}
+    path = f"{BASE}/customers/{fixture['org_id']}/profile"
+
+    accepted = client.patch(
+        path,
+        headers=headers,
+        content=_deep_profile_body(MAX_DEPTH, fixture["company"], 1),
+    )
+    assert accepted.status_code == 200, accepted.text
+    before = _counts(fixture["org_id"])
+
+    caplog.clear()
+    for levels in (MAX_DEPTH + 1, 500, 950):
+        response = client.patch(
+            path,
+            headers=headers,
+            content=_deep_profile_body(levels, fixture["company"], 2),
+        )
+        assert response.status_code == 422, (levels, response.text)
+        assert response.json()["code"] == "VALIDATION", levels
+        assert response.json()["message"] == "Validation failed", levels
+        assert response.json()["correlation_id"], levels
+
+    assert "Unhandled error" not in caplog.text
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_normalize_profile_content_depth_cap() -> None:
+    content = _content("Depth Cap")
+    cursor = content
+    for _ in range(MAX_DEPTH - 1):
+        child: dict[str, Any] = {}
+        cursor["nested"] = child
+        cursor = child
+    cursor["leaf"] = "x"
+    assert normalize_profile_content(content)["company"] == "Depth Cap"
+
+    cursor["deeper"] = {"leaf": "x"}
+    with pytest.raises(BoundedParseError, match="nesting"):
+        normalize_profile_content(content)
 
 
 def test_canonical_digest_rejects_nan_when_strict() -> None:

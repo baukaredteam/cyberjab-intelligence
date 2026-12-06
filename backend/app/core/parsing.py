@@ -64,6 +64,11 @@ def _check_depth(value: object, depth: int = 0) -> None:
             _check_depth(item, depth + 1)
 
 
+def check_depth(value: object) -> None:
+    """Apply the YAML depth limit to other structures (e.g. a JSON form body)."""
+    _check_depth(value)
+
+
 def _count_keys(value: object) -> int:
     if isinstance(value, dict):
         return len(value) + sum(_count_keys(item) for item in value.values())

@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError
-from app.core.parsing import BoundedParseError, load_bounded_yaml
+from app.core.parsing import BoundedParseError, check_depth, load_bounded_yaml
 from app.modules.audit.service import record
 from app.modules.customers.approval_service import lock_revision_writes
 from app.modules.customers.models import Organization, ProfileRevision
@@ -157,6 +157,7 @@ def normalize_profile_content(content: dict[str, Any]) -> dict[str, Any]:
     Raises `BoundedParseError` for values JSON/JSONB cannot store (NaN/Infinity,
     binary, sets, non-string keys) instead of failing later in the digest.
     """
+    check_depth(content)
     timestamps: set[str] = set()
     return cast(dict[str, Any], _normalize_json(content, "", timestamps))
 
