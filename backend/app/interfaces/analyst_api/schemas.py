@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from datetime import datetime
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MeResponse(BaseModel):
@@ -86,3 +87,90 @@ class MatchDetail(BaseModel):
     rationale: str
     factors: list[FactorOut]
     prepared_card: PreparedCard
+
+
+EntityType = Literal["profile", "pir", "inventory"]
+ApprovalDecision = Literal["APPROVED", "REJECTED"]
+
+
+class ApprovalOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: ApprovalDecision
+    approver_email: str | None
+    active: bool
+
+
+class RevisionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    customer_id: uuid.UUID
+    entity_type: EntityType
+    revision_no: int
+    content_digest: str
+    created_at: datetime
+    actor_email: str | None
+    approval: ApprovalOut | None
+
+
+class RevisionDetailOut(RevisionOut):
+    content: dict[str, Any]
+
+
+class ProfileResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID
+    current_revision: RevisionDetailOut | None
+    approved_revision: RevisionDetailOut | None
+
+
+class DiffEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: str
+    op: Literal["added", "removed", "changed"]
+    before: str | None
+    after: str | None
+
+
+class DiffResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID
+    entity_type: EntityType
+    from_revision_id: uuid.UUID | None
+    to_revision_id: uuid.UUID | None
+    from_digest: str | None
+    to_digest: str
+    entries: list[DiffEntry]
+    unknown_keys: list[str]
+
+
+class DiffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_revision_id: uuid.UUID
+    to_revision_id: uuid.UUID | None = None
+
+
+class ApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision_id: uuid.UUID
+    rationale: str = Field(min_length=1, max_length=2000)
+
+
+class CustomerHistoryEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    kind: Literal["revision", "audit"]
+    entity_type: EntityType | None
+    revision_no: int | None
+    content_digest: str | None
+    actor_email: str | None
+    occurred_at: datetime
+    action: str | None
+    approval: ApprovalOut | None

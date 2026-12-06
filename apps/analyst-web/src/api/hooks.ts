@@ -1,10 +1,21 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 
 import {
+  postJson,
   request,
   type Customer,
+  type CustomerHistoryEntry,
   type IntelligenceItem,
   type MatchDetail,
+  type Me,
+  type ProfileResponse,
+  type RevisionOut,
 } from "./client";
 
 export type QueryContext = {
@@ -13,6 +24,14 @@ export type QueryContext = {
 };
 
 const API = "/api/analyst/v1";
+
+export function useMe(context: QueryContext): UseQueryResult<Me> {
+  return useQuery({
+    queryKey: ["me", context.identity],
+    queryFn: () => request<Me>(`${API}/me`, context),
+    retry: false,
+  });
+}
 
 export function useCustomers(context: QueryContext): UseQueryResult<Customer[]> {
   return useQuery({
@@ -82,6 +101,59 @@ export function useMatchDetail(
     queryFn: () =>
       request<MatchDetail>(`${API}/intelligence/${reportId}/matches/${customerId}`, context),
     enabled: Boolean(reportId && customerId),
+    retry: false,
+  });
+}
+
+export function useProfile(
+  customerId: string | null,
+  context: QueryContext,
+): UseQueryResult<ProfileResponse> {
+  return useQuery({
+    queryKey: ["profile", context.identity, customerId],
+    queryFn: () => request<ProfileResponse>(`${API}/customers/${customerId}/profile`, context),
+    enabled: Boolean(customerId),
+    retry: false,
+  });
+}
+
+export function useCustomerHistory(
+  customerId: string | null,
+  context: QueryContext,
+): UseQueryResult<CustomerHistoryEntry[]> {
+  return useQuery({
+    queryKey: ["history", context.identity, customerId],
+    queryFn: () => request<CustomerHistoryEntry[]>(`${API}/customers/${customerId}/history`, context),
+    enabled: Boolean(customerId),
+    retry: false,
+  });
+}
+
+export type ApproveVariables = {
+  readonly customerId: string;
+  readonly revisionId: string;
+  readonly rationale: string;
+};
+
+export function useApproveRevision(
+  context: QueryContext,
+): UseMutationResult<RevisionOut, Error, ApproveVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: ApproveVariables) =>
+      postJson<RevisionOut>(
+        `${API}/customers/${variables.customerId}/revisions/profile:approve`,
+        context,
+        { revision_id: variables.revisionId, rationale: variables.rationale },
+      ),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["profile", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", context.identity, variables.customerId],
+      });
+    },
     retry: false,
   });
 }

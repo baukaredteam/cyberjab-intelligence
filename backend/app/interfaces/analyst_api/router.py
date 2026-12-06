@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
+from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.schemas import (
     CustomerSummary,
@@ -24,6 +25,7 @@ from app.modules.relevance.engine import FactorResult, RelevanceResult
 from app.modules.relevance.prepared_card import prepare_card
 
 router = APIRouter(prefix="/api/analyst/v1", tags=["analyst"])
+router.include_router(customer_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

@@ -56,6 +56,13 @@ USERS = [
         "roles": ["ANALYST"],
         "orgs": ["org-a"],
     },
+    {
+        "key": "steward",
+        "email": "steward@cyberjab.local",
+        "display_name": "Synthetic Customer Steward",
+        "roles": ["CUSTOMER_STEWARD"],
+        "orgs": ["org-a", "org-b"],
+    },
 ]
 
 

@@ -5,6 +5,12 @@ export type IntelligenceItem = components["schemas"]["IntelligenceItem"];
 export type MatchDetail = components["schemas"]["MatchDetail"];
 export type PreparedCard = components["schemas"]["PreparedCard"];
 export type ApiErrorBody = components["schemas"]["ErrorEnvelope"];
+export type Me = components["schemas"]["MeResponse"];
+export type ProfileResponse = components["schemas"]["ProfileResponse"];
+export type RevisionOut = components["schemas"]["RevisionOut"];
+export type RevisionDetailOut = components["schemas"]["RevisionDetailOut"];
+export type ApprovalOut = components["schemas"]["ApprovalOut"];
+export type CustomerHistoryEntry = components["schemas"]["CustomerHistoryEntry"];
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +38,14 @@ export type RequestContext = {
   readonly devEmail?: string;
 };
 
+function baseHeaders(context: RequestContext): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (import.meta.env.DEV && context.devEmail) {
+    headers["X-Dev-User"] = context.devEmail;
+  }
+  return headers;
+}
+
 export async function request<T>(
   path: string,
   context: RequestContext,
@@ -44,11 +58,24 @@ export async function request<T>(
     }
   }
   const suffix = query.size > 0 ? `?${query.toString()}` : "";
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (import.meta.env.DEV && context.devEmail) {
-    headers["X-Dev-User"] = context.devEmail;
+  const response = await fetch(`${path}${suffix}`, { headers: baseHeaders(context) });
+  if (!response.ok) {
+    throw await parseError(response);
   }
-  const response = await fetch(`${path}${suffix}`, { headers });
+  return (await response.json()) as T;
+}
+
+export async function postJson<T>(
+  path: string,
+  context: RequestContext,
+  body: unknown,
+): Promise<T> {
+  const headers = { ...baseHeaders(context), "Content-Type": "application/json" };
+  const response = await fetch(path, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
   if (!response.ok) {
     throw await parseError(response);
   }

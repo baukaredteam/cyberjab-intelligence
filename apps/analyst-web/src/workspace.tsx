@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { useCustomers } from "./api/hooks";
+import { useCustomers, useMe } from "./api/hooks";
 import type { Customer } from "./api/client";
 
 export type IdentityKey = "analyst" | "reviewer" | "limited";
@@ -23,6 +23,8 @@ type Workspace = {
   customers: Customer[];
   customersStatus: "pending" | "error" | "success";
   customersError: unknown;
+  roles: string[];
+  meStatus: "pending" | "error" | "success";
 };
 
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -31,8 +33,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentityState] = useState<IdentityKey>("analyst");
   const [customerId, setCustomerId] = useState<string | null>(null);
   const devEmail = import.meta.env.DEV ? IDENTITIES[identity].email : "";
+  const meQuery = useMe({ identity, devEmail });
   const customersQuery = useCustomers({ identity, devEmail });
   const customers = customersQuery.data ?? [];
+  const roles = meQuery.data?.roles ?? [];
 
   const setIdentity = (next: IdentityKey) => {
     setCustomerId(null);
@@ -58,8 +62,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       customers,
       customersStatus: customersQuery.status,
       customersError: customersQuery.error,
+      roles,
+      meStatus: meQuery.status,
     }),
-    [identity, devEmail, customerId, customers, customersQuery.status, customersQuery.error],
+    [
+      identity,
+      devEmail,
+      customerId,
+      customers,
+      customersQuery.status,
+      customersQuery.error,
+      roles,
+      meQuery.status,
+    ],
   );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
