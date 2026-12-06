@@ -58,6 +58,28 @@ def latest_human_revision(
     ).scalar_one_or_none()
 
 
+def revision_context_is_current(
+    session: Session, customer_id: uuid.UUID, revision: MatchRevision
+) -> bool:
+    """True when the revision is bound to the still-current context.
+
+    This is the exact binding comparison, without the v1/incomplete rules of
+    `requires_reassessment`: a v1 revision on unchanged context stays
+    overridable, while a v2 revision assessed on older context is stale.
+    """
+    latest_report = latest_report_revision_id(session, revision.report_id)
+    if latest_report is not None and latest_report != revision.report_revision_id:
+        return False
+    return (
+        revision.profile_revision_id
+        == approval_service.approved_revision_id(session, customer_id, "profile")
+        and revision.pir_revision_id
+        == approval_service.approved_revision_id(session, customer_id, "pir")
+        and revision.inventory_revision_id
+        == approval_service.approved_revision_id(session, customer_id, "inventory")
+    )
+
+
 def override_is_stale(
     session: Session, customer_id: uuid.UUID, match_id: uuid.UUID
 ) -> bool:
@@ -70,17 +92,7 @@ def override_is_stale(
     human = latest_human_revision(session, match_id)
     if human is None:
         return False
-    latest_report = latest_report_revision_id(session, human.report_id)
-    if latest_report is not None and latest_report != human.report_revision_id:
-        return True
-    return (
-        human.profile_revision_id
-        != approval_service.approved_revision_id(session, customer_id, "profile")
-        or human.pir_revision_id
-        != approval_service.approved_revision_id(session, customer_id, "pir")
-        or human.inventory_revision_id
-        != approval_service.approved_revision_id(session, customer_id, "inventory")
-    )
+    return not revision_context_is_current(session, customer_id, human)
 
 
 def override(
@@ -107,6 +119,24 @@ def override(
     if expected_revision != current.revision_no:
         raise ConflictError("Stale revision: a newer revision exists")
 
+    # The human sees (and overrides) the effective revision. Its evidence is
+    # only valid for the context it was assessed on; binding new context ids
+    # to old factors would forge provenance (P2-1). Legacy v1 revisions keep
+    # their old overridable behaviour because M2 approval context did not
+    # exist when they were evaluated.
+    effective = current
+    if match.effective_revision_id is not None:
+        candidate = session.get(MatchRevision, match.effective_revision_id)
+        if candidate is not None and candidate.match_id == match.id:
+            effective = candidate
+    if effective.rule_version == RULE_VERSION_V2 and not revision_context_is_current(
+        session, match.customer_id, effective
+    ):
+        raise ConflictError(
+            "The effective revision was assessed on older context",
+            message="Context changed; reassess before overriding",
+        )
+
     report = authorized_report_row(session, match.report_id)
     context = approved_context(session, match.customer_id)
     report_revision_id = cast(uuid.UUID, report["report_revision_id"])
@@ -117,7 +147,7 @@ def override(
             "actor": "human",
             "outcome": outcome,
             "rationale": decision,
-            "overrides_revision_id": str(current.id),
+            "overrides_revision_id": str(effective.id),
         },
         allow_nan=False,
     )
@@ -138,13 +168,14 @@ def override(
             inventory_revision_id=(
                 context.inventory.id if context.inventory is not None else None
             ),
-            overrides_revision_id=current.id,
+            overrides_revision_id=effective.id,
             revision_no=current.revision_no + 1,
             rule_version=RULE_VERSION_V2,
             outcome=outcome,
             rationale=decision,
-            # The evidence the human saw stays attached; the outcome is theirs.
-            factors=list(current.factors),
+            # Evidence from the exact revision the human overrode, never from
+            # a newer head bound to a different context.
+            factors=list(effective.factors),
             content_digest=digest,
             actor="human",
         )
@@ -175,7 +206,8 @@ def override(
             "content_digest": digest,
             "rule_version": RULE_VERSION_V2,
             "context_complete": context.complete,
-            "overrides_revision_id": str(current.id),
+            "overrides_revision_id": str(effective.id),
+            "head_revision_no": current.revision_no,
             "effective_before": (
                 str(effective_before) if effective_before is not None else None
             ),

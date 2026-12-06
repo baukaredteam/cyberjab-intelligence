@@ -758,6 +758,83 @@ def test_context_change_marks_the_human_override_stale_until_reconfirmed(
     assert reconfirmed.json()["reassessment_required"] is False
 
 
+def test_override_on_stale_context_is_409_until_reassessed(
+    client: TestClient,
+) -> None:
+    """P2-1: never bind new context ids to factors from the old context."""
+    data = _setup(client)
+    first = _override(client, data["match_id"], data["analyst"], 1, outcome="MATCH")
+    assert first.status_code == 200, first.text
+    human_one = _human_row(data["match_id"])
+    assert human_one["profile_revision_id"] == data["profile_revision_id"]
+    platform_before = next(
+        factor for factor in human_one["factors"] if factor["factor"] == "platform"
+    )
+    assert platform_before["evidence_value"] == "windows"
+
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            new_profile = _append_profile(
+                connection,
+                data["org_id"],
+                {
+                    **_profile_content(data["suffix"], marker=2),
+                    "platforms": ["m2-06-other-platform"],
+                },
+                data["steward_id"],
+                revision_no=2,
+            )
+    finally:
+        engine.dispose()
+    _approve(client, data["org_id"], "profile", new_profile, data["reviewer"])
+
+    counts_before = _counts(data["org_id"])
+    stale = _override(client, data["match_id"], data["analyst"], 2, outcome="MATCH")
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["code"] == "CONFLICT"
+    assert stale.json()["message"] == "Context changed; reassess before overriding"
+    assert _counts(data["org_id"]) == counts_before
+
+    unchanged = _human_row(data["match_id"])
+    assert unchanged["id"] == human_one["id"]
+    assert unchanged["profile_revision_id"] == data["profile_revision_id"]
+    assert unchanged["factors"] == human_one["factors"]
+
+    reassessed = _reassess(client, data["match_id"], data["analyst"], 2)
+    assert reassessed.status_code == 200, reassessed.text
+    system = reassessed.json()
+    assert system["actor"] == "system"
+    assert system["revision_no"] == 3
+    assert system["outcome"] == "NO_MATCH"
+    system_platform = next(
+        factor for factor in system["factors"] if factor["factor"] == "platform"
+    )
+    assert system_platform["state"] == "NO_MATCH"
+    assert system_platform["evidence_value"] == "m2-06-other-platform"
+
+    reconfirmed = _override(
+        client,
+        data["match_id"],
+        data["analyst"],
+        3,
+        outcome="MATCH",
+        rationale="The analyst decided the new platform declaration changes the outcome.",
+    )
+    assert reconfirmed.status_code == 200, reconfirmed.text
+    assert reconfirmed.json()["actor"] == "human"
+    assert reconfirmed.json()["revision_no"] == 4
+    assert reconfirmed.json()["profile_revision_id"] == str(new_profile)
+    assert reconfirmed.json()["override_stale"] is False
+    human_two = _human_row(data["match_id"])
+    platform_after = next(
+        factor for factor in human_two["factors"] if factor["factor"] == "platform"
+    )
+    assert platform_after["state"] == "NO_MATCH"
+    assert platform_after["evidence_value"] == "m2-06-other-platform"
+    assert _counts(data["org_id"]) == (4, 2, 2, 0)
+
+
 def test_roleless_caller_cannot_override(client: TestClient) -> None:
     data = _setup(client)
     response = _override(client, data["match_id"], data["viewer"], 1)
