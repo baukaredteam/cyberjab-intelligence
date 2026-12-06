@@ -196,6 +196,10 @@ export interface paths {
         /**
          * Preview Profile Import
          * @description Parse, validate and diff without writing a revision or audit event.
+         *
+         *     Semantic validation problems return 200 with ``accepted: false`` so the
+         *     dialog can show normalized content and the diff; parse-limit violations and
+         *     unsafe content return 422 with the standard error envelope.
          */
         post: operations["preview_profile_import_api_analyst_v1_customers__customer_id__profile_imports_preview_post"];
         delete?: never;

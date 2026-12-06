@@ -2775,7 +2775,7 @@
     },
     "/api/analyst/v1/customers/{customer_id}/profile-imports:preview": {
       "post": {
-        "description": "Parse, validate and diff without writing a revision or audit event.",
+        "description": "Parse, validate and diff without writing a revision or audit event.\n\nSemantic validation problems return 200 with ``accepted: false`` so the\ndialog can show normalized content and the diff; parse-limit violations and\nunsafe content return 422 with the standard error envelope.",
         "operationId": "preview_profile_import_api_analyst_v1_customers__customer_id__profile_imports_preview_post",
         "parameters": [
           {

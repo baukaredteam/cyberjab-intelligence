@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import AppEnv, Settings
 from app.core.db import (
     assert_unprivileged_runtime_role,
@@ -80,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.denial_engine = denial_engine
     app.state.session_factory = create_session_factory(engine) if engine else None
+    app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)
     app.include_router(analyst_router)

@@ -62,7 +62,12 @@ def preview_profile_import(
     identity: IdentityDep,
     session: SessionDep,
 ) -> ImportPreview:
-    """Parse, validate and diff without writing a revision or audit event."""
+    """Parse, validate and diff without writing a revision or audit event.
+
+    Semantic validation problems return 200 with ``accepted: false`` so the
+    dialog can show normalized content and the diff; parse-limit violations and
+    unsafe content return 422 with the standard error envelope.
+    """
     ensure_customer_access(request, identity, customer_id)
     preview = import_service.preview_profile(
         session, identity, customer_id=customer_id, document=body.yaml

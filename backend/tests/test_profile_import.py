@@ -7,8 +7,10 @@ synthetic; no real customer data.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +23,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from app.core.body_limit import MAX_JSON_BODY_BYTES, BodySizeLimitMiddleware
 from app.core.config import AppEnv
 from app.core.parsing import MAX_BYTES, MAX_DEPTH, MAX_KEYS
 from app.main import create_app
@@ -724,6 +727,160 @@ def test_reject_extra_body_fields(client: TestClient) -> None:
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION"
+
+
+def test_body_guard_refuses_declared_oversize_without_reading(client: TestClient) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    headers = {**fixture["steward"], "Content-Type": "application/json"}
+    oversized = b"{" + b"a" * MAX_JSON_BODY_BYTES  # not JSON: the body must never be decoded
+    preview = f"{BASE}/customers/{fixture['org_id']}/profile-imports:preview"
+
+    response = client.post(preview, headers=headers, content=oversized)
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION"
+    assert response.json()["message"] == "Request body is too large"
+    assert response.json()["correlation_id"]
+    assert response.headers["X-Request-ID"] == response.json()["correlation_id"]
+
+    two_mebibytes = b"{" + b"a" * (2 * 1024 * 1024)
+    response = client.post(preview, headers=headers, content=two_mebibytes)
+    assert response.status_code == 422
+    assert response.json()["message"] == "Request body is too large"
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_body_guard_covers_every_m2_write_route(client: TestClient) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    headers = {**fixture["steward"], "Content-Type": "application/json"}
+    oversized = b"{" + b"a" * MAX_JSON_BODY_BYTES
+    routes = (
+        ("post", f"{BASE}/customers/{fixture['org_id']}/profile-imports:preview"),
+        ("post", f"{BASE}/customers/{fixture['org_id']}/profile-imports"),
+        ("patch", f"{BASE}/customers/{fixture['org_id']}/profile"),
+    )
+    for method, path in routes:
+        response = getattr(client, method)(path, headers=headers, content=oversized)
+        assert response.status_code == 422, path
+        assert response.json()["message"] == "Request body is too large", path
+        assert response.json()["correlation_id"], path
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_body_guard_limits_chunked_bodies_without_content_length(
+    client: TestClient,
+) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    headers = {**fixture["steward"], "Content-Type": "application/json"}
+    preview = f"{BASE}/customers/{fixture['org_id']}/profile-imports:preview"
+
+    def chunks(total: int) -> Iterator[bytes]:
+        remaining = total
+        while remaining > 0:
+            size = min(64 * 1024, remaining)
+            yield b"a" * size
+            remaining -= size
+
+    oversized = client.post(preview, headers=headers, content=chunks(2 * 1024 * 1024))
+    assert oversized.status_code == 422
+    assert oversized.json()["code"] == "VALIDATION"
+    assert oversized.json()["message"] == "Request body is too large"
+    assert oversized.json()["correlation_id"]
+
+    valid = json.dumps({"yaml": _yaml(_content(fixture["company"]))}).encode()
+    accepted = client.post(preview, headers=headers, content=iter([valid]))
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["accepted"] is True
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_body_guard_streams_only_up_to_the_cap() -> None:
+    limit = 128 * 1024
+    chunk = b"a" * (64 * 1024)
+    chunks = [chunk] * 32
+    consumed = 0
+
+    async def receive() -> Any:
+        nonlocal consumed
+        body = chunks.pop(0)
+        consumed += len(body)
+        return {"type": "http.request", "body": body, "more_body": bool(chunks)}
+
+    called = False
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        nonlocal called
+        called = True
+
+    messages: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        messages.append(message)
+
+    middleware = BodySizeLimitMiddleware(
+        app, max_bytes=limit, routes=(("POST", re.compile(r"^/limited$")),)
+    )
+    # A dishonest Content-Length must not be trusted: the stream is counted.
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/limited",
+        "headers": [(b"content-length", b"10")],
+        "state": {"correlation_id": "stream-cid"},
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert called is False
+    assert consumed == limit + len(chunk)
+    assert messages[0]["status"] == 422
+    body = json.loads(messages[1]["body"])
+    assert body["message"] == "Request body is too large"
+    assert body["correlation_id"] == "stream-cid"
+
+
+def test_body_guard_fast_path_skips_app_and_stream() -> None:
+    called = False
+    received = False
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        nonlocal called
+        called = True
+
+    async def receive() -> Any:
+        nonlocal received
+        received = True
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    messages: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        messages.append(message)
+
+    middleware = BodySizeLimitMiddleware(
+        app, max_bytes=1024, routes=(("POST", re.compile(r"^/limited$")),)
+    )
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/limited",
+        "headers": [(b"content-length", b"2048")],
+        "state": {"correlation_id": "guard-cid"},
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert called is False
+    assert received is False
+    assert messages[0]["status"] == 422
+    body = json.loads(messages[1]["body"])
+    assert body == {
+        "code": "VALIDATION",
+        "message": "Request body is too large",
+        "correlation_id": "guard-cid",
+    }
 
 
 def test_history_limit_returns_newest_entries(client: TestClient) -> None:
