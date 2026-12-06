@@ -58,7 +58,7 @@ class Context:
         )
 
 
-def _match_for_write(
+def match_for_write(
     session: Session, identity: Identity, match_id: uuid.UUID
 ) -> Match:
     match = session.execute(
@@ -239,7 +239,7 @@ def reassess(
     expected_revision: int,
 ) -> ReassessmentOutcome:
     """Append one v2 revision or return the current one for the same key."""
-    match = _match_for_write(session, identity, match_id)
+    match = match_for_write(session, identity, match_id)
     require_role(identity, *REASSESS_ROLES)
     current = latest_revision(session, match.id)
     if current is None:

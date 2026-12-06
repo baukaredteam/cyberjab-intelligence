@@ -13,23 +13,25 @@ import uuid
 from dataclasses import dataclass
 from typing import cast
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ConflictError, NotFoundError, ValidationError
-from app.core.policy import require_customer_access, require_role
+from app.core.errors import ConflictError, ValidationError
+from app.core.policy import require_role
 from app.modules.audit.service import record
 from app.modules.customers import approval_service
 from app.modules.customers.importing import canonical_digest
 from app.modules.relevance.engine import RULE_VERSION_V2
-from app.modules.relevance.models import Match, MatchRevision
+from app.modules.relevance.models import MatchRevision
 from app.modules.relevance.reassessment_service import (
     approved_context,
     authorized_report_row,
     context_key,
+    latest_report_revision_id,
     latest_revision,
+    match_for_write,
 )
 
 OVERRIDE_ACTION = "MATCH_OVERRIDE"
@@ -40,19 +42,6 @@ OUTCOMES = frozenset({"MATCH", "NO_MATCH", "UNKNOWN"})
 @dataclass(frozen=True)
 class OverrideOutcome:
     revision_id: uuid.UUID
-
-
-def _match_for_write(
-    session: Session, identity: Identity, match_id: uuid.UUID
-) -> Match:
-    match = session.execute(
-        select(Match).where(Match.id == match_id).with_for_update()
-    ).scalar_one_or_none()
-    if match is None:
-        raise NotFoundError("Match not found")
-    # A foreign tenant is indistinguishable from a missing match.
-    require_customer_access(identity, match.customer_id)
-    return match
 
 
 def latest_human_revision(
@@ -81,13 +70,7 @@ def override_is_stale(
     human = latest_human_revision(session, match_id)
     if human is None:
         return False
-    latest_report = session.execute(
-        text(
-            "SELECT report_revision_id "
-            "FROM intelligence.authorized_latest_report(:report_id)"
-        ),
-        {"report_id": human.report_id},
-    ).scalar_one_or_none()
+    latest_report = latest_report_revision_id(session, human.report_id)
     if latest_report is not None and latest_report != human.report_revision_id:
         return True
     return (
@@ -110,7 +93,7 @@ def override(
     rationale: str,
 ) -> OverrideOutcome:
     """Append one immutable human revision and make it effective."""
-    match = _match_for_write(session, identity, match_id)
+    match = match_for_write(session, identity, match_id)
     require_role(identity, *OVERRIDE_ROLES)
     if outcome not in OUTCOMES:
         raise ValidationError("Unknown outcome")
