@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import yaml
@@ -9,6 +10,11 @@ import yaml
 MAX_BYTES = 1024 * 1024
 MAX_DEPTH = 20
 MAX_KEYS = 10_000
+# Composition is linear per node; this stops node bombs that stay under the
+# byte cap (e.g. one long flow sequence) before they can burn a worker.
+MAX_NODES = 25_000
+# D-M2-06 default: an import must not occupy a sync worker for longer.
+PARSE_BUDGET_SECONDS = 5.0
 
 
 class BoundedParseError(ValueError):
@@ -16,13 +22,20 @@ class BoundedParseError(ValueError):
 
 
 class _NoAliasesLoader(yaml.SafeLoader):
-    """Safe loader without anchors/aliases and with duplicate-key rejection."""
+    """Safe loader without anchors/aliases, with duplicate-key and node limits."""
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._node_count = 0
 
     def compose_node(
         self, parent: yaml.nodes.Node | None, index: int
     ) -> yaml.nodes.Node:
         if self.check_event(yaml.events.AliasEvent):
             raise BoundedParseError("YAML aliases are not allowed")
+        self._node_count += 1
+        if self._node_count > MAX_NODES:
+            raise BoundedParseError(f"document has more than {MAX_NODES} nodes")
         node = super().compose_node(parent, index)
         assert node is not None
         return node
@@ -60,9 +73,10 @@ def _count_keys(value: object) -> int:
 
 
 def load_bounded_yaml(raw: bytes) -> dict[str, Any]:
-    """Parse YAML with size, depth, key-count and alias limits; reject duplicates."""
+    """Parse YAML with size, node, depth, key-count and time limits; reject duplicates."""
     if len(raw) > MAX_BYTES:
         raise BoundedParseError(f"document exceeds {MAX_BYTES} bytes")
+    started = time.monotonic()
     try:
         data = yaml.load(raw, Loader=_NoAliasesLoader)
     except BoundedParseError:
@@ -80,4 +94,8 @@ def load_bounded_yaml(raw: bytes) -> dict[str, Any]:
     _check_depth(data)
     if _count_keys(data) > MAX_KEYS:
         raise BoundedParseError(f"document has more than {MAX_KEYS} keys")
+    if time.monotonic() - started > PARSE_BUDGET_SECONDS:
+        raise BoundedParseError(
+            f"YAML parsing exceeded the {PARSE_BUDGET_SECONDS:.0f} s budget"
+        )
     return data

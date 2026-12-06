@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -55,6 +57,12 @@ class CommitOutcome:
     created: bool
 
 
+@dataclass(frozen=True)
+class ParsedProfile:
+    content: dict[str, Any]
+    timestamp_fields: frozenset[str]
+
+
 def canonical_digest(payload: object) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -94,26 +102,73 @@ def assert_safe_content(content: dict[str, Any]) -> None:
     _unsafe_value(content, "")
 
 
-def parse_profile_document(raw: bytes) -> dict[str, Any]:
-    """Parse bounded YAML and return the `profile` mapping unchanged."""
+def _normalize_json(value: Any, path: str, timestamps: set[str]) -> Any:
+    """Project YAML-native values onto JSON-safe ones, or reject unsupported types."""
+    if isinstance(value, dict):
+        normalized: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise BoundedParseError(
+                    f"mapping keys must be strings at {path or 'document'}"
+                )
+            child = f"{path}.{key}" if path else key
+            normalized[key] = _normalize_json(item, child, timestamps)
+        return normalized
+    if isinstance(value, (list, tuple)):
+        return [
+            _normalize_json(item, f"{path}[{index}]", timestamps)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(value, (datetime, date)):
+        timestamps.add(path)
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray)):
+        raise BoundedParseError(f"unsupported YAML type (binary) at {path or 'document'}")
+    if isinstance(value, (set, frozenset)):
+        raise BoundedParseError(f"unsupported YAML type (set) at {path or 'document'}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise BoundedParseError(f"non-finite number at {path or 'document'}")
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise BoundedParseError(f"unsupported YAML type at {path or 'document'}")
+
+
+def parse_profile_document(raw: bytes) -> ParsedProfile:
+    """Parse bounded YAML and normalize the `profile` mapping for JSON storage."""
     data = load_bounded_yaml(raw)
     profile = data.get("profile")
     if not isinstance(profile, dict) or not profile:
         raise BoundedParseError("document must contain a non-empty 'profile' mapping")
     assert_safe_content(profile)
-    return profile
+    timestamps: set[str] = set()
+    content = cast(dict[str, Any], _normalize_json(profile, "", timestamps))
+    return ParsedProfile(content=content, timestamp_fields=frozenset(timestamps))
 
 
 def parse_profile_file(path: Path) -> dict[str, Any]:
     try:
-        return parse_profile_document(path.read_bytes())
+        return parse_profile_document(path.read_bytes()).content
     except BoundedParseError as exc:
         raise BoundedParseError(f"{path.name}: {exc}") from exc
 
 
-def validate_profile(profile: dict[str, Any]) -> list[ProfileIssue]:
+def validate_profile(
+    profile: dict[str, Any],
+    *,
+    timestamp_fields: frozenset[str] = frozenset(),
+) -> list[ProfileIssue]:
     """Blocking semantic issues; unknown keys are preserved and never block."""
     issues: list[ProfileIssue] = []
+    for field in ("company", "schema", "sector", "siem", "updated"):
+        if field in timestamp_fields:
+            issues.append(
+                ProfileIssue(
+                    field=field,
+                    code="PROFILE_FIELD_TYPE",
+                    message=f"profile.{field} must be a quoted string (YAML timestamp)",
+                )
+            )
+
     company = profile.get("company")
     if not isinstance(company, str) or not company.strip():
         issues.append(

@@ -19,7 +19,7 @@ from app.core.parsing import BoundedParseError
 from app.core.policy import require_customer_access, require_role
 from app.modules.customers import approval_service, importing
 from app.modules.customers.approval_service import DiffEntryData, RevisionState
-from app.modules.customers.importing import CommitOutcome, ProfileIssue
+from app.modules.customers.importing import CommitOutcome, ParsedProfile, ProfileIssue
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ def _require_steward(identity: Identity, customer_id: uuid.UUID) -> None:
     require_role(identity, "CUSTOMER_STEWARD")
 
 
-def _parse_document(document: str) -> dict[str, Any]:
+def _parse_document(document: str) -> ParsedProfile:
     try:
         return importing.parse_profile_document(importing.decode_yaml_text(document))
     except BoundedParseError as exc:
@@ -55,8 +55,11 @@ def preview_profile(
 ) -> PreviewResult:
     """Normalize, validate and diff against the approved (else current) revision."""
     _require_steward(identity, customer_id)
-    profile = _parse_document(document)
-    issues = importing.validate_profile(profile)
+    parsed = _parse_document(document)
+    profile = parsed.content
+    issues = importing.validate_profile(
+        profile, timestamp_fields=parsed.timestamp_fields
+    )
 
     state = approval_service.profile_state(session, identity, customer_id)
     baseline = state.approved or state.current
@@ -107,8 +110,11 @@ def commit_document(
 ) -> RevisionState:
     """Commit YAML as an immutable profile revision; stale CAS is a 409."""
     _require_steward(identity, customer_id)
-    profile = _parse_document(document)
-    issues = importing.validate_profile(profile)
+    parsed = _parse_document(document)
+    profile = parsed.content
+    issues = importing.validate_profile(
+        profile, timestamp_fields=parsed.timestamp_fields
+    )
     if issues:
         codes = ", ".join(issue.code for issue in issues)
         raise ValidationError(f"Profile failed validation: {codes}")

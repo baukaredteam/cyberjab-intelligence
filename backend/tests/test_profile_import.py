@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -710,6 +711,101 @@ def test_import_cap_and_depth_boundaries_are_accepted(client: TestClient) -> Non
         )
         assert response.status_code == 200, (label, response.text)
         assert response.json()["accepted"] is True, label
+
+
+def test_pathological_yaml_is_rejected_within_the_parse_budget(
+    client: TestClient,
+) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    # Valid YAML under the 1 MiB cap: 925 009 B / 185 000 lines. It used to
+    # occupy a sync worker for ~15 s before the key/mapping checks rejected it.
+    document = "profile:\n" + "- ab\n" * 185_000
+
+    started = time.monotonic()
+    preview = _preview(client, fixture["org_id"], document, fixture["steward"])
+    elapsed = time.monotonic() - started
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["code"] == "VALIDATION"
+    assert preview.json()["correlation_id"]
+    assert elapsed < 5.0, elapsed
+
+    started = time.monotonic()
+    commit = _commit(client, fixture["org_id"], document, 0, fixture["steward"])
+    elapsed = time.monotonic() - started
+    assert commit.status_code == 422, commit.text
+    assert commit.json()["code"] == "VALIDATION"
+    assert elapsed < 5.0, elapsed
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_yaml_timestamp_is_json_safe_and_flagged(client: TestClient) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    cases = {
+        "date": ("2026-12-06", "2026-12-06"),
+        "datetime": ("2026-12-06T10:30:00Z", "2026-12-06T10:30:00+00:00"),
+    }
+    for label, (raw, normalized) in cases.items():
+        document = (
+            "profile:\n"
+            "  schema: organization-context/v1\n"
+            f"  company: {fixture['company']}\n"
+            f"  updated: {raw}\n"
+        )
+        preview = _preview(client, fixture["org_id"], document, fixture["steward"])
+        assert preview.status_code == 200, (label, preview.text)
+        body = preview.json()
+        assert body["accepted"] is False, label
+        assert body["normalized"]["updated"] == normalized, label
+        assert body["issues"][0]["field"] == "updated", label
+        assert body["issues"][0]["code"] == "PROFILE_FIELD_TYPE", label
+
+        commit = _commit(client, fixture["org_id"], document, 0, fixture["steward"])
+        assert commit.status_code == 422, (label, commit.text)
+        assert commit.json()["code"] == "VALIDATION", label
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_unsupported_yaml_types_are_422_never_500(client: TestClient) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    cases = {
+        "binary": "  payload: !!binary aGVsbG8=\n",
+        "set": "  tags: !!set {alpha: null, beta: null}\n",
+    }
+    for label, extra in cases.items():
+        document = (
+            "profile:\n"
+            "  schema: organization-context/v1\n"
+            f"  company: {fixture['company']}\n"
+            f"{extra}"
+        )
+        preview = _preview(client, fixture["org_id"], document, fixture["steward"])
+        assert preview.status_code == 422, (label, preview.text)
+        assert preview.json()["code"] == "VALIDATION", label
+        assert preview.json()["correlation_id"], label
+
+        commit = _commit(client, fixture["org_id"], document, 0, fixture["steward"])
+        assert commit.status_code == 422, (label, commit.text)
+        assert commit.json()["code"] == "VALIDATION", label
+    assert _counts(fixture["org_id"]) == before
+
+
+def test_timestamp_in_unknown_key_is_normalized_not_500(client: TestClient) -> None:
+    fixture = _setup()
+    document = (
+        "profile:\n"
+        "  schema: organization-context/v1\n"
+        f"  company: {fixture['company']}\n"
+        "  custom_extension: {seen: 2026-12-06}\n"
+    )
+    preview = _preview(client, fixture["org_id"], document, fixture["steward"])
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["accepted"] is True
+    assert body["normalized"]["custom_extension"]["seen"] == "2026-12-06"
+    assert body["diff"]["unknown_keys"] == ["custom_extension"]
 
 
 def test_reject_extra_body_fields(client: TestClient) -> None:
