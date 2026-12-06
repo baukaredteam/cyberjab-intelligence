@@ -418,7 +418,7 @@ function DrawerContent({
         <>
           <ReassessmentBadge
             required={match.reassessment_required}
-            revisionNo={match.revision_no}
+            revisionNo={match.head_revision_no}
             canReassess={Boolean(customerId)}
             busy={reassess.isPending}
             onReassess={() => {
@@ -426,7 +426,7 @@ function DrawerContent({
               reassess.mutate({
                 customerId,
                 matchId: match.match_id,
-                expectedRevision: match.revision_no,
+                expectedRevision: match.head_revision_no,
               });
             }}
           />

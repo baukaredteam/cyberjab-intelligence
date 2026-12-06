@@ -134,5 +134,6 @@ def recompute_all(session: Session) -> int:
                     )
                 )
             match.current_revision_id = revision_id
+            match.effective_revision_id = revision_id
             created += 1
     return created

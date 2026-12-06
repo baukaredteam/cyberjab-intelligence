@@ -121,34 +121,32 @@ def _approved_context(session: Session, customer_id: uuid.UUID) -> _Context:
     )
 
 
-def _feed_row(
-    session: Session, customer_id: uuid.UUID, report_id: uuid.UUID
-) -> dict[str, Any]:
+def _report_row(session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+    """Latest report revision the caller is authorized to see for this report."""
     row = session.execute(
         text(
-            "SELECT customer_id, report_id, report_revision_id, title, summary, "
-            "affected_platforms, applicability, sectors, geography "
-            "FROM intelligence.authorized_report_feed() "
-            "WHERE customer_id = :customer_id AND report_id = :report_id"
+            "SELECT report_id, report_revision_id, revision_no, title, summary, "
+            "affected_platforms, applicability, sectors, geography, content_digest "
+            "FROM intelligence.authorized_latest_report(:report_id)"
         ),
-        {"customer_id": customer_id, "report_id": report_id},
+        {"report_id": report_id},
     ).mappings().one_or_none()
     if row is None:
         raise NotFoundError("No authorized report")
     return dict(row)
 
 
-def _report_meta(session: Session, revision_id: uuid.UUID) -> dict[str, Any]:
+def latest_report_revision_id(
+    session: Session, report_id: uuid.UUID
+) -> uuid.UUID | None:
     row = session.execute(
         text(
-            "SELECT id, revision_no, content_digest "
-            "FROM intelligence.report_revision_meta(:revision_id)"
+            "SELECT report_revision_id "
+            "FROM intelligence.authorized_latest_report(:report_id)"
         ),
-        {"revision_id": revision_id},
-    ).mappings().one_or_none()
-    if row is None:
-        raise NotFoundError("No authorized report revision")
-    return dict(row)
+        {"report_id": report_id},
+    ).scalar_one_or_none()
+    return cast(uuid.UUID | None, row)
 
 
 def _factors_payload(result: RelevanceResult) -> list[dict[str, Any]]:
@@ -217,13 +215,12 @@ def reassess(
     if expected_revision != current.revision_no:
         raise ConflictError("Stale revision: a newer revision exists")
 
-    feed = _feed_row(session, match.customer_id, match.report_id)
-    meta = _report_meta(session, cast(uuid.UUID, feed["report_revision_id"]))
+    report = _report_row(session, match.report_id)
     context = _approved_context(session, match.customer_id)
-    result = _evaluate(feed, context)
+    result = _evaluate(report, context)
 
     key = _context_key(
-        report_revision_id=cast(uuid.UUID, feed["report_revision_id"]),
+        report_revision_id=cast(uuid.UUID, report["report_revision_id"]),
         context=context,
     )
     digest = canonical_digest(
@@ -231,8 +228,8 @@ def reassess(
             **key,
             "outcome": result.outcome,
             "factors": _factors_payload(result),
-            "report_revision_no": meta["revision_no"],
-            "report_content_digest": meta["content_digest"],
+            "report_revision_no": report["revision_no"],
+            "report_content_digest": report["content_digest"],
         },
         allow_nan=False,
     )
@@ -244,10 +241,13 @@ def reassess(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        if existing.revision_no == current.revision_no:
-            return ReassessmentOutcome(existing.id)
-        message = f"Context already evaluated as revision {existing.revision_no}"
-        raise ConflictError(message.lower(), message=message)
+        # AC-41: the same key never mints a duplicate revision. An older match
+        # is allowed to become effective again (context reverted); the head
+        # number stays monotonic for CAS.
+        if match.effective_revision_id != existing.id:
+            match.effective_revision_id = existing.id
+            session.flush()
+        return ReassessmentOutcome(existing.id)
 
     revision_id = uuid.uuid4()
     session.add(
@@ -256,7 +256,7 @@ def reassess(
             match_id=match.id,
             customer_id=match.customer_id,
             report_id=match.report_id,
-            report_revision_id=cast(uuid.UUID, feed["report_revision_id"]),
+            report_revision_id=cast(uuid.UUID, report["report_revision_id"]),
             profile_revision_id=context.profile.id if context.profile is not None else None,
             pir_revision_id=context.pir.id if context.pir is not None else None,
             inventory_revision_id=(
@@ -325,6 +325,9 @@ def requires_reassessment(
         or revision.pir_revision_id is None
         or revision.inventory_revision_id is None
     ):
+        return True
+    latest_report = latest_report_revision_id(session, revision.report_id)
+    if latest_report is not None and latest_report != revision.report_revision_id:
         return True
     return (
         revision.profile_revision_id

@@ -1049,8 +1049,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Effective Revision No */
+            effective_revision_no: number;
             /** Factors */
             factors: components["schemas"]["FactorOut"][];
+            /** Head Revision No */
+            head_revision_no: number;
             /** Inventory Revision Id */
             inventory_revision_id: string | null;
             /**

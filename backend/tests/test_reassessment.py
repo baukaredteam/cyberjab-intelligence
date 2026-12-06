@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from app.core.config import AppEnv
 from app.main import create_app
@@ -24,6 +25,7 @@ from app.modules.customers.inventory_service import (
 from app.modules.customers.inventory_service import (
     normalize_content as normalize_inventory,
 )
+from app.modules.relevance.service import recompute_all
 from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
@@ -41,6 +43,16 @@ SYNTHETIC_PLATFORM = "m2-05-synthetic-platform"
 def _engine() -> Engine:
     assert MIGRATOR_URL
     return create_engine(MIGRATOR_URL)
+
+
+def _recompute() -> None:
+    assert MIGRATOR_URL
+    engine = create_engine(MIGRATOR_URL)
+    try:
+        with Session(engine) as session, session.begin():
+            recompute_all(session)
+    finally:
+        engine.dispose()
 
 
 def _add_user(
@@ -246,6 +258,38 @@ def _seed_match(
         {"revision_id": revision_id, "match_id": match_id},
     )
     return match_id, report_id
+
+
+def _append_report_revision(
+    connection: Any,
+    report_id: uuid.UUID,
+    *,
+    revision_no: int,
+    suffix: str,
+    platforms: list[str] | None = None,
+) -> uuid.UUID:
+    revision_id = uuid.uuid4()
+    connection.execute(
+        text(
+            "INSERT INTO intelligence.report_revisions "
+            "(id, report_id, revision_no, title, summary, affected_platforms, "
+            "applicability, sectors, geography, content_digest) "
+            "VALUES (:id, :report_id, :revision_no, :title, 'Synthetic update', "
+            ":platforms, 'exhaustive', ARRAY['aviation'], "
+            "ARRAY['Kazakhstan'], :digest)"
+        ),
+        {
+            "id": revision_id,
+            "report_id": report_id,
+            "revision_no": revision_no,
+            "title": f"Synthetic advisory {suffix} r{revision_no}",
+            "platforms": platforms or ["m2-05-synthetic-platform"],
+            "digest": canonical_digest(
+                {"report": suffix, "revision": revision_no, "platforms": platforms}
+            ),
+        },
+    )
+    return revision_id
 
 
 def _approve(
@@ -655,6 +699,150 @@ def test_unapproved_profile_keeps_reassessment_required_until_forced(
     assert second.json()["outcome"] == "MATCH"
     assert second.json()["profile_revision_id"] == str(data["profile_revision_id"])
     assert second.json()["reassessment_required"] is False
+
+
+def test_reassess_reports_report_revision_updates(client: TestClient) -> None:
+    data = _setup(client)
+    first = _reassess(client, data["match_id"], data["analyst"], 1)
+    assert first.status_code == 200, first.text
+
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            report_revision = _append_report_revision(
+                connection,
+                data["report_id"],
+                revision_no=2,
+                suffix=f"{data['suffix']}-p22",
+                platforms=["m2-05-other-platform"],
+            )
+    finally:
+        engine.dispose()
+
+    detail = client.get(
+        f"{BASE}/intelligence/{data['report_id']}/matches/{data['org_id']}",
+        headers=data["analyst"],
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["reassessment_required"] is True
+
+    second = _reassess(client, data["match_id"], data["analyst"], 2)
+    assert second.status_code == 200, second.text
+    assert second.json()["revision_no"] == 3
+    assert second.json()["report_revision_id"] == str(report_revision)
+    assert second.json()["outcome"] == "NO_MATCH"
+    assert second.json()["reassessment_required"] is False
+
+
+def test_reassess_does_not_trap_reverted_context_in_a_409(
+    client: TestClient,
+) -> None:
+    """Path A: draft → UNKNOWN → approve → MATCH → draft must stay actionable."""
+    data = _setup(client)
+    assert _reassess(client, data["match_id"], data["analyst"], 1).status_code == 200
+
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            profile_two = _append_profile(
+                connection,
+                data["org_id"],
+                {**_profile_content(data["suffix"]), "revision_marker": 2},
+                data["steward_id"],
+                revision_no=2,
+            )
+    finally:
+        engine.dispose()
+
+    unknown = _reassess(client, data["match_id"], data["analyst"], 2)
+    assert unknown.status_code == 200, unknown.text
+    assert unknown.json()["revision_no"] == 3
+    assert unknown.json()["outcome"] == "UNKNOWN"
+    assert unknown.json()["profile_revision_id"] is None
+
+    _approve(client, data["org_id"], "profile", profile_two, data["reviewer"])
+    matched = _reassess(client, data["match_id"], data["analyst"], 3)
+    assert matched.status_code == 200, matched.text
+    assert matched.json()["revision_no"] == 4
+    assert matched.json()["outcome"] == "MATCH"
+    assert matched.json()["profile_revision_id"] == str(profile_two)
+
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            profile_three = _append_profile(
+                connection,
+                data["org_id"],
+                {**_profile_content(data["suffix"]), "revision_marker": 3},
+                data["steward_id"],
+                revision_no=3,
+            )
+    finally:
+        engine.dispose()
+
+    detail = client.get(
+        f"{BASE}/intelligence/{data['report_id']}/matches/{data['org_id']}",
+        headers=data["analyst"],
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["head_revision_no"] == 4
+    assert detail.json()["reassessment_required"] is True
+
+    reverted = _reassess(client, data["match_id"], data["analyst"], 4)
+    assert reverted.status_code == 200, reverted.text
+    assert reverted.json()["revision_no"] == 3
+    assert reverted.json()["head_revision_no"] == 4
+    assert reverted.json()["profile_revision_id"] is None
+    assert reverted.json()["reassessment_required"] is True
+
+    _approve(client, data["org_id"], "profile", profile_three, data["reviewer"])
+    recovered = _reassess(client, data["match_id"], data["analyst"], 4)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["revision_no"] == 5
+    assert recovered.json()["outcome"] == "MATCH"
+    assert recovered.json()["profile_revision_id"] == str(profile_three)
+    assert recovered.json()["reassessment_required"] is False
+
+
+def test_legacy_recompute_keeps_effective_and_head_aligned(
+    client: TestClient,
+) -> None:
+    """Path B: old recompute_relevance.py must not leave detail on a stale head."""
+    data = _setup(client)
+    assert _reassess(client, data["match_id"], data["analyst"], 1).status_code == 200
+
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            report_revision = _append_report_revision(
+                connection,
+                data["report_id"],
+                revision_no=2,
+                suffix=f"{data['suffix']}-p1b",
+                platforms=["m2-05-other-platform"],
+            )
+    finally:
+        engine.dispose()
+
+    _recompute()
+
+    detail = client.get(
+        f"{BASE}/intelligence/{data['report_id']}/matches/{data['org_id']}",
+        headers=data["analyst"],
+    )
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["revision_no"] == 3
+    assert body["head_revision_no"] == 3
+    assert body["effective_revision_no"] == 3
+    assert body["rule_version"] == "relevance-v1"
+    assert body["reassessment_required"] is True
+
+    recovered = _reassess(client, data["match_id"], data["analyst"], 3)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["revision_no"] == 4
+    assert recovered.json()["report_revision_id"] == str(report_revision)
+    assert recovered.json()["outcome"] == "NO_MATCH"
 
 
 def test_cross_customer_match_is_not_found_and_logs_a_denial(

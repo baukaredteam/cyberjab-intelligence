@@ -76,25 +76,36 @@ def match_detail(
     report_id: uuid.UUID,
     revision_id: uuid.UUID | None = None,
 ) -> MatchDetail:
-    if revision_id is None:
-        match = session.execute(
-            select(Match).where(
-                Match.customer_id == customer_id, Match.report_id == report_id
-            )
-        ).scalar_one_or_none()
-        effective = (
-            match.effective_revision_id or match.current_revision_id
-            if match is not None
-            else None
+    match = session.execute(
+        select(Match).where(
+            Match.customer_id == customer_id, Match.report_id == report_id
         )
-        if match is None or effective is None:
+    ).scalar_one_or_none()
+    if match is None:
+        raise NotFoundError("No authorized match")
+    effective_id = match.effective_revision_id or match.current_revision_id
+    if revision_id is None:
+        if effective_id is None:
             raise NotFoundError("No authorized match")
-        revision_id = effective
+        revision_id = effective_id
     revision = _revision(
         session,
         customer_id=customer_id,
         report_id=report_id,
         revision_id=revision_id,
+    )
+    head = reassessment_service.latest_revision(session, match.id)
+    if head is None:
+        raise NotFoundError("No authorized match")
+    effective_no = (
+        revision.revision_no
+        if effective_id is None or effective_id == revision.id
+        else session.execute(
+            text(
+                "SELECT revision_no FROM relevance.match_revisions WHERE id = :id"
+            ),
+            {"id": effective_id},
+        ).scalar_one()
     )
 
     report_title = session.execute(
@@ -149,6 +160,8 @@ def match_detail(
         reassessment_required=reassessment_service.requires_reassessment(
             session, customer_id, revision
         ),
+        head_revision_no=head.revision_no,
+        effective_revision_no=effective_no,
     )
 
 

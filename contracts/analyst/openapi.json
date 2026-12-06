@@ -1241,12 +1241,20 @@
             "title": "Created At",
             "type": "string"
           },
+          "effective_revision_no": {
+            "title": "Effective Revision No",
+            "type": "integer"
+          },
           "factors": {
             "items": {
               "$ref": "#/components/schemas/FactorOut"
             },
             "title": "Factors",
             "type": "array"
+          },
+          "head_revision_no": {
+            "title": "Head Revision No",
+            "type": "integer"
           },
           "inventory_revision_id": {
             "anyOf": [
@@ -1344,7 +1352,9 @@
           "content_digest",
           "actor",
           "created_at",
-          "reassessment_required"
+          "reassessment_required",
+          "head_revision_no",
+          "effective_revision_no"
         ],
         "title": "MatchDetail",
         "type": "object"

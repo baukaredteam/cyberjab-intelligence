@@ -95,6 +95,8 @@ class MatchDetail(BaseModel):
     actor: str
     created_at: datetime
     reassessment_required: bool
+    head_revision_no: int
+    effective_revision_no: int
 
 
 class MatchRevisionOut(BaseModel):

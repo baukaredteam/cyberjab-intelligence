@@ -225,8 +225,54 @@ def upgrade() -> None:
         "GRANT EXECUTE ON FUNCTION relevance.match_tenant(uuid) TO cyberjab_app"
     )
 
+    # Latest report revision for a report the caller already has a match for.
+    # This is what an explicit reassessment evaluates, not the revision pinned
+    # to the previous match revision.
+    op.execute(
+        """
+        CREATE FUNCTION intelligence.authorized_latest_report(report_id uuid)
+        RETURNS TABLE (
+          report_id uuid,
+          report_revision_id uuid,
+          revision_no integer,
+          title text,
+          summary text,
+          affected_platforms text[],
+          applicability text,
+          sectors text[],
+          geography text[],
+          content_digest text
+        )
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = intelligence, relevance, pg_catalog
+        AS $$
+          SELECT rr.report_id, rr.id, rr.revision_no, rr.title, rr.summary,
+                 rr.affected_platforms::text[], rr.applicability::text,
+                 rr.sectors::text[], rr.geography::text[],
+                 rr.content_digest::text
+          FROM intelligence.report_revisions rr
+          WHERE rr.report_id = $1
+            AND EXISTS (
+              SELECT 1 FROM relevance.matches m
+              WHERE m.report_id = rr.report_id
+                AND m.customer_id = ANY (app.current_customer_ids())
+            )
+          ORDER BY rr.revision_no DESC
+          LIMIT 1
+        $$
+        """
+    )
+    op.execute(
+        "REVOKE ALL ON FUNCTION intelligence.authorized_latest_report(uuid) FROM PUBLIC"
+    )
+    op.execute(
+        "GRANT EXECUTE ON FUNCTION intelligence.authorized_latest_report(uuid) "
+        "TO cyberjab_app"
+    )
+
 
 def downgrade() -> None:
+    op.execute("DROP FUNCTION IF EXISTS intelligence.authorized_latest_report(uuid)")
     op.execute("DROP FUNCTION IF EXISTS relevance.match_tenant(uuid)")
     _replace_feed_function(effective=False)
 
@@ -245,22 +291,25 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS matches_update ON relevance.matches")
     op.execute("DROP POLICY IF EXISTS matches_insert ON relevance.matches")
 
-    # v2 UNKNOWN revisions may have no approved profile. Restore the v1
-    # NOT NULL shape by anchoring them to the customer's latest profile.
+    # v1 schema cannot represent v2 revision history. Refuse rather than
+    # rewrite immutable rows or silently drop PIR/inventory provenance.
     op.execute(
-        "ALTER TABLE relevance.match_revisions "
-        "DISABLE TRIGGER trg_relevance_match_revisions_immutable"
-    )
-    op.execute(
-        "UPDATE relevance.match_revisions mr SET profile_revision_id = ("
-        "SELECT pr.id FROM customers.profile_revisions pr "
-        "WHERE pr.customer_id = mr.customer_id "
-        "ORDER BY pr.revision_no DESC LIMIT 1) "
-        "WHERE mr.profile_revision_id IS NULL"
-    )
-    op.execute(
-        "ALTER TABLE relevance.match_revisions "
-        "ENABLE TRIGGER trg_relevance_match_revisions_immutable"
+        """
+        DO $$
+        DECLARE v2_count integer;
+        BEGIN
+          SELECT count(*) INTO v2_count
+          FROM relevance.match_revisions
+          WHERE rule_version = 'relevance-v2';
+          IF v2_count > 0 THEN
+            RAISE EXCEPTION
+              '0016 downgrade refused: % relevance-v2 match revisions exist; '
+              'export and remove them (and dependent analyses) first',
+              v2_count;
+          END IF;
+        END
+        $$
+        """
     )
     op.alter_column(
         "match_revisions",
