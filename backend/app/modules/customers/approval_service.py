@@ -21,16 +21,20 @@ from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.core.logging import get_correlation_id
 from app.core.policy import require_customer_access, require_role
 from app.modules.audit.service import record
+from app.modules.customers.inventory_models import InventoryRevision
 from app.modules.customers.models import ProfileRevision, RevisionApproval
 from app.modules.customers.pir_models import PirRevision
 
 EntityType: TypeAlias = Literal["profile", "pir", "inventory"]
-RevisionRow: TypeAlias = ProfileRevision | PirRevision
-RevisionModel: TypeAlias = type[ProfileRevision] | type[PirRevision]
+RevisionRow: TypeAlias = ProfileRevision | PirRevision | InventoryRevision
+RevisionModel: TypeAlias = (
+    type[ProfileRevision] | type[PirRevision] | type[InventoryRevision]
+)
 
 ENTITY_MODELS: dict[str, RevisionModel] = {
     "profile": ProfileRevision,
     "pir": PirRevision,
+    "inventory": InventoryRevision,
 }
 
 REVISION_LOCK_PREFIX = "revision-approval"
@@ -335,13 +339,21 @@ def _render(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def _flatten(value: Any, prefix: str, out: dict[str, str]) -> None:
+def _flatten(
+    value: Any, prefix: str, out: dict[str, str], *, expand_lists: bool = False
+) -> None:
     if isinstance(value, dict):
         if not value and prefix:
             out[prefix] = "{}"
         for key in sorted(value):
             child = f"{prefix}.{key}" if prefix else str(key)
-            _flatten(value[key], child, out)
+            _flatten(value[key], child, out, expand_lists=expand_lists)
+        return
+    if isinstance(value, list) and expand_lists:
+        if not value and prefix:
+            out[prefix] = "[]"
+        for index, item in enumerate(value):
+            _flatten(item, f"{prefix}[{index}]", out, expand_lists=expand_lists)
         return
     if prefix:
         out[prefix] = _render(value)
@@ -357,13 +369,16 @@ def _unknown_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def diff_entries(
-    before_content: dict[str, Any], after_content: dict[str, Any]
+    before_content: dict[str, Any],
+    after_content: dict[str, Any],
+    *,
+    expand_lists: bool = False,
 ) -> tuple[list[DiffEntryData], list[str]]:
     """Deterministic path diff plus the unknown profile keys found on both sides."""
     before: dict[str, str] = {}
     after: dict[str, str] = {}
-    _flatten(before_content, "", before)
-    _flatten(after_content, "", after)
+    _flatten(before_content, "", before, expand_lists=expand_lists)
+    _flatten(after_content, "", after, expand_lists=expand_lists)
 
     entries: list[DiffEntryData] = []
     for field in sorted(set(before) | set(after)):
@@ -398,7 +413,11 @@ def compute_diff(
     else:
         target_revision = _get_revision(session, customer_id, entity_type, to_revision_id)
 
-    entries, unknown = diff_entries(source.content, target_revision.content)
+    entries, unknown = diff_entries(
+        source.content,
+        target_revision.content,
+        expand_lists=entity_type == "inventory",
+    )
     if entity_type != "profile":
         unknown = []
 
@@ -410,6 +429,39 @@ def compute_diff(
         entries=entries,
         unknown_keys=unknown,
     )
+
+
+def _audit_entity_type(row: Any) -> str | None:
+    """Audit payloads are the source; the object type is the fallback."""
+    payload = row["payload"]
+    if isinstance(payload, dict):
+        value = payload.get("entity_type")
+        if isinstance(value, str) and value in ENTITY_MODELS:
+            return value
+    object_type = row["object_type"]
+    if isinstance(object_type, str):
+        candidate = object_type.removesuffix("_revision")
+        if candidate in ENTITY_MODELS:
+            return candidate
+    return None
+
+
+def _audit_revision_no(row: Any) -> int | None:
+    payload = row["payload"]
+    if isinstance(payload, dict):
+        value = payload.get("revision_no")
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def _audit_digest(row: Any) -> str | None:
+    payload = row["payload"]
+    if isinstance(payload, dict):
+        value = payload.get("content_digest")
+        if isinstance(value, str):
+            return value
+    return None
 
 
 def history(
@@ -426,7 +478,7 @@ def history(
         session.execute(
             text(
                 "SELECT e.id, e.occurred_at, e.action, e.revision_id, "
-                "u.email AS actor_email "
+                "e.object_type, e.payload, u.email AS actor_email "
                 "FROM governance.audit_events e "
                 "LEFT JOIN identity.users u ON u.id = e.actor_id "
                 "WHERE e.customer_id = :customer_id "
@@ -468,9 +520,9 @@ def history(
         HistoryRecord(
             id=row["id"],
             kind="audit",
-            entity_type=None,
-            revision_no=None,
-            content_digest=None,
+            entity_type=_audit_entity_type(row),
+            revision_no=_audit_revision_no(row),
+            content_digest=_audit_digest(row),
             actor_email=row["actor_email"],
             occurred_at=row["occurred_at"],
             action=row["action"],

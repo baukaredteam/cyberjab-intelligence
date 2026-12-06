@@ -18,6 +18,12 @@ export type ImportPreview = components["schemas"]["ImportPreview"];
 export type PirResponse = components["schemas"]["PirResponse"];
 export type PirRequirement = components["schemas"]["PirRequirement"];
 export type PirContent = components["schemas"]["PirContent"];
+export type InventoryResponse = components["schemas"]["InventoryResponse"];
+export type InventoryRevisionDetailOut = components["schemas"]["InventoryRevisionDetailOut"];
+export type InventoryContent = components["schemas"]["InventoryContent"];
+export type InventoryAsset = components["schemas"]["InventoryAsset"];
+export type InventoryField = components["schemas"]["InventoryField"];
+export type FieldCatalogEntryOut = components["schemas"]["FieldCatalogEntryOut"];
 
 export class ApiError extends Error {
   constructor(

@@ -143,6 +143,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Inventory
+         * @description Current (possibly proposed) and current approved inventory revisions.
+         */
+        get: operations["get_inventory_api_analyst_v1_customers__customer_id__inventory_get"];
+        put?: never;
+        /**
+         * Commit Inventory
+         * @description Append a full inventory revision; edits are never partial.
+         */
+        post: operations["commit_inventory_api_analyst_v1_customers__customer_id__inventory_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/inventory-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Inventory Revisions */
+        get: operations["list_inventory_revisions_api_analyst_v1_customers__customer_id__inventory_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/pir": {
         parameters: {
             query?: never;
@@ -716,6 +757,29 @@ export interface components {
              */
             state: "MATCH" | "NO_MATCH" | "UNKNOWN" | "NOT_APPLICABLE";
         };
+        /** FieldCatalogEntryOut */
+        FieldCatalogEntryOut: {
+            /** Gap Reason */
+            gap_reason: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Validated At */
+            last_validated_at: string | null;
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+            /**
+             * Status Code
+             * @enum {string}
+             */
+            status_code: "declared" | "source_sampled" | "verified";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -846,6 +910,99 @@ export interface components {
             summary: string;
             /** Title */
             title: string;
+        };
+        /** InventoryAsset */
+        InventoryAsset: {
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+            /**
+             * Status Code
+             * @enum {string}
+             */
+            status_code: "declared" | "source_sampled" | "verified";
+        };
+        /** InventoryContent */
+        InventoryContent: {
+            /** Fields */
+            fields: components["schemas"]["InventoryField"][];
+            /** Log Sources */
+            log_sources: components["schemas"]["InventoryAsset"][];
+            /** Siem */
+            siem: components["schemas"]["InventoryAsset"][];
+        };
+        /** InventoryContentRequest */
+        InventoryContentRequest: {
+            content: components["schemas"]["InventoryContent"];
+            /** Expected Revision */
+            expected_revision: number;
+        };
+        /** InventoryField */
+        InventoryField: {
+            /** Gap Reason */
+            gap_reason?: string | null;
+            /** Last Validated At */
+            last_validated_at?: string | null;
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+            /**
+             * Status Code
+             * @enum {string}
+             */
+            status_code: "declared" | "source_sampled" | "verified";
+        };
+        /** InventoryResponse */
+        InventoryResponse: {
+            approved_revision: components["schemas"]["InventoryRevisionDetailOut"] | null;
+            current_revision: components["schemas"]["InventoryRevisionDetailOut"] | null;
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+        };
+        /** InventoryRevisionDetailOut */
+        InventoryRevisionDetailOut: {
+            /** Actor Email */
+            actor_email: string | null;
+            approval: components["schemas"]["ApprovalOut"] | null;
+            /** Content */
+            content: {
+                [key: string]: unknown;
+            };
+            /** Content Digest */
+            content_digest: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "profile" | "pir" | "inventory";
+            /** Field Catalog */
+            field_catalog: components["schemas"]["FieldCatalogEntryOut"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Revision No */
+            revision_no: number;
         };
         /** MatchDetail */
         MatchDetail: {
@@ -1774,6 +1931,265 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerHistoryEntry"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_inventory_api_analyst_v1_customers__customer_id__inventory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    commit_inventory_api_analyst_v1_customers__customer_id__inventory_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryContentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_inventory_revisions_api_analyst_v1_customers__customer_id__inventory_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"][];
                 };
             };
             /** @description Unauthorized */

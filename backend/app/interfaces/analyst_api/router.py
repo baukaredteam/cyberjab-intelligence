@@ -12,6 +12,7 @@ from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
 from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
 from app.interfaces.analyst_api.profile_import_routes import router as profile_import_router
 from app.interfaces.analyst_api.schemas import (
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/api/analyst/v1", tags=["analyst"])
 router.include_router(customer_router)
 router.include_router(profile_import_router)
 router.include_router(pir_router)
+router.include_router(inventory_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

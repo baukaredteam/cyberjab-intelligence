@@ -163,6 +163,74 @@ class PirResponse(BaseModel):
     approved_revision: RevisionDetailOut | None
 
 
+InventoryStatus = Literal["declared", "source_sampled", "verified"]
+
+
+class InventoryAsset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=300)
+    scope: str = Field(min_length=1, max_length=200)
+    source: str = Field(min_length=1, max_length=100)
+    status_code: InventoryStatus
+
+
+class InventoryField(InventoryAsset):
+    gap_reason: str | None = Field(default=None, max_length=500)
+    last_validated_at: datetime | None = None
+
+
+class InventoryContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    siem: list[InventoryAsset] = Field(max_length=100)
+    log_sources: list[InventoryAsset] = Field(max_length=500)
+    fields: list[InventoryField] = Field(max_length=2000)
+
+    @model_validator(mode="after")
+    def _unique_catalog_keys(self) -> InventoryContent:
+        for label, assets in (
+            ("siem", self.siem),
+            ("log_sources", self.log_sources),
+            ("fields", self.fields),
+        ):
+            keys = [(asset.name, asset.scope) for asset in assets]
+            if len(keys) != len(set(keys)):
+                raise ValueError(f"{label} entries must be unique per (name, scope)")
+        return self
+
+
+class InventoryContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: InventoryContent
+    expected_revision: int = Field(ge=0)
+
+
+class FieldCatalogEntryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    name: str
+    scope: str
+    source: str
+    status_code: InventoryStatus
+    gap_reason: str | None
+    last_validated_at: datetime | None
+
+
+class InventoryRevisionDetailOut(RevisionDetailOut):
+    field_catalog: list[FieldCatalogEntryOut]
+
+
+class InventoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID
+    current_revision: InventoryRevisionDetailOut | None
+    approved_revision: InventoryRevisionDetailOut | None
+
+
 class DiffEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

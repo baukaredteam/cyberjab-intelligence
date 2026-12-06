@@ -3,15 +3,17 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import {
   useApproveRevision,
+  useCommitInventory,
   useCommitPir,
   useCommitProfileImport,
   useCustomerHistory,
+  useInventory,
   usePir,
   usePreviewProfileImport,
   useProfile,
   useUpdateProfile,
 } from "../api/hooks";
-import type { PirRequirement } from "../api/client";
+import type { InventoryContent, PirRequirement } from "../api/client";
 import { HistoryPanel } from "../features/customers/HistoryPanel";
 import {
   EMPTY_FORM_VALUES,
@@ -24,6 +26,7 @@ import {
 } from "../features/customers/ImportDialog";
 import { ProfilePanel } from "../features/customers/ProfilePanel";
 import { PirPanel } from "../features/customers/PirPanel";
+import { InventoryPanel } from "../features/customers/InventoryPanel";
 import {
   MOVEMENT_KEYS,
   ORGANIZATION_TABS,
@@ -55,9 +58,11 @@ export function OrganizationsPage() {
   const context = { identity, devEmail };
   const profile = useProfile(customerId, context);
   const pir = usePir(customerId, context);
+  const inventory = useInventory(customerId, context);
   const history = useCustomerHistory(customerId, context);
   const approve = useApproveRevision(context);
   const commitPir = useCommitPir(context);
+  const commitInventory = useCommitInventory(context);
   const previewImport = usePreviewProfileImport(context);
   const commitImport = useCommitProfileImport(context);
   const updateProfile = useUpdateProfile(context);
@@ -111,6 +116,24 @@ export function OrganizationsPage() {
       customerId,
       content: { requirements: [...requirements] },
       expectedRevision: pir.data?.current_revision?.revision_no ?? 0,
+    });
+  };
+
+  const onInventoryApprove = (revisionId: string, rationale: string) => {
+    if (!customerId) {
+      return;
+    }
+    approve.mutate({ customerId, entityType: "inventory", revisionId, rationale });
+  };
+
+  const onInventoryCommit = (content: InventoryContent) => {
+    if (!customerId) {
+      return;
+    }
+    commitInventory.mutate({
+      customerId,
+      content,
+      expectedRevision: inventory.data?.current_revision?.revision_no ?? 0,
     });
   };
 
@@ -191,6 +214,7 @@ export function OrganizationsPage() {
                   setDialogMode(null);
                   resetDialogMutations();
                   commitPir.reset();
+                  commitInventory.reset();
                 }}
               >
                 <strong>{customer.name}</strong>
@@ -338,9 +362,19 @@ export function OrganizationsPage() {
               ) : null}
 
               {activeTab === "sources" ? (
-                <EmptyState
-                  title="Источники и поля появятся в M2-04"
-                  hint="Каркас вкладки готов; инвентарь ещё не создаётся."
+                <InventoryPanel
+                  status={inventory.status}
+                  error={inventory.error}
+                  inventory={inventory.data}
+                  canApprove={canApprove}
+                  canEdit={canEdit}
+                  currentUserEmail={devEmail}
+                  approving={approve.isPending}
+                  approveError={approve.error}
+                  committing={commitInventory.isPending}
+                  commitError={commitInventory.error}
+                  onApprove={onInventoryApprove}
+                  onCommit={onInventoryCommit}
                 />
               ) : null}
 

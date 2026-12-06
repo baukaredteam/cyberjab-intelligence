@@ -14,6 +14,8 @@ import {
   type CustomerHistoryEntry,
   type ImportPreview,
   type IntelligenceItem,
+  type InventoryContent,
+  type InventoryResponse,
   type MatchDetail,
   type Me,
   type PirContent,
@@ -145,6 +147,19 @@ export function usePir(
   });
 }
 
+export function useInventory(
+  customerId: string | null,
+  context: QueryContext,
+): UseQueryResult<InventoryResponse> {
+  return useQuery({
+    queryKey: ["inventory", context.identity, customerId],
+    queryFn: () =>
+      request<InventoryResponse>(`${API}/customers/${customerId}/inventory`, context),
+    enabled: Boolean(customerId),
+    retry: false,
+  });
+}
+
 export type ApproveVariables = {
   readonly customerId: string;
   readonly entityType: "profile" | "pir" | "inventory";
@@ -164,7 +179,7 @@ export function useApproveRevision(
         { revision_id: variables.revisionId, rationale: variables.rationale },
       ),
     onSuccess: (_data, variables) => {
-      for (const key of ["profile", "pir", "history"]) {
+      for (const key of ["profile", "pir", "inventory", "history"]) {
         void queryClient.invalidateQueries({
           queryKey: [key, context.identity, variables.customerId],
         });
@@ -269,6 +284,38 @@ export function useCommitPir(
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({
         queryKey: ["pir", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
+export type CommitInventoryVariables = {
+  readonly customerId: string;
+  readonly content: InventoryContent;
+  readonly expectedRevision: number;
+};
+
+export function useCommitInventory(
+  context: QueryContext,
+): UseMutationResult<RevisionOut, Error, CommitInventoryVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: CommitInventoryVariables) =>
+      postJson<RevisionOut>(
+        `${API}/customers/${variables.customerId}/inventory`,
+        context,
+        {
+          content: variables.content,
+          expected_revision: variables.expectedRevision,
+        },
+      ),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["inventory", context.identity, variables.customerId],
       });
       void queryClient.invalidateQueries({
         queryKey: ["history", context.identity, variables.customerId],
