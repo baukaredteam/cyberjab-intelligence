@@ -231,6 +231,74 @@ SELECT (:'p2c_state' = '42501') AS ok \gset
   \set failed true
 \endif
 
+-- 3a. Pointer to another hypothesis's revision of the same tenant.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE analysis.hypotheses
+SET current_revision_id = '00000000-0000-4000-8000-000000018aa2'
+WHERE id = '00000000-0000-4000-8000-0000000189a1';
+\set p3a_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p3a_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 3a: hypothesis pointer to another hypothesis rejected (42501)'
+\else
+  \echo 'FAIL 3a: hypothesis pointer to another hypothesis allowed (state=' :p3a_state ')'
+  \set failed true
+\endif
+
+-- 3b. Pointer to a revision of another tenant: the deferred FK accepts the id,
+--     the policy must not.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE analysis.hypotheses
+SET current_revision_id = '00000000-0000-4000-8000-000000018ab1'
+WHERE id = '00000000-0000-4000-8000-0000000189a1';
+\set p3b_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p3b_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 3b: hypothesis pointer to another tenant rejected (42501)'
+\else
+  \echo 'FAIL 3b: hypothesis pointer to another tenant allowed (state=' :p3b_state ')'
+  \set failed true
+\endif
+
+-- 3c. Control: the legal analysis.start shape, the hypothesis's own revision.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE analysis.hypotheses
+SET current_revision_id = '00000000-0000-4000-8000-000000018aa1'
+WHERE id = '00000000-0000-4000-8000-0000000189a1';
+\set p3c_ok :ERROR
+\set p3c_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p3c_ok' = 'false' AND :'p3c_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 3c: hypothesis own revision accepted (UPDATE 1)'
+\else
+  \echo 'FAIL 3c: hypothesis own revision was not accepted'
+  \set failed true
+\endif
+
+-- 3d. Control: a status-only update with the pointer still NULL, which is the
+--     review path and the test-suite reset path.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE analysis.hypotheses
+SET status = 'UNDER_REVIEW'
+WHERE id = '00000000-0000-4000-8000-0000000189a1';
+\set p3d_ok :ERROR
+\set p3d_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p3d_ok' = 'false' AND :'p3d_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 3d: status-only update with a NULL pointer accepted (UPDATE 1)'
+\else
+  \echo 'FAIL 3d: status-only update with a NULL pointer was not accepted'
+  \set failed true
+\endif
+
 \if :failed
   \set ON_ERROR_STOP on
   DO $$ BEGIN RAISE EXCEPTION '0020 residual-tie checks FAILED'; END $$;

@@ -90,6 +90,26 @@ def upgrade() -> None:
         """
     )
 
+    # S3: the 0005 policy checked tenant only. `current_revision_id` is a
+    # deferrable FK that bypasses RLS, so it could name another hypothesis's
+    # revision (or another tenant's) and still be accepted. The pointer must be
+    # NULL or a revision of this hypothesis and this tenant.
+    op.execute("DROP POLICY IF EXISTS hypotheses_update ON analysis.hypotheses")
+    op.execute(
+        """
+        CREATE POLICY hypotheses_update ON analysis.hypotheses FOR UPDATE
+        USING (customer_id = ANY (app.current_customer_ids()))
+        WITH CHECK (
+          customer_id = ANY (app.current_customer_ids())
+          AND (current_revision_id IS NULL OR EXISTS (
+            SELECT 1 FROM analysis.hypothesis_revisions r
+            WHERE r.id = hypotheses.current_revision_id
+              AND r.hypothesis_id = hypotheses.id
+              AND r.customer_id = hypotheses.customer_id))
+        )
+        """
+    )
+
 
 def downgrade() -> None:
     # Restoring the weaker checks reopens the approval-tie hole, so it must be
@@ -130,4 +150,11 @@ def downgrade() -> None:
         "WITH CHECK (EXISTS (SELECT 1 FROM relevance.match_revisions mr "
         "WHERE mr.id = match_revision_id "
         "AND mr.customer_id = ANY (app.current_customer_ids())))"
+    )
+
+    op.execute("DROP POLICY IF EXISTS hypotheses_update ON analysis.hypotheses")
+    op.execute(
+        "CREATE POLICY hypotheses_update ON analysis.hypotheses FOR UPDATE "
+        "USING (customer_id = ANY (app.current_customer_ids())) "
+        "WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
     )
