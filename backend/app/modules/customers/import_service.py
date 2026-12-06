@@ -70,7 +70,7 @@ def preview_profile(
         normalized=profile,
         from_revision_id=baseline.revision.id if baseline is not None else None,
         from_digest=baseline.revision.content_digest if baseline is not None else None,
-        to_digest=importing.canonical_digest(profile),
+        to_digest=importing.canonical_digest(profile, allow_nan=False),
         entries=entries,
         unknown_keys=unknown,
         issues=issues,
@@ -139,10 +139,11 @@ def commit_content(
     """Commit the form projection; the payload is the same canonical content."""
     _require_steward(identity, customer_id)
     try:
-        importing.assert_safe_content(content)
+        normalized = importing.normalize_profile_content(content)
+        importing.assert_safe_content(normalized)
     except BoundedParseError as exc:
         raise ValidationError(str(exc)) from exc
-    issues = importing.validate_profile(content)
+    issues = importing.validate_profile(normalized)
     if issues:
         codes = ", ".join(issue.code for issue in issues)
         raise ValidationError(f"Profile failed validation: {codes}")
@@ -150,7 +151,7 @@ def commit_content(
         session,
         identity,
         customer_id=customer_id,
-        profile=content,
+        profile=normalized,
         expected_revision=expected_revision,
         action=importing.PROFILE_FORM_ACTION,
     )

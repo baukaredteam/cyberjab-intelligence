@@ -63,8 +63,14 @@ class ParsedProfile:
     timestamp_fields: frozenset[str]
 
 
-def canonical_digest(payload: object) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+def canonical_digest(payload: object, *, allow_nan: bool = True) -> str:
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=allow_nan,
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -143,6 +149,16 @@ def parse_profile_document(raw: bytes) -> ParsedProfile:
     timestamps: set[str] = set()
     content = cast(dict[str, Any], _normalize_json(profile, "", timestamps))
     return ParsedProfile(content=content, timestamp_fields=frozenset(timestamps))
+
+
+def normalize_profile_content(content: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a form/JSON projection for digest and storage.
+
+    Raises `BoundedParseError` for values JSON/JSONB cannot store (NaN/Infinity,
+    binary, sets, non-string keys) instead of failing later in the digest.
+    """
+    timestamps: set[str] = set()
+    return cast(dict[str, Any], _normalize_json(content, "", timestamps))
 
 
 def parse_profile_file(path: Path) -> dict[str, Any]:
@@ -228,7 +244,7 @@ def _commit_locked(
     if expected_revision is not None and expected_revision != current_no:
         raise ConflictError("Stale revision: a newer revision exists")
 
-    digest = canonical_digest(profile)
+    digest = canonical_digest(profile, allow_nan=False)
     existing = session.execute(
         select(ProfileRevision).where(
             ProfileRevision.customer_id == customer_id,
@@ -236,6 +252,11 @@ def _commit_locked(
         )
     ).scalar_one_or_none()
     if existing is not None:
+        if existing.revision_no != current_no:
+            # Digest uniqueness means an older A cannot be re-appended as A2;
+            # say so instead of pretending the current revision is a no-op.
+            message = f"Content already exists as revision {existing.revision_no}"
+            raise ConflictError(message.lower(), message=message)
         return CommitOutcome(existing, False)
 
     revision = ProfileRevision(

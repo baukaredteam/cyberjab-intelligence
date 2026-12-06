@@ -808,6 +808,71 @@ def test_timestamp_in_unknown_key_is_normalized_not_500(client: TestClient) -> N
     assert body["diff"]["unknown_keys"] == ["custom_extension"]
 
 
+def test_form_patch_rejects_non_finite_numbers(client: TestClient) -> None:
+    fixture = _setup()
+    before = _counts(fixture["org_id"])
+    headers = {**fixture["steward"], "Content-Type": "application/json"}
+    path = f"{BASE}/customers/{fixture['org_id']}/profile"
+
+    for literal in ("NaN", "Infinity", "-Infinity"):
+        body = (
+            '{"content": {"schema": "organization-context/v1", '
+            f'"company": "{fixture["company"]}", "custom_metric": {literal}}}, '
+            '"expected_revision": 1}'
+        )
+        response = client.patch(path, headers=headers, content=body.encode())
+        assert response.status_code == 422, (literal, response.text)
+        assert response.json()["code"] == "VALIDATION", literal
+        assert response.json()["message"] == "Validation failed", literal
+        assert response.json()["correlation_id"], literal
+
+    assert _counts(fixture["org_id"]) == before
+
+    accepted = _patch(
+        client,
+        fixture["org_id"],
+        _content(fixture["company"], sector="finance"),
+        1,
+        fixture["steward"],
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_canonical_digest_rejects_nan_when_strict() -> None:
+    with pytest.raises(ValueError):
+        canonical_digest({"metric": float("nan")}, allow_nan=False)
+    assert canonical_digest({"metric": 1.5}, allow_nan=False) == canonical_digest(
+        {"metric": 1.5}
+    )
+
+
+def test_reverting_to_an_older_digest_conflicts(client: TestClient) -> None:
+    content_a = _content("M2-02 Digest")
+    fixture = _setup([content_a])
+    content_b = _content(fixture["company"], sector="finance")
+
+    first = _commit(
+        client, fixture["org_id"], _yaml(content_b), 1, fixture["steward"]
+    )
+    assert first.status_code == 200, first.text
+    before = _counts(fixture["org_id"])
+
+    revert = _commit(
+        client, fixture["org_id"], _yaml(content_a), 2, fixture["steward"]
+    )
+    assert revert.status_code == 409, revert.text
+    assert revert.json()["code"] == "CONFLICT"
+    assert "revision 1" in revert.json()["message"]
+    assert _counts(fixture["org_id"]) == before
+
+    repeat = _commit(
+        client, fixture["org_id"], _yaml(content_b), 2, fixture["steward"]
+    )
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["id"] == first.json()["id"]
+    assert _counts(fixture["org_id"]) == before
+
+
 def test_reject_extra_body_fields(client: TestClient) -> None:
     fixture = _setup()
     document = _yaml(_content(fixture["company"]))

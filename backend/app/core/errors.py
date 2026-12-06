@@ -63,6 +63,12 @@ class ConflictError(AppError):
     code = "CONFLICT"
     message = "Conflict"
 
+    def __init__(self, detail: str | None = None, *, message: str | None = None) -> None:
+        # A caller may expose a safe, specific message (e.g. a revision number).
+        if message is not None:
+            self.message = message
+        super().__init__(detail)
+
 
 class ServiceUnavailableError(AppError):
     status_code = 503
