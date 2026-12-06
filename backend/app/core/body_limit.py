@@ -32,8 +32,6 @@ LIMITED_ROUTES: tuple[RouteMatcher, ...] = (
 
 
 class BodySizeLimitMiddleware:
-    """ASGI middleware that caps the request body only on the matched routes."""
-
     def __init__(
         self,
         app: ASGIApp,
