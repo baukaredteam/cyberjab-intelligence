@@ -22,10 +22,16 @@ from app.core.logging import get_correlation_id
 from app.core.policy import require_customer_access, require_role
 from app.modules.audit.service import record
 from app.modules.customers.models import ProfileRevision, RevisionApproval
+from app.modules.customers.pir_models import PirRevision
 
 EntityType: TypeAlias = Literal["profile", "pir", "inventory"]
+RevisionRow: TypeAlias = ProfileRevision | PirRevision
+RevisionModel: TypeAlias = type[ProfileRevision] | type[PirRevision]
 
-ENTITY_MODELS: dict[str, type[ProfileRevision]] = {"profile": ProfileRevision}
+ENTITY_MODELS: dict[str, RevisionModel] = {
+    "profile": ProfileRevision,
+    "pir": PirRevision,
+}
 
 REVISION_LOCK_PREFIX = "revision-approval"
 HISTORY_DEFAULT_LIMIT = 100
@@ -60,7 +66,7 @@ AUTHOR_ACTIONS: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class RevisionState:
-    revision: ProfileRevision
+    revision: RevisionRow
     approval: RevisionApproval | None
     active: bool
 
@@ -103,7 +109,7 @@ class HistoryRecord:
     active: bool
 
 
-def _model(entity_type: str) -> type[ProfileRevision]:
+def _model(entity_type: str) -> RevisionModel:
     model = ENTITY_MODELS.get(entity_type)
     if model is None:
         raise NotFoundError("Revision entity is not registered")
@@ -115,11 +121,14 @@ def _get_revision(
     customer_id: uuid.UUID,
     entity_type: str,
     revision_id: uuid.UUID,
-) -> ProfileRevision:
+) -> RevisionRow:
     model = _model(entity_type)
-    revision = session.execute(
-        select(model).where(model.id == revision_id)
-    ).scalar_one_or_none()
+    revision = cast(
+        RevisionRow | None,
+        session.execute(
+            select(model).where(model.id == revision_id)
+        ).scalar_one_or_none(),
+    )
     if revision is None or revision.customer_id != customer_id:
         raise NotFoundError("Revision not found")
     return revision
@@ -127,15 +136,16 @@ def _get_revision(
 
 def _states(session: Session, customer_id: uuid.UUID, entity_type: str) -> list[RevisionState]:
     model = _model(entity_type)
-    revisions = list(
-        session.execute(
+    revisions = [
+        cast(RevisionRow, revision)
+        for revision in session.execute(
             select(model)
             .where(model.customer_id == customer_id)
             .order_by(model.revision_no.desc())
         )
         .scalars()
         .all()
-    )
+    ]
     approvals = {
         approval.revision_id: approval
         for approval in session.execute(
@@ -409,7 +419,6 @@ def history(
     limit: int = HISTORY_DEFAULT_LIMIT,
 ) -> list[HistoryRecord]:
     require_customer_access(identity, customer_id)
-    states = _states(session, customer_id, "profile")
 
     # Newest-first scan bounded by the index on (customer_id, occurred_at, id);
     # the merged result is returned oldest-first for a stable timeline.
@@ -428,7 +437,9 @@ def history(
     )
     # Only commit actions identify the author. REVISION_APPROVE/REJECT rows
     # share the revision_id and must not overwrite the author in this lookup.
-    author_actions = set(AUTHOR_ACTIONS["profile"])
+    author_actions = {
+        action for entity_actions in AUTHOR_ACTIONS.values() for action in entity_actions
+    }
     email_by_revision: dict[uuid.UUID, str] = {
         row["revision_id"]: row["actor_email"]
         for row in audit_rows
@@ -441,7 +452,7 @@ def history(
         HistoryRecord(
             id=state.revision.id,
             kind="revision",
-            entity_type="profile",
+            entity_type=entity_type,
             revision_no=state.revision.revision_no,
             content_digest=state.revision.content_digest,
             actor_email=email_by_revision.get(state.revision.id),
@@ -450,7 +461,8 @@ def history(
             approval=state.approval,
             active=state.active,
         )
-        for state in states
+        for entity_type in ENTITY_MODELS
+        for state in _states(session, customer_id, entity_type)
     ]
     records.extend(
         HistoryRecord(

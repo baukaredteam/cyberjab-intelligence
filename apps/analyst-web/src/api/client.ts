@@ -15,6 +15,9 @@ export type DiffResponse = components["schemas"]["DiffResponse"];
 export type DiffEntry = components["schemas"]["DiffEntry"];
 export type ImportIssue = components["schemas"]["ImportIssue"];
 export type ImportPreview = components["schemas"]["ImportPreview"];
+export type PirResponse = components["schemas"]["PirResponse"];
+export type PirRequirement = components["schemas"]["PirRequirement"];
+export type PirContent = components["schemas"]["PirContent"];
 
 export class ApiError extends Error {
   constructor(

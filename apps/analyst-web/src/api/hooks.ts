@@ -16,6 +16,8 @@ import {
   type IntelligenceItem,
   type MatchDetail,
   type Me,
+  type PirContent,
+  type PirResponse,
   type ProfileResponse,
   type RevisionOut,
 } from "./client";
@@ -131,8 +133,21 @@ export function useCustomerHistory(
   });
 }
 
+export function usePir(
+  customerId: string | null,
+  context: QueryContext,
+): UseQueryResult<PirResponse> {
+  return useQuery({
+    queryKey: ["pir", context.identity, customerId],
+    queryFn: () => request<PirResponse>(`${API}/customers/${customerId}/pir`, context),
+    enabled: Boolean(customerId),
+    retry: false,
+  });
+}
+
 export type ApproveVariables = {
   readonly customerId: string;
+  readonly entityType: "profile" | "pir" | "inventory";
   readonly revisionId: string;
   readonly rationale: string;
 };
@@ -144,17 +159,16 @@ export function useApproveRevision(
   return useMutation({
     mutationFn: (variables: ApproveVariables) =>
       postJson<RevisionOut>(
-        `${API}/customers/${variables.customerId}/revisions/profile:approve`,
+        `${API}/customers/${variables.customerId}/revisions/${variables.entityType}:approve`,
         context,
         { revision_id: variables.revisionId, rationale: variables.rationale },
       ),
     onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["profile", context.identity, variables.customerId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["history", context.identity, variables.customerId],
-      });
+      for (const key of ["profile", "pir", "history"]) {
+        void queryClient.invalidateQueries({
+          queryKey: [key, context.identity, variables.customerId],
+        });
+      }
     },
     retry: false,
   });
@@ -227,6 +241,34 @@ export function useUpdateProfile(
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({
         queryKey: ["profile", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
+export type CommitPirVariables = {
+  readonly customerId: string;
+  readonly content: PirContent;
+  readonly expectedRevision: number;
+};
+
+export function useCommitPir(
+  context: QueryContext,
+): UseMutationResult<RevisionOut, Error, CommitPirVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: CommitPirVariables) =>
+      postJson<RevisionOut>(`${API}/customers/${variables.customerId}/pir`, context, {
+        content: variables.content,
+        expected_revision: variables.expectedRevision,
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["pir", context.identity, variables.customerId],
       });
       void queryClient.invalidateQueries({
         queryKey: ["history", context.identity, variables.customerId],

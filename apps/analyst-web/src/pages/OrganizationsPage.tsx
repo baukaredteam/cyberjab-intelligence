@@ -3,12 +3,15 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import {
   useApproveRevision,
+  useCommitPir,
   useCommitProfileImport,
   useCustomerHistory,
+  usePir,
   usePreviewProfileImport,
   useProfile,
   useUpdateProfile,
 } from "../api/hooks";
+import type { PirRequirement } from "../api/client";
 import { HistoryPanel } from "../features/customers/HistoryPanel";
 import {
   EMPTY_FORM_VALUES,
@@ -20,6 +23,7 @@ import {
   type ProfileFormValues,
 } from "../features/customers/ImportDialog";
 import { ProfilePanel } from "../features/customers/ProfilePanel";
+import { PirPanel } from "../features/customers/PirPanel";
 import {
   MOVEMENT_KEYS,
   ORGANIZATION_TABS,
@@ -50,8 +54,10 @@ export function OrganizationsPage() {
 
   const context = { identity, devEmail };
   const profile = useProfile(customerId, context);
+  const pir = usePir(customerId, context);
   const history = useCustomerHistory(customerId, context);
   const approve = useApproveRevision(context);
+  const commitPir = useCommitPir(context);
   const previewImport = usePreviewProfileImport(context);
   const commitImport = useCommitProfileImport(context);
   const updateProfile = useUpdateProfile(context);
@@ -87,7 +93,25 @@ export function OrganizationsPage() {
     if (!customerId) {
       return;
     }
-    approve.mutate({ customerId, revisionId, rationale });
+    approve.mutate({ customerId, entityType: "profile", revisionId, rationale });
+  };
+
+  const onPirApprove = (revisionId: string, rationale: string) => {
+    if (!customerId) {
+      return;
+    }
+    approve.mutate({ customerId, entityType: "pir", revisionId, rationale });
+  };
+
+  const onPirCommit = (requirements: readonly PirRequirement[]) => {
+    if (!customerId) {
+      return;
+    }
+    commitPir.mutate({
+      customerId,
+      content: { requirements: [...requirements] },
+      expectedRevision: pir.data?.current_revision?.revision_no ?? 0,
+    });
   };
 
   const currentRevision = profile.data?.current_revision ?? null;
@@ -166,6 +190,7 @@ export function OrganizationsPage() {
                   setCustomerId(customer.id);
                   setDialogMode(null);
                   resetDialogMutations();
+                  commitPir.reset();
                 }}
               >
                 <strong>{customer.name}</strong>
@@ -296,9 +321,19 @@ export function OrganizationsPage() {
               ) : null}
 
               {activeTab === "pir" ? (
-                <EmptyState
-                  title="PIR-ревизии появятся в M2-03"
-                  hint="Каркас вкладки готов; данные ещё не создаются."
+                <PirPanel
+                  status={pir.status}
+                  error={pir.error}
+                  pir={pir.data}
+                  canApprove={canApprove}
+                  canEdit={canEdit}
+                  currentUserEmail={devEmail}
+                  approving={approve.isPending}
+                  approveError={approve.error}
+                  committing={commitPir.isPending}
+                  commitError={commitPir.error}
+                  onApprove={onPirApprove}
+                  onCommit={onPirCommit}
                 />
               ) : null}
 

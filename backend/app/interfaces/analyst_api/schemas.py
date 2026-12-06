@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class MeResponse(BaseModel):
@@ -119,6 +119,43 @@ class RevisionDetailOut(RevisionOut):
 
 
 class ProfileResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID
+    current_revision: RevisionDetailOut | None
+    approved_revision: RevisionDetailOut | None
+
+
+class PirRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=200)
+    question: str = Field(min_length=1, max_length=2000)
+    priority: Literal["P0", "P1", "P2", "P3"]
+    status: Literal["OPEN", "ANSWERED", "RETIRED"]
+
+
+class PirContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requirements: list[PirRequirement] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def _unique_keys(self) -> PirContent:
+        keys = [requirement.key for requirement in self.requirements]
+        if len(keys) != len(set(keys)):
+            raise ValueError("PIR requirement keys must be unique")
+        return self
+
+
+class PirContentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: PirContent
+    expected_revision: int = Field(ge=0)
+
+
+class PirResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     customer_id: uuid.UUID
