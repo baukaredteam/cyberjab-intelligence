@@ -196,9 +196,7 @@ def _materialize(
     state: RevisionState,
 ) -> RevisionState:
     """Load the content only for the one or two revisions a detail view shows."""
-    revision = _get_revision(
-        session, customer_id, entity_type, state.revision.id
-    )
+    revision = _get_revision(session, customer_id, entity_type, state.revision.id)
     return RevisionState(revision, state.approval, state.active)
 
 

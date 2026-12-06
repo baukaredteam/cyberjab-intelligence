@@ -144,11 +144,11 @@ def _append_profile(
     return revision_id
 
 
-def _v1_factors(outcome: str = "MATCH") -> list[dict[str, str]]:
+def _v1_factors() -> list[dict[str, str]]:
     return [
         {
             "factor": "platform",
-            "state": outcome,
+            "state": "MATCH",
             "evidence_field": "platforms",
             "evidence_value": "windows",
             "explanation": "Seeded v1 factor.",
@@ -421,9 +421,7 @@ def _setup(
     return {
         "suffix": suffix,
         "org_id": org_id,
-        "foreign_org_id": foreign_org_id,
         "steward_id": steward_id,
-        "steward": steward,
         "analyst_id": analyst_id,
         "analyst": analyst,
         "reviewer": reviewer,
@@ -758,16 +756,14 @@ def test_inventory_digest_ignores_order_but_detects_real_changes() -> None:
         canonical_content(reordered)
     )
 
+    fields = _inventory_content()["fields"]
     changed = normalize_inventory(
         {
             **_inventory_content(),
             "fields": [
-                *_inventory_content()["fields"][:1],
-                {
-                    **_inventory_content()["fields"][1],
-                    "gap_reason": "new gap",
-                },
-                *_inventory_content()["fields"][2:],
+                *fields[:1],
+                {**fields[1], "gap_reason": "new gap"},
+                *fields[2:],
             ],
         }
     )

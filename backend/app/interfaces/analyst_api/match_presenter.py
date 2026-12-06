@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -27,6 +27,16 @@ from app.modules.relevance.models import Match, MatchRevision
 from app.modules.relevance.prepared_card import prepare_card
 
 
+def _factor_out(item: Any) -> FactorOut:
+    return FactorOut(
+        factor=item["factor"],
+        state=cast(FactorState, item["state"]),
+        evidence_field=item["evidence_field"],
+        evidence_value=item["evidence_value"],
+        explanation=item["explanation"],
+    )
+
+
 def _factors(session: Session, revision: MatchRevision) -> list[FactorOut]:
     rows = session.execute(
         text(
@@ -36,27 +46,8 @@ def _factors(session: Session, revision: MatchRevision) -> list[FactorOut]:
         ),
         {"revision_id": revision.id},
     ).mappings().all()
-    if rows:
-        return [
-            FactorOut(
-                factor=row["factor"],
-                state=cast(FactorState, row["state"]),
-                evidence_field=row["evidence_field"],
-                evidence_value=row["evidence_value"],
-                explanation=row["explanation"],
-            )
-            for row in rows
-        ]
-    return [
-        FactorOut(
-            factor=item["factor"],
-            state=cast(FactorState, item["state"]),
-            evidence_field=item["evidence_field"],
-            evidence_value=item["evidence_value"],
-            explanation=item["explanation"],
-        )
-        for item in cast(list[dict[str, str]], revision.factors)
-    ]
+    items = rows or cast(list[dict[str, str]], revision.factors)
+    return [_factor_out(item) for item in items]
 
 
 def _revision(
@@ -106,19 +97,20 @@ def match_detail(
         revision_id=revision_id,
     )
 
-    feed = session.execute(
+    report_title = session.execute(
         text(
             "SELECT title FROM intelligence.authorized_report_feed() "
             "WHERE customer_id = :customer_id AND report_id = :report_id"
         ),
         {"customer_id": customer_id, "report_id": report_id},
     ).scalar_one_or_none()
-    if feed is None:
+    if report_title is None:
         raise NotFoundError("No authorized report")
 
     factors = _factors(session, revision)
+    outcome = cast(Outcome, revision.outcome)
     result = RelevanceResult(
-        outcome=cast(Outcome, revision.outcome),
+        outcome=outcome,
         factors=tuple(
             FactorResult(
                 factor=factor.factor,
@@ -135,7 +127,7 @@ def match_detail(
     organization = session.get(Organization, customer_id)
     card = prepare_card(
         organization=organization.name if organization else "the organization",
-        report_title=feed,
+        report_title=report_title,
         result=result,
     )
     return MatchDetail(
@@ -143,7 +135,7 @@ def match_detail(
         revision_id=revision.id,
         revision_no=revision.revision_no,
         rule_version=revision.rule_version,
-        outcome=cast(Outcome, revision.outcome),
+        outcome=outcome,
         rationale=revision.rationale,
         factors=factors,
         prepared_card=PreparedCard.model_validate(card),
@@ -161,16 +153,7 @@ def match_detail(
 
 
 def revision_out(revision: MatchRevision, *, current_id: uuid.UUID | None) -> MatchRevisionOut:
-    factors = [
-        FactorOut(
-            factor=item["factor"],
-            state=cast(FactorState, item["state"]),
-            evidence_field=item["evidence_field"],
-            evidence_value=item["evidence_value"],
-            explanation=item["explanation"],
-        )
-        for item in cast(list[dict[str, str]], revision.factors)
-    ]
+    factors = [_factor_out(item) for item in cast(list[dict[str, str]], revision.factors)]
     return MatchRevisionOut(
         id=revision.id,
         match_id=revision.match_id,

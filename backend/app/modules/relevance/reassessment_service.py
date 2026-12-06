@@ -40,7 +40,6 @@ REASSESS_ROLES = ("ANALYST", "CUSTOMER_STEWARD", "REVIEWER")
 @dataclass(frozen=True)
 class ReassessmentOutcome:
     revision_id: uuid.UUID
-    created: bool
 
 
 @dataclass(frozen=True)
@@ -71,9 +70,7 @@ def _match_for_write(
     return match
 
 
-def match_for_read(
-    session: Session, identity: Identity, match_id: uuid.UUID
-) -> Match:
+def match_for_read(session: Session, identity: Identity, match_id: uuid.UUID) -> Match:
     match = session.execute(
         select(Match).where(Match.id == match_id)
     ).scalar_one_or_none()
@@ -107,9 +104,7 @@ def list_match_revisions(
     )
 
 
-def _approved_context(
-    session: Session, customer_id: uuid.UUID
-) -> _Context:
+def _approved_context(session: Session, customer_id: uuid.UUID) -> _Context:
     return _Context(
         profile=cast(
             ProfileRevision | None,
@@ -188,9 +183,7 @@ def _context_key(
     }
 
 
-def _evaluate(
-    feed: dict[str, Any], context: _Context
-) -> RelevanceResult:
+def _evaluate(feed: dict[str, Any], context: _Context) -> RelevanceResult:
     content = context.profile.content if context.profile is not None else {}
     return evaluate(
         RelevanceInput(
@@ -252,7 +245,7 @@ def reassess(
     ).scalar_one_or_none()
     if existing is not None:
         if existing.revision_no == current.revision_no:
-            return ReassessmentOutcome(existing.id, created=False)
+            return ReassessmentOutcome(existing.id)
         message = f"Context already evaluated as revision {existing.revision_no}"
         raise ConflictError(message.lower(), message=message)
 
@@ -269,9 +262,7 @@ def reassess(
                 if context.profile is not None
                 else current.profile_revision_id
             ),
-            pir_revision_id=(
-                context.pir.id if context.pir is not None else None
-            ),
+            pir_revision_id=context.pir.id if context.pir is not None else None,
             inventory_revision_id=(
                 context.inventory.id if context.inventory is not None else None
             ),
@@ -322,7 +313,7 @@ def reassess(
             },
         },
     )
-    return ReassessmentOutcome(revision_id, created=True)
+    return ReassessmentOutcome(revision_id)
 
 
 def requires_reassessment(
