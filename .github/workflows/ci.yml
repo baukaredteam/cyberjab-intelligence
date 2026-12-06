@@ -43,8 +43,25 @@ jobs:
       - run: uv run --directory backend mypy app
       - run: uv run --directory backend lint-imports
       - run: uv run --directory backend alembic upgrade head
-      - run: uv run --directory backend alembic downgrade base
+      - name: Downgrade to base (explicit 0018 security-regression waiver)
+        env:
+          PGOPTIONS: -c app.allow_security_regression=true
+        run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
+      - name: Relevance pointer/override ties (0018)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0018_pointer_ties_seed.sql
+          status=0
+          PGPASSWORD=ci-app psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0018_pointer_ties.sql || status=$?
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0018_pointer_ties_cleanup.sql
+          exit $status
       - run: uv run --directory backend python scripts/seed.py
       - run: uv run --directory backend python scripts/import_fixtures.py
       - run: uv run --directory backend python scripts/recompute_relevance.py
