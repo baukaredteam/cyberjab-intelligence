@@ -2,6 +2,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseMutationResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -30,6 +31,20 @@ export type QueryContext = {
 };
 
 const API = "/api/analyst/v1";
+
+function invalidateMatchViews(
+  queryClient: QueryClient,
+  context: QueryContext,
+  customerId: string,
+): void {
+  void queryClient.invalidateQueries({ queryKey: ["match"] });
+  void queryClient.invalidateQueries({
+    queryKey: ["feed", context.identity, customerId],
+  });
+  void queryClient.invalidateQueries({
+    queryKey: ["needs-context", context.identity, customerId],
+  });
+}
 
 export function useMe(context: QueryContext): UseQueryResult<Me> {
   return useQuery({
@@ -127,13 +142,7 @@ export function useReassessMatch(
         expected_revision: variables.expectedRevision,
       }),
     onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["match"] });
-      void queryClient.invalidateQueries({
-        queryKey: ["feed", context.identity, variables.customerId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["needs-context", context.identity, variables.customerId],
-      });
+      invalidateMatchViews(queryClient, context, variables.customerId);
     },
     retry: false,
   });
@@ -159,13 +168,7 @@ export function useOverrideMatch(
         rationale: variables.rationale,
       }),
     onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["match"] });
-      void queryClient.invalidateQueries({
-        queryKey: ["feed", context.identity, variables.customerId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["needs-context", context.identity, variables.customerId],
-      });
+      invalidateMatchViews(queryClient, context, variables.customerId);
     },
     retry: false,
   });
