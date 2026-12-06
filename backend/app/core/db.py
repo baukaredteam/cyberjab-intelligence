@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 _ALLOWED_URL_PREFIX = "postgresql+psycopg://"
 
@@ -25,6 +26,17 @@ def create_db_engine(database_url: str) -> Engine:
     if not database_url.startswith(_ALLOWED_URL_PREFIX):
         raise ValueError(f"DATABASE_URL must start with {_ALLOWED_URL_PREFIX!r}")
     return create_engine(database_url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+
+
+def create_null_pool_engine(database_url: str) -> Engine:
+    """Short-lived engine for denial audit writes.
+
+    It must never compete with the request pool: a denied request already holds
+    one pooled connection when it records the denial.
+    """
+    if not database_url.startswith(_ALLOWED_URL_PREFIX):
+        raise ValueError(f"DATABASE_URL must start with {_ALLOWED_URL_PREFIX!r}")
+    return create_engine(database_url, poolclass=NullPool)
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:

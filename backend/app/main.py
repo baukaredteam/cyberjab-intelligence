@@ -14,6 +14,7 @@ from app.core.config import AppEnv, Settings
 from app.core.db import (
     assert_unprivileged_runtime_role,
     create_db_engine,
+    create_null_pool_engine,
     create_session_factory,
     database_is_reachable,
 )
@@ -48,14 +49,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = (
         create_db_engine(resolved.database_url) if resolved.database_url else None
     )
+    denial_engine = (
+        create_null_pool_engine(resolved.database_url)
+        if resolved.database_url
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        if engine is not None:
-            assert_unprivileged_runtime_role(engine)
-        yield
-        if engine is not None:
-            engine.dispose()
+        try:
+            if engine is not None:
+                assert_unprivileged_runtime_role(engine)
+            yield
+        finally:
+            if engine is not None:
+                engine.dispose()
+            if denial_engine is not None:
+                denial_engine.dispose()
 
     is_production = resolved.app_env is AppEnv.PRODUCTION
     app = FastAPI(
@@ -68,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.denial_engine = denial_engine
     app.state.session_factory = create_session_factory(engine) if engine else None
     app.add_middleware(CorrelationIdMiddleware)
     install_error_handlers(app)

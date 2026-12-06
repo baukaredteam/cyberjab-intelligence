@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -13,10 +15,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from app.core.config import AppEnv
 from app.main import create_app
-from app.modules.customers.importing import canonical_digest
+from app.modules.customers.importing import canonical_digest, import_profile
 from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
@@ -346,6 +349,94 @@ def test_stale_repeat_and_invalidated_approval(client: TestClient) -> None:
     profile = client.get(f"{BASE}/customers/{org_id}/profile", headers=approver).json()
     assert profile["current_revision"]["revision_no"] == 3
     assert profile["approved_revision"] is None
+
+
+def test_import_profile_waits_for_the_revision_lock() -> None:
+    """The write path must take the same advisory lock as approve."""
+    suffix = uuid.uuid4().hex[:10]
+    engine = _engine()
+    holder = None
+    try:
+        with engine.begin() as connection:
+            org_id, _ = _create_org(connection, suffix, [_content(suffix, 1)])
+        holder = engine.connect()
+        transaction = holder.begin()
+        holder.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"revision-approval:{org_id}:profile"},
+        )
+        profile = _content(suffix, 2)
+        profile["company"] = f"M2-01 Approval {suffix}"
+
+        def run_import() -> None:
+            with Session(engine) as session, session.begin():
+                import_profile(session, profile)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(run_import)
+            time.sleep(0.3)
+            assert not future.done()
+            transaction.commit()
+            future.result(timeout=10)
+
+        with engine.connect() as connection:
+            revisions = connection.execute(
+                text(
+                    "SELECT count(*) FROM customers.profile_revisions "
+                    "WHERE customer_id = :customer_id"
+                ),
+                {"customer_id": org_id},
+            ).scalar_one()
+        assert revisions == 2
+    finally:
+        if holder is not None:
+            holder.close()
+        engine.dispose()
+
+
+def test_approve_is_stale_when_a_revision_commits_under_the_lock(
+    client: TestClient,
+) -> None:
+    suffix = uuid.uuid4().hex[:10]
+    engine = _engine()
+    holder = None
+    try:
+        with engine.begin() as connection:
+            org_id, revisions = _create_org(
+                connection, suffix, [_content(suffix, 1), _content(suffix, 2)]
+            )
+            _, approver = _add_user(
+                connection, suffix, "approver", ["REVIEWER"], [org_id]
+            )
+        holder = engine.connect()
+        transaction = holder.begin()
+        holder.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"revision-approval:{org_id}:profile"},
+        )
+        _append_revision(holder, org_id, 3, _content(suffix, 3))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_approve, client, org_id, revisions[1], approver)
+            time.sleep(0.3)
+            assert not future.done()
+            transaction.commit()
+            response = future.result(timeout=10)
+
+        assert response.status_code == 409
+        with engine.connect() as connection:
+            approvals = connection.execute(
+                text(
+                    "SELECT count(*) FROM customers.revision_approvals "
+                    "WHERE revision_id = :revision_id"
+                ),
+                {"revision_id": revisions[1]},
+            ).scalar_one()
+        assert approvals == 0
+    finally:
+        if holder is not None:
+            holder.close()
+        engine.dispose()
 
 
 def test_role_and_payload_validation(client: TestClient) -> None:

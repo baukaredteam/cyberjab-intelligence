@@ -47,20 +47,16 @@ def _ensure_access(
     """404-equivalent for a foreign customer; the denial survives the rollback."""
     if customer_id in identity.customer_ids:
         return
-    factory = request.app.state.session_factory
-    if factory is not None:
-        denial = factory()
-        try:
-            with denial.begin():
-                record_denial(
-                    denial,
-                    actor_id=identity.user_id,
-                    attempted_customer_id=customer_id,
-                    endpoint=request.url.path,
-                    method=request.method,
-                )
-        finally:
-            denial.close()
+    engine = request.app.state.denial_engine
+    if engine is not None:
+        with Session(engine) as denial, denial.begin():
+            record_denial(
+                denial,
+                actor_id=identity.user_id,
+                attempted_customer_id=customer_id,
+                endpoint=request.url.path,
+                method=request.method,
+            )
     raise NotFoundError("Customer access denied")
 
 

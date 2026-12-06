@@ -10,6 +10,7 @@ import json
 import os
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -284,6 +285,76 @@ def test_foreign_customer_is_not_found(
     finally:
         engine.dispose()
     assert denials == 4
+
+
+def test_concurrent_denials_do_not_exhaust_the_pool(client: TestClient) -> None:
+    """20 foreign reads (> pool 5+5) must all be 404 with one audit row each."""
+    suffix = uuid.uuid4().hex[:10]
+    org_id = uuid.uuid4()
+    engine = _migrator_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO customers.organizations "
+                    "(id, name, sector, geo, platforms, siem) "
+                    "VALUES (:id, :name, 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['windows'], 'qradar')"
+                ),
+                {"id": org_id, "name": f"M2-01 Denial {suffix}"},
+            )
+            _create_revision(
+                connection,
+                org_id,
+                1,
+                {
+                    "schema": "organization-context/v1",
+                    "company": f"M2-01 Denial {suffix}",
+                    "sector": "aviation",
+                },
+            )
+    finally:
+        engine.dispose()
+
+    limited = {"X-Dev-User": "limited@cyberjab.local"}
+
+    def denial_count() -> int:
+        counter = _migrator_engine()
+        try:
+            with counter.connect() as connection:
+                return int(
+                    connection.execute(
+                        text(
+                            "SELECT count(*) FROM governance.audit_events "
+                            "WHERE action = 'CUSTOMER_ACCESS_DENIED' "
+                            "AND attempted_customer_id = :customer_id"
+                        ),
+                        {"customer_id": org_id},
+                    ).scalar_one()
+                )
+        finally:
+            counter.dispose()
+
+    before = denial_count()
+
+    def call(_: int) -> int:
+        response = client.get(
+            f"{BASE}/customers/{org_id}/profile", headers=limited
+        )
+        return response.status_code
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        statuses = list(pool.map(call, range(20)))
+
+    assert statuses == [404] * 20
+    assert denial_count() - before == 20
+
+    analyst = {"X-Dev-User": "analyst@cyberjab.local"}
+    customers = client.get(f"{BASE}/customers", headers=analyst)
+    assert customers.status_code == 200
+    customer_id = customers.json()[0]["id"]
+    legal = client.get(f"{BASE}/customers/{customer_id}/profile", headers=analyst)
+    assert legal.status_code == 200
 
 
 def test_history_combines_revisions_and_audit(

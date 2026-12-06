@@ -61,6 +61,14 @@ def import_profile(session: Session, profile: dict[str, Any]) -> tuple[uuid.UUID
         select(Organization.id).where(Organization.name == name)
     ).scalar_one()
 
+    # Approval reads the current revision under this same key. Serializing the
+    # write path with approve prevents a revision commit from racing a stale
+    # approval of the previous revision.
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"revision-approval:{org_id}:profile"},
+    )
+
     digest = canonical_digest(profile)
     existing = session.execute(
         select(ProfileRevision.id).where(
