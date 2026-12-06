@@ -397,10 +397,15 @@ def history(
             {"customer_id": customer_id},
         ).mappings()
     )
+    # Only commit actions identify the author. REVISION_APPROVE/REJECT rows
+    # share the revision_id and must not overwrite the author in this lookup.
+    author_actions = set(AUTHOR_ACTIONS["profile"])
     email_by_revision: dict[uuid.UUID, str] = {
         row["revision_id"]: row["actor_email"]
         for row in audit_rows
-        if row["revision_id"] is not None and row["actor_email"] is not None
+        if row["revision_id"] is not None
+        and row["actor_email"] is not None
+        and row["action"] in author_actions
     }
 
     records: list[HistoryRecord] = [

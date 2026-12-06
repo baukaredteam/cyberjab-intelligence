@@ -65,6 +65,19 @@ describe("ProfilePanel", () => {
     expect(html).toContain("Автор ревизии не может одобрить");
   });
 
+  it("hides the approval control from the revision author", () => {
+    const html = render({
+      status: "success",
+      profile: PROFILE,
+      canApprove: true,
+      currentUserEmail: "steward@cyberjab.local",
+      approving: false,
+      onApprove: () => undefined,
+    });
+    expect(html).not.toContain("Одобрить ревизию");
+    expect(html).not.toContain("Обоснование одобрения");
+  });
+
   it("renders loading and empty states", () => {
     expect(render({ status: "pending", canApprove: false, approving: false })).toContain(
       "Загрузка профиля",

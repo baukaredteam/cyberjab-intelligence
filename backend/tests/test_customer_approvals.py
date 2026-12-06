@@ -224,6 +224,54 @@ def test_approve_current_revision_writes_audit_with_request_id(
     assert row["actor_id"] is not None
 
 
+def test_history_keeps_author_and_approver_separate(client: TestClient) -> None:
+    """Regression: REVISION_APPROVE must not overwrite the revision author."""
+    suffix = uuid.uuid4().hex[:10]
+    engine = _engine()
+    try:
+        with engine.begin() as connection:
+            org_id, revisions = _create_org(connection, suffix, [_content(suffix, 1)])
+            author_id, author = _add_user(
+                connection, suffix, "author", ["REVIEWER"], [org_id]
+            )
+            _, approver = _add_user(
+                connection, suffix, "approver", ["REVIEWER"], [org_id]
+            )
+            _audit_author(connection, org_id, revisions[0], author_id)
+    finally:
+        engine.dispose()
+
+    assert _approve(client, org_id, revisions[0], approver).status_code == 200
+
+    history = client.get(
+        f"{BASE}/customers/{org_id}/history", headers=approver
+    ).json()
+    revisions_out = [
+        entry
+        for entry in history
+        if entry["kind"] == "revision" and entry["revision_no"] == 1
+    ]
+    assert len(revisions_out) == 1
+    revision_entry = revisions_out[0]
+    assert revision_entry["actor_email"] == author["X-Dev-User"]
+    assert revision_entry["approval"]["decision"] == "APPROVED"
+    assert revision_entry["approval"]["approver_email"] == approver["X-Dev-User"]
+    assert revision_entry["approval"]["active"] is True
+
+    approve_events = [
+        entry
+        for entry in history
+        if entry["kind"] == "audit" and entry["action"] == "REVISION_APPROVE"
+    ]
+    assert len(approve_events) == 1
+    assert approve_events[0]["actor_email"] == approver["X-Dev-User"]
+
+    listed = client.get(
+        f"{BASE}/customers/{org_id}/profile-revisions", headers=approver
+    ).json()
+    assert listed[0]["actor_email"] == author["X-Dev-User"]
+
+
 def test_self_approval_is_forbidden(client: TestClient) -> None:
     suffix = uuid.uuid4().hex[:10]
     engine = _engine()

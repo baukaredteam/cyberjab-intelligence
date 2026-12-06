@@ -176,6 +176,7 @@ export function OrganizationsPage() {
                   error={profile.error}
                   profile={profile.data}
                   canApprove={canApprove}
+                  currentUserEmail={devEmail}
                   approving={approve.isPending}
                   approveError={approve.error}
                   onApprove={onApprove}

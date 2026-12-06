@@ -10,6 +10,7 @@ export type ProfilePanelProps = {
   readonly error?: unknown;
   readonly profile?: ProfileResponse | undefined;
   readonly canApprove: boolean;
+  readonly currentUserEmail?: string | undefined;
   readonly approving: boolean;
   readonly approveError?: unknown;
   readonly onApprove?: ((revisionId: string, rationale: string) => void) | undefined;
@@ -40,6 +41,7 @@ export function ProfilePanel({
   error,
   profile,
   canApprove,
+  currentUserEmail,
   approving,
   approveError,
   onApprove,
@@ -62,6 +64,11 @@ export function ProfilePanel({
 
   const content = current.content;
   const unknown = unknownKeys(content);
+  const isAuthor =
+    current.actor_email !== null &&
+    currentUserEmail !== undefined &&
+    currentUserEmail !== "" &&
+    current.actor_email.toLowerCase() === currentUserEmail.toLowerCase();
   return (
     <div className="panel" data-testid="profile-panel">
       <div className="row spread">
@@ -106,7 +113,7 @@ export function ProfilePanel({
 
       <p className="mono muted">digest: {current.content_digest}</p>
 
-      {canApprove && !current.approval?.active && onApprove ? (
+      {canApprove && !isAuthor && !current.approval?.active && onApprove ? (
         <ApprovalBar
           revisionId={current.id}
           pending={approving}

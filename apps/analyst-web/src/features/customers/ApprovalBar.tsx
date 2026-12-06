@@ -9,7 +9,7 @@ export type ApprovalBarProps = {
   readonly onApprove: (revisionId: string, rationale: string) => void;
 };
 
-/** Shown only to reviewers; authors never see their own approval control. */
+/** Rendered only for reviewers who are not the revision author. */
 export function ApprovalBar({ revisionId, pending, error, onApprove }: ApprovalBarProps) {
   const [rationale, setRationale] = useState("");
   const disabled = pending || rationale.trim() === "";
