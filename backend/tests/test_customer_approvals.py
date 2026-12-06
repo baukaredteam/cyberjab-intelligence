@@ -35,38 +35,6 @@ def _engine() -> Engine:
     return create_engine(MIGRATOR_URL)
 
 
-def _create_org(
-    connection: Any, suffix: str, contents: list[dict[str, Any]]
-) -> tuple[uuid.UUID, list[uuid.UUID]]:
-    org_id = uuid.uuid4()
-    connection.execute(
-        text(
-            "INSERT INTO customers.organizations (id, name, sector, geo, platforms, siem) "
-            "VALUES (:id, :name, 'aviation', ARRAY['Kazakhstan'], ARRAY['windows'], 'qradar')"
-        ),
-        {"id": org_id, "name": f"M2-01 Approval {suffix}"},
-    )
-    revisions: list[uuid.UUID] = []
-    for revision_no, content in enumerate(contents, start=1):
-        revision_id = uuid.uuid4()
-        connection.execute(
-            text(
-                "INSERT INTO customers.profile_revisions "
-                "(id, customer_id, revision_no, content, content_digest) "
-                "VALUES (:id, :customer_id, :revision_no, CAST(:content AS jsonb), :digest)"
-            ),
-            {
-                "id": revision_id,
-                "customer_id": org_id,
-                "revision_no": revision_no,
-                "content": json.dumps(content),
-                "digest": canonical_digest(content),
-            },
-        )
-        revisions.append(revision_id)
-    return org_id, revisions
-
-
 def _append_revision(
     connection: Any, org_id: uuid.UUID, revision_no: int, content: dict[str, Any]
 ) -> uuid.UUID:
@@ -86,6 +54,24 @@ def _append_revision(
         },
     )
     return revision_id
+
+
+def _create_org(
+    connection: Any, suffix: str, contents: list[dict[str, Any]]
+) -> tuple[uuid.UUID, list[uuid.UUID]]:
+    org_id = uuid.uuid4()
+    connection.execute(
+        text(
+            "INSERT INTO customers.organizations (id, name, sector, geo, platforms, siem) "
+            "VALUES (:id, :name, 'aviation', ARRAY['Kazakhstan'], ARRAY['windows'], 'qradar')"
+        ),
+        {"id": org_id, "name": f"M2-01 Approval {suffix}"},
+    )
+    revisions = [
+        _append_revision(connection, org_id, revision_no, content)
+        for revision_no, content in enumerate(contents, start=1)
+    ]
+    return org_id, revisions
 
 
 def _add_user(
