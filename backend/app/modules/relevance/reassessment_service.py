@@ -245,8 +245,35 @@ def reassess(
         # is allowed to become effective again (context reverted); the head
         # number stays monotonic for CAS.
         if match.effective_revision_id != existing.id:
+            effective_before = match.effective_revision_id
             match.effective_revision_id = existing.id
             session.flush()
+            record(
+                session,
+                actor_id=identity.user_id,
+                action=REASSESS_ACTION,
+                object_type="match_revision",
+                object_id=existing.id,
+                customer_id=match.customer_id,
+                revision_id=existing.id,
+                payload={
+                    "match_id": str(match.id),
+                    "revision_no": existing.revision_no,
+                    "content_digest": existing.content_digest,
+                    "rule_version": RULE_VERSION_V2,
+                    "context_complete": context.complete,
+                    "no_op": True,
+                    "effective_before": (
+                        str(effective_before) if effective_before is not None else None
+                    ),
+                    "effective_after": str(existing.id),
+                    **{
+                        key_name: value
+                        for key_name, value in key.items()
+                        if key_name.endswith("_revision_id")
+                    },
+                },
+            )
         return ReassessmentOutcome(existing.id)
 
     revision_id = uuid.uuid4()

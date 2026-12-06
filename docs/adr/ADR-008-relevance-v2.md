@@ -69,5 +69,10 @@ profile/PIR/inventory-ревизиях. В M2 контекст клиента с
   переписываются, PIR/inventory provenance не теряется молча.
 - App-роль получает INSERT на match-таблицы и column-level UPDATE только на
   два указателя `matches`; UPDATE/DELETE immutable-ревизий остаются запрещены.
+- Helper-функции `relevance.match_tenant(uuid)` и
+  `intelligence.authorized_latest_report(uuid)` создаются миграцией `0017`,
+  поэтому БД, уже стоящая на `0016`, получает их обычным `upgrade head`.
+- Отказ rollback при наличии v2-данных — осознанное решение под AC-44; для
+  production rollback нужен waiver owner и процедура архивации/очистки v2.
 - Тесты обязаны покрывать no-op, stale CAS, cross-customer, audit correlation и
   независимость digest от порядка несемантичных элементов.

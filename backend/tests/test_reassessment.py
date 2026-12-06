@@ -494,6 +494,24 @@ def _reassess(
     )
 
 
+def _reassess_audits(org_id: uuid.UUID) -> list[dict[str, Any]]:
+    engine = _engine()
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    "SELECT payload, revision_id, correlation_id "
+                    "FROM governance.audit_events "
+                    "WHERE customer_id = :customer_id AND action = 'MATCH_REASSESS' "
+                    "ORDER BY occurred_at, id"
+                ),
+                {"customer_id": org_id},
+            ).mappings().all()
+    finally:
+        engine.dispose()
+    return [dict(row) for row in rows]
+
+
 def _counts(org_id: uuid.UUID) -> tuple[int, int, int]:
     engine = _engine()
     try:
@@ -788,12 +806,27 @@ def test_reassess_does_not_trap_reverted_context_in_a_409(
     assert detail.json()["head_revision_no"] == 4
     assert detail.json()["reassessment_required"] is True
 
+    audits_before = _reassess_audits(data["org_id"])
+    assert len(audits_before) == 3
+
     reverted = _reassess(client, data["match_id"], data["analyst"], 4)
     assert reverted.status_code == 200, reverted.text
     assert reverted.json()["revision_no"] == 3
     assert reverted.json()["head_revision_no"] == 4
     assert reverted.json()["profile_revision_id"] is None
     assert reverted.json()["reassessment_required"] is True
+
+    audits_after = _reassess_audits(data["org_id"])
+    assert len(audits_after) == len(audits_before) + 1
+    no_op_audit = audits_after[-1]["payload"]
+    assert no_op_audit["no_op"] is True
+    assert no_op_audit["effective_after"] == reverted.json()["revision_id"]
+    assert no_op_audit["effective_before"] != no_op_audit["effective_after"]
+
+    repeated = _reassess(client, data["match_id"], data["analyst"], 4)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["revision_no"] == 3
+    assert len(_reassess_audits(data["org_id"])) == len(audits_after)
 
     _approve(client, data["org_id"], "profile", profile_three, data["reviewer"])
     recovered = _reassess(client, data["match_id"], data["analyst"], 4)
