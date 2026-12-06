@@ -22,6 +22,7 @@ coverage/
 .denylist-terms
 test-results/
 playwright-report/
+M1-07-artifacts/
 
 # OS / editors
 .DS_Store

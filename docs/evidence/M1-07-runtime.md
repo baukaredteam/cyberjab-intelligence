@@ -147,7 +147,7 @@ echoed). Result: `DENYLIST PASS: 0 hits; 5 term(s) across 41 text file(s).`
 | P1 | — | None | P1-1 fixed and proven above. |
 | P2 | — | None | P2-1 and P2-2 fixed and proven above. |
 | P3-1 | P3 | Backend integration tests assume a clean database. Re-running `pytest` after E2E against the same non-reset DB produced 2 failures because `_fresh_match_revision()` only refreshes R1, so a later B/R2 test reuses an analysis created by E2E. A clean-DB run is 108/108 passed; CI resets the DB first. | Tracked; not rewritten in this rework. `backend/tests/test_review_and_products.py:186` |
-| P3-2 | P3 | The deliberate restart aborts one in-flight page request. The gate records it as `expected_transition_events`, requires every entry to be `ERR_ABORTED`, and asserts the post-restart phase clean. | `apps/analyst-web/e2e/m1-runtime.spec.ts:571`, `apps/analyst-web/e2e/support/evidence.ts:146` |
+| P3-2 | P3 | The deliberate restart aborts one in-flight page request. The gate records it as `expected_transition_events`, requires every entry to be `ERR_ABORTED`, and asserts the post-restart phase clean. | `apps/analyst-web/e2e/m1-runtime.spec.ts:583`, `apps/analyst-web/e2e/support/evidence.ts:147` |
 | P3-3 | P3 | The CI E2E job needs the private `DENYLIST_TERMS` secret; without it the job fails by design. | `.github/workflows/ci.yml:74` |
 | P3-4 | P3 | The Feature Map lives outside the repository in the handoff packet; it was updated there with M1-07 evidence IDs and is not part of the repo commit. | `cyberjab-m0-handoff/m0-packet/feature-map.md` |
 | P3-5 | P3 | E2E runs the Vite dev server because the identity switcher exists only in development builds. The production bundle is built and denylist-scanned, but not exercised end-to-end. | By design (ADR-003 dev-only identity). |
@@ -192,7 +192,7 @@ step, empty run, missing SQL, auth failure and unexpected console/network output
 | AC-08 | PASS | E2E steps 7, 10; 403/409 JSON responses |
 | AC-09 | PASS | E2E step 9; product source refs and no send control |
 | AC-10–AC-11 | PASS | E2E step 12; restart + `localStorage` cleared |
-| AC-12, AC-14 | PASS | E2E step 11; 8 × 404 and scoped list/UI |
+| AC-12, AC-14 | PASS | E2E step 11; 7 × 404 and scoped list/UI |
 | AC-15 | PASS | 0 hits across 41 files |
 | AC-16, AC-17 | PASS | `pytest` clean run: 108 passed (`test_config.py`, `test_parsing.py`) |
 | AC-18–AC-22 | PASS | `pytest` clean run; SQL revisions/decisions/products/audit |
