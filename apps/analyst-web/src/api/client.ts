@@ -3,7 +3,6 @@ import type { components } from "./generated";
 export type Customer = components["schemas"]["CustomerSummary"];
 export type IntelligenceItem = components["schemas"]["IntelligenceItem"];
 export type MatchDetail = components["schemas"]["MatchDetail"];
-export type MatchRevision = components["schemas"]["MatchRevisionOut"];
 export type PreparedCard = components["schemas"]["PreparedCard"];
 export type ApiErrorBody = components["schemas"]["ErrorEnvelope"];
 export type Me = components["schemas"]["MeResponse"];
