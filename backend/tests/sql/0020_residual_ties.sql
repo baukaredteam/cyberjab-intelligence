@@ -169,6 +169,68 @@ SELECT (:'p1f_ok' = 'false' AND :'p1f_count' = '1') AS ok \gset
   \set failed true
 \endif
 
+-- 2a. A reason on a legacy chain whose revision says tenant A but whose match
+--     belongs to tenant B. 0016 checked only mr.customer_id, so it passed and
+--     the detail view showed the reason under a foreign match's revision.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO relevance.match_reasons (
+  id, match_revision_id, factor, state, evidence_field, evidence_value, explanation)
+VALUES (
+  '00000000-0000-4000-8000-0000000197a1',
+  '00000000-0000-4000-8000-0000000184c1', 'sector', 'HIT', 'sector',
+  'aviation', 'probe 0020 mismatched reason chain');
+\set p2a_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p2a_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 2a: reason on a mismatched revision/match chain rejected (42501)'
+\else
+  \echo 'FAIL 2a: reason on a mismatched revision/match chain allowed (state=' :p2a_state ')'
+  \set failed true
+\endif
+
+-- 2b. Control: a reason on a consistent revision of tenant A still inserts; the
+--     reassess path creates exactly this shape for the revision it just wrote.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO relevance.match_reasons (
+  id, match_revision_id, factor, state, evidence_field, evidence_value, explanation)
+VALUES (
+  '00000000-0000-4000-8000-0000000197a2',
+  '00000000-0000-4000-8000-0000000184a1', 'sector', 'HIT', 'sector',
+  'aviation', 'probe 0020 consistent reason');
+\set p2b_ok :ERROR
+\set p2b_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p2b_ok' = 'false' AND :'p2b_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 2b: consistent reason accepted (INSERT 0 1)'
+\else
+  \echo 'FAIL 2b: consistent reason was not accepted'
+  \set failed true
+\endif
+
+-- 2c. Control: the tenant filter still refuses another tenant's revision, so a
+--     refusal above is not "every reason is forbidden".
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO relevance.match_reasons (
+  id, match_revision_id, factor, state, evidence_field, evidence_value, explanation)
+VALUES (
+  '00000000-0000-4000-8000-0000000197a3',
+  '00000000-0000-4000-8000-0000000184b1', 'sector', 'HIT', 'sector',
+  'aviation', 'probe 0020 cross-tenant reason');
+\set p2c_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p2c_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 2c: another tenant''s reason rejected (42501)'
+\else
+  \echo 'FAIL 2c: another tenant''s reason allowed (state=' :p2c_state ')'
+  \set failed true
+\endif
+
 \if :failed
   \set ON_ERROR_STOP on
   DO $$ BEGIN RAISE EXCEPTION '0020 residual-tie checks FAILED'; END $$;

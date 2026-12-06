@@ -68,6 +68,28 @@ def upgrade() -> None:
         """
     )
 
+    # S2: 0016 trusted the tenant of the match revision alone. `match_reasons`
+    # has no match_id, so the strongest expressible invariant is the chain
+    # reason -> revision -> match -> tenant: the revision must belong to the
+    # match it names, and that match must be in the caller's scope. This also
+    # refuses a legacy row whose mr.customer_id and match.customer_id disagree.
+    op.execute(
+        "DROP POLICY IF EXISTS match_reasons_insert ON relevance.match_reasons"
+    )
+    op.execute(
+        """
+        CREATE POLICY match_reasons_insert ON relevance.match_reasons FOR INSERT
+        WITH CHECK (
+          EXISTS (
+            SELECT 1 FROM relevance.match_revisions mr
+            JOIN relevance.matches m ON m.id = mr.match_id
+            WHERE mr.id = match_reasons.match_revision_id
+              AND m.customer_id = ANY (app.current_customer_ids())
+              AND mr.customer_id = m.customer_id)
+        )
+        """
+    )
+
 
 def downgrade() -> None:
     # Restoring the weaker checks reopens the approval-tie hole, so it must be
@@ -98,4 +120,14 @@ def downgrade() -> None:
     op.execute(
         "CREATE POLICY revision_approvals_insert ON customers.revision_approvals "
         "FOR INSERT WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
+    )
+
+    op.execute(
+        "DROP POLICY IF EXISTS match_reasons_insert ON relevance.match_reasons"
+    )
+    op.execute(
+        "CREATE POLICY match_reasons_insert ON relevance.match_reasons FOR INSERT "
+        "WITH CHECK (EXISTS (SELECT 1 FROM relevance.match_revisions mr "
+        "WHERE mr.id = match_revision_id "
+        "AND mr.customer_id = ANY (app.current_customer_ids())))"
     )
