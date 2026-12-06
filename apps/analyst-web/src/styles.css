@@ -344,6 +344,27 @@ input[type="search"] {
   margin-bottom: 8px;
 }
 
+.reassessment {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--amber);
+  border-radius: 10px;
+  background: rgb(228 180 122 / 10%);
+}
+
+.reassessment strong {
+  color: var(--amber);
+}
+
+.reassessment p {
+  margin: 4px 0 0;
+  max-width: 52ch;
+}
+
 .drawer {
   display: flex;
   flex-direction: column;

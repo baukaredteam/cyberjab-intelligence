@@ -111,6 +111,34 @@ export function useMatchDetail(
   });
 }
 
+export type ReassessVariables = {
+  readonly customerId: string;
+  readonly matchId: string;
+  readonly expectedRevision: number;
+};
+
+export function useReassessMatch(
+  context: QueryContext,
+): UseMutationResult<MatchDetail, Error, ReassessVariables> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: ReassessVariables) =>
+      postJson<MatchDetail>(`${API}/matches/${variables.matchId}/reassess`, context, {
+        expected_revision: variables.expectedRevision,
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["match"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["feed", context.identity, variables.customerId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["needs-context", context.identity, variables.customerId],
+      });
+    },
+    retry: false,
+  });
+}
+
 export function useProfile(
   customerId: string | null,
   context: QueryContext,

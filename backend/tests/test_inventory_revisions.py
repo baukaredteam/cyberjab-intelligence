@@ -25,6 +25,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import AppEnv
 from app.main import create_app
 from app.modules.customers.importing import canonical_digest
+from app.modules.customers.inventory_service import canonical_content
 from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
@@ -335,7 +336,7 @@ def test_commit_inventory_stores_revision_catalog_and_audit(
     assert body["entity_type"] == "inventory"
     assert body["revision_no"] == 1
     assert body["customer_id"] == str(org_id)
-    assert body["content_digest"] == canonical_digest(content)
+    assert body["content_digest"] == canonical_digest(canonical_content(content))
     assert body["actor_email"] == data["steward"]["X-Dev-User"]
     assert body["approval"] is None
 
@@ -401,11 +402,13 @@ def test_commit_inventory_stores_revision_catalog_and_audit(
         engine.dispose()
     assert row["created_by"] == data["steward_id"]
     assert row["schema_marker"] == "inventory/v1"
-    assert row["content_digest"] == canonical_digest(content)
+    assert row["content_digest"] == canonical_digest(canonical_content(content))
     assert len(catalog_rows) == 3
     assert audit["actor_id"] == data["steward_id"]
     assert audit["correlation_id"] == request_id
-    assert audit["payload"]["content_digest"] == canonical_digest(content)
+    assert audit["payload"]["content_digest"] == canonical_digest(
+        canonical_content(content)
+    )
     assert audit["payload"]["entity_type"] == "inventory"
     assert audit["payload"]["revision_no"] == 1
 
@@ -636,7 +639,9 @@ def test_history_audit_rows_carry_digest_entity_and_revision(
     assert len(inventory_audit) == 1
     assert inventory_audit[0]["entity_type"] == "inventory"
     assert inventory_audit[0]["revision_no"] == 1
-    assert inventory_audit[0]["content_digest"] == canonical_digest(_content())
+    assert inventory_audit[0]["content_digest"] == canonical_digest(
+        canonical_content(_content())
+    )
 
     approve_audit = [
         entry
@@ -646,7 +651,9 @@ def test_history_audit_rows_carry_digest_entity_and_revision(
     assert len(approve_audit) == 1
     assert approve_audit[0]["entity_type"] == "inventory"
     assert approve_audit[0]["revision_no"] == 1
-    assert approve_audit[0]["content_digest"] == canonical_digest(_content())
+    assert approve_audit[0]["content_digest"] == canonical_digest(
+        canonical_content(_content())
+    )
 
     # M2-03 P2-1: PIR audit rows carried the same nulls before this ticket.
     pir_audit = [

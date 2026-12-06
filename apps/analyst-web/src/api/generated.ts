@@ -429,6 +429,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/matches/{match_id}/reassess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reassess Match */
+        post: operations["reassess_match_api_analyst_v1_matches__match_id__reassess_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/matches/{match_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Match Revisions */
+        get: operations["match_revisions_api_analyst_v1_matches__match_id__revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/me": {
         parameters: {
             query?: never;
@@ -1006,8 +1040,19 @@ export interface components {
         };
         /** MatchDetail */
         MatchDetail: {
+            /** Actor */
+            actor: string;
+            /** Content Digest */
+            content_digest: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
             /** Factors */
             factors: components["schemas"]["FactorOut"][];
+            /** Inventory Revision Id */
+            inventory_revision_id: string | null;
             /**
              * Match Id
              * Format: uuid
@@ -1018,14 +1063,91 @@ export interface components {
              * @enum {string}
              */
             outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+            /** Pir Revision Id */
+            pir_revision_id: string | null;
             prepared_card: components["schemas"]["PreparedCard"];
+            /**
+             * Profile Revision Id
+             * Format: uuid
+             */
+            profile_revision_id: string;
             /** Rationale */
             rationale: string;
+            /** Reassessment Required */
+            reassessment_required: boolean;
+            /**
+             * Report Revision Id
+             * Format: uuid
+             */
+            report_revision_id: string;
             /**
              * Revision Id
              * Format: uuid
              */
             revision_id: string;
+            /** Revision No */
+            revision_no: number;
+            /** Rule Version */
+            rule_version: string;
+        };
+        /** MatchRevisionOut */
+        MatchRevisionOut: {
+            /** Actor */
+            actor: string;
+            /** Content Digest */
+            content_digest: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Current */
+            current: boolean;
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+            /** Factors */
+            factors: components["schemas"]["FactorOut"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Inventory Revision Id */
+            inventory_revision_id: string | null;
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "MATCH" | "NO_MATCH" | "UNKNOWN";
+            /** Overrides Revision Id */
+            overrides_revision_id: string | null;
+            /** Pir Revision Id */
+            pir_revision_id: string | null;
+            /**
+             * Profile Revision Id
+             * Format: uuid
+             */
+            profile_revision_id: string;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+            /**
+             * Report Revision Id
+             * Format: uuid
+             */
+            report_revision_id: string;
             /** Revision No */
             revision_no: number;
             /** Rule Version */
@@ -1204,6 +1326,11 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_configured" | "unreachable";
+        };
+        /** ReassessRequest */
+        ReassessRequest: {
+            /** Expected Revision */
+            expected_revision: number;
         };
         /** ReviewDecisionRequest */
         ReviewDecisionRequest: {
@@ -3474,6 +3601,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reassess_match_api_analyst_v1_matches__match_id__reassess_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                match_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    match_revisions_api_analyst_v1_matches__match_id__revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                match_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchRevisionOut"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Internal Server Error */

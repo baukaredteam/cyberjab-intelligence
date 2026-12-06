@@ -12,6 +12,7 @@ from typing import Literal
 FactorState = Literal["MATCH", "NO_MATCH", "UNKNOWN", "NOT_APPLICABLE"]
 Outcome = Literal["MATCH", "NO_MATCH", "UNKNOWN"]
 RULE_VERSION = "relevance-v1"
+RULE_VERSION_V2 = "relevance-v2"
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,10 @@ class RelevanceInput:
     org_platforms: tuple[str, ...]
     org_sector: str | None
     org_geo: tuple[str, ...]
+    # v2 only: missing approved context is evidence, never a negative decision.
+    context_complete: bool = True
+    inventory_approved: bool = False
+    rule_version: str = RULE_VERSION
 
 
 @dataclass(frozen=True)
@@ -144,7 +149,16 @@ def _geography_factor(data: RelevanceInput) -> FactorResult:
     )
 
 
-def _inventory_factor() -> FactorResult:
+def _inventory_factor(*, approved: bool = False) -> FactorResult:
+    if approved:
+        return FactorResult(
+            "siem_inventory",
+            "UNKNOWN",
+            "siem",
+            "approved inventory revision",
+            "The inventory revision is approved, but reports carry no SIEM/source "
+            "requirement; the factor stays neutral.",
+        )
     return FactorResult(
         "siem_inventory",
         "UNKNOWN",
@@ -154,15 +168,42 @@ def _inventory_factor() -> FactorResult:
     )
 
 
+def _incomplete_context_factors(
+    factors: tuple[FactorResult, ...],
+) -> tuple[FactorResult, ...]:
+    """An unavailable approved revision can never become NO_MATCH."""
+    return tuple(
+        FactorResult(
+            factor.factor,
+            "UNKNOWN",
+            factor.evidence_field,
+            factor.evidence_value,
+            "Approved customer context is incomplete; this factor stays unknown.",
+        )
+        for factor in factors
+    )
+
+
 def evaluate(data: RelevanceInput) -> RelevanceResult:
     """Evaluate the deterministic matrix; never a naive score."""
     factors = (
         _platform_factor(data),
         _sector_factor(data),
         _geography_factor(data),
-        _inventory_factor(),
+        _inventory_factor(approved=data.inventory_approved),
     )
     platform = factors[0]
+
+    if not data.context_complete:
+        return RelevanceResult(
+            outcome="UNKNOWN",
+            factors=_incomplete_context_factors(factors),
+            rationale=(
+                "Approved profile, PIR and inventory revisions are required; "
+                "missing context stays UNKNOWN rather than NO_MATCH."
+            ),
+            rule_version=data.rule_version,
+        )
 
     if platform.state == "NO_MATCH" and data.applicability == "exhaustive":
         outcome: Outcome = "NO_MATCH"
@@ -176,4 +217,9 @@ def evaluate(data: RelevanceInput) -> RelevanceResult:
             "Platform applicability is not established; sector agreement alone is not proof."
         )
 
-    return RelevanceResult(outcome=outcome, factors=factors, rationale=rationale)
+    return RelevanceResult(
+        outcome=outcome,
+        factors=factors,
+        rationale=rationale,
+        rule_version=data.rule_version,
+    )

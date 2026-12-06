@@ -87,6 +87,43 @@ class MatchDetail(BaseModel):
     rationale: str
     factors: list[FactorOut]
     prepared_card: PreparedCard
+    report_revision_id: uuid.UUID
+    profile_revision_id: uuid.UUID
+    pir_revision_id: uuid.UUID | None
+    inventory_revision_id: uuid.UUID | None
+    content_digest: str
+    actor: str
+    created_at: datetime
+    reassessment_required: bool
+
+
+class MatchRevisionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    match_id: uuid.UUID
+    customer_id: uuid.UUID
+    report_id: uuid.UUID
+    report_revision_id: uuid.UUID
+    profile_revision_id: uuid.UUID
+    pir_revision_id: uuid.UUID | None
+    inventory_revision_id: uuid.UUID | None
+    overrides_revision_id: uuid.UUID | None
+    revision_no: int
+    rule_version: str
+    outcome: Literal["MATCH", "NO_MATCH", "UNKNOWN"]
+    rationale: str
+    factors: list[FactorOut]
+    content_digest: str
+    actor: str
+    created_at: datetime
+    current: bool
+
+
+class ReassessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
 
 
 EntityType = Literal["profile", "pir", "inventory"]

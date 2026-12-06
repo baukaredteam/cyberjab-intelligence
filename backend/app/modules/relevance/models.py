@@ -36,6 +36,13 @@ class Match(Base):
         ForeignKey("relevance.match_revisions.id", name="fk_matches_current_revision"),
         nullable=True,
     )
+    effective_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "relevance.match_revisions.id", name="fk_matches_effective_revision"
+        ),
+        nullable=True,
+    )
 
 
 class MatchRevision(Base):
@@ -75,6 +82,29 @@ class MatchRevision(Base):
             "customers.profile_revisions.id", name="fk_match_revisions_profile_revision"
         ),
         nullable=False,
+    )
+    pir_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "customers.pir_revisions.id", name="fk_match_revisions_pir_revision"
+        ),
+        nullable=True,
+    )
+    inventory_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "customers.inventory_revisions.id",
+            name="fk_match_revisions_inventory_revision",
+        ),
+        nullable=True,
+    )
+    overrides_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "relevance.match_revisions.id",
+            name="fk_match_revisions_overrides_revision",
+        ),
+        nullable=True,
     )
     revision_no: Mapped[int] = mapped_column(Integer, nullable=False)
     rule_version: Mapped[str] = mapped_column(String(50), nullable=False)

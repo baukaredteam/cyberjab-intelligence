@@ -14,7 +14,7 @@ from typing import Any, Literal, TypeAlias, cast
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.core.auth import Identity
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -138,14 +138,29 @@ def _get_revision(
     return revision
 
 
-def _states(session: Session, customer_id: uuid.UUID, entity_type: str) -> list[RevisionState]:
+def _states(
+    session: Session,
+    customer_id: uuid.UUID,
+    entity_type: str,
+    *,
+    include_content: bool = True,
+) -> list[RevisionState]:
     model = _model(entity_type)
+    statement = select(model).where(model.customer_id == customer_id)
+    if not include_content:
+        statement = statement.options(
+            load_only(
+                model.id,
+                model.customer_id,
+                model.revision_no,
+                model.content_digest,
+                model.created_at,
+            )
+        )
     revisions = [
         cast(RevisionRow, revision)
         for revision in session.execute(
-            select(model)
-            .where(model.customer_id == customer_id)
-            .order_by(model.revision_no.desc())
+            statement.order_by(model.revision_no.desc())
         )
         .scalars()
         .all()
@@ -174,12 +189,51 @@ def _states(session: Session, customer_id: uuid.UUID, entity_type: str) -> list[
     return states
 
 
+def _materialize(
+    session: Session,
+    customer_id: uuid.UUID,
+    entity_type: str,
+    state: RevisionState,
+) -> RevisionState:
+    """Load the content only for the one or two revisions a detail view shows."""
+    revision = _get_revision(
+        session, customer_id, entity_type, state.revision.id
+    )
+    return RevisionState(revision, state.approval, state.active)
+
+
+def approved_revision(
+    session: Session, customer_id: uuid.UUID, entity_type: str
+) -> RevisionRow | None:
+    """The approved revision that is still at the head of its entity."""
+    states = _states(session, customer_id, entity_type, include_content=False)
+    active = next((state for state in states if state.active), None)
+    if active is None:
+        return None
+    return _materialize(session, customer_id, entity_type, active).revision
+
+
+def approved_revision_id(
+    session: Session, customer_id: uuid.UUID, entity_type: str
+) -> uuid.UUID | None:
+    states = _states(session, customer_id, entity_type, include_content=False)
+    active = next((state for state in states if state.active), None)
+    return active.revision.id if active is not None else None
+
+
 def profile_state(session: Session, identity: Identity, customer_id: uuid.UUID) -> ProfileState:
     """Current (possibly proposed) and current approved profile revisions."""
     require_customer_access(identity, customer_id)
-    states = _states(session, customer_id, "profile")
-    current = states[0] if states else None
-    approved = next((state for state in states if state.active), None)
+    states = _states(session, customer_id, "profile", include_content=False)
+    current = (
+        _materialize(session, customer_id, "profile", states[0]) if states else None
+    )
+    approved_state = next((state for state in states if state.active), None)
+    approved = (
+        _materialize(session, customer_id, "profile", approved_state)
+        if approved_state is not None
+        else None
+    )
     return ProfileState(current=current, approved=approved)
 
 
@@ -200,11 +254,26 @@ def revision_state(
 ) -> RevisionState:
     require_customer_access(identity, customer_id)
     revision = _get_revision(session, customer_id, entity_type, revision_id)
-    states = _states(session, customer_id, entity_type)
-    for state in states:
-        if state.revision.id == revision.id:
-            return state
-    raise NotFoundError("Revision not found")
+    model = _model(entity_type)
+    current_no = session.execute(
+        select(model.revision_no)
+        .where(model.customer_id == customer_id)
+        .order_by(model.revision_no.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    approval = session.execute(
+        select(RevisionApproval).where(
+            RevisionApproval.customer_id == customer_id,
+            RevisionApproval.entity_type == entity_type,
+            RevisionApproval.revision_id == revision.id,
+        )
+    ).scalar_one_or_none()
+    active = (
+        approval is not None
+        and approval.decision == "APPROVED"
+        and revision.revision_no == current_no
+    )
+    return RevisionState(revision, approval, active)
 
 
 def _revision_author_id(
@@ -514,7 +583,7 @@ def history(
             active=state.active,
         )
         for entity_type in ENTITY_MODELS
-        for state in _states(session, customer_id, entity_type)
+        for state in _states(session, customer_id, entity_type, include_content=False)
     ]
     records.extend(
         HistoryRecord(

@@ -164,6 +164,20 @@ def _reject_duplicates(entries: list[dict[str, Any]], section: str) -> None:
         )
 
 
+def canonical_content(content: dict[str, Any]) -> dict[str, Any]:
+    """Canonical order for the digest only; stored rows keep the submitted order.
+
+    List order is not semantic for inventory sections, so a reorder is the same
+    context and must not mint a new revision.
+    """
+    return {
+        section: sorted(
+            content[section], key=lambda item: (item["name"], item["scope"])
+        )
+        for section in SECTIONS
+    }
+
+
 def _latest(session: Session, customer_id: uuid.UUID) -> InventoryRevision | None:
     return session.execute(
         select(InventoryRevision)
@@ -221,7 +235,7 @@ def commit_inventory(
     if expected_revision != current_no:
         raise ConflictError("Stale revision: a newer revision exists")
 
-    digest = canonical_digest(normalized, allow_nan=False)
+    digest = canonical_digest(canonical_content(normalized), allow_nan=False)
     existing = session.execute(
         select(InventoryRevision).where(
             InventoryRevision.customer_id == customer_id,

@@ -1,0 +1,341 @@
+"""Explicit single-match reassessment bound to approved context (M2-05).
+
+A reassessment is a new immutable system revision. Its content digest is the
+key described by D-M2-07: report revision + approved profile + approved PIR +
+approved inventory + rule version. The same key is a no-op; a stale CAS value
+is a conflict. Nothing here rewrites an existing revision and nothing runs
+implicitly after an approval.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any, cast
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.core.auth import Identity
+from app.core.errors import ConflictError, NotFoundError
+from app.core.policy import require_customer_access, require_role
+from app.modules.audit.service import record
+from app.modules.customers import approval_service
+from app.modules.customers.importing import canonical_digest
+from app.modules.customers.inventory_models import InventoryRevision
+from app.modules.customers.models import ProfileRevision
+from app.modules.customers.pir_models import PirRevision
+from app.modules.relevance.engine import (
+    RULE_VERSION_V2,
+    RelevanceInput,
+    RelevanceResult,
+    evaluate,
+)
+from app.modules.relevance.models import Match, MatchReason, MatchRevision
+
+REASSESS_ACTION = "MATCH_REASSESS"
+REASSESS_ROLES = ("ANALYST", "CUSTOMER_STEWARD", "REVIEWER")
+
+
+@dataclass(frozen=True)
+class ReassessmentOutcome:
+    revision_id: uuid.UUID
+    created: bool
+
+
+@dataclass(frozen=True)
+class _Context:
+    profile: ProfileRevision | None
+    pir: PirRevision | None
+    inventory: InventoryRevision | None
+
+    @property
+    def complete(self) -> bool:
+        return (
+            self.profile is not None
+            and self.pir is not None
+            and self.inventory is not None
+        )
+
+
+def _match_for_write(
+    session: Session, identity: Identity, match_id: uuid.UUID
+) -> Match:
+    match = session.execute(
+        select(Match).where(Match.id == match_id).with_for_update()
+    ).scalar_one_or_none()
+    if match is None:
+        raise NotFoundError("Match not found")
+    # A foreign tenant is indistinguishable from a missing match.
+    require_customer_access(identity, match.customer_id)
+    return match
+
+
+def match_for_read(
+    session: Session, identity: Identity, match_id: uuid.UUID
+) -> Match:
+    match = session.execute(
+        select(Match).where(Match.id == match_id)
+    ).scalar_one_or_none()
+    if match is None:
+        raise NotFoundError("Match not found")
+    require_customer_access(identity, match.customer_id)
+    return match
+
+
+def latest_revision(session: Session, match_id: uuid.UUID) -> MatchRevision | None:
+    return session.execute(
+        select(MatchRevision)
+        .where(MatchRevision.match_id == match_id)
+        .order_by(MatchRevision.revision_no.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def list_match_revisions(
+    session: Session, identity: Identity, match_id: uuid.UUID
+) -> list[MatchRevision]:
+    match = match_for_read(session, identity, match_id)
+    return list(
+        session.execute(
+            select(MatchRevision)
+            .where(MatchRevision.match_id == match.id)
+            .order_by(MatchRevision.revision_no.desc())
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _approved_context(
+    session: Session, customer_id: uuid.UUID
+) -> _Context:
+    return _Context(
+        profile=cast(
+            ProfileRevision | None,
+            approval_service.approved_revision(session, customer_id, "profile"),
+        ),
+        pir=cast(
+            PirRevision | None,
+            approval_service.approved_revision(session, customer_id, "pir"),
+        ),
+        inventory=cast(
+            InventoryRevision | None,
+            approval_service.approved_revision(session, customer_id, "inventory"),
+        ),
+    )
+
+
+def _feed_row(
+    session: Session, customer_id: uuid.UUID, report_id: uuid.UUID
+) -> dict[str, Any]:
+    row = session.execute(
+        text(
+            "SELECT customer_id, report_id, report_revision_id, title, summary, "
+            "affected_platforms, applicability, sectors, geography "
+            "FROM intelligence.authorized_report_feed() "
+            "WHERE customer_id = :customer_id AND report_id = :report_id"
+        ),
+        {"customer_id": customer_id, "report_id": report_id},
+    ).mappings().one_or_none()
+    if row is None:
+        raise NotFoundError("No authorized report")
+    return dict(row)
+
+
+def _report_meta(session: Session, revision_id: uuid.UUID) -> dict[str, Any]:
+    row = session.execute(
+        text(
+            "SELECT id, revision_no, content_digest "
+            "FROM intelligence.report_revision_meta(:revision_id)"
+        ),
+        {"revision_id": revision_id},
+    ).mappings().one_or_none()
+    if row is None:
+        raise NotFoundError("No authorized report revision")
+    return dict(row)
+
+
+def _factors_payload(result: RelevanceResult) -> list[dict[str, Any]]:
+    return [
+        {
+            "factor": factor.factor,
+            "state": factor.state,
+            "evidence_field": factor.evidence_field,
+            "evidence_value": factor.evidence_value,
+            "explanation": factor.explanation,
+        }
+        for factor in result.factors
+    ]
+
+
+def _context_key(
+    *,
+    report_revision_id: uuid.UUID,
+    context: _Context,
+) -> dict[str, Any]:
+    return {
+        "report_revision_id": str(report_revision_id),
+        "profile_revision_id": (
+            str(context.profile.id) if context.profile is not None else None
+        ),
+        "pir_revision_id": str(context.pir.id) if context.pir is not None else None,
+        "inventory_revision_id": (
+            str(context.inventory.id) if context.inventory is not None else None
+        ),
+        "rule_version": RULE_VERSION_V2,
+        "context_complete": context.complete,
+    }
+
+
+def _evaluate(
+    feed: dict[str, Any], context: _Context
+) -> RelevanceResult:
+    content = context.profile.content if context.profile is not None else {}
+    return evaluate(
+        RelevanceInput(
+            platforms=tuple(feed["affected_platforms"]),
+            applicability=feed["applicability"],
+            sectors=tuple(feed["sectors"] or ()),
+            geography=tuple(feed["geography"] or ()),
+            org_platforms=tuple(content.get("platforms") or ()),
+            org_sector=content.get("sector"),
+            org_geo=tuple(content.get("geo") or ()),
+            context_complete=context.complete,
+            inventory_approved=context.inventory is not None,
+            rule_version=RULE_VERSION_V2,
+        )
+    )
+
+
+def reassess(
+    session: Session,
+    identity: Identity,
+    *,
+    match_id: uuid.UUID,
+    expected_revision: int,
+) -> ReassessmentOutcome:
+    """Append one v2 revision or return the current one for the same key."""
+    match = _match_for_write(session, identity, match_id)
+    require_role(identity, *REASSESS_ROLES)
+    current = latest_revision(session, match.id)
+    if current is None:
+        raise ConflictError("Match has no revision to reassess", message="No revision")
+    if expected_revision != current.revision_no:
+        raise ConflictError("Stale revision: a newer revision exists")
+
+    feed = _feed_row(session, match.customer_id, match.report_id)
+    meta = _report_meta(session, cast(uuid.UUID, feed["report_revision_id"]))
+    context = _approved_context(session, match.customer_id)
+    result = _evaluate(feed, context)
+
+    key = _context_key(
+        report_revision_id=cast(uuid.UUID, feed["report_revision_id"]),
+        context=context,
+    )
+    digest = canonical_digest(
+        {
+            **key,
+            "outcome": result.outcome,
+            "factors": _factors_payload(result),
+            "report_revision_no": meta["revision_no"],
+            "report_content_digest": meta["content_digest"],
+        },
+        allow_nan=False,
+    )
+
+    existing = session.execute(
+        select(MatchRevision).where(
+            MatchRevision.match_id == match.id,
+            MatchRevision.content_digest == digest,
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        if existing.revision_no == current.revision_no:
+            return ReassessmentOutcome(existing.id, created=False)
+        message = f"Context already evaluated as revision {existing.revision_no}"
+        raise ConflictError(message.lower(), message=message)
+
+    revision_id = uuid.uuid4()
+    session.add(
+        MatchRevision(
+            id=revision_id,
+            match_id=match.id,
+            customer_id=match.customer_id,
+            report_id=match.report_id,
+            report_revision_id=cast(uuid.UUID, feed["report_revision_id"]),
+            profile_revision_id=(
+                context.profile.id
+                if context.profile is not None
+                else current.profile_revision_id
+            ),
+            pir_revision_id=(
+                context.pir.id if context.pir is not None else None
+            ),
+            inventory_revision_id=(
+                context.inventory.id if context.inventory is not None else None
+            ),
+            revision_no=current.revision_no + 1,
+            rule_version=RULE_VERSION_V2,
+            outcome=result.outcome,
+            rationale=result.rationale,
+            factors=_factors_payload(result),
+            content_digest=digest,
+            actor="system",
+        )
+    )
+    session.flush()
+    for factor in result.factors:
+        session.add(
+            MatchReason(
+                id=uuid.uuid4(),
+                match_revision_id=revision_id,
+                factor=factor.factor,
+                state=factor.state,
+                evidence_field=factor.evidence_field,
+                evidence_value=factor.evidence_value,
+                explanation=factor.explanation,
+            )
+        )
+    match.current_revision_id = revision_id
+    match.effective_revision_id = revision_id
+    session.flush()
+
+    record(
+        session,
+        actor_id=identity.user_id,
+        action=REASSESS_ACTION,
+        object_type="match_revision",
+        object_id=revision_id,
+        customer_id=match.customer_id,
+        revision_id=revision_id,
+        payload={
+            "match_id": str(match.id),
+            "revision_no": current.revision_no + 1,
+            "content_digest": digest,
+            "rule_version": RULE_VERSION_V2,
+            "context_complete": context.complete,
+            **{
+                key_name: value
+                for key_name, value in key.items()
+                if key_name.endswith("_revision_id")
+            },
+        },
+    )
+    return ReassessmentOutcome(revision_id, created=True)
+
+
+def requires_reassessment(
+    session: Session, customer_id: uuid.UUID, revision: MatchRevision
+) -> bool:
+    """True when the head is v1 or was bound to older approved context."""
+    if revision.rule_version != RULE_VERSION_V2:
+        return True
+    return (
+        revision.profile_revision_id
+        != approval_service.approved_revision_id(session, customer_id, "profile")
+        or revision.pir_revision_id
+        != approval_service.approved_revision_id(session, customer_id, "pir")
+        or revision.inventory_revision_id
+        != approval_service.approved_revision_id(session, customer_id, "inventory")
+    )

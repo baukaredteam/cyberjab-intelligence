@@ -10,9 +10,10 @@ import {
   type HistoryEntry,
 } from "../api/analysis";
 import { createProductDraft, type Product } from "../api/review";
-import { useFeed, useIntelligenceDetail, useMatchDetail, useNeedsContext } from "../api/hooks";
+import { useFeed, useIntelligenceDetail, useMatchDetail, useNeedsContext, useReassessMatch } from "../api/hooks";
 import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
 import { useWorkspace } from "../workspace";
 
 type Tab = "overview" | "analysis" | "evidence" | "history";
@@ -402,11 +403,28 @@ function DrawerContent({
   analysis: Analysis | null;
   setAnalysis: (analysis: Analysis) => void;
 }) {
+  const { customerId, identity, devEmail } = useWorkspace();
+  const reassess = useReassessMatch({ identity, devEmail });
   const card = match.prepared_card;
   switch (tab) {
     case "overview":
       return (
         <>
+          <ReassessmentBadge
+            required={match.reassessment_required}
+            revisionNo={match.revision_no}
+            canReassess={Boolean(customerId)}
+            busy={reassess.isPending}
+            onReassess={() => {
+              if (!customerId) return;
+              reassess.mutate({
+                customerId,
+                matchId: match.match_id,
+                expectedRevision: match.revision_no,
+              });
+            }}
+          />
+          {reassess.isError && <ErrorBanner error={reassess.error} />}
           <p className="muted">{item.summary}</p>
           <h3>Объяснение релевантности</h3>
           <FactorList match={match} />
