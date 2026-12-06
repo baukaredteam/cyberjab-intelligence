@@ -14,7 +14,12 @@ export const ORGANIZATION_TABS: readonly OrganizationTab[] = [
   { key: "history", label: "История" },
 ];
 
-const MOVEMENT_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+export const MOVEMENT_KEYS: ReadonlySet<string> = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+]);
 
 /**
  * Roving-tabindex navigation for a horizontal tab list. Returns the index

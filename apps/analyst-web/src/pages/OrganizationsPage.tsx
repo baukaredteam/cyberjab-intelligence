@@ -5,13 +5,12 @@ import { useApproveRevision, useCustomerHistory, useProfile } from "../api/hooks
 import { HistoryPanel } from "../features/customers/HistoryPanel";
 import { ProfilePanel } from "../features/customers/ProfilePanel";
 import {
+  MOVEMENT_KEYS,
   ORGANIZATION_TABS,
   nextTabIndex,
   type OrganizationTabKey,
 } from "../features/customers/tabs";
 import { useWorkspace } from "../workspace";
-
-const MOVEMENT_KEYS = ["ArrowLeft", "ArrowRight", "Home", "End"];
 
 export function OrganizationsPage() {
   const {
@@ -49,7 +48,7 @@ export function OrganizationsPage() {
   const canEdit = roles.includes("CUSTOMER_STEWARD");
 
   const handleTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (!MOVEMENT_KEYS.includes(event.key)) {
+    if (!MOVEMENT_KEYS.has(event.key)) {
       return;
     }
     event.preventDefault();
