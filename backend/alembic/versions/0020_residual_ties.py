@@ -110,6 +110,23 @@ def upgrade() -> None:
         """
     )
 
+    # S4: same class on the product pointer. 0009 also checked tenant only.
+    op.execute("DROP POLICY IF EXISTS products_update ON products.products")
+    op.execute(
+        """
+        CREATE POLICY products_update ON products.products FOR UPDATE
+        USING (customer_id = ANY (app.current_customer_ids()))
+        WITH CHECK (
+          customer_id = ANY (app.current_customer_ids())
+          AND (current_revision_id IS NULL OR EXISTS (
+            SELECT 1 FROM products.product_revisions r
+            WHERE r.id = products.current_revision_id
+              AND r.product_id = products.id
+              AND r.customer_id = products.customer_id))
+        )
+        """
+    )
+
 
 def downgrade() -> None:
     # Restoring the weaker checks reopens the approval-tie hole, so it must be
@@ -155,6 +172,13 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS hypotheses_update ON analysis.hypotheses")
     op.execute(
         "CREATE POLICY hypotheses_update ON analysis.hypotheses FOR UPDATE "
+        "USING (customer_id = ANY (app.current_customer_ids())) "
+        "WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
+    )
+
+    op.execute("DROP POLICY IF EXISTS products_update ON products.products")
+    op.execute(
+        "CREATE POLICY products_update ON products.products FOR UPDATE "
         "USING (customer_id = ANY (app.current_customer_ids())) "
         "WITH CHECK (customer_id = ANY (app.current_customer_ids()))"
     )

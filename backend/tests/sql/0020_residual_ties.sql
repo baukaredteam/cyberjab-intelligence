@@ -299,6 +299,120 @@ SELECT (:'p3d_ok' = 'false' AND :'p3d_count' = '1') AS ok \gset
   \set failed true
 \endif
 
+-- 4a. Product pointer to another product's revision of the same tenant.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE products.products
+SET current_revision_id = '00000000-0000-4000-8000-000000018ca2'
+WHERE id = '00000000-0000-4000-8000-000000018ba1';
+\set p4a_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p4a_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 4a: product pointer to another product rejected (42501)'
+\else
+  \echo 'FAIL 4a: product pointer to another product allowed (state=' :p4a_state ')'
+  \set failed true
+\endif
+
+-- 4b. Product pointer to a revision of another tenant.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE products.products
+SET current_revision_id = '00000000-0000-4000-8000-000000018cb1'
+WHERE id = '00000000-0000-4000-8000-000000018ba1';
+\set p4b_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p4b_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 4b: product pointer to another tenant rejected (42501)'
+\else
+  \echo 'FAIL 4b: product pointer to another tenant allowed (state=' :p4b_state ')'
+  \set failed true
+\endif
+
+-- 4c. Control: the legal products.draft shape, the product's own revision.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+UPDATE products.products
+SET current_revision_id = '00000000-0000-4000-8000-000000018ca1'
+WHERE id = '00000000-0000-4000-8000-000000018ba1';
+\set p4c_ok :ERROR
+\set p4c_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p4c_ok' = 'false' AND :'p4c_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 4c: product own revision accepted (UPDATE 1)'
+\else
+  \echo 'FAIL 4c: product own revision was not accepted'
+  \set failed true
+\endif
+
+-- 5. RLS stays enabled and forced on all four tables, and the four replaced
+--    policies are the ones installed.
+SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS ok
+FROM pg_class
+WHERE oid IN (
+  'customers.revision_approvals'::regclass,
+  'relevance.match_reasons'::regclass,
+  'analysis.hypotheses'::regclass,
+  'products.products'::regclass)
+\gset
+\if :ok
+  \echo 'PASS 5a: all four tables keep enabled+forced RLS'
+\else
+  \echo 'FAIL 5a: a table lost enabled+forced RLS'
+  \set failed true
+\endif
+
+SELECT count(*) = 4 AS ok
+FROM pg_policies
+WHERE (schemaname = 'customers' AND tablename = 'revision_approvals'
+       AND policyname = 'revision_approvals_insert')
+   OR (schemaname = 'relevance' AND tablename = 'match_reasons'
+       AND policyname = 'match_reasons_insert')
+   OR (schemaname = 'analysis' AND tablename = 'hypotheses'
+       AND policyname = 'hypotheses_update')
+   OR (schemaname = 'products' AND tablename = 'products'
+       AND policyname = 'products_update')
+\gset
+\if :ok
+  \echo 'PASS 5b: the four replacement policies are present'
+\else
+  \echo 'FAIL 5b: a replacement policy is missing'
+  \set failed true
+\endif
+
+-- 6. Least privilege is unchanged: insert-only history, no UPDATE/DELETE on
+--    approvals or reasons, and the 0019 definer helper is still in place.
+SELECT (has_table_privilege('cyberjab_app', 'customers.revision_approvals', 'INSERT')
+        AND has_table_privilege('cyberjab_app', 'customers.revision_approvals', 'SELECT')
+        AND NOT has_table_privilege('cyberjab_app', 'customers.revision_approvals', 'UPDATE')
+        AND NOT has_table_privilege('cyberjab_app', 'customers.revision_approvals', 'DELETE')
+        AND has_table_privilege('cyberjab_app', 'relevance.match_reasons', 'INSERT')
+        AND has_table_privilege('cyberjab_app', 'relevance.match_reasons', 'SELECT')
+        AND NOT has_table_privilege('cyberjab_app', 'relevance.match_reasons', 'UPDATE')
+        AND NOT has_table_privilege('cyberjab_app', 'relevance.match_reasons', 'DELETE'))
+       AS ok
+\gset
+\if :ok
+  \echo 'PASS 6a: approval and reason grants stay insert-only'
+\else
+  \echo 'FAIL 6a: approval or reason grants changed'
+  \set failed true
+\endif
+
+SELECT (p.prosecdef AND p.proowner = 'cyberjab_migrator'::regrole) AS ok
+FROM pg_proc p
+WHERE p.oid = 'intelligence.report_revision_belongs_to_report(uuid,uuid)'::regprocedure
+\gset
+\if :ok
+  \echo 'PASS 6b: the 0019 provenance helper is still a migrator-owned definer'
+\else
+  \echo 'FAIL 6b: the 0019 provenance helper is missing or changed'
+  \set failed true
+\endif
+
 \if :failed
   \set ON_ERROR_STOP on
   DO $$ BEGIN RAISE EXCEPTION '0020 residual-tie checks FAILED'; END $$;
