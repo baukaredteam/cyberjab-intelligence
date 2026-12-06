@@ -91,8 +91,6 @@ def _asset(
 
 
 def _field(item: Any, index: int) -> dict[str, Any]:
-    if not isinstance(item, dict) or set(item) != FIELD_KEYS:
-        raise ValidationError(f"Inventory fields[{index}] has unexpected fields")
     asset = _asset(item, section="fields", index=index, allowed=FIELD_KEYS)
     gap_reason = item["gap_reason"]
     if gap_reason is not None:
@@ -178,7 +176,6 @@ def _latest(session: Session, customer_id: uuid.UUID) -> InventoryRevision | Non
 def inventory_state(
     session: Session, identity: Identity, customer_id: uuid.UUID
 ) -> InventoryState:
-    """Current (possibly proposed) and current approved inventory revisions."""
     states = approval_service.list_revisions(session, identity, customer_id, "inventory")
     current = states[0] if states else None
     approved = next((state for state in states if state.active), None)
