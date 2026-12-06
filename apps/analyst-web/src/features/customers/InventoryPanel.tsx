@@ -10,9 +10,8 @@ import type {
 } from "../../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import { ApprovalBar } from "./ApprovalBar";
+import type { PanelStatus } from "./ProfilePanel";
 import { APPROVAL_LABELS } from "./profileFormat";
-
-export type PanelStatus = "pending" | "error" | "success";
 
 type Provenance = InventoryAsset["status_code"];
 
@@ -82,17 +81,13 @@ function isAsset(value: unknown): value is InventoryAsset {
   );
 }
 
-function isField(value: unknown): value is InventoryField {
-  return isAsset(value);
-}
-
 function contentOf(revision: InventoryRevisionDetailOut | null): InventoryContent {
   const raw = revision?.content ?? {};
   const siem = Array.isArray(raw["siem"]) ? raw["siem"].filter(isAsset) : [];
   const logSources = Array.isArray(raw["log_sources"])
     ? raw["log_sources"].filter(isAsset)
     : [];
-  const fields = Array.isArray(raw["fields"]) ? raw["fields"].filter(isField) : [];
+  const fields = Array.isArray(raw["fields"]) ? raw["fields"].filter(isAsset) : [];
   return { siem, log_sources: logSources, fields };
 }
 
@@ -220,6 +215,56 @@ function StatusSelect({
   );
 }
 
+function AssetInputs({
+  asset,
+  label,
+  disabled,
+  onChange,
+}: {
+  readonly asset: InventoryAsset;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onChange: (patch: Partial<InventoryAsset>) => void;
+}) {
+  return (
+    <>
+      <label className="field">
+        Имя
+        <input
+          value={asset.name}
+          disabled={disabled}
+          aria-label={`${label}: имя`}
+          onChange={(event) => onChange({ name: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        Scope
+        <input
+          value={asset.scope}
+          disabled={disabled}
+          aria-label={`${label}: scope`}
+          onChange={(event) => onChange({ scope: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        Источник
+        <input
+          value={asset.source}
+          disabled={disabled}
+          aria-label={`${label}: источник`}
+          onChange={(event) => onChange({ source: event.target.value })}
+        />
+      </label>
+      <StatusSelect
+        value={asset.status_code}
+        disabled={disabled}
+        label={`${label}: provenance`}
+        onChange={(status_code) => onChange({ status_code })}
+      />
+    </>
+  );
+}
+
 function AssetEditor({
   title,
   assets,
@@ -247,38 +292,11 @@ function AssetEditor({
             <legend>
               {title} {index + 1}
             </legend>
-            <label className="field">
-              Имя
-              <input
-                value={asset.name}
-                disabled={disabled}
-                aria-label={`${title} ${index + 1}: имя`}
-                onChange={(event) => replace(index, { name: event.target.value })}
-              />
-            </label>
-            <label className="field">
-              Scope
-              <input
-                value={asset.scope}
-                disabled={disabled}
-                aria-label={`${title} ${index + 1}: scope`}
-                onChange={(event) => replace(index, { scope: event.target.value })}
-              />
-            </label>
-            <label className="field">
-              Источник
-              <input
-                value={asset.source}
-                disabled={disabled}
-                aria-label={`${title} ${index + 1}: источник`}
-                onChange={(event) => replace(index, { source: event.target.value })}
-              />
-            </label>
-            <StatusSelect
-              value={asset.status_code}
+            <AssetInputs
+              asset={asset}
+              label={`${title} ${index + 1}`}
               disabled={disabled}
-              label={`${title} ${index + 1}: provenance`}
-              onChange={(status_code) => replace(index, { status_code })}
+              onChange={(patch) => replace(index, patch)}
             />
             <button
               type="button"
@@ -327,38 +345,11 @@ function FieldEditor({
         {fields.map((field, index) => (
           <fieldset key={index} className="pir-editor__row">
             <legend>Поле {index + 1}</legend>
-            <label className="field">
-              Имя
-              <input
-                value={field.name}
-                disabled={disabled}
-                aria-label={`Поле ${index + 1}: имя`}
-                onChange={(event) => replace(index, { name: event.target.value })}
-              />
-            </label>
-            <label className="field">
-              Scope
-              <input
-                value={field.scope}
-                disabled={disabled}
-                aria-label={`Поле ${index + 1}: scope`}
-                onChange={(event) => replace(index, { scope: event.target.value })}
-              />
-            </label>
-            <label className="field">
-              Источник
-              <input
-                value={field.source}
-                disabled={disabled}
-                aria-label={`Поле ${index + 1}: источник`}
-                onChange={(event) => replace(index, { source: event.target.value })}
-              />
-            </label>
-            <StatusSelect
-              value={field.status_code}
+            <AssetInputs
+              asset={field}
+              label={`Поле ${index + 1}`}
               disabled={disabled}
-              label={`Поле ${index + 1}: provenance`}
-              onChange={(status_code) => replace(index, { status_code })}
+              onChange={(patch) => replace(index, patch)}
             />
             <label className="field">
               Пробел
