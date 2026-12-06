@@ -14,8 +14,6 @@ from app.core.db import Base
 
 
 class PirRevision(Base):
-    """Immutable version of an organization's priority intelligence requirements."""
-
     __tablename__ = "pir_revisions"
     __table_args__ = (
         UniqueConstraint("customer_id", "revision_no", name="uq_pir_revisions_no"),
