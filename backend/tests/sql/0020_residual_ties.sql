@@ -1,0 +1,177 @@
+-- Non-vacuity probes for migration 0020 (run as cyberjab_app, never migrator).
+--
+-- On 0019 the negative probes below succeed and the positive controls also
+-- succeed, which is the hole. On 0020 every negative fails with SQLSTATE 42501
+-- while the controls still succeed, so the refusal is the new ownership check,
+-- not "everything is forbidden". Every probe runs inside a transaction that is
+-- rolled back, so no data is written and immutable rows are never touched.
+--
+-- Fixtures: 0018_pointer_ties_seed.sql then 0020_residual_ties_seed.sql.
+--
+-- Usage:
+--   psql "$APP_URL" -f backend/tests/sql/0020_residual_ties.sql
+
+\set ON_ERROR_STOP off
+\set failed false
+
+\echo '== 0020 residual tie probes: approvals (S1) =='
+
+SELECT (current_user = 'cyberjab_app') AS ok \gset
+\if :ok
+  \echo 'PASS role: running as cyberjab_app'
+\else
+  \echo 'FAIL role: this probe must run as cyberjab_app, not' :USER
+  \set failed true
+\endif
+
+-- Expectations:
+--   tenant A = ...0180a1, tenant B = ...0180b1
+--   profile_rev_a = ...0185a1 (rev 1, digest repeat('p',64))
+--   pir_rev_a = ...0186a1 (rev 1, digest repeat('r',64))
+--   pir_rev_b = ...0186b1 (rev 1, digest repeat('s',64))
+--   inventory_rev_a = ...0187a1 (rev 1, digest repeat('t',64))
+--   approver_a = ...0195a1
+
+-- 1a. entity_type 'pir' naming the profile revision of the same tenant: the
+--     0012 policy accepted it and _states() marked the profile revision active.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a1',
+  '00000000-0000-4000-8000-0000000180a1', 'pir',
+  '00000000-0000-4000-8000-0000000185a1', 1, repeat('p', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 wrong entity type', 'probe-0020-1a');
+\set p1a_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p1a_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 1a: approval naming another entity type rejected (42501)'
+\else
+  \echo 'FAIL 1a: approval naming another entity type allowed (state=' :p1a_state ')'
+  \set failed true
+\endif
+
+-- 1b. Correct entity type, revision of another tenant.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a2',
+  '00000000-0000-4000-8000-0000000180a1', 'pir',
+  '00000000-0000-4000-8000-0000000186b1', 1, repeat('s', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 cross-tenant revision', 'probe-0020-1b');
+\set p1b_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p1b_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 1b: approval naming another tenant''s revision rejected (42501)'
+\else
+  \echo 'FAIL 1b: approval naming another tenant''s revision allowed (state=' :p1b_state ')'
+  \set failed true
+\endif
+
+-- 1c. Correct revision and tenant, forged content digest. The approval row's
+--     digest is what later readers surface, so it must equal the revision's.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a3',
+  '00000000-0000-4000-8000-0000000180a1', 'pir',
+  '00000000-0000-4000-8000-0000000186a1', 1, repeat('9', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 forged digest', 'probe-0020-1c');
+\set p1c_state :SQLSTATE
+ROLLBACK;
+SELECT (:'p1c_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 1c: approval with a forged content digest rejected (42501)'
+\else
+  \echo 'FAIL 1c: approval with a forged content digest allowed (state=' :p1c_state ')'
+  \set failed true
+\endif
+
+-- 1d. Control: the legal approve() shape for PIR.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a4',
+  '00000000-0000-4000-8000-0000000180a1', 'pir',
+  '00000000-0000-4000-8000-0000000186a1', 1, repeat('r', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 legal pir', 'probe-0020-1d');
+\set p1d_ok :ERROR
+\set p1d_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p1d_ok' = 'false' AND :'p1d_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 1d: legal PIR approval accepted (INSERT 0 1)'
+\else
+  \echo 'FAIL 1d: legal PIR approval was not accepted'
+  \set failed true
+\endif
+
+-- 1e. Control: the legal approve() shape for the profile.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a5',
+  '00000000-0000-4000-8000-0000000180a1', 'profile',
+  '00000000-0000-4000-8000-0000000185a1', 1, repeat('p', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 legal profile', 'probe-0020-1e');
+\set p1e_ok :ERROR
+\set p1e_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p1e_ok' = 'false' AND :'p1e_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 1e: legal profile approval accepted (INSERT 0 1)'
+\else
+  \echo 'FAIL 1e: legal profile approval was not accepted'
+  \set failed true
+\endif
+
+-- 1f. Control: the legal approve() shape for inventory.
+BEGIN;
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+INSERT INTO customers.revision_approvals (
+  id, customer_id, entity_type, revision_id, revision_no, content_digest,
+  decision, approver_id, rationale, correlation_id)
+VALUES (
+  '00000000-0000-4000-8000-0000000196a6',
+  '00000000-0000-4000-8000-0000000180a1', 'inventory',
+  '00000000-0000-4000-8000-0000000187a1', 1, repeat('t', 64),
+  'APPROVED', '00000000-0000-4000-8000-0000000195a1',
+  'probe 0020 legal inventory', 'probe-0020-1f');
+\set p1f_ok :ERROR
+\set p1f_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p1f_ok' = 'false' AND :'p1f_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 1f: legal inventory approval accepted (INSERT 0 1)'
+\else
+  \echo 'FAIL 1f: legal inventory approval was not accepted'
+  \set failed true
+\endif
+
+\if :failed
+  \set ON_ERROR_STOP on
+  DO $$ BEGIN RAISE EXCEPTION '0020 residual-tie checks FAILED'; END $$;
+\else
+  \echo 'ALL 0020 RESIDUAL-TIE CHECKS PASSED'
+\endif
