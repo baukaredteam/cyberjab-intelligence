@@ -22,7 +22,6 @@ def record(
     object_id: uuid.UUID,
     customer_id: uuid.UUID | None,
     revision_id: uuid.UUID | None = None,
-    attempted_customer_id: uuid.UUID | None = None,
     payload: dict[str, Any] | None = None,
 ) -> AuditEvent:
     """Append one audit event inside the caller's transaction."""
@@ -34,7 +33,6 @@ def record(
         object_id=object_id,
         revision_id=revision_id,
         customer_id=customer_id,
-        attempted_customer_id=attempted_customer_id,
         correlation_id=get_correlation_id() or "-",
         payload=payload,
     )

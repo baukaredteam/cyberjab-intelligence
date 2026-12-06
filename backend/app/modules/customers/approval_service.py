@@ -1,8 +1,7 @@
 """Customer knowledge revisions, derived approvals and structured diffs (M2-01).
 
-Only ``profile`` is registered in M2-01; PIR and inventory register their
-models in their own tickets. Approval state is always derived from the current
-revision and never written back to the immutable revision row.
+Approval state is always derived from the current revision and never written
+back to the immutable revision row.
 """
 
 from __future__ import annotations
@@ -388,7 +387,7 @@ def history(
     audit_rows = list(
         session.execute(
             text(
-                "SELECT e.id, e.occurred_at, e.action, e.object_type, e.revision_id, "
+                "SELECT e.id, e.occurred_at, e.action, e.revision_id, "
                 "u.email AS actor_email "
                 "FROM governance.audit_events e "
                 "LEFT JOIN identity.users u ON u.id = e.actor_id "
