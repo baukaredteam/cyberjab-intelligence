@@ -94,6 +94,28 @@ jobs:
           PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
             -f backend/tests/sql/0018_pointer_ties_cleanup.sql
           exit $status
+      - name: INSERT/mutable-parent ties (0021)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0018_pointer_ties_seed.sql
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0020_residual_ties_seed.sql
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0021_insert_parent_ties_seed.sql
+          status=0
+          PGPASSWORD=ci-app psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0021_insert_parent_ties.sql || status=$?
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0021_insert_parent_ties_cleanup.sql
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0020_residual_ties_cleanup.sql
+          PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0018_pointer_ties_cleanup.sql
+          exit $status
       - run: uv run --directory backend python scripts/seed.py
       - run: uv run --directory backend python scripts/import_fixtures.py
       - run: uv run --directory backend python scripts/recompute_relevance.py
