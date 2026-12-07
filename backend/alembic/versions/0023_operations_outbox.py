@@ -164,7 +164,6 @@ def upgrade() -> None:
     )
 
     # Same GUC gate as the 0002 scope helpers: NULL-safe, fixed search_path.
-    # The policies below reference it, so it must exist first.
     op.execute(
         """
         CREATE FUNCTION app.operator() RETURNS boolean
