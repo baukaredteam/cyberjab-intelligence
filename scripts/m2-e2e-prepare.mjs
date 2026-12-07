@@ -2,8 +2,8 @@
 /**
  * Rebuild the disposable test database for the M2-07 runtime gate.
  *
- * Migrates down/up from clean to head (0021), seeds identities and
- * organizations, imports the synthetic fixtures and recomputes relevance.
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0022), seeds identities
+ * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
 import { spawnSync } from "node:child_process";
@@ -19,6 +19,11 @@ const migratorUrl =
 const runtimeUrl =
   process.env.DATABASE_URL ??
   "postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_test";
+
+// The gate pins its own head so the check keeps meaning what it says when a
+// newer migration lands. T2 sets EXPECTED_HEAD explicitly; the default tracks
+// the current branch head (0022).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0022";
 
 const env = {
   ...process.env,
@@ -70,7 +75,10 @@ engine.dispose()
 const steps = [
   ["reset disposable data", ["run", "python", "-c", resetScript]],
   ["alembic downgrade base", ["run", "alembic", "downgrade", "base"]],
-  ["alembic upgrade head", ["run", "alembic", "upgrade", "head"]],
+  [
+    `alembic upgrade ${expectedHead}`,
+    ["run", "alembic", "upgrade", expectedHead],
+  ],
   ["seed", ["run", "python", "scripts/seed.py"]],
   ["import fixtures", ["run", "python", "scripts/import_fixtures.py"]],
   ["recompute relevance", ["run", "python", "scripts/recompute_relevance.py"]],
@@ -111,9 +119,9 @@ if (current.status !== 0) {
 }
 const revisionLine = current.stdout.trim().split(/\r?\n/).at(-1) ?? "";
 process.stdout.write(`${revisionLine}\n`);
-if (!revisionLine.startsWith("0021")) {
-  console.error(`expected head revision 0021, got: ${revisionLine}`);
+if (!revisionLine.startsWith(expectedHead)) {
+  console.error(`expected head revision ${expectedHead}, got: ${revisionLine}`);
   process.exit(1);
 }
 
-console.log("\nM2 test database prepared at head 0021.");
+console.log(`\nM2 test database prepared at head ${expectedHead}.`);
