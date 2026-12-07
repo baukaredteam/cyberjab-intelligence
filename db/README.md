@@ -2,7 +2,7 @@
 
 - Two new databases: `cyberjab_dev`, `cyberjab_test`.
 - Two new roles: `cyberjab_migrator` (schema owner, migrations only), `cyberjab_app` (runtime; no superuser, no `BYPASSRLS`, owns nothing).
-- Schemas: `identity`, `customers`, `intelligence`, `relevance`, `analysis`, `review`, `products`, `governance`, `app` (helper functions).
+- Schemas: `identity`, `customers`, `intelligence`, `relevance`, `analysis`, `review`, `products`, `governance`, `app` (helper functions), `operations` (operator intake; created by migration 0023).
 - The PostgreSQL administrator account is used **once** for provisioning. The application never connects as a superuser.
 - Existing databases are not modified: the script only creates new roles/databases/schemas and grants privileges on them.
 
@@ -38,6 +38,8 @@ Provisioning grants the runtime role **SELECT only** on tables and `USAGE, SELEC
 | `review.review_decisions` | SELECT, INSERT |
 | all `*_revisions`, `match_reasons`, `hypothesis_evidence` | SELECT, INSERT |
 | mutable workflow tables (`analyses`, `hypotheses`, `products`, current `matches`) | SELECT, INSERT, UPDATE as required by the state machine |
+| `operations.ingestion_jobs`, `operations.adapter_calls`, `operations.outbox_events` | SELECT, INSERT, UPDATE (no DELETE; RLS requires `app.operator()`) |
+| `operations.commit_report_revision(...)` | EXECUTE (SECURITY DEFINER; the only runtime write path into `intelligence.*`) |
 | `alembic_version` | none |
 | sequences | USAGE, SELECT |
 

@@ -155,7 +155,6 @@ Backend and frontend were stopped and restarted against the same PostgreSQL data
 | P3-1 | P3 | `.\scripts\test.ps1 -DbTests -E2E` ran pytest and Playwright against the same non-reset database. The M2-01/06 tests leave an approved R2/B analysis; M1's negative self-approval step then receives it from `POST /analyses` and the reviewer edit returns 403 (`m1-runtime.spec.ts:376-420`). This is the same isolation class as M1-07 P3-1 and is not caused by the M2-07 files. | **Resolved in `69eb505`**: the gate now rebuilds the disposable database before pytest (`import_fixtures` also needs the baseline) and again before Playwright. Both specs are unchanged. |
 | P3-2 | P3 | The DEV identity switcher has no `CUSTOMER_STEWARD` key. The E2E maps only the browser analyst header to the seeded steward and uses a fresh reviewer tab; API role checks are unchanged. | Test adapter; no production code change in M2-07. |
 | P3-3 | P3 | The Feature Map lives outside the repository in the handoff packet and is updated there, not in the commit. | `cyberjab-m0-handoff/m0-packet/feature-map.md` |
-| P3-4 | P3 | `scripts/test.ps1` now depends on `scripts/m2-e2e-prepare.mjs`, which asserts that `alembic current` starts with `0021`. The next migration makes the gate red until that assertion is updated. | Acceptable on this branch (base `m2` is at `0021`); update the expected head in the same change that adds the next migration. |
 
 ## Not verified
 

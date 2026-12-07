@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M2-07 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0022), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0023), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -21,9 +21,9 @@ const runtimeUrl =
   "postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_test";
 
 // The gate pins its own head so the check keeps meaning what it says when a
-// newer migration lands. T2 sets EXPECTED_HEAD explicitly; the default tracks
-// the current branch head (0022).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0022";
+// newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
+// tracks the current branch head (0023).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0023";
 
 const env = {
   ...process.env,

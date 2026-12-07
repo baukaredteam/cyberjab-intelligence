@@ -69,7 +69,7 @@ def assert_unprivileged_runtime_role(engine: Engine) -> None:
                 "SELECT count(*) FROM pg_class c "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
                 "WHERE n.nspname IN ('identity','customers','intelligence','relevance',"
-                "'analysis','review','products','governance') "
+                "'analysis','review','products','governance','operations') "
                 "AND pg_get_userbyid(c.relowner) = current_user"
             )
         ).scalar_one()
