@@ -168,6 +168,14 @@ jobs:
           PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
             -f backend/tests/sql/0024_budget_probe_cleanup.sql
           exit $status
+      - name: Budget account column grant (0025)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          PGPASSWORD=ci-app psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0025_budget_grant_probe.sql
       - run: uv run --directory backend python scripts/seed.py
       - run: uv run --directory backend python scripts/import_fixtures.py
       - run: uv run --directory backend python scripts/recompute_relevance.py

@@ -1,0 +1,11 @@
+{
+  "generated_at": "2026-12-07T23:55:16.930Z",
+  "terms_loaded": 5,
+  "targets": [
+    "contracts\\analyst\\openapi.json"
+  ],
+  "missing_targets": [],
+  "files_scanned": 1,
+  "total_hits": 0,
+  "hits": []
+}

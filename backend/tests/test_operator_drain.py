@@ -450,6 +450,7 @@ def test_post_race_commit_is_finalized_without_a_second_revision_or_audit(
     assert body["status"] == "SUCCEEDED"
     job_id = uuid.UUID(body["job_id"])
     revision_id = uuid.UUID(body["result_revision_id"])
+    _, expected_digest = _report("R1")
 
     with migrator_engine.begin() as connection:
         connection.execute(
@@ -457,10 +458,11 @@ def test_post_race_commit_is_finalized_without_a_second_revision_or_audit(
                 "UPDATE operations.ingestion_jobs "
                 "SET status = 'NEEDS_RECONCILIATION', "
                 "error_category = 'AMBIGUOUS_RESULT', "
-                "result_revision_id = NULL, finished_at = now() "
+                "result_revision_id = NULL, finished_at = now(), "
+                "dedupe_key = :provisional "
                 "WHERE id = :id"
             ),
-            {"id": job_id},
+            {"id": job_id, "provisional": "f" * 64},
         )
 
     revisions_before = _scalar(
@@ -484,6 +486,14 @@ def test_post_race_commit_is_finalized_without_a_second_revision_or_audit(
     assert job["status"] == "SUCCEEDED"
     assert job["error_category"] is None
     assert job["result_revision_id"] == revision_id
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT dedupe_key FROM operations.ingestion_jobs WHERE id = :id",
+            id=job_id,
+        )
+        == expected_digest
+    )
     call_id = _scalar(
         migrator_engine,
         "SELECT id FROM operations.adapter_calls WHERE job_id = :id",

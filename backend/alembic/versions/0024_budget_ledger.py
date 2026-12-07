@@ -140,11 +140,12 @@ def upgrade() -> None:
             "WITH CHECK (app.operator())"
         )
 
-    # The account counter is mutable, but only `used_units`: the runtime role
-    # must not be able to raise its own ceiling. The ledger is insert-only.
-    op.execute("GRANT SELECT ON operations.budget_accounts TO cyberjab_app")
+    # The account counter is mutable; the ledger is not. No DELETE anywhere.
+    # 0025 narrows the account UPDATE to the used_units column; keeping this
+    # original grant here makes 0024 unchanged for databases that already ran it.
     op.execute(
-        "GRANT UPDATE (used_units) ON operations.budget_accounts TO cyberjab_app"
+        "GRANT SELECT, INSERT, UPDATE ON operations.budget_accounts "
+        "TO cyberjab_app"
     )
     op.execute(
         "GRANT SELECT, INSERT ON operations.budget_ledger_entries TO cyberjab_app"

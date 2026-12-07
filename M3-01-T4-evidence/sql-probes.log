@@ -911,3 +911,19 @@ DELETE 1
 (1 row)
 
 EXIT 0  cyberjab_migrator  0024_budget_probe_cleanup.sql
+== 0025 budget column-grant probes ==
+PASS role: running as cyberjab_app
+PASS 1: budget_accounts grant is SELECT + UPDATE(used_units)
+BEGIN
+SET
+psql:<sql>:46: ERROR:  permission denied for table budget_accounts
+ROLLBACK
+PASS 2: app cannot raise limit_units (42501)
+BEGIN
+SET
+UPDATE 1
+ROLLBACK
+PASS 3: app may move used_units through the column grant
+PASS 4: budget ledger stays append-only
+ALL 0025 BUDGET-GRANT CHECKS PASSED
+EXIT 0  cyberjab_app  0025_budget_grant_probe.sql

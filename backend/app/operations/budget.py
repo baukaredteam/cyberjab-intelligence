@@ -39,6 +39,10 @@ _RESERVATION = text(
     "FROM operations.budget_ledger_entries "
     "WHERE id = :id AND reason = 'RESERVATION'"
 )
+_REVERSED_ATTEMPT = text(
+    "SELECT 1 FROM operations.budget_ledger_entries "
+    "WHERE adapter_call_id = :call_id AND reason = 'REVERSAL' LIMIT 1"
+)
 _REVERSED_JOB = text(
     "SELECT 1 FROM operations.budget_ledger_entries "
     "WHERE job_id = :job_id AND reason = 'REVERSAL' LIMIT 1"
@@ -145,10 +149,17 @@ def release(
     )
     if reservation is None:
         raise RuntimeError(f"unknown budget reservation {reservation_id}")
+    call_id = reservation["adapter_call_id"]
     job_id = reservation["job_id"]
-    if job_id is not None and session.execute(
+    if call_id is not None:
+        if session.execute(
+            _REVERSED_ATTEMPT, {"call_id": call_id}
+        ).scalar_one_or_none():
+            return False
+    elif job_id is not None and session.execute(
         _REVERSED_JOB, {"job_id": job_id}
     ).scalar_one_or_none():
+        # Legacy/reservation rows without a call id still use the job key.
         return False
 
     account = session.execute(_LOCK_ACCOUNT, {"scope": SCOPE_KEY}).mappings().one()

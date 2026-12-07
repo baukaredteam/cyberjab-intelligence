@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0024"
+HEAD_REVISION = "0025"
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +42,10 @@ def migrator_engine() -> Iterator[Engine]:
 
 
 def _alembic(
-    *arguments: str, waiver: bool = False, budget_waiver: bool = False
+    *arguments: str,
+    waiver: bool = False,
+    budget_waiver: bool = False,
+    security_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
@@ -53,6 +56,8 @@ def _alembic(
         flags.append("-c app.allow_pending_job_drop=true")
     if budget_waiver:
         flags.append("-c app.allow_budget_history_drop=true")
+    if security_waiver:
+        flags.append("-c app.allow_security_regression=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
@@ -77,12 +82,14 @@ def _version(engine: Engine) -> str:
 def _ensure_guard_revision(engine: Engine) -> None:
     """Stand exactly on 0023 so `downgrade -1` exercises its guard.
 
-    Head is 0024 since T4; downgrading one step from head would exercise 0024's
-    own guard instead. This moves 0024 -> 0023 first with the explicit budget
-    waiver (the budget tables are recreated by the next upgrade) and then
-    asserts the guard revision.
+    Head is 0025; this moves 0025 -> 0024 with the security waiver, then
+    0024 -> 0023 with the explicit budget waiver (the budget tables are recreated
+    by the next upgrade), and finally asserts the 0023 guard revision.
     """
     if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", "0024", security_waiver=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    if _version(engine) == "0024":
         result = _alembic("downgrade", GUARD_REVISION, budget_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
     elif _version(engine) not in {GUARD_REVISION, "0022"}:

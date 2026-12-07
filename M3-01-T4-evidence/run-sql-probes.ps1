@@ -69,4 +69,7 @@ Invoke-Sql cyberjab_migrator '0024_budget_probe_seed.sql'
 Invoke-Sql cyberjab_app '0024_budget_probe.sql'
 Invoke-Sql cyberjab_migrator '0024_budget_probe_cleanup.sql'
 
+Write-Host '=== 0025 ==='
+Invoke-Sql cyberjab_app '0025_budget_grant_probe.sql'
+
 Write-Host 'ALL SQL PROBES PASSED'

@@ -180,6 +180,51 @@ def test_retry_after_adapter_refusal_uses_a_new_reservation(
     assert _retry_audits(migrator_engine, job_id) == 1
 
 
+def test_two_failed_retries_return_every_reservation(
+    migrator_engine: Engine,
+) -> None:
+    """P1-1: REVERSAL is per adapter_call, not per job."""
+    with _app_with_port(_FailingPort()) as failing:
+        initial = _post(failing, "R1")
+        assert initial.status_code == 503
+        job_id = _scalar(
+            migrator_engine,
+            "SELECT id FROM operations.ingestion_jobs "
+            "WHERE idempotency_key = 'mock-intake:R1'",
+        )
+        first_retry = _retry(failing, str(job_id))
+        second_retry = _retry(failing, str(job_id))
+
+    assert first_retry.status_code == second_retry.status_code == 503
+    assert _job(migrator_engine, job_id)["status"] == "FAILED"
+    assert _used(migrator_engine) == 0
+    assert _ledger(migrator_engine) == {
+        "total": 0,
+        "reservations": 3,
+        "reversals": 3,
+        "commits": 0,
+    }
+    calls = _one(
+        migrator_engine,
+        "SELECT count(*) AS total, "
+        "count(*) FILTER (WHERE status = 'FAILED') AS failed, "
+        "coalesce(sum(invoke_count), 0) AS invoked "
+        "FROM operations.adapter_calls WHERE job_id = :id",
+        id=job_id,
+    )
+    assert (calls["total"], calls["failed"], calls["invoked"]) == (3, 3, 0)
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT count(*) FROM intelligence.report_revisions rr "
+            "JOIN intelligence.reports r ON r.id = rr.report_id "
+            "WHERE r.source_key = 'mock-intake:R1'",
+        )
+        == 0
+    )
+    assert _retry_audits(migrator_engine, job_id) == 2
+
+
 def test_retry_on_a_succeeded_job_is_a_conflict(migrator_engine: Engine) -> None:
     port = _CountingPort()
     with _app_with_port(port) as client:

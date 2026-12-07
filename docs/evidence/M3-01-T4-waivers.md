@@ -56,12 +56,17 @@ entry so `sum(delta_units) = used_units` still holds; a reserved job keeps its
 
 | Item | Status |
 | --- | --- |
+| P1-1 REVERSAL skipped on retries | **closed**: `release()` guards per `adapter_call_id`, fallback to `job_id` only for legacy rows; two failed retries → `used=0`, `reservations=3`, `reversals=3` |
 | P2-1 FAILED locks the document key | **closed**: explicit `POST /ingestions/{job_id}/retry` for the four safe categories; new reservation, new call, retry audit; `NEEDS_RECONCILIATION` stays on drain |
 | P2-2 reconciliation has no audit | **closed**: reconciliation writes `MOCK_INGESTION_COMMIT` with actor, revision and drain correlation; post-race recovery does not duplicate it |
 | P2-3 unguarded 0024 downgrade | **closed**: blocked by `used_units > 0` or any ledger row; `app.allow_budget_history_drop=true` waiver |
 | P2-4 post-race stuck job | **closed**: a SUCCEEDED call / existing revision is finalized idempotently without a second helper call or audit |
-| P3-1 self-raisable limit | **closed**: only `UPDATE (used_units)` is granted; `limit_units` is migrator-only |
+| P3-1 self-raisable limit | **closed**: idempotent 0025 revokes table `INSERT/UPDATE` and grants only `UPDATE (used_units)`; `limit_units` is migrator-only even on a database already at 0024 |
 | P3-2 drain starvation | **closed**: candidates require an outbox payload and skip `INVALID_PAYLOAD` rows |
+| P3-3 post-race job digest | **closed**: `_finish_recovered_commit` writes the payload digest to `job.dedupe_key` |
+| P3-4 old-FAILED rename | **closed**: the rename was removed; the retry provisional digest already carries a nonce, so history is not rewritten |
+| Dead-end: `NEEDS_RECONCILIATION` without payload | **documented limitation**: such a job cannot be reconciled or retried (409); a human/owner must decide, because the paid call may already have happened. Drain intentionally does not guess. |
+| Dead-end: `NEEDS_RECONCILIATION` + `INVALID_PAYLOAD` | **documented limitation**: excluded from candidates and not retryable; payload schema changes need an owner decision, not an automatic second paid call. |
 | P3-3 machine-specific evidence | **sanitized**: no username/hostname/absolute worktree paths remain in committed logs/scripts |
 | P3-4 broken waiver link | **closed**: the bogus `ARCHITECTURE.md:124` reference is removed |
 | P3-5 operator denylist in CI | **closed**: `contracts/operator/openapi.json` is in the CI denylist target with `--require-all` |

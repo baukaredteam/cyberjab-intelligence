@@ -341,7 +341,9 @@ def _reconcile(
             session, job_id=job_id, adapter_call_id=call["id"]
         ):
             return "BUDGET_EXHAUSTED"
-        _finish_recovered_commit(session, job_id=job_id, revision_id=revision_id)
+        _finish_recovered_commit(
+            session, job_id=job_id, revision_id=revision_id, digest=digest
+        )
         return None
 
     if call is None or str(call["status"]) != "RESERVED":
@@ -354,7 +356,10 @@ def _reconcile(
         ):
             return "BUDGET_EXHAUSTED"
         _finish_recovered_commit(
-            session, job_id=job_id, revision_id=job["result_revision_id"]
+            session,
+            job_id=job_id,
+            revision_id=job["result_revision_id"],
+            digest=digest,
         )
         return None
 
@@ -389,7 +394,9 @@ def _reconcile(
         ),
         {"revision_id": revision_id, "digest": digest, "call_id": call["id"]},
     )
-    _finish_recovered_commit(session, job_id=job_id, revision_id=revision_id)
+    _finish_recovered_commit(
+        session, job_id=job_id, revision_id=revision_id, digest=digest
+    )
     record_operator_audit(
         session,
         identity=identity,
@@ -407,17 +414,21 @@ def _reconcile(
 
 
 def _finish_recovered_commit(
-    session: Session, *, job_id: uuid.UUID, revision_id: uuid.UUID
+    session: Session,
+    *,
+    job_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    digest: str,
 ) -> None:
     """Close a job whose revision is already committed; never write a revision."""
     session.execute(
         text(
             "UPDATE operations.ingestion_jobs "
             "SET status = 'SUCCEEDED', result_revision_id = :revision_id, "
-            "error_category = NULL, finished_at = now() "
+            "dedupe_key = :digest, error_category = NULL, finished_at = now() "
             "WHERE id = :job_id AND status = 'NEEDS_RECONCILIATION'"
         ),
-        {"revision_id": revision_id, "job_id": job_id},
+        {"revision_id": revision_id, "digest": digest, "job_id": job_id},
     )
     session.execute(
         text(

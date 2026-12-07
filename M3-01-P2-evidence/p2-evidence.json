@@ -2,15 +2,15 @@
   "p2_1_retry": {
     "first": "SUCCEEDED",
     "before_retry": {
-      "job_id": "74b6bf4d-fc3b-4cce-8bc1-bf7931ed19d5",
+      "job_id": "bd80f86b-fb6f-42a2-8a32-09daf5a9e7a4",
       "status": "FAILED",
       "result_revision_id": null,
       "error_category": "BUDGET_EXHAUSTED"
     },
     "after_retry": {
-      "job_id": "74b6bf4d-fc3b-4cce-8bc1-bf7931ed19d5",
+      "job_id": "bd80f86b-fb6f-42a2-8a32-09daf5a9e7a4",
       "status": "SUCCEEDED",
-      "result_revision_id": "5676000c-d182-4fc4-b83e-b6ea963b4c6a",
+      "result_revision_id": "8a2f4943-8e3a-43c0-9fd3-d1aa9fc59a31",
       "error_category": null
     },
     "used_units": 2,
@@ -28,6 +28,27 @@
     },
     "retry_audit_rows": 1
   },
+  "p1_two_failed_retries": {
+    "statuses": [
+      503,
+      503,
+      503
+    ],
+    "used_units": 0,
+    "ledger": {
+      "total": 0,
+      "reservations": 3,
+      "reversals": 3,
+      "commits": 0
+    },
+    "calls": {
+      "total": 3,
+      "failed": 3,
+      "invoked": 0
+    },
+    "revisions": 0,
+    "retry_audit_rows": 2
+  },
   "p2_2_reconcile_audit": {
     "first_drain": {
       "processed": 1,
@@ -44,12 +65,12 @@
     "job": {
       "status": "SUCCEEDED",
       "error_category": null,
-      "result_revision_id": "34f84f43-4e98-4c53-9e07-3f4652507364"
+      "result_revision_id": "9a4c15d2-81b5-4f3f-8a12-3ca9ee728772"
     },
     "revisions": 1,
     "audit_rows": 1,
     "audit_actor": "b0d4eb45-ab96-5882-8dab-1aaf93c0a6c7",
-    "audit_revision": "34f84f43-4e98-4c53-9e07-3f4652507364",
+    "audit_revision": "9a4c15d2-81b5-4f3f-8a12-3ca9ee728772",
     "audit_correlation": "p2-audit-correlation",
     "audit_payload": {
       "dedupe_key": "44599e82407804f7ea8b76a4ddaffc8d4553c11d64485bffd204baa15648f8eb",
@@ -60,6 +81,7 @@
     "invoke_count": 0
   },
   "p2_3_downgrade_guard": {
+    "down_to_guard_exit": 0,
     "refused_exit": 1,
     "refused_message": true,
     "refused_version": "0024",
@@ -67,7 +89,7 @@
     "waived_exit": 0,
     "waived_version": "0023",
     "upgrade_exit": 0,
-    "restored_version": "0024",
+    "restored_version": "0025",
     "restored_used_units": 0
   },
   "p2_4_post_race": {
@@ -80,9 +102,11 @@
     "job": {
       "status": "SUCCEEDED",
       "error_category": null,
-      "result_revision_id": "cabf0cf5-b8d5-42f0-bc51-8336c3c25f5c"
+      "result_revision_id": "54da3d0e-3553-419d-8a13-3407aab35155"
     },
-    "expected_revision": "cabf0cf5-b8d5-42f0-bc51-8336c3c25f5c",
+    "job_dedupe_after": "2dcd2e17dfac3548f56b845b596259bfad390604fe6b0e8f715b7c6466dcdf2f",
+    "expected_digest": "2dcd2e17dfac3548f56b845b596259bfad390604fe6b0e8f715b7c6466dcdf2f",
+    "expected_revision": "54da3d0e-3553-419d-8a13-3407aab35155",
     "revisions_before": 1,
     "revisions_after": 1,
     "audits_before": 1,

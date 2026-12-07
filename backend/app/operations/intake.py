@@ -292,17 +292,6 @@ def _reopen_failed(
             ),
             {"dedupe": provisional, "job_id": job_id},
         )
-        # The old FAILED calls must stay as history, but they may hold the live
-        # unique (adapter_key, dedupe_key) value. Namespace their key so the new
-        # attempt can take the real digest in TX1.
-        session.execute(
-            text(
-                "UPDATE operations.adapter_calls "
-                "SET dedupe_key = 'failed:' || id::text "
-                "WHERE job_id = :job_id AND status = 'FAILED'"
-            ),
-            {"job_id": job_id},
-        )
         session.execute(
             text(
                 "INSERT INTO operations.adapter_calls "

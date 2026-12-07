@@ -16,6 +16,8 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
+GUARD_REVISION = "0024"
+HEAD_REVISION = "0025"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -30,13 +32,20 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, security_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_budget_history_drop=true"
+        flags.append("-c app.allow_budget_history_drop=true")
+    if security_waiver:
+        flags.append("-c app.allow_security_regression=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -57,10 +66,19 @@ def _version(engine: Engine) -> str:
 
 
 def _ensure_head(engine: Engine) -> None:
-    if _version(engine) != "0024":
+    if _version(engine) != HEAD_REVISION:
         result = _alembic("upgrade", "head")
         assert result.returncode == 0, result.stdout + result.stderr
-    assert _version(engine) == "0024"
+    assert _version(engine) == HEAD_REVISION
+
+
+def _ensure_guard_revision(engine: Engine) -> None:
+    """Stand on 0024 so `downgrade -1` exercises the 0024 guard, not 0025."""
+    _ensure_head(engine)
+    if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", GUARD_REVISION, security_waiver=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == GUARD_REVISION
 
 
 def _seed_spend(engine: Engine, *, used: int, ledger_rows: int) -> uuid.UUID:
@@ -105,14 +123,14 @@ def _table_exists(engine: Engine) -> bool:
 
 
 def _guard(engine: Engine, *, used: int, ledger_rows: int) -> None:
-    _ensure_head(engine)
+    _ensure_guard_revision(engine)
     account_id = _seed_spend(engine, used=used, ledger_rows=ledger_rows)
     try:
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(engine) == "0024"
+        assert _version(engine) == GUARD_REVISION
         assert _table_exists(engine)
         with engine.connect() as connection:
             assert (
@@ -141,10 +159,10 @@ def _guard(engine: Engine, *, used: int, ledger_rows: int) -> None:
         assert _version(engine) == "0023"
         assert not _table_exists(engine)
     finally:
-        if _version(engine) != "0024":
+        if _version(engine) != HEAD_REVISION:
             upgraded = _alembic("upgrade", "head")
             assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert _version(engine) == "0024"
+    assert _version(engine) == HEAD_REVISION
     with engine.connect() as connection:
         assert (
             connection.execute(

@@ -1,0 +1,7 @@
+﻿== M3-01 P1/P2-fix full gate ==
+alembic current: 0025 (head)
+pytest: 281 passed
+vitest: 43 passed
+playwright: 2 passed
+All requested test suites passed.
+exit: 0

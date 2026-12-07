@@ -30,13 +30,14 @@ from tests.test_operator_budget import (  # noqa: E402
     SCOPE,
     _app_with_port,
     _CountingPort,
+    _FailingPort,
     _ledger,
     _one,
     _reset,
     _scalar,
     _used,
 )
-from tests.test_operator_drain import _call, _job, _seed_crash  # noqa: E402
+from tests.test_operator_drain import _call, _job, _report, _seed_crash  # noqa: E402
 
 BACKEND_DIR = BACKEND
 
@@ -45,12 +46,19 @@ def _scalar_str(engine, sql: str, **params: object) -> str:
     return str(_scalar(engine, sql, **params))
 
 
-def _alembic(*args: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *args: str, waiver: bool = False, security_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = str(MIGRATOR_URL)
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_budget_history_drop=true"
+        flags.append("-c app.allow_budget_history_drop=true")
+    if security_waiver:
+        flags.append("-c app.allow_security_regression=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *args],
         cwd=BACKEND_DIR,
@@ -118,6 +126,54 @@ def main() -> None:
         "used_units": _used(migrator),
         "ledger": _ledger(migrator),
         "calls": dict(calls),
+        "retry_audit_rows": _scalar(
+            migrator,
+            "SELECT count(*) FROM governance.audit_events "
+            "WHERE object_id = :id AND action = 'OPERATOR_INGESTION_RETRY'",
+            id=job_id,
+        ),
+    }
+
+    # P1: two failed retries must reverse every attempt (per adapter_call).
+    _reset(migrator)
+    with _app_with_port(_FailingPort()) as failing:
+        initial_failure = failing.post(
+            f"{BASE}/ingestions", json={"document_key": "R1"}, headers=OPERATOR
+        )
+        job_id = _scalar(
+            migrator,
+            "SELECT id FROM operations.ingestion_jobs "
+            "WHERE idempotency_key = 'mock-intake:R1'",
+        )
+        first_retry = failing.post(
+            f"{BASE}/ingestions/{job_id}/retry", headers=OPERATOR
+        )
+        second_retry = failing.post(
+            f"{BASE}/ingestions/{job_id}/retry", headers=OPERATOR
+        )
+    calls = _one(
+        migrator,
+        "SELECT count(*) AS total, "
+        "count(*) FILTER (WHERE status = 'FAILED') AS failed, "
+        "coalesce(sum(invoke_count), 0) AS invoked "
+        "FROM operations.adapter_calls WHERE job_id = :id",
+        id=job_id,
+    )
+    evidence["p1_two_failed_retries"] = {
+        "statuses": [
+            initial_failure.status_code,
+            first_retry.status_code,
+            second_retry.status_code,
+        ],
+        "used_units": _used(migrator),
+        "ledger": _ledger(migrator),
+        "calls": dict(calls),
+        "revisions": _scalar(
+            migrator,
+            "SELECT count(*) FROM intelligence.report_revisions rr "
+            "JOIN intelligence.reports r ON r.id = rr.report_id "
+            "WHERE r.source_key = 'mock-intake:R1'",
+        ),
         "retry_audit_rows": _scalar(
             migrator,
             "SELECT count(*) FROM governance.audit_events "
@@ -202,6 +258,11 @@ def main() -> None:
             ),
             {"id": uuid.uuid4(), "account_id": account_id},
         )
+    # Head is 0025; move to 0024 with the 0025 security waiver first, so the
+    # next `downgrade -1` exercises the 0024 budget-history guard.
+    down_to_guard = _alembic(
+        "downgrade", "0024", security_waiver=True
+    )
     refused = _alembic("downgrade", "-1")
     refused_version = _version(migrator)
     refused_used = _scalar(
@@ -219,6 +280,7 @@ def main() -> None:
         scope=SCOPE,
     )
     evidence["p2_3_downgrade_guard"] = {
+        "down_to_guard_exit": down_to_guard.returncode,
         "refused_exit": refused.returncode,
         "refused_message": "budget history" in (refused.stdout + refused.stderr),
         "refused_version": refused_version,
@@ -247,16 +309,18 @@ def main() -> None:
         )
         job_id = uuid.UUID(created.json()["job_id"])
         revision_id = uuid.UUID(created.json()["result_revision_id"])
+        _, expected_digest = _report("R1")
         with migrator.begin() as connection:
             connection.execute(
                 text(
                     "UPDATE operations.ingestion_jobs "
                     "SET status = 'NEEDS_RECONCILIATION', "
                     "error_category = 'AMBIGUOUS_RESULT', "
-                    "result_revision_id = NULL, finished_at = now() "
+                    "result_revision_id = NULL, finished_at = now(), "
+                    "dedupe_key = :provisional "
                     "WHERE id = :id"
                 ),
-                {"id": job_id},
+                {"id": job_id, "provisional": "f" * 64},
             )
         revisions_before = _scalar(
             migrator,
@@ -281,6 +345,12 @@ def main() -> None:
     evidence["p2_4_post_race"] = {
         "drain": drained.json(),
         "job": dict(_job(migrator, job_id)),
+        "job_dedupe_after": _scalar(
+            migrator,
+            "SELECT dedupe_key FROM operations.ingestion_jobs WHERE id = :id",
+            id=job_id,
+        ),
+        "expected_digest": expected_digest,
         "expected_revision": str(revision_id),
         "revisions_before": revisions_before,
         "revisions_after": _scalar(
