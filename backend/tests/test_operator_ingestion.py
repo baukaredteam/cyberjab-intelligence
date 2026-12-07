@@ -139,9 +139,15 @@ def _one(engine: Engine, sql: str, **parameters: Any) -> Any:
     with engine.connect() as connection:
         return connection.execute(text(sql), parameters).mappings().one()
 
+
 def _scalar(engine: Engine, sql: str, **parameters: Any) -> Any:
     with engine.connect() as connection:
         return connection.execute(text(sql), parameters).scalar_one()
+
+
+def _rows(engine: Engine, sql: str, **parameters: Any) -> list[Any]:
+    with engine.connect() as connection:
+        return list(connection.execute(text(sql), parameters).all())
 
 
 def test_ingestion_commits_one_normalized_revision(
@@ -459,11 +465,6 @@ def test_malformed_document_is_rejected_without_a_job(migrator_engine: Engine) -
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION"
     assert _scalar(migrator_engine, "SELECT count(*) FROM operations.ingestion_jobs") == 0
-
-
-def _rows(engine: Engine, sql: str, **parameters: Any) -> list[Any]:
-    with engine.connect() as connection:
-        return list(connection.execute(text(sql), parameters).all())
 
 
 def test_audit_payload_never_contains_the_raw_document(migrator_engine: Engine) -> None:
