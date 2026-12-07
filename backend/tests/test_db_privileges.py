@@ -106,10 +106,6 @@ def _delete_synthetic_report(migrator_engine: Engine, source_key: str) -> None:
         )
 
 
-def _sqlstate(error: DBAPIError) -> str | None:
-    return getattr(error.orig, "sqlstate", None)
-
-
 def _commit_report_revision(
     engine: Engine, source_key: str, digest: str, title: str = "pytest 0023"
 ) -> str:
@@ -124,17 +120,9 @@ def _commit_report_revision(
         "geography": ["Kazakhstan"],
         "digest": digest,
     }
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        try:
-            connection.execute(text("SET LOCAL app.operator = 'true'"))
-            revision_id = connection.execute(
-                COMMIT_HELPER_SQL, parameters
-            ).scalar_one()
-        except Exception:
-            transaction.rollback()
-            raise
-        transaction.commit()
+    with engine.begin() as connection:
+        connection.execute(text("SET LOCAL app.operator = 'true'"))
+        revision_id = connection.execute(COMMIT_HELPER_SQL, parameters).scalar_one()
         return str(revision_id)
 
 
@@ -300,7 +288,7 @@ def test_operations_tables_require_the_operator_guc(
                     {"id": uuid4(), "dedupe": "b" * 64},
                 )
             connection.rollback()
-        assert _sqlstate(error.value) == "42501"
+        assert getattr(error.value.orig, "sqlstate", None) == "42501"
 
         with runtime_engine.connect() as connection:
             transaction = connection.begin()
