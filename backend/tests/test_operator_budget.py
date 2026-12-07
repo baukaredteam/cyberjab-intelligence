@@ -231,7 +231,7 @@ def _app_with_port(port: Any) -> TestClient:
 
 
 def test_reservation_commits_before_the_adapter_and_balances(
-    client: TestClient, migrator_engine: Engine
+    migrator_engine: Engine,
 ) -> None:
     port = _BlockingPort()
     with _app_with_port(port) as blocking_client, ThreadPoolExecutor(
