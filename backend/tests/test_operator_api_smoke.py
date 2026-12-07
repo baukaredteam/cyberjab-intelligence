@@ -26,6 +26,10 @@ from tests.conftest import build_settings
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
+    "/api/operator/v1/ingestions/drain",
+    "/api/operator/v1/jobs",
+    "/api/operator/v1/budget",
+    "/api/operator/v1/adapter-calls",
 }
 DOMAIN_FIELDS = {
     "source_key",
@@ -54,7 +58,7 @@ def test_factory_refuses_production_even_with_a_forged_settings_object() -> None
         create_operator_app(forged)
 
 
-def test_operator_app_exposes_only_the_two_named_paths() -> None:
+def test_operator_app_exposes_only_the_named_paths() -> None:
     app = create_operator_app(build_settings(enable_operator_api=True))
     assert set(app.openapi()["paths"]) == OPERATOR_PATHS
 

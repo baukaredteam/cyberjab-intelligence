@@ -1,6 +1,112 @@
 {
   "components": {
     "schemas": {
+      "AdapterCallView": {
+        "additionalProperties": false,
+        "description": "One adapter call as the operator may see it: state, count, category.",
+        "properties": {
+          "error_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "INVALID_PAYLOAD",
+                  "BUDGET_EXHAUSTED",
+                  "ADAPTER_UNAVAILABLE",
+                  "AMBIGUOUS_RESULT",
+                  "CONFIGURATION_ERROR"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Category"
+          },
+          "invoke_count": {
+            "title": "Invoke Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "RESERVED",
+              "SUCCEEDED",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "invoke_count",
+          "error_category"
+        ],
+        "title": "AdapterCallView",
+        "type": "object"
+      },
+      "BudgetView": {
+        "additionalProperties": false,
+        "description": "Abstract units for one UTC period; no currency, price or spend field.",
+        "properties": {
+          "limit_units": {
+            "title": "Limit Units",
+            "type": "integer"
+          },
+          "period_end": {
+            "format": "date-time",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date-time",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "used_units": {
+            "title": "Used Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end",
+          "limit_units",
+          "used_units"
+        ],
+        "title": "BudgetView",
+        "type": "object"
+      },
+      "DrainResult": {
+        "additionalProperties": false,
+        "description": "Counters from one explicit drain/reconciliation pass.",
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "processed",
+          "succeeded",
+          "failed",
+          "skipped"
+        ],
+        "title": "DrainResult",
+        "type": "object"
+      },
       "ErrorEnvelope": {
         "description": "The only error shape the analyst contract exposes.",
         "properties": {
@@ -36,7 +142,8 @@
                   "INVALID_PAYLOAD",
                   "BUDGET_EXHAUSTED",
                   "ADAPTER_UNAVAILABLE",
-                  "AMBIGUOUS_RESULT"
+                  "AMBIGUOUS_RESULT",
+                  "CONFIGURATION_ERROR"
                 ],
                 "type": "string"
               },
@@ -111,6 +218,171 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/operator/v1/adapter-calls": {
+      "get": {
+        "description": "Adapter state without provider name/protocol/internal ids.",
+        "operationId": "list_adapter_calls_api_operator_v1_adapter_calls_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdapterCallView"
+                  },
+                  "title": "Response List Adapter Calls Api Operator V1 Adapter Calls Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Adapter Calls",
+        "tags": [
+          "operator",
+          "operator"
+        ]
+      }
+    },
+    "/api/operator/v1/budget": {
+      "get": {
+        "description": "Read the current account; the period is UTC and the unit is abstract.",
+        "operationId": "get_budget_api_operator_v1_budget_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Budget",
+        "tags": [
+          "operator",
+          "operator"
+        ]
+      }
+    },
     "/api/operator/v1/ingestions": {
       "post": {
         "description": "Reserve, fetch, commit. A repeat returns the same durable job.",
@@ -198,6 +470,93 @@
           }
         },
         "summary": "Create Ingestion",
+        "tags": [
+          "operator",
+          "operator"
+        ]
+      }
+    },
+    "/api/operator/v1/ingestions/drain": {
+      "post": {
+        "description": "Process PENDING events and reconcile marked jobs; never the adapter.",
+        "operationId": "drain_api_operator_v1_ingestions_drain_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrainResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Drain",
         "tags": [
           "operator",
           "operator"
@@ -293,6 +652,108 @@
           }
         },
         "summary": "Get Ingestion",
+        "tags": [
+          "operator",
+          "operator"
+        ]
+      }
+    },
+    "/api/operator/v1/jobs": {
+      "get": {
+        "description": "Newest jobs first; the contract bounds the page to 50.",
+        "operationId": "list_jobs_api_operator_v1_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IngestionJobView"
+                  },
+                  "title": "Response List Jobs Api Operator V1 Jobs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Jobs",
         "tags": [
           "operator",
           "operator"

@@ -1,4 +1,9 @@
-"""ORM models for the 0023 durable-intake tables (RLS via `app.operator`)."""
+"""ORM models for the 0023/0024 durable-intake and budget tables.
+
+The runtime SQL in `intake.py`, `budget.py` and `drain.py` is explicit, but the
+read surfaces (`GET /jobs`, `/adapter-calls`, `/budget`) use these mappers so the
+column contract lives in one place and is exercised by the real process.
+"""
 
 from __future__ import annotations
 
@@ -61,3 +66,42 @@ class OutboxEvent(Base):
         DateTime(timezone=True), nullable=False
     )
     last_error_category: Mapped[str | None] = mapped_column(Text)
+
+
+class BudgetAccount(Base):
+    __tablename__ = "budget_accounts"
+    __table_args__ = {"schema": "operations"}  # noqa: RUF012 - SQLAlchemy table options
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(Text, nullable=False)
+    period_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    period_end: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    limit_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    used_units: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class BudgetLedgerEntry(Base):
+    __tablename__ = "budget_ledger_entries"
+    __table_args__ = {"schema": "operations"}  # noqa: RUF012 - SQLAlchemy table options
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("operations.budget_accounts.id"),
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("operations.ingestion_jobs.id")
+    )
+    adapter_call_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("operations.adapter_calls.id")
+    )
+    delta_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

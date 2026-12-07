@@ -29,6 +29,8 @@ pytestmark = pytest.mark.skipif(
 QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
+GUARD_REVISION = "0023"
+HEAD_REVISION = "0024"
 
 
 @pytest.fixture(scope="module")
@@ -65,11 +67,23 @@ def _version(engine: Engine) -> str:
         )
 
 
-def _ensure_head(engine: Engine) -> None:
-    if _version(engine) != "0023":
-        result = _alembic("upgrade", "head")
+def _ensure_guard_revision(engine: Engine) -> None:
+    """Stand exactly on 0023 so `downgrade -1` exercises its guard.
+
+    Head is 0024 since T4; downgrading one step from head would test 0024's
+    unguarded drop instead. This moves 0024 -> 0023 first (the budget tables are
+    recreated by the next upgrade) and then asserts the guard revision.
+    """
+    if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", GUARD_REVISION)
         assert result.returncode == 0, result.stdout + result.stderr
-    assert _version(engine) == "0023"
+    elif _version(engine) not in {GUARD_REVISION, "0022"}:
+        result = _alembic("upgrade", GUARD_REVISION)
+        assert result.returncode == 0, result.stdout + result.stderr
+    if _version(engine) == "0022":
+        result = _alembic("upgrade", GUARD_REVISION)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == GUARD_REVISION
 
 
 def _insert_job(engine: Engine, job_id: uuid.UUID, key: str, status: str) -> None:
@@ -102,7 +116,7 @@ def _job_exists(engine: Engine, job_id: uuid.UUID) -> bool:
 def test_queued_job_alone_blocks_downgrade_until_the_owner_waives(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _insert_job(
         migrator_engine, QUEUED_JOB, "0023-p2-1-queued-only", "QUEUED"
     )
@@ -113,7 +127,7 @@ def test_queued_job_alone_blocks_downgrade_until_the_owner_waives(
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == "0023"
+        assert _version(migrator_engine) == GUARD_REVISION
         assert _job_exists(migrator_engine, QUEUED_JOB), (
             "a refused downgrade must leave the job row and the schema intact"
         )
@@ -129,16 +143,16 @@ def test_queued_job_alone_blocks_downgrade_until_the_owner_waives(
                 is None
             )
     finally:
-        if _version(migrator_engine) != "0023":
+        if _version(migrator_engine) != HEAD_REVISION:
             upgraded = _alembic("upgrade", "head")
             assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert _version(migrator_engine) == "0023"
+    assert _version(migrator_engine) == HEAD_REVISION
 
 
 def test_needs_reconciliation_job_also_blocks_downgrade(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _insert_job(
         migrator_engine,
         RECONCILIATION_JOB,
@@ -150,7 +164,7 @@ def test_needs_reconciliation_job_also_blocks_downgrade(
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == "0023"
+        assert _version(migrator_engine) == GUARD_REVISION
         assert _job_exists(migrator_engine, RECONCILIATION_JOB)
     finally:
         with migrator_engine.begin() as connection:
@@ -158,3 +172,7 @@ def test_needs_reconciliation_job_also_blocks_downgrade(
                 text("DELETE FROM operations.ingestion_jobs WHERE id = :id"),
                 {"id": RECONCILIATION_JOB},
             )
+        if _version(migrator_engine) != HEAD_REVISION:
+            upgraded = _alembic("upgrade", "head")
+            assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert _version(migrator_engine) == HEAD_REVISION

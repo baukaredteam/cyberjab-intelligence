@@ -31,7 +31,7 @@ try {
         # A previous E2E run leaves edited profiles and analyses behind; the
         # fixture import only accepts the seeded baseline, so rebuild the
         # disposable database (migrate down/up, seed, fixtures, relevance).
-        node (Join-Path $RepoRoot 'scripts\m2-e2e-prepare.mjs')
+        node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
     }
     uv run pytest
@@ -45,7 +45,7 @@ try {
     if ($E2E) {
         # pytest approves analyses in the shared test database; the runtime gate
         # needs the seeded baseline, so rebuild the disposable database again.
-        node (Join-Path $RepoRoot 'scripts\m2-e2e-prepare.mjs')
+        node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "E2E database preparation failed with exit code $LASTEXITCODE" }
         pnpm playwright test
         if ($LASTEXITCODE -ne 0) { throw "Playwright failed with exit code $LASTEXITCODE" }

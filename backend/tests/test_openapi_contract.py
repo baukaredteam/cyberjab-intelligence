@@ -31,6 +31,10 @@ OPERATOR_ONLY_PROPERTIES = {
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
+    "/api/operator/v1/ingestions/drain",
+    "/api/operator/v1/jobs",
+    "/api/operator/v1/budget",
+    "/api/operator/v1/adapter-calls",
 }
 
 

@@ -73,6 +73,23 @@ def _clean_operator_state(migrator_engine: Engine) -> Iterator[None]:
 
 def _reset(engine: Engine) -> None:
     with engine.begin() as connection:
+        # 0024 owns the budget history and its FKs point at jobs/calls, so it
+        # must clear first. The T3 suite also runs on a 0024 head; the
+        # to_regclass guard keeps it readable on an older checkout.
+        if (
+            connection.execute(
+                text("SELECT to_regclass('operations.budget_ledger_entries')")
+            ).scalar_one()
+            is not None
+        ):
+            connection.execute(text("DELETE FROM operations.budget_ledger_entries"))
+            connection.execute(
+                text(
+                    "UPDATE operations.budget_accounts "
+                    "SET used_units = 0, limit_units = 1000 "
+                    "WHERE scope_key = 'mock-intelligence'"
+                )
+            )
         connection.execute(text("DELETE FROM operations.outbox_events"))
         connection.execute(text("DELETE FROM operations.adapter_calls"))
         connection.execute(text("DELETE FROM operations.ingestion_jobs"))
@@ -380,17 +397,31 @@ def test_get_job_and_unknown_job(client: TestClient) -> None:
 def test_operator_guc_does_not_leak_out_of_the_request(
     client: TestClient, migrator_engine: Engine
 ) -> None:
+    """P2-4: check the request pool, not a brand-new connection.
+
+    A fresh engine can never carry a GUC, so that probe was unfalsifiable. All
+    pooled connections are inspected instead: if a session-level SET leaked, it
+    would be visible here even when RLS still returns zero rows.
+    """
     assert _post(client, "R1").status_code == 202
-    assert RUNTIME_URL
-    runtime = create_engine(RUNTIME_URL)
+    engine = client.app.state.engine
+    assert engine is not None
+    connections = [engine.connect() for _ in range(5)]
     try:
-        with runtime.connect() as connection:
+        for connection in connections:
+            setting = connection.execute(
+                text("SELECT current_setting('app.operator', true)")
+            ).scalar_one()
             hidden = connection.execute(
                 text("SELECT count(*) FROM operations.ingestion_jobs")
             ).scalar_one()
+            assert setting in (None, "", "false"), (
+                "SET app.operator leaked onto a pooled connection"
+            )
+            assert hidden == 0, "RLS did not hide operations rows on the pool"
     finally:
-        runtime.dispose()
-    assert hidden == 0, "SET LOCAL app.operator leaked onto a pooled connection"
+        for connection in connections:
+            connection.close()
     assert _scalar(migrator_engine, "SELECT count(*) FROM operations.ingestion_jobs") == 1
 
 
@@ -446,6 +477,11 @@ def _app_with_port(port: Any) -> TestClient:
 
 
 def test_adapter_failure_is_a_category_not_a_raw_error(migrator_engine: Engine) -> None:
+    baseline = _scalar(
+        migrator_engine,
+        "SELECT used_units FROM operations.budget_accounts "
+        "WHERE scope_key = 'mock-intelligence'",
+    )
     with _app_with_port(_FailingPort()) as client:
         response = client.post(
             f"{BASE}/ingestions", json={"document_key": "R1"}, headers=OPERATOR
@@ -454,17 +490,67 @@ def test_adapter_failure_is_a_category_not_a_raw_error(migrator_engine: Engine) 
     body = response.json()
     assert body["code"] == "SERVICE_UNAVAILABLE"
     assert "secret upstream detail" not in response.text
-    assert _scalar(migrator_engine, "SELECT count(*) FROM operations.ingestion_jobs") == 0
+
+    job = _one(
+        migrator_engine,
+        "SELECT status, error_category FROM operations.ingestion_jobs "
+        "WHERE idempotency_key = 'mock-intake:R1'",
+    )
+    assert job["status"] == "FAILED"
+    assert job["error_category"] == "ADAPTER_UNAVAILABLE"
+    call = _one(
+        migrator_engine,
+        "SELECT status, invoke_count FROM operations.adapter_calls "
+        "WHERE job_id = (SELECT id FROM operations.ingestion_jobs "
+        "WHERE idempotency_key = 'mock-intake:R1')",
+    )
+    assert call["status"] == "FAILED"
+    assert call["invoke_count"] == 0
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT used_units FROM operations.budget_accounts "
+            "WHERE scope_key = 'mock-intelligence'",
+        )
+        == baseline
+    )
+    ledger = _one(
+        migrator_engine,
+        "SELECT count(*) FILTER (WHERE reason = 'RESERVATION') AS reservations, "
+        "count(*) FILTER (WHERE reason = 'REVERSAL') AS reversals, "
+        "coalesce(sum(delta_units), 0) AS total "
+        "FROM operations.budget_ledger_entries",
+    )
+    assert (ledger["reservations"], ledger["reversals"], ledger["total"]) == (1, 1, 0)
 
 
-def test_malformed_document_is_rejected_without_a_job(migrator_engine: Engine) -> None:
+def test_malformed_document_is_rejected_without_a_retry(migrator_engine: Engine) -> None:
+    baseline = _scalar(
+        migrator_engine,
+        "SELECT used_units FROM operations.budget_accounts "
+        "WHERE scope_key = 'mock-intelligence'",
+    )
     with _app_with_port(_MalformedPort()) as client:
         response = client.post(
             f"{BASE}/ingestions", json={"document_key": "R1"}, headers=OPERATOR
         )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION"
-    assert _scalar(migrator_engine, "SELECT count(*) FROM operations.ingestion_jobs") == 0
+    job = _one(
+        migrator_engine,
+        "SELECT status, error_category FROM operations.ingestion_jobs "
+        "WHERE idempotency_key = 'mock-intake:R1'",
+    )
+    assert job["status"] == "FAILED"
+    assert job["error_category"] == "INVALID_PAYLOAD"
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT used_units FROM operations.budget_accounts "
+            "WHERE scope_key = 'mock-intelligence'",
+        )
+        == baseline
+    )
 
 
 def test_audit_payload_never_contains_the_raw_document(migrator_engine: Engine) -> None:

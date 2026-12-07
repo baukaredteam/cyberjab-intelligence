@@ -1,28 +1,32 @@
 """Two-phase operator intake: durable reservation, adapter, audited commit.
 
-The deterministic adapter result is parsed first only because the content digest
-is the reservation key. TX1 then reserves one `adapter_calls` row, one durable
-job and one outbox event and commits before anything from the provider result is
-written (INV-23-4). TX2 calls the single SECURITY DEFINER write path, finalizes
-the ledger/outbox and appends the `MOCK_INGESTION_COMMIT` audit row in the same
-transaction. The recorded invocation is therefore committed at most once per
-digest, even under parallel repeats.
+TX0 commits the durable job intent, a RESERVED adapter-call row and one budget
+unit *before* the paid provider is touched. The deterministic adapter result is
+then parsed and its digest fills the job, the call and the outbox payload. TX2
+calls the single SECURITY DEFINER write path, finalizes the ledger/outbox and
+appends the `MOCK_INGESTION_COMMIT` audit row in the same transaction. The
+recorded invocation is therefore committed at most once per digest, even under
+parallel repeats, and a parallel request can never spend past the budget limit.
+
+An explicit adapter refusal (unavailable or invalid payload) appends
+`REVERSAL -1` and leaves a FAILED durable job, so the paid attempt is visible
+without an automatic retry. A failure between TX1 and TX2 keeps the reservation
+and marks the job NEEDS_RECONCILIATION; only the drain/reconciliation path may
+resolve it (INV-23-4).
 
 Every transaction sets `app.operator` with `SET LOCAL` (transaction-local); a
-pooled connection never carries the flag into the next request. A repeat of the
-same document key never records another invocation: it returns the durable job,
-waiting briefly while the winning request finalizes. A reserved call is never
-retried automatically.
+pooled connection never carries the flag into the next request.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import cast
 
 from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
@@ -36,6 +40,7 @@ from app.integrations.intelligence_port.port import (
     AdapterUnavailableError,
     PrivateIntelligencePort,
 )
+from app.operations import budget
 from app.operations.normalization import (
     NormalizationError,
     NormalizedReport,
@@ -52,8 +57,9 @@ OUTBOX_EVENT_TYPE = "INGESTION_COMMIT"
 AUDIT_ACTION = "MOCK_INGESTION_COMMIT"
 SOURCE_KIND = "synthetic-advisory"
 
-# A parallel repeat may arrive while the winner is between TX1 and TX2. It waits
-# on durable state only (no provider retry) for a bounded time.
+# A parallel repeat may arrive while the winner is between TX0 and TX2. It waits
+# on durable state only (no provider retry) for a bounded time. The 5-second
+# polling window is a known T4 limitation (Reviewer P2-2, waived to T5).
 WAIT_ATTEMPTS = 200
 WAIT_POLL_SECONDS = 0.025
 
@@ -88,6 +94,8 @@ class IngestionView:
 class _Reservation:
     won: bool
     job_id: uuid.UUID
+    call_id: uuid.UUID | None
+    budget_reservation_id: uuid.UUID | None
 
 
 def set_operator_scope(session: Session) -> None:
@@ -107,41 +115,57 @@ def submit(
     """Accept one document key and return the durable job state."""
     # A repeat is answered from durable state without touching the adapter at
     # all, including a failed/reconciliation job (no automatic retry).
-    existing = _find_job(session, operator_source_key(document_key))
+    source_key = operator_source_key(document_key)
+    existing = _find_job(session, source_key)
     if existing is not None:
         if existing.status == "QUEUED":
             return _await_terminal_state(session, existing.job_id)
         return existing
 
+    reservation = _open(session, source_key=source_key)
+    if not reservation.won:
+        return _await_terminal_state(session, reservation.job_id)
+    if reservation.budget_reservation_id is None:
+        return IngestionView(
+            job_id=reservation.job_id,
+            status="FAILED",
+            result_revision_id=None,
+            error_category="BUDGET_EXHAUSTED",
+        )
+
     try:
         raw = port.fetch(document_key)
     except AdapterUnavailableError as exc:
         logger.warning("operator adapter unavailable: %s", exc)
+        _fail_job(session, reservation, "ADAPTER_UNAVAILABLE")
         raise ServiceUnavailableError("The intelligence adapter is unavailable") from exc
 
     try:
         normalized = normalize(raw, document_key=document_key)
     except NormalizationError as exc:
         logger.warning("operator document %s rejected: %s", document_key, exc)
+        _fail_job(session, reservation, "INVALID_PAYLOAD")
         raise ValidationError("The document is not a valid intelligence report") from exc
 
     digest = dedupe_key(normalized)
-    reservation = _reserve(
-        session,
-        source_key=normalized.source_key,
-        dedupe=digest,
-        payload=normalized_payload(normalized),
-    )
-    if reservation.won:
-        return _finalize(
-            session,
-            identity=identity,
-            reservation=reservation,
-            normalized=normalized,
-            digest=digest,
-            document_key=document_key,
+    try:
+        _attach_payload(session, reservation, normalized, digest)
+    except SQLAlchemyError as exc:
+        logger.warning(
+            "operator artifact write failed for job %s", reservation.job_id, exc_info=True
         )
-    return _await_terminal_state(session, reservation.job_id)
+        return _recover(
+            session, job_id=reservation.job_id, category=_failure_category(exc)
+        )
+
+    return _finalize(
+        session,
+        identity=identity,
+        reservation=reservation,
+        normalized=normalized,
+        digest=digest,
+        document_key=document_key,
+    )
 
 
 def load_job(session: Session, job_id: uuid.UUID) -> IngestionView:
@@ -162,17 +186,20 @@ def _find_job(session: Session, source_key: str) -> IngestionView | None:
     return None if row is None else _view(row)
 
 
-def _reserve(
+def _provisional_digest(source_key: str) -> str:
+    """A per-job placeholder until the fetched document supplies the real digest."""
+    return hashlib.sha256(f"pending:{source_key}".encode()).hexdigest()
+
+
+def _open(
     session: Session,
     *,
     source_key: str,
-    dedupe: str,
-    payload: dict[str, Any],
 ) -> _Reservation:
-    """TX1: job + adapter ledger + outbox intent, committed before the write."""
+    """TX0: durable job + adapter ledger + budget reservation, before the fetch."""
     job_id = uuid.uuid4()
     call_id = uuid.uuid4()
-    event_id = uuid.uuid4()
+    provisional = _provisional_digest(source_key)
     with session.begin():
         set_operator_scope(session)
         inserted = session.execute(
@@ -183,7 +210,7 @@ def _reserve(
                 "ON CONFLICT (idempotency_key) DO NOTHING "
                 "RETURNING id"
             ),
-            {"id": job_id, "key": source_key, "dedupe": dedupe},
+            {"id": job_id, "key": source_key, "dedupe": provisional},
         ).scalar_one_or_none()
         if inserted is None:
             existing = session.execute(
@@ -193,7 +220,12 @@ def _reserve(
                 ),
                 {"key": source_key},
             ).scalar_one()
-            return _Reservation(won=False, job_id=cast(uuid.UUID, existing))
+            return _Reservation(
+                won=False,
+                job_id=cast(uuid.UUID, existing),
+                call_id=None,
+                budget_reservation_id=None,
+            )
 
         session.execute(
             text(
@@ -204,9 +236,61 @@ def _reserve(
             {
                 "id": call_id,
                 "adapter": ADAPTER_KEY,
-                "dedupe": dedupe,
+                "dedupe": provisional,
                 "job_id": job_id,
             },
+        )
+        reservation_id = budget.reserve(
+            session, job_id=job_id, adapter_call_id=call_id
+        )
+        if reservation_id is None:
+            session.execute(
+                text(
+                    "UPDATE operations.ingestion_jobs "
+                    "SET status = 'FAILED', error_category = 'BUDGET_EXHAUSTED', "
+                    "finished_at = now() "
+                    "WHERE id = :job_id AND status = 'QUEUED'"
+                ),
+                {"job_id": job_id},
+            )
+            session.execute(
+                text(
+                    "UPDATE operations.adapter_calls SET status = 'FAILED' "
+                    "WHERE id = :call_id AND status = 'RESERVED'"
+                ),
+                {"call_id": call_id},
+            )
+        return _Reservation(
+            won=True,
+            job_id=job_id,
+            call_id=call_id,
+            budget_reservation_id=reservation_id,
+        )
+
+
+def _attach_payload(
+    session: Session,
+    reservation: _Reservation,
+    normalized: NormalizedReport,
+    digest: str,
+) -> None:
+    """TX1: fill the real digest and commit the outbox intent before TX2."""
+    assert reservation.call_id is not None
+    with session.begin():
+        set_operator_scope(session)
+        session.execute(
+            text(
+                "UPDATE operations.ingestion_jobs SET dedupe_key = :digest "
+                "WHERE id = :job_id AND status = 'QUEUED'"
+            ),
+            {"digest": digest, "job_id": reservation.job_id},
+        )
+        session.execute(
+            text(
+                "UPDATE operations.adapter_calls SET dedupe_key = :digest "
+                "WHERE id = :call_id"
+            ),
+            {"digest": digest, "call_id": reservation.call_id},
         )
         session.execute(
             text(
@@ -216,14 +300,53 @@ def _reserve(
                 "CAST(:payload AS jsonb), 'PENDING', 0)"
             ),
             {
-                "id": event_id,
-                "job_id": job_id,
+                "id": uuid.uuid4(),
+                "job_id": reservation.job_id,
                 "event_type": OUTBOX_EVENT_TYPE,
-                "dedupe": dedupe,
-                "payload": json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                "dedupe": digest,
+                "payload": json.dumps(
+                    normalized_payload(normalized),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
             },
         )
-        return _Reservation(won=True, job_id=job_id)
+
+
+def _fail_job(
+    session: Session, reservation: _Reservation, category: str
+) -> None:
+    """Close a refused paid attempt and reverse its reservation, never retrying."""
+    assert reservation.call_id is not None
+    try:
+        with session.begin():
+            set_operator_scope(session)
+            session.execute(
+                text(
+                    "UPDATE operations.ingestion_jobs "
+                    "SET status = 'FAILED', error_category = :category, "
+                    "finished_at = now() "
+                    "WHERE id = :job_id AND status = 'QUEUED'"
+                ),
+                {"category": category, "job_id": reservation.job_id},
+            )
+            session.execute(
+                text(
+                    "UPDATE operations.adapter_calls SET status = 'FAILED' "
+                    "WHERE id = :call_id AND status = 'RESERVED'"
+                ),
+                {"call_id": reservation.call_id},
+            )
+            if reservation.budget_reservation_id is not None:
+                budget.release(
+                    session, reservation_id=reservation.budget_reservation_id
+                )
+    except SQLAlchemyError:
+        # The original refusal is still the truthful answer; a stale QUEUED job
+        # is picked up by the drain stale sweep instead.
+        logger.exception(
+            "operator refusal cleanup failed for job %s", reservation.job_id
+        )
 
 
 def _finalize(
@@ -236,6 +359,7 @@ def _finalize(
     document_key: str,
 ) -> IngestionView:
     """TX2: helper write, ledger, job, outbox and audit in one transaction."""
+    assert reservation.call_id is not None
     try:
         with session.begin():
             set_operator_scope(session)
@@ -260,19 +384,29 @@ def _finalize(
                 text(
                     "UPDATE operations.adapter_calls "
                     "SET status = 'SUCCEEDED', result_revision_id = :revision_id, "
-                    "invoke_count = invoke_count + 1 "
-                    "WHERE job_id = :job_id AND status = 'RESERVED'"
+                    "invoke_count = invoke_count + 1, dedupe_key = :digest "
+                    "WHERE job_id = :job_id AND id = :call_id "
+                    "AND status = 'RESERVED'"
                 ),
-                {"revision_id": revision_id, "job_id": reservation.job_id},
+                {
+                    "revision_id": revision_id,
+                    "digest": digest,
+                    "job_id": reservation.job_id,
+                    "call_id": reservation.call_id,
+                },
             )
             session.execute(
                 text(
                     "UPDATE operations.ingestion_jobs "
                     "SET status = 'SUCCEEDED', result_revision_id = :revision_id, "
-                    "finished_at = now() "
+                    "dedupe_key = :digest, finished_at = now() "
                     "WHERE id = :job_id AND status = 'QUEUED'"
                 ),
-                {"revision_id": revision_id, "job_id": reservation.job_id},
+                {
+                    "revision_id": revision_id,
+                    "digest": digest,
+                    "job_id": reservation.job_id,
+                },
             )
             session.execute(
                 text(
@@ -334,6 +468,7 @@ def _finalize(
 
 def _recover(session: Session, *, job_id: uuid.UUID, category: str) -> IngestionView:
     """Leave a reserved call for reconciliation; never retry the adapter."""
+    totals: tuple[int, int] | None = None
     try:
         with session.begin():
             set_operator_scope(session)
@@ -354,9 +489,16 @@ def _recover(session: Session, *, job_id: uuid.UUID, category: str) -> Ingestion
                 ),
                 {"category": category, "job_id": job_id},
             )
+            totals = budget.safe_totals(session)
     except SQLAlchemyError:
         logger.exception("operator recovery failed for job %s", job_id)
         raise ServiceUnavailableError("Ingestion finalization failed") from None
+    logger.info(
+        "operator job %s needs reconciliation (%s); budget totals %s",
+        job_id,
+        category,
+        totals,
+    )
     return load_job(session, job_id)
 
 
@@ -372,10 +514,17 @@ def _await_terminal_state(session: Session, job_id: uuid.UUID) -> IngestionView:
 
 
 def _failure_category(exc: SQLAlchemyError) -> str:
-    """Map a database failure onto the closed operator category set."""
+    """Map a database failure onto the closed operator category set.
+
+    Configuration errors (missing/revoked helper, missing schema/table/column)
+    are not an ambiguous provider result: they need an operator fix and are kept
+    distinct so they cannot be mistaken for a retryable paid outcome (P2-5).
+    """
     sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
     if isinstance(sqlstate, str) and sqlstate.startswith("22"):
         return "INVALID_PAYLOAD"
+    if sqlstate in {"42501", "42704", "42883", "3F000", "42P01", "42703"}:
+        return "CONFIGURATION_ERROR"
     return "AMBIGUOUS_RESULT"
 
 

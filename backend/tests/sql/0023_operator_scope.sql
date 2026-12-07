@@ -254,10 +254,13 @@ WHERE n.nspname = 'app' AND p.proname = 'operator'
 \endif
 
 -- 5a. All three tables keep enabled+forced RLS and both policies.
+-- Scope this probe to the 0023 tables: 0024 adds the budget tables, which have
+-- their own probe and deliberately do not grant UPDATE on the ledger.
 SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS ok
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'operations' AND c.relkind = 'r'
+  AND c.relname IN ('ingestion_jobs', 'adapter_calls', 'outbox_events')
 \gset
 \if :ok
   \echo 'PASS 5a: operations tables keep enabled+forced RLS'
@@ -271,6 +274,7 @@ SELECT (count(*) = 6
         AND count(*) FILTER (WHERE policyname LIKE '%\_operator') = 3) AS ok
 FROM pg_policies
 WHERE schemaname = 'operations'
+  AND tablename IN ('ingestion_jobs', 'adapter_calls', 'outbox_events')
 \gset
 \if :ok
   \echo 'PASS 5b: three migrator and three operator policies are present'
@@ -306,6 +310,7 @@ SELECT (has_schema_privilege('cyberjab_app', 'operations', 'USAGE')
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'operations' AND c.relkind = 'r'
+  AND c.relname IN ('ingestion_jobs', 'adapter_calls', 'outbox_events')
 \gset
 \if :ok
   \echo 'PASS 6a: app keeps USAGE + SELECT/INSERT/UPDATE and no DELETE/CREATE'

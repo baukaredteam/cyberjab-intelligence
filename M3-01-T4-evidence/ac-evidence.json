@@ -1,0 +1,97 @@
+{
+  "ac1_success": {
+    "status_code": 202,
+    "body": {
+      "job_id": "9845bf33-6cc1-4a50-9907-c5eb247778ff",
+      "status": "SUCCEEDED",
+      "result_revision_id": "bd95153d-5e1e-4ba0-aa25-c3bdc73f7832",
+      "error_category": null
+    },
+    "used_units": 1,
+    "ledger": {
+      "total": 1,
+      "reservations": 1,
+      "reversals": 0,
+      "commits": 0
+    },
+    "jobs": 1,
+    "adapter_calls": 1,
+    "invoke_count_sum": 1,
+    "revisions": 1
+  },
+  "ac1_adapter_refusal": {
+    "status_code": 503,
+    "used_units": 0,
+    "ledger": {
+      "total": 0,
+      "reservations": 1,
+      "reversals": 1,
+      "commits": 0
+    },
+    "jobs": 1,
+    "adapter_calls": 1,
+    "invoke_count_sum": 0,
+    "revisions": 0
+  },
+  "ac2_budget_exhausted": {
+    "first": {
+      "status": "SUCCEEDED"
+    },
+    "second": {
+      "job_id": "0fed8b94-23ed-4d9a-873c-8a038831aa53",
+      "status": "FAILED",
+      "result_revision_id": null,
+      "error_category": "BUDGET_EXHAUSTED"
+    },
+    "adapter_calls_made": 1,
+    "used_units": 1,
+    "ledger": {
+      "total": 1,
+      "reservations": 1,
+      "reversals": 0,
+      "commits": 0
+    },
+    "jobs": 2,
+    "adapter_calls": 2,
+    "invoke_count_sum": 1,
+    "revisions": 1
+  },
+  "ac3_parallel_20_limit_1": {
+    "succeeded": 1,
+    "failed_budget_exhausted": 19,
+    "statuses": [
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "SUCCEEDED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED",
+      "FAILED"
+    ],
+    "adapter_calls_made": 1,
+    "used_units": 1,
+    "ledger": {
+      "total": 1,
+      "reservations": 1,
+      "reversals": 0,
+      "commits": 0
+    },
+    "jobs": 20,
+    "adapter_calls": 20,
+    "invoke_count_sum": 1,
+    "revisions": 1
+  }
+}

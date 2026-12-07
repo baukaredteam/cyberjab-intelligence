@@ -39,6 +39,8 @@ Provisioning grants the runtime role **SELECT only** on tables and `USAGE, SELEC
 | all `*_revisions`, `match_reasons`, `hypothesis_evidence` | SELECT, INSERT |
 | mutable workflow tables (`analyses`, `hypotheses`, `products`, current `matches`) | SELECT, INSERT, UPDATE as required by the state machine |
 | `operations.ingestion_jobs`, `operations.adapter_calls`, `operations.outbox_events` | SELECT, INSERT, UPDATE (no DELETE; RLS requires `app.operator()`) |
+| `operations.budget_accounts` | SELECT, INSERT, UPDATE (counter only; no DELETE; RLS requires `app.operator()`) |
+| `operations.budget_ledger_entries` | SELECT, INSERT (append-only; no UPDATE/DELETE; RLS requires `app.operator()`) |
 | `operations.commit_report_revision(...)` | EXECUTE (SECURITY DEFINER; the only runtime write path into `intelligence.*`) |
 | `alembic_version` | none |
 | sequences | USAGE, SELECT |

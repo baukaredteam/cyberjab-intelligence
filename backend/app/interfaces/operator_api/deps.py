@@ -55,3 +55,4 @@ def get_identity(
 SessionDep = Annotated[Session, Depends(get_session)]
 IdentityDep = Annotated[Identity, Depends(get_identity)]
 PortDep = Annotated[PrivateIntelligencePort, Depends(get_intelligence_port)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
