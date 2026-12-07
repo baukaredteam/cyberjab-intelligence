@@ -2,12 +2,14 @@
 
 - Ticket: M2-07 (E2E and release gate), final M2 ticket
 - Verified code commit: `4aa3269ff6a08e17bd5530146cddf72c3e32c520` (`m2-07-e2e`)
+- Release-gate tooling commit: `69eb5055748b68e75608f01f8c20ae4d4f9ddea7` (test infra only: `scripts/test.ps1`, `apps/analyst-web/e2e/support/evidence.ts`)
 - Base commit: `b9ca817eb0798877ab3f5f62a7c4e33afc67980a` (`m2`, migrations at `0021`)
 - Primary run: `release-4aa3269` — 2026-12-06 17:15:36–17:16:15 America/Los_Angeles (UTC-08:00)
+- Release-gate run: `test-results/2026-12-07T02-17-24-588Z` — 2026-12-07 02:17 UTC (2026-12-06 18:17 America/Los_Angeles), tree clean at `69eb505`
 - Environment: Windows Server 2022, PostgreSQL 18.4 native, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Python `3.11.9`, Chromium (Chrome channel)
-- Database: disposable `cyberjab_test`, roles `cyberjab_migrator` (schema owner) and `cyberjab_app` (runtime), rebuilt from a data reset → `alembic downgrade base` → `alembic upgrade head` → seed → fixtures → relevance recompute.
-- Working tree at summary time: **clean** (`working_tree_dirty: false`)
-- Verdict: **GO** — M2 scenario green on a clean database; no P0/P1/P2 findings. Owner merge decision remains separate.
+- Database: disposable `cyberjab_test`, roles `cyberjab_migrator` (schema owner) and `cyberjab_app` (runtime), rebuilt from a data reset → `alembic downgrade base` → `alembic upgrade head` → seed → fixtures → relevance recompute. The release gate now rebuilds it twice: before the backend suite and again before Playwright.
+- Working tree at summary time: **clean** (`working_tree_dirty: false` at `69eb505`)
+- Verdict: **GO** — M2 scenario green on a clean database; no P0/P1/P2 findings. Owner merge decision remains separate. The literal ticket gate `.\scripts\test.ps1 -DbTests -E2E` now exits 0.
 
 ## What the scenario proves
 
@@ -32,10 +34,34 @@ The browser uses the real UI; the API contexts use the seeded identities. Every 
 | 9 | `pnpm --dir apps/analyst-web build` | 0 | TypeScript 5.9.3 + Vite build, 158 modules |
 | 10 | `pnpm --dir apps/analyst-web generate:api` + `git diff --exit-code -- apps/analyst-web/src/api/generated.ts` | 0 | OpenAPI snapshot and `generated.ts` are in sync |
 | 11 | `node scripts/denylist-scan.mjs --require-all --out …` | 0 | `DENYLIST PASS: 0 hits; 5 term(s) across 70 file(s)` |
-| 12 | `.\scripts\test.ps1 -DbTests -E2E` | 1 | Pre-existing ordering issue, see P3-1; all components above are green on clean DB |
+| 12 | `.\scripts\test.ps1 -DbTests -E2E` | 0 | `220 passed` → `43 passed` → `2 passed`; database rebuilt before the backend suite and again before Playwright; see the rework section |
 
 Artifacts: [prepare log](../../../M2-07-artifacts/release-4aa3269/m2-e2e-prepare.log),
 [denylist report](../../../M2-07-artifacts/release-4aa3269/denylist-report.json).
+
+## Release-gate rework (`69eb505`)
+
+At `22d0d51` the literal ticket gate was red (exit 1) even though both Playwright specs pass on a clean database. Two test-infra defects caused it; neither is in the M2-07 spec, product code or migrations.
+
+1. pytest leaves an approved R2/B analysis in the shared test database. `POST /analyses` returns that existing analysis (`backend/app/modules/analysis/service.py:77-88`), so M1's negative step edits a hypothesis authored by pytest's analyst and receives 403 from the author-only guard (`m1-runtime.spec.ts:407-420`).
+2. `runPsqlProcess` called `spawnSync` with Node's 1 MiB default `maxBuffer`. Once the database accumulated matches, the `matches.csv` snapshot passed that limit and psql output stopped with `ENOBUFS` (`e2e/support/evidence.ts:230-245`).
+
+A third problem appeared while re-running: `import_fixtures.py` rejects a database left behind by a previous E2E run with `ConflictError: content already exists as revision 1`, because the spec edited the profile (current revision 2) while the fixture digest still exists as revision 1. Seeding alone therefore cannot make the gate repeatable.
+
+Fix, two files:
+
+- `scripts/test.ps1`: with `-DbTests`, run `node scripts/m2-e2e-prepare.mjs` before pytest; with `-E2E`, run it again between vitest and Playwright. Both phases start from reset → `downgrade base` → `upgrade head` → seed → fixtures → relevance, at head `0021`.
+- `e2e/support/evidence.ts`: `maxBuffer: 64 MiB` for the psql spawn.
+
+| Case | Command | Result |
+|---|---|---|
+| Red, before fix | `.\scripts\test.ps1 -DbTests -E2E` at `22d0d51` | **exit 1** — M1 step 10: `expect(edit.status).toBe(200)` received 403; M2 `1 passed` |
+| Green, after fix | same command at `69eb505` | **exit 0** — pytest `220 passed` (186.82 s), vitest `43 passed`, Playwright `2 passed` (M1 12.2 s, M2 17.1 s) |
+| Repeatability | same command again | **exit 0** — identical counts, no manual cleanup between runs |
+| Evidence run, clean tree | same command at `69eb505`, `git status` clean | **exit 0** — `summary.json`: `commit_sha 69eb5055748b…`, `working_tree_dirty false`, `verdict PASS`, 25/25 steps |
+| Buffer mechanism | psql emitting 2.55 MB, default vs 64 MiB | default `status null / ENOBUFS` at 1,058,957 bytes; 64 MiB `status 0`, 2,550,000 bytes |
+
+Gate artifacts: `test-results/2026-12-07T02-17-24-588Z/` (`summary.json`, `m2-summary.json`, SQL and API snapshots, screenshots, backend/frontend logs). The gate intentionally leaves the disposable database mutated; the next run rebuilds it, as the repeatability row shows.
 
 ## Playwright result (M2-07)
 
@@ -126,12 +152,14 @@ Backend and frontend were stopped and restarted against the same PostgreSQL data
 | P0 | — | None | — |
 | P1 | — | None | — |
 | P2 | — | None | — |
-| P3-1 | P3 | `.\scripts\test.ps1 -DbTests -E2E` runs pytest and Playwright against the same non-reset database. The M2-01/06 tests leave an approved R2/B analysis; M1's negative self-approval step then receives it from `POST /analyses` and the reviewer edit returns 403 (`m1-runtime.spec.ts:376-420`). This is the same isolation class as M1-07 P3-1 and is not caused by the M2-07 files. | Components are green on clean DB, matching CI's separate `backend` and `e2e` jobs. Follow-up: reset between suites or make the M1 negative case create its own match. |
+| P3-1 | P3 | `.\scripts\test.ps1 -DbTests -E2E` ran pytest and Playwright against the same non-reset database. The M2-01/06 tests leave an approved R2/B analysis; M1's negative self-approval step then receives it from `POST /analyses` and the reviewer edit returns 403 (`m1-runtime.spec.ts:376-420`). This is the same isolation class as M1-07 P3-1 and is not caused by the M2-07 files. | **Resolved in `69eb505`**: the gate now rebuilds the disposable database before pytest (`import_fixtures` also needs the baseline) and again before Playwright. Both specs are unchanged. |
 | P3-2 | P3 | The DEV identity switcher has no `CUSTOMER_STEWARD` key. The E2E maps only the browser analyst header to the seeded steward and uses a fresh reviewer tab; API role checks are unchanged. | Test adapter; no production code change in M2-07. |
 | P3-3 | P3 | The Feature Map lives outside the repository in the handoff packet and is updated there, not in the commit. | `cyberjab-m0-handoff/m0-packet/feature-map.md` |
+| P3-4 | P3 | `scripts/test.ps1` now depends on `scripts/m2-e2e-prepare.mjs`, which asserts that `alembic current` starts with `0021`. The next migration makes the gate red until that assertion is updated. | Acceptable on this branch (base `m2` is at `0021`); update the expected head in the same change that adds the next migration. |
 
 ## Not verified
 
+- ruff, mypy and import-linter were not rerun for `69eb505`: that commit touches only `scripts/test.ps1` and `e2e/support/evidence.ts`, no Python or product code. The `4aa3269` run above covers them.
 - GitHub Actions execution (YAML and the same commands were validated locally; no remote workflow run from this machine).
 - `pip-audit` / `pnpm audit` (CI jobs; not run here).
 - Firefox/WebKit and mobile layouts (Chromium desktop only).
