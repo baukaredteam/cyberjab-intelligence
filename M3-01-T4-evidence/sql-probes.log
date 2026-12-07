@@ -1,4 +1,4 @@
-INSERT 0 2
+﻿INSERT 0 2
 INSERT 0 2
 INSERT 0 3
 INSERT 0 3
@@ -12,7 +12,7 @@ EXIT 0  cyberjab_migrator  0018_pointer_ties_seed.sql
 PASS role: running as cyberjab_app
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0018_pointer_ties.sql:36: ERROR:  new row violates row-level security policy for table "matches"
+psql:<sql>:36: ERROR:  new row violates row-level security policy for table "matches"
 ROLLBACK
 PASS 1a: current_revision_id to another match rejected (42501)
 BEGIN
@@ -22,7 +22,7 @@ ROLLBACK
 PASS 1b: current_revision_id to own revision accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0018_pointer_ties.sql:73: ERROR:  new row violates row-level security policy for table "matches"
+psql:<sql>:73: ERROR:  new row violates row-level security policy for table "matches"
 ROLLBACK
 PASS 1c: effective_revision_id to another match rejected (42501)
 BEGIN
@@ -32,12 +32,12 @@ ROLLBACK
 PASS 1d: effective_revision_id to own revision accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0018_pointer_ties.sql:121: ERROR:  new row violates row-level security policy for table "match_revisions"
+psql:<sql>:121: ERROR:  new row violates row-level security policy for table "match_revisions"
 ROLLBACK
 PASS 2: overrides_revision_id from another tenant rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0018_pointer_ties.sql:151: ERROR:  new row violates row-level security policy for table "match_revisions"
+psql:<sql>:151: ERROR:  new row violates row-level security policy for table "match_revisions"
 ROLLBACK
 PASS 3: overrides_revision_id from another match rejected (42501)
 BEGIN
@@ -104,12 +104,12 @@ EXIT 0  cyberjab_migrator  0018_pointer_ties_seed.sql
 PASS role: running as cyberjab_app
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0019_insert_ties.sql:40: ERROR:  new row violates row-level security policy for table "matches"
+psql:<sql>:40: ERROR:  new row violates row-level security policy for table "matches"
 ROLLBACK
 PASS 1a: INSERT matches with a cross-tenant current_revision_id rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0019_insert_ties.sql:70: ERROR:  new row violates row-level security policy for table "matches"
+psql:<sql>:70: ERROR:  new row violates row-level security policy for table "matches"
 ROLLBACK
 PASS 1b: INSERT matches with an effective_revision_id rejected (42501)
 BEGIN
@@ -119,12 +119,12 @@ ROLLBACK
 PASS 1c: INSERT matches without pointers accepted (INSERT 0 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0019_insert_ties.sql:120: ERROR:  new row violates row-level security policy for table "match_revisions"
+psql:<sql>:120: ERROR:  new row violates row-level security policy for table "match_revisions"
 ROLLBACK
 PASS 2a: match revision naming another tenant's report revision rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0019_insert_ties.sql:161: ERROR:  new row violates row-level security policy for table "match_revisions"
+psql:<sql>:161: ERROR:  new row violates row-level security policy for table "match_revisions"
 ROLLBACK
 PASS 2b: match revision naming another report's revision rejected (42501)
 BEGIN
@@ -216,17 +216,17 @@ EXIT 0  cyberjab_migrator  0020_residual_ties_seed.sql
 PASS role: running as cyberjab_app
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:47: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:47: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1a: approval naming another entity type rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:69: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:69: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1b: approval naming another tenant's revision rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:92: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:92: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1c: approval with a forged content digest rejected (42501)
 BEGIN
@@ -246,7 +246,7 @@ ROLLBACK
 PASS 1f: legal inventory approval accepted (INSERT 0 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:182: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:182: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2a: reason on a mismatched revision/match chain rejected (42501)
 BEGIN
@@ -256,17 +256,17 @@ ROLLBACK
 PASS 2b: consistent reason accepted (INSERT 0 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:223: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:223: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2c: another tenant's reason rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:239: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:239: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3a: hypothesis pointer to another hypothesis rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:256: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:256: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3b: hypothesis pointer to another tenant rejected (42501)
 BEGIN
@@ -281,12 +281,12 @@ ROLLBACK
 PASS 3d: status-only update with a NULL pointer accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:307: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:307: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4a: product pointer to another product rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0020_residual_ties.sql:323: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:323: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4b: product pointer to another tenant rejected (42501)
 BEGIN
@@ -393,12 +393,12 @@ EXIT 0  cyberjab_migrator  0021_insert_parent_ties_seed.sql
 PASS role: running as cyberjab_app
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:49: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:49: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 1a: hypothesis INSERT with another hypothesis's revision rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:71: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:71: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 1b: hypothesis INSERT with another tenant's revision rejected (42501)
 BEGIN
@@ -415,12 +415,12 @@ ROLLBACK
 PASS 1d: NULL INSERT then own revision UPDATE accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:147: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:147: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 2a: product INSERT with another product's revision rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:168: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:168: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 2b: product INSERT with another tenant's revision rejected (42501)
 BEGIN
@@ -437,7 +437,7 @@ ROLLBACK
 PASS 2d: NULL INSERT then own revision UPDATE accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:239: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:239: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3a: hypothesis re-parented to another tenant rejected (42501)
 BEGIN
@@ -457,7 +457,7 @@ ROLLBACK
 PASS 3d: hypothesis own-revision pointer still accepted (UPDATE 1)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0021_insert_parent_ties.sql:306: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:306: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4a: product re-parented to another tenant rejected (42501)
 BEGIN
@@ -603,25 +603,25 @@ EXIT 0  cyberjab_migrator  0022_tenant_move_guard_seed.sql
 PASS role: running as cyberjab_app
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0022_tenant_move_guard.sql:50: ERROR:  customer_id is immutable for role cyberjab_app
+psql:<sql>:50: ERROR:  customer_id is immutable for role cyberjab_app
 CONTEXT:  PL/pgSQL function app.forbid_tenant_move() line 7 at RAISE
 ROLLBACK
 PASS 1a: hypothesis tenant+parent move rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0022_tenant_move_guard.sql:67: ERROR:  customer_id is immutable for role cyberjab_app
+psql:<sql>:67: ERROR:  customer_id is immutable for role cyberjab_app
 CONTEXT:  PL/pgSQL function app.forbid_tenant_move() line 7 at RAISE
 ROLLBACK
 PASS 1b: product tenant+hypothesis move rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0022_tenant_move_guard.sql:85: ERROR:  customer_id is immutable for role cyberjab_app
+psql:<sql>:85: ERROR:  customer_id is immutable for role cyberjab_app
 CONTEXT:  PL/pgSQL function app.forbid_tenant_move() line 7 at RAISE
 ROLLBACK
 PASS 1c: lone hypothesis customer_id move rejected (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0022_tenant_move_guard.sql:100: ERROR:  customer_id is immutable for role cyberjab_app
+psql:<sql>:100: ERROR:  customer_id is immutable for role cyberjab_app
 CONTEXT:  PL/pgSQL function app.forbid_tenant_move() line 7 at RAISE
 ROLLBACK
 PASS 1d: lone product customer_id move rejected (42501)
@@ -763,7 +763,7 @@ EXIT 0  cyberjab_migrator  0023_operator_scope_seed.sql
 PASS role: running as cyberjab_app
 PASS 1a: operations.ingestion_jobs is empty without app.operator (RLS filter)
 BEGIN
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0023_operator_scope.sql:61: ERROR:  new row violates row-level security policy for table "ingestion_jobs"
+psql:<sql>:61: ERROR:  new row violates row-level security policy for table "ingestion_jobs"
 ROLLBACK
 PASS 1b: job INSERT without app.operator rejected (42501)
 BEGIN
@@ -771,12 +771,12 @@ UPDATE 0
 ROLLBACK
 PASS 1c: job UPDATE without app.operator changed 0 rows
 BEGIN
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0023_operator_scope.sql:94: ERROR:  operations.commit_report_revision requires app.operator
+psql:<sql>:94: ERROR:  operations.commit_report_revision requires app.operator
 CONTEXT:  PL/pgSQL function operations.commit_report_revision(text,text,text,text[],text,text[],text[],text,text) line 8 at RAISE
 ROLLBACK
 PASS 1d: commit helper without app.operator rejected (42501)
 BEGIN
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0023_operator_scope.sql:109: ERROR:  permission denied for table report_revisions
+psql:<sql>:109: ERROR:  permission denied for table report_revisions
 ROLLBACK
 PASS 1e: intelligence.report_revisions still denies direct app reads (42501)
 BEGIN
@@ -846,7 +846,7 @@ EXIT 0  cyberjab_migrator  0024_budget_probe_seed.sql
 PASS role: running as cyberjab_app
 PASS 1a: budget_accounts is empty without app.operator (RLS filter)
 BEGIN
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:49: ERROR:  new row violates row-level security policy for table "budget_accounts"
+psql:<sql>:49: ERROR:  permission denied for table budget_accounts
 ROLLBACK
 PASS 1b: account INSERT without app.operator rejected (42501)
 PASS 1c: budget_ledger_entries is empty without app.operator
@@ -860,31 +860,41 @@ PASS 2c: account used_units matches the ledger sum
 ROLLBACK
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:126: ERROR:  new row for relation "budget_accounts" violates check constraint "ck_budget_accounts_ceiling"
+psql:<sql>:126: ERROR:  new row for relation "budget_accounts" violates check constraint "ck_budget_accounts_ceiling"
 ROLLBACK
 PASS 3a: used_units above limit_units rejected (23514)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:145: ERROR:  new row for relation "budget_ledger_entries" violates check constraint "ck_budget_ledger_delta_nonzero"
+psql:<sql>:145: ERROR:  new row for relation "budget_ledger_entries" violates check constraint "ck_budget_ledger_delta_nonzero"
 ROLLBACK
 PASS 3b: zero delta rejected (23514)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:164: ERROR:  new row for relation "budget_ledger_entries" violates check constraint "ck_budget_ledger_reason"
+psql:<sql>:164: ERROR:  new row for relation "budget_ledger_entries" violates check constraint "ck_budget_ledger_reason"
 ROLLBACK
 PASS 3c: an unknown reason rejected (23514)
 BEGIN
 SET
 INSERT 0 1
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:185: ERROR:  permission denied for table budget_ledger_entries
+psql:<sql>:185: ERROR:  permission denied for table budget_ledger_entries
 ROLLBACK
 PASS 4a: ledger UPDATE denied (42501)
 BEGIN
 SET
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:200: ERROR:  permission denied for table budget_ledger_entries
+psql:<sql>:200: ERROR:  permission denied for table budget_ledger_entries
 ROLLBACK
 PASS 4b: ledger DELETE denied (42501)
-PASS 4c: budget grant matrix is least-privilege
+PASS 4c: budget grant matrix is least-privilege (column UPDATE only)
+BEGIN
+SET
+psql:<sql>:237: ERROR:  permission denied for table budget_accounts
+ROLLBACK
+PASS 4d: app cannot raise limit_units (42501)
+BEGIN
+SET
+UPDATE 1
+ROLLBACK
+PASS 4e: app may move used_units (column grant, rolled back)
 PASS 5a: budget tables keep enabled+forced RLS
 PASS 5b: two migrator and two operator policies are present
 BEGIN

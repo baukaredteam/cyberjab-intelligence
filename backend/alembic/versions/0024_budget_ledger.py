@@ -20,9 +20,11 @@ is true. The runtime role gets SELECT/INSERT/UPDATE on accounts (the counter),
 and SELECT/INSERT only on the ledger: history is append-only and the migration
 revokes UPDATE/DELETE on it.
 
-The downgrade drops both tables. That deletes the ledger history by design; the
-owner restores it from a backup if an audit copy is needed. It never touches
-`operations` tables from 0023 or the 0018-0022 grants, policies and data.
+The downgrade drops both tables, so it refuses while the account has spent units
+or any ledger row exists. An owner waiver (`app.allow_budget_history_drop=true`)
+is required, mirroring 0023's pending-job guard; without it a rollback can never
+silently erase cost history. It never touches `operations` tables from 0023 or
+the 0018-0022 grants, policies and data.
 """
 
 from __future__ import annotations
@@ -138,10 +140,11 @@ def upgrade() -> None:
             "WITH CHECK (app.operator())"
         )
 
-    # The account counter is mutable; the ledger is not. No DELETE anywhere.
+    # The account counter is mutable, but only `used_units`: the runtime role
+    # must not be able to raise its own ceiling. The ledger is insert-only.
+    op.execute("GRANT SELECT ON operations.budget_accounts TO cyberjab_app")
     op.execute(
-        "GRANT SELECT, INSERT, UPDATE ON operations.budget_accounts "
-        "TO cyberjab_app"
+        "GRANT UPDATE (used_units) ON operations.budget_accounts TO cyberjab_app"
     )
     op.execute(
         "GRANT SELECT, INSERT ON operations.budget_ledger_entries TO cyberjab_app"
@@ -172,7 +175,30 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Ledger history is deleted with the schema. This is documented in the
-    # rollback notes: restore an audit copy from backup if one is required.
+    # A spent unit or any ledger row is cost history; a rollback must not drop it
+    # silently. The guard runs before any DDL; Alembic's transaction leaves the
+    # schema intact when it raises. The explicit owner waiver mirrors 0023.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+          IF coalesce(
+               current_setting('app.allow_budget_history_drop', true), ''
+             ) <> 'true'
+             AND (
+               EXISTS (SELECT 1 FROM operations.budget_ledger_entries)
+               OR EXISTS (
+                 SELECT 1 FROM operations.budget_accounts
+                 WHERE used_units > 0
+               )
+             ) THEN
+            RAISE EXCEPTION
+              '0024 downgrade drops budget history; set '
+              'app.allow_budget_history_drop=true with an owner waiver';
+          END IF;
+        END
+        $$
+        """
+    )
     op.execute("DROP TABLE IF EXISTS operations.budget_ledger_entries")
     op.execute("DROP TABLE IF EXISTS operations.budget_accounts")

@@ -31,15 +31,17 @@ const env = {
   DATABASE_URL: runtimeUrl,
 };
 
-// 0018-0022 reopen closed security holes on downgrade and 0023 refuses to drop
-// open intake work. This is a disposable database and its data is truncated
-// first, so both owner waivers are explicit here and nowhere else.
+// 0018-0022 reopen closed security holes on downgrade, 0023 refuses to drop
+// open intake work and 0024 refuses to drop budget history. This is a disposable
+// database and its data is truncated first, so all owner waivers are explicit
+// here and nowhere else.
 const migrationEnv = {
   ...env,
   PGOPTIONS: [
     process.env.PGOPTIONS,
     "-c app.allow_security_regression=true",
     "-c app.allow_pending_job_drop=true",
+    "-c app.allow_budget_history_drop=true",
   ]
     .filter(Boolean)
     .join(" "),

@@ -1,4 +1,4 @@
-INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+﻿INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running downgrade 0024 -> 0023, Budget account and append-only ledger for the operator intake.
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
@@ -6,6 +6,6 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 0023
 == 0024 budget ledger and RLS probes ==
 PASS role: running as cyberjab_app
-psql:C:/Users/b.tole/.openmausbot/task-workspaces/bfb7074c-20cb-4619-ae4a-3680e5518017/m3-01-004/cyberjab-004/backend/tests/sql/0024_budget_probe.sql:36: ERROR:  relation "operations.budget_accounts" does not exist
+psql:<sql>:36: ERROR:  relation "operations.budget_accounts" does not exist
 LINE 1: SELECT (count(*) = 0) AS ok FROM operations.budget_accounts 
                                          ^

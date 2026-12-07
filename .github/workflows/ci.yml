@@ -45,7 +45,9 @@ jobs:
       - run: uv run --directory backend alembic upgrade head
       - name: Downgrade to base (explicit 0018/0019 security-regression waiver)
         env:
-          PGOPTIONS: -c app.allow_security_regression=true
+          PGOPTIONS: >-
+            -c app.allow_security_regression=true
+            -c app.allow_budget_history_drop=true
         run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
       - name: Relevance pointer/override ties (0018)
@@ -255,6 +257,7 @@ jobs:
           node scripts/denylist-scan.mjs --require-all \
             --out "$M1_ARTIFACTS_DIR/denylist-report.json" \
             contracts/analyst/openapi.json \
+            contracts/operator/openapi.json \
             apps/analyst-web/dist \
             "$M1_ARTIFACTS_DIR/api-json" \
             "$M1_ARTIFACTS_DIR/backend.out.log" \

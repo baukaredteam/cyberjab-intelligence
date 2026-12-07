@@ -34,7 +34,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import NotFoundError, ServiceUnavailableError, ValidationError
+from app.core.errors import (
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationError,
+)
 from app.core.logging import get_correlation_id
 from app.integrations.intelligence_port.port import (
     AdapterUnavailableError,
@@ -42,6 +47,7 @@ from app.integrations.intelligence_port.port import (
 )
 from app.operations import budget
 from app.operations.normalization import (
+    SOURCE_KEY_PREFIX,
     NormalizationError,
     NormalizedReport,
     dedupe_key,
@@ -55,7 +61,16 @@ logger = logging.getLogger(__name__)
 ADAPTER_KEY = "mock-v1"
 OUTBOX_EVENT_TYPE = "INGESTION_COMMIT"
 AUDIT_ACTION = "MOCK_INGESTION_COMMIT"
+RETRY_AUDIT_ACTION = "OPERATOR_INGESTION_RETRY"
 SOURCE_KIND = "synthetic-advisory"
+RETRYABLE_CATEGORIES = frozenset(
+    {
+        "BUDGET_EXHAUSTED",
+        "ADAPTER_UNAVAILABLE",
+        "INVALID_PAYLOAD",
+        "CONFIGURATION_ERROR",
+    }
+)
 
 # A parallel repeat may arrive while the winner is between TX0 and TX2. It waits
 # on durable state only (no provider retry) for a bounded time. The 5-second
@@ -126,13 +141,54 @@ def submit(
     if not reservation.won:
         return _await_terminal_state(session, reservation.job_id)
     if reservation.budget_reservation_id is None:
-        return IngestionView(
-            job_id=reservation.job_id,
-            status="FAILED",
-            result_revision_id=None,
-            error_category="BUDGET_EXHAUSTED",
-        )
+        return load_job(session, reservation.job_id)
+    return _run(
+        session,
+        identity=identity,
+        reservation=reservation,
+        document_key=document_key,
+        port=port,
+    )
 
+
+def retry(
+    session: Session,
+    *,
+    identity: Identity,
+    job_id: uuid.UUID,
+    port: PrivateIntelligencePort,
+) -> IngestionView:
+    """Operator-triggered retry of one terminally FAILED job.
+
+    The idempotency key is kept, so this is the only way to unlock a document
+    key after a safe failure. A new RESERVED call and a new budget reservation
+    are created in their own transaction; the old FAILED call stays as history.
+    `NEEDS_RECONCILIATION` is never retried here: the drain path owns it.
+    """
+    reservation, source_key = _reopen_failed(
+        session, identity=identity, job_id=job_id
+    )
+    if reservation.budget_reservation_id is None:
+        return load_job(session, job_id)
+    document_key = _document_key(source_key)
+    return _run(
+        session,
+        identity=identity,
+        reservation=reservation,
+        document_key=document_key,
+        port=port,
+    )
+
+
+def _run(
+    session: Session,
+    *,
+    identity: Identity,
+    reservation: _Reservation,
+    document_key: str,
+    port: PrivateIntelligencePort,
+) -> IngestionView:
+    """Shared paid tail: fetch, normalize, attach and finalize."""
     try:
         raw = port.fetch(document_key)
     except AdapterUnavailableError as exc:
@@ -168,6 +224,12 @@ def submit(
     )
 
 
+def _document_key(source_key: str) -> str:
+    if not source_key.startswith(SOURCE_KEY_PREFIX):
+        raise ConflictError("The job has no operator document key")
+    return source_key[len(SOURCE_KEY_PREFIX) :]
+
+
 def load_job(session: Session, job_id: uuid.UUID) -> IngestionView:
     """Read one job under the operator GUC; unknown ids are a 404."""
     with session.begin():
@@ -186,9 +248,151 @@ def _find_job(session: Session, source_key: str) -> IngestionView | None:
     return None if row is None else _view(row)
 
 
-def _provisional_digest(source_key: str) -> str:
-    """A per-job placeholder until the fetched document supplies the real digest."""
-    return hashlib.sha256(f"pending:{source_key}".encode()).hexdigest()
+def _provisional_digest(source_key: str, nonce: str | None = None) -> str:
+    """A per-attempt placeholder until the fetched document supplies the digest."""
+    suffix = f":{nonce}" if nonce else ""
+    return hashlib.sha256(f"pending:{source_key}{suffix}".encode()).hexdigest()
+
+
+def _reopen_failed(
+    session: Session,
+    *,
+    identity: Identity,
+    job_id: uuid.UUID,
+) -> tuple[_Reservation, str]:
+    """TX: turn one retryable FAILED job back into a fresh paid attempt."""
+    call_id = uuid.uuid4()
+    with session.begin():
+        set_operator_scope(session)
+        row = session.execute(
+            text(
+                "SELECT idempotency_key, status, error_category "
+                "FROM operations.ingestion_jobs WHERE id = :job_id FOR UPDATE"
+            ),
+            {"job_id": job_id},
+        ).mappings().one_or_none()
+        if row is None:
+            raise NotFoundError("No such ingestion job")
+        status = str(row["status"])
+        category = str(row["error_category"] or "")
+        if status != "FAILED" or category not in RETRYABLE_CATEGORIES:
+            raise ConflictError("The job is not retryable")
+        source_key = str(row["idempotency_key"])
+        if not source_key.startswith(SOURCE_KEY_PREFIX):
+            raise ConflictError("The job has no operator document key")
+
+        provisional = _provisional_digest(source_key, nonce=str(uuid.uuid4()))
+        session.execute(
+            text(
+                "UPDATE operations.ingestion_jobs "
+                "SET status = 'QUEUED', error_category = NULL, "
+                "result_revision_id = NULL, finished_at = NULL, "
+                "dedupe_key = :dedupe "
+                "WHERE id = :job_id AND status = 'FAILED'"
+            ),
+            {"dedupe": provisional, "job_id": job_id},
+        )
+        # The old FAILED calls must stay as history, but they may hold the live
+        # unique (adapter_key, dedupe_key) value. Namespace their key so the new
+        # attempt can take the real digest in TX1.
+        session.execute(
+            text(
+                "UPDATE operations.adapter_calls "
+                "SET dedupe_key = 'failed:' || id::text "
+                "WHERE job_id = :job_id AND status = 'FAILED'"
+            ),
+            {"job_id": job_id},
+        )
+        session.execute(
+            text(
+                "INSERT INTO operations.adapter_calls "
+                "(id, adapter_key, dedupe_key, job_id, status, invoke_count) "
+                "VALUES (:id, :adapter, :dedupe, :job_id, 'RESERVED', 0)"
+            ),
+            {
+                "id": call_id,
+                "adapter": ADAPTER_KEY,
+                "dedupe": provisional,
+                "job_id": job_id,
+            },
+        )
+        reservation_id = budget.reserve(
+            session, job_id=job_id, adapter_call_id=call_id
+        )
+        if reservation_id is None:
+            session.execute(
+                text(
+                    "UPDATE operations.ingestion_jobs "
+                    "SET status = 'FAILED', error_category = 'BUDGET_EXHAUSTED', "
+                    "finished_at = now() "
+                    "WHERE id = :job_id AND status = 'QUEUED'"
+                ),
+                {"job_id": job_id},
+            )
+            session.execute(
+                text(
+                    "UPDATE operations.adapter_calls SET status = 'FAILED' "
+                    "WHERE id = :call_id AND status = 'RESERVED'"
+                ),
+                {"call_id": call_id},
+            )
+        record_operator_audit(
+            session,
+            identity=identity,
+            action=RETRY_AUDIT_ACTION,
+            job_id=job_id,
+            revision_id=None,
+            payload={
+                "source_key": source_key,
+                "previous_error_category": category,
+                "adapter_key": ADAPTER_KEY,
+                "outcome": "QUEUED"
+                if reservation_id is not None
+                else "BUDGET_EXHAUSTED",
+            },
+        )
+        return (
+            _Reservation(
+                won=True,
+                job_id=job_id,
+                call_id=call_id,
+                budget_reservation_id=reservation_id,
+            ),
+            source_key,
+        )
+
+
+def record_operator_audit(
+    session: Session,
+    *,
+    identity: Identity,
+    action: str,
+    job_id: uuid.UUID,
+    revision_id: uuid.UUID | None,
+    payload: dict[str, object],
+) -> None:
+    """The single operator audit writer; callers own the transaction."""
+    session.execute(
+        text(
+            "INSERT INTO governance.audit_events "
+            "(id, actor_id, action, object_type, object_id, revision_id, "
+            "customer_id, attempted_customer_id, correlation_id, payload) "
+            "VALUES (:id, :actor_id, :action, 'ingestion_job', :object_id, "
+            ":revision_id, NULL, NULL, :correlation_id, "
+            "CAST(:payload AS jsonb))"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "actor_id": identity.user_id,
+            "action": action,
+            "object_id": job_id,
+            "revision_id": revision_id,
+            "correlation_id": get_correlation_id() or "-",
+            "payload": json.dumps(
+                payload, ensure_ascii=False, sort_keys=True
+            ),
+        },
+    )
 
 
 def _open(
@@ -297,7 +501,10 @@ def _attach_payload(
                 "INSERT INTO operations.outbox_events "
                 "(id, job_id, event_type, dedupe_key, payload, status, attempts) "
                 "VALUES (:id, :job_id, :event_type, :dedupe, "
-                "CAST(:payload AS jsonb), 'PENDING', 0)"
+                "CAST(:payload AS jsonb), 'PENDING', 0) "
+                "ON CONFLICT (job_id, event_type, dedupe_key) DO UPDATE "
+                "SET payload = EXCLUDED.payload, status = 'PENDING', "
+                "attempts = 0, last_error_category = NULL, available_at = now()"
             ),
             {
                 "id": uuid.uuid4(),
@@ -416,36 +623,17 @@ def _finalize(
                 ),
                 {"job_id": reservation.job_id, "event_type": OUTBOX_EVENT_TYPE},
             )
-            # Operator audit rows are not customer-scoped. A plain INSERT (no
-            # RETURNING) passes the INSERT check; RETURNING would additionally
-            # require the scoped SELECT policy and fail for customer_id NULL.
-            # Same pattern as audit.service.record_denial.
-            session.execute(
-                text(
-                    "INSERT INTO governance.audit_events "
-                    "(id, actor_id, action, object_type, object_id, revision_id, "
-                    "customer_id, attempted_customer_id, correlation_id, payload) "
-                    "VALUES (:id, :actor_id, :action, 'ingestion_job', :object_id, "
-                    ":revision_id, NULL, NULL, :correlation_id, "
-                    "CAST(:payload AS jsonb))"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "actor_id": identity.user_id,
-                    "action": AUDIT_ACTION,
-                    "object_id": reservation.job_id,
-                    "revision_id": revision_id,
-                    "correlation_id": get_correlation_id() or "-",
-                    "payload": json.dumps(
-                        {
-                            "source_key": normalized.source_key,
-                            "dedupe_key": digest,
-                            "document_key": document_key,
-                            "adapter_key": ADAPTER_KEY,
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
+            record_operator_audit(
+                session,
+                identity=identity,
+                action=AUDIT_ACTION,
+                job_id=reservation.job_id,
+                revision_id=revision_id,
+                payload={
+                    "source_key": normalized.source_key,
+                    "dedupe_key": digest,
+                    "document_key": document_key,
+                    "adapter_key": ADAPTER_KEY,
                 },
             )
     except SQLAlchemyError as exc:

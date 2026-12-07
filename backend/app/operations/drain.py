@@ -24,10 +24,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.operations import budget
 from app.operations.intake import (
+    ADAPTER_KEY,
+    AUDIT_ACTION,
     OUTBOX_EVENT_TYPE,
     SOURCE_KIND,
+    record_operator_audit,
     set_operator_scope,
 )
 from app.operations.normalization import NormalizedReport, dedupe_key
@@ -55,17 +59,22 @@ class DrainOutcome:
 def drain_once(
     session: Session,
     *,
+    identity: Identity,
     limit: int = 20,
     stale_after_seconds: int = STALE_AFTER_SECONDS,
 ) -> DrainOutcome:
-    """Process at most `limit` events/jobs; safe to repeat."""
+    """Process up to three pages of `limit` (events, stale jobs, reconciliation).
+
+    `processed` can therefore reach 3x `limit`; this is deliberate and kept as a
+    documented dev-drain limitation (the brief's P3-6), not a batch budget.
+    """
     processed = succeeded = failed = skipped = 0
     marked: set[uuid.UUID] = set()
 
     # 1. PENDING events. A QUEUED job is marked for reconciliation and the
     #    event stays PENDING so the next explicit drain can reconcile it.
     for _ in range(limit):
-        result = _drain_one_event(session)
+        result = _drain_one_event(session, identity=identity)
         if result is None:
             break
         processed += 1
@@ -97,7 +106,7 @@ def drain_once(
     #    whose event is FAILED, so the PENDING-only event pass cannot see them).
     for job_id in _reconciliation_candidates(session, limit=limit, exclude=marked):
         try:
-            kind = _reconcile_job(session, job_id)
+            kind = _reconcile_job(session, job_id, identity=identity)
         except SQLAlchemyError:
             logger.exception("operator reconciliation failed for job %s", job_id)
             processed += 1
@@ -119,7 +128,9 @@ def drain_once(
     )
 
 
-def _drain_one_event(session: Session) -> tuple[str, uuid.UUID] | None:
+def _drain_one_event(
+    session: Session, *, identity: Identity
+) -> tuple[str, uuid.UUID] | None:
     with session.begin():
         set_operator_scope(session)
         event = session.execute(
@@ -171,7 +182,12 @@ def _drain_one_event(session: Session) -> tuple[str, uuid.UUID] | None:
             return ("marked", job_id)
 
         # NEEDS_RECONCILIATION: the only path that may finish the commit.
-        category = _reconcile(session, job_id=job_id, payload=event["payload"])
+        category = _reconcile(
+            session,
+            job_id=job_id,
+            payload=event["payload"],
+            identity=identity,
+        )
         if category is None:
             return ("succeeded", job_id)
         session.execute(
@@ -224,17 +240,23 @@ def _reconciliation_candidates(
         set_operator_scope(session)
         rows = session.execute(
             text(
-                "SELECT id FROM operations.ingestion_jobs "
-                "WHERE status = 'NEEDS_RECONCILIATION' "
-                "AND NOT (id = ANY(CAST(:exclude AS uuid[]))) "
-                "ORDER BY created_at LIMIT :limit"
+                "SELECT j.id FROM operations.ingestion_jobs j "
+                "WHERE j.status = 'NEEDS_RECONCILIATION' "
+                "AND NOT (j.id = ANY(CAST(:exclude AS uuid[]))) "
+                "AND j.error_category IS DISTINCT FROM 'INVALID_PAYLOAD' "
+                "AND EXISTS ("
+                "  SELECT 1 FROM operations.outbox_events e "
+                "  WHERE e.job_id = j.id) "
+                "ORDER BY j.created_at LIMIT :limit"
             ),
             {"exclude": list(exclude), "limit": limit},
         ).scalars()
         return [row for row in rows]
 
 
-def _reconcile_job(session: Session, job_id: uuid.UUID) -> str:
+def _reconcile_job(
+    session: Session, job_id: uuid.UUID, *, identity: Identity
+) -> str:
     with session.begin():
         set_operator_scope(session)
         job = session.execute(
@@ -259,7 +281,9 @@ def _reconcile_job(session: Session, job_id: uuid.UUID) -> str:
             # No durable payload: never guess and never retry the adapter.
             return "skipped"
 
-        category = _reconcile(session, job_id=job_id, payload=event)
+        category = _reconcile(
+            session, job_id=job_id, payload=event, identity=identity
+        )
         if category is None:
             return "succeeded"
         session.execute(
@@ -273,12 +297,19 @@ def _reconcile_job(session: Session, job_id: uuid.UUID) -> str:
 
 
 def _reconcile(
-    session: Session, *, job_id: uuid.UUID, payload: object
+    session: Session,
+    *,
+    job_id: uuid.UUID,
+    payload: object,
+    identity: Identity,
 ) -> str | None:
     """Recompute the digest from the stored payload and finish the commit.
 
     Returns None on success or a safe category string. It never calls the
-    adapter and never increments `adapter_calls.invoke_count`.
+    adapter and never increments `adapter_calls.invoke_count`. A stale sweep can
+    race TX2: if the call is already SUCCEEDED, the revision is committed and
+    this only idempotently closes the job — no second helper call, no second
+    audit and no provider retry.
     """
     try:
         report = NormalizedReport.model_validate(payload)
@@ -286,21 +317,51 @@ def _reconcile(
         return "INVALID_PAYLOAD"
     digest = dedupe_key(report)
 
-    call = session.execute(
+    job = session.execute(
         text(
-            "SELECT id FROM operations.adapter_calls "
-            "WHERE job_id = :job_id AND status = 'RESERVED' "
-            "ORDER BY id LIMIT 1"
+            "SELECT result_revision_id FROM operations.ingestion_jobs "
+            "WHERE id = :job_id"
         ),
         {"job_id": job_id},
-    ).scalar_one_or_none()
-    if call is None:
-        return "AMBIGUOUS_RESULT"
+    ).mappings().one()
+    call = session.execute(
+        text(
+            "SELECT id, status, result_revision_id "
+            "FROM operations.adapter_calls WHERE job_id = :job_id "
+            "ORDER BY (status = 'SUCCEEDED') DESC, id DESC LIMIT 1"
+        ),
+        {"job_id": job_id},
+    ).mappings().one_or_none()
+
+    if call is not None and str(call["status"]) == "SUCCEEDED":
+        revision_id = call["result_revision_id"] or job["result_revision_id"]
+        if revision_id is None:
+            return "AMBIGUOUS_RESULT"
+        if not budget.ensure_committed(
+            session, job_id=job_id, adapter_call_id=call["id"]
+        ):
+            return "BUDGET_EXHAUSTED"
+        _finish_recovered_commit(session, job_id=job_id, revision_id=revision_id)
+        return None
+
+    if call is None or str(call["status"]) != "RESERVED":
+        if job["result_revision_id"] is None:
+            return "AMBIGUOUS_RESULT"
+        if not budget.ensure_committed(
+            session,
+            job_id=job_id,
+            adapter_call_id=None if call is None else call["id"],
+        ):
+            return "BUDGET_EXHAUSTED"
+        _finish_recovered_commit(
+            session, job_id=job_id, revision_id=job["result_revision_id"]
+        )
+        return None
 
     # The reservation is normally already on the ledger; a recovered job with no
     # charge records a COMMIT so the invariant still holds.
     if not budget.ensure_committed(
-        session, job_id=job_id, adapter_call_id=call
+        session, job_id=job_id, adapter_call_id=call["id"]
     ):
         return "BUDGET_EXHAUSTED"
 
@@ -326,16 +387,37 @@ def _reconcile(
             "dedupe_key = :digest "
             "WHERE id = :call_id AND status = 'RESERVED'"
         ),
-        {"revision_id": revision_id, "digest": digest, "call_id": call},
+        {"revision_id": revision_id, "digest": digest, "call_id": call["id"]},
     )
+    _finish_recovered_commit(session, job_id=job_id, revision_id=revision_id)
+    record_operator_audit(
+        session,
+        identity=identity,
+        action=AUDIT_ACTION,
+        job_id=job_id,
+        revision_id=revision_id,
+        payload={
+            "source_key": report.source_key,
+            "dedupe_key": digest,
+            "adapter_key": ADAPTER_KEY,
+            "reconciled": True,
+        },
+    )
+    return None
+
+
+def _finish_recovered_commit(
+    session: Session, *, job_id: uuid.UUID, revision_id: uuid.UUID
+) -> None:
+    """Close a job whose revision is already committed; never write a revision."""
     session.execute(
         text(
             "UPDATE operations.ingestion_jobs "
             "SET status = 'SUCCEEDED', result_revision_id = :revision_id, "
-            "dedupe_key = :digest, error_category = NULL, finished_at = now() "
+            "error_category = NULL, finished_at = now() "
             "WHERE id = :job_id AND status = 'NEEDS_RECONCILIATION'"
         ),
-        {"revision_id": revision_id, "digest": digest, "job_id": job_id},
+        {"revision_id": revision_id, "job_id": job_id},
     )
     session.execute(
         text(
@@ -347,4 +429,3 @@ def _reconcile(
         ),
         {"job_id": job_id, "event_type": OUTBOX_EVENT_TYPE},
     )
-    return None

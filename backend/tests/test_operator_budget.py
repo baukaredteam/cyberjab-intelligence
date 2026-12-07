@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DBAPIError
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
@@ -448,6 +449,56 @@ def test_surfaces_report_units_jobs_and_adapter_calls(
 
     assert client.get(f"{BASE}/jobs?limit=51", headers=OPERATOR).status_code == 422
     assert client.get(f"{BASE}/jobs?offset=-1", headers=OPERATOR).status_code == 422
+
+
+def test_app_cannot_raise_its_own_budget_limit(migrator_engine: Engine) -> None:
+    """P3-1: only the used_units column is writable by the runtime role."""
+    assert RUNTIME_URL
+    runtime = create_engine(RUNTIME_URL)
+    try:
+        with runtime.connect() as connection:
+            transaction = connection.begin()
+            try:
+                connection.execute(text("SET LOCAL app.operator = 'true'"))
+                with pytest.raises(DBAPIError) as error:
+                    connection.execute(
+                        text(
+                            "UPDATE operations.budget_accounts "
+                            "SET limit_units = limit_units + 100000 "
+                            "WHERE scope_key = :scope"
+                        ),
+                        {"scope": SCOPE},
+                    )
+                assert getattr(error.value.orig, "sqlstate", None) == "42501"
+            finally:
+                transaction.rollback()
+
+        with runtime.connect() as connection:
+            transaction = connection.begin()
+            try:
+                connection.execute(text("SET LOCAL app.operator = 'true'"))
+                result = connection.execute(
+                    text(
+                        "UPDATE operations.budget_accounts "
+                        "SET used_units = used_units + 0 "
+                        "WHERE scope_key = :scope"
+                    ),
+                    {"scope": SCOPE},
+                )
+                assert result.rowcount == 1
+            finally:
+                transaction.rollback()
+    finally:
+        runtime.dispose()
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT limit_units FROM operations.budget_accounts "
+            "WHERE scope_key = :scope",
+            scope=SCOPE,
+        )
+        == 1000
+    )
 
 
 def test_finalization_failure_is_recovered_and_never_retries_the_adapter(

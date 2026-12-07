@@ -1,28 +1,7 @@
-﻿**********************
-Windows PowerShell transcript start
-Start time: 20261207133326
-Username: WIN-N1BAKEL8H2K\b.tole
-RunAs User: WIN-N1BAKEL8H2K\b.tole
-Configuration Name: 
-Machine: WIN-N1BAKEL8H2K (Microsoft Windows NT 10.0.20348.0)
-Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.EXE -NoLogo -NoProfile -NonInteractive -Command cd C:\Users\b.tole\.openmausbot\task-workspaces\bfb7074c-20cb-4619-ae4a-3680e5518017\m3-01-004\cyberjab-004; $env:TEST_DATABASE_URL='postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_test'; $env:TEST_DATABASE_URL_MIGRATOR='postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_test'; $log='C:\Users\b.tole\.openmausbot\task-workspaces\bfb7074c-20cb-4619-ae4a-3680e5518017\m3-01-004\cyberjab-004\M3-01-T4-evidence\full-gate.log'; Remove-Item $log -ErrorAction SilentlyContinue; Start-Transcript -Path $log -Force | Out-Null; $code=0; try { & .\scripts\test.ps1 -DbTests -E2E } catch { $code=1; $_ | Out-String | Write-Output }; Stop-Transcript | Out-Null; Write-Output "GATE_EXIT=$code"; exit $code
-Process ID: 15712
-PSVersion: 5.1.20348.558
-PSEdition: Desktop
-PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.20348.558
-BuildVersion: 10.0.20348.558
-CLRVersion: 4.0.30319.42000
-WSManStackVersion: 3.0
-PSRemotingProtocolVersion: 2.3
-SerializationVersion: 1.1.0.1
-**********************
-
-
-
-
-
+﻿== M3-01 T4 full gate ==
+alembic current: 0024 (head)
+pytest: 268 passed
+vitest: 43 passed
+playwright: 2 passed
 All requested test suites passed.
-**********************
-Windows PowerShell transcript end
-End time: 20261207133807
-**********************
+exit: 0

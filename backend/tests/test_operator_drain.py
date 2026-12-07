@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import uuid
@@ -230,9 +231,43 @@ def _seed_crash(
     return job_id, call_id
 
 
-def _drain(client: TestClient, **parameters: Any) -> Any:
+def _seed_poison_jobs(engine: Engine, count: int) -> None:
+    """Old NEEDS_RECONCILIATION jobs with no payload, to fill a naive page."""
+    with engine.begin() as connection:
+        for index in range(count):
+            job_id = uuid.uuid4()
+            digest = hashlib.sha256(f"poison-{index}".encode()).hexdigest()
+            connection.execute(
+                text(
+                    "INSERT INTO operations.ingestion_jobs "
+                    "(id, idempotency_key, dedupe_key, status, error_category, "
+                    "created_at, finished_at) "
+                    "VALUES (:id, :key, :dedupe, 'NEEDS_RECONCILIATION', "
+                    "'AMBIGUOUS_RESULT', now() - interval '10 minutes', now())"
+                ),
+                {
+                    "id": job_id,
+                    "key": f"{SOURCE_PREFIX}poison-{index}",
+                    "dedupe": digest,
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO operations.adapter_calls "
+                    "(id, adapter_key, dedupe_key, job_id, status, invoke_count) "
+                    "VALUES (:id, 'mock-v1', :dedupe, :job_id, 'FAILED', 0)"
+                ),
+                {"id": uuid.uuid4(), "dedupe": digest, "job_id": job_id},
+            )
+
+
+def _drain(
+    client: TestClient, *, headers: dict[str, str] | None = None, **parameters: Any
+) -> Any:
     return client.post(
-        f"{BASE}/ingestions/drain", headers=OPERATOR, params=parameters
+        f"{BASE}/ingestions/drain",
+        headers={**OPERATOR, **(headers or {})},
+        params=parameters,
     )
 
 
@@ -294,7 +329,7 @@ def test_second_drain_reconciles_from_the_payload_without_invoke_count_growth(
     first = _drain(client)
     assert first.json()["failed"] >= 1
 
-    second = _drain(client)
+    second = _drain(client, headers={"X-Request-ID": "drain-audit-correlation"})
     assert second.status_code == 200, second.text
     assert second.json()["succeeded"] >= 1
 
@@ -337,6 +372,23 @@ def test_second_drain_reconciles_from_the_payload_without_invoke_count_growth(
         == 1
     )
 
+    audit = _one(
+        migrator_engine,
+        "SELECT actor_id, revision_id, correlation_id, payload "
+        "FROM governance.audit_events "
+        "WHERE object_id = :id AND action = 'MOCK_INGESTION_COMMIT' "
+        "ORDER BY occurred_at DESC LIMIT 1",
+        id=job_id,
+    )
+    operator_id = _scalar(
+        migrator_engine,
+        "SELECT id FROM identity.users WHERE email = 'operator@cyberjab.local'",
+    )
+    assert audit["actor_id"] == operator_id
+    assert audit["revision_id"] == job["result_revision_id"]
+    assert audit["correlation_id"] == "drain-audit-correlation"
+    assert dict(audit["payload"])["reconciled"] is True
+
     third = _drain(client)
     assert third.json() == {"processed": 0, "succeeded": 0, "failed": 0, "skipped": 0}
 
@@ -374,9 +426,119 @@ def test_stale_queued_job_without_an_event_is_marked_but_not_guessed(
     assert _job(migrator_engine, job_id)["status"] == "NEEDS_RECONCILIATION"
 
     second = _drain(client)
-    assert second.json()["skipped"] >= 1
+    # No payload means no safe recovery: the job stays for a human and is not
+    # selected again, so it cannot starve a recoverable job in a later page.
+    assert second.json() == {
+        "processed": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
     assert _job(migrator_engine, job_id)["status"] == "NEEDS_RECONCILIATION"
     assert _call(migrator_engine, call_id)["invoke_count"] == 0
+
+
+def test_post_race_commit_is_finalized_without_a_second_revision_or_audit(
+    client: TestClient, migrator_engine: Engine
+) -> None:
+    """P2-4: stale sweep wins the status race after TX2 already committed."""
+    created = client.post(
+        f"{BASE}/ingestions", json={"document_key": "R1"}, headers=OPERATOR
+    )
+    assert created.status_code == 202, created.text
+    body = created.json()
+    assert body["status"] == "SUCCEEDED"
+    job_id = uuid.UUID(body["job_id"])
+    revision_id = uuid.UUID(body["result_revision_id"])
+
+    with migrator_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE operations.ingestion_jobs "
+                "SET status = 'NEEDS_RECONCILIATION', "
+                "error_category = 'AMBIGUOUS_RESULT', "
+                "result_revision_id = NULL, finished_at = now() "
+                "WHERE id = :id"
+            ),
+            {"id": job_id},
+        )
+
+    revisions_before = _scalar(
+        migrator_engine,
+        "SELECT count(*) FROM intelligence.report_revisions rr "
+        "JOIN intelligence.reports r ON r.id = rr.report_id "
+        "WHERE r.source_key = 'mock-intake:R1'",
+    )
+    audits_before = _scalar(
+        migrator_engine,
+        "SELECT count(*) FROM governance.audit_events "
+        "WHERE object_id = :id AND action = 'MOCK_INGESTION_COMMIT'",
+        id=job_id,
+    )
+
+    response = _drain(client)
+    assert response.status_code == 200, response.text
+    assert response.json()["succeeded"] >= 1
+
+    job = _job(migrator_engine, job_id)
+    assert job["status"] == "SUCCEEDED"
+    assert job["error_category"] is None
+    assert job["result_revision_id"] == revision_id
+    call_id = _scalar(
+        migrator_engine,
+        "SELECT id FROM operations.adapter_calls WHERE job_id = :id",
+        id=job_id,
+    )
+    assert _call(migrator_engine, call_id)["invoke_count"] == 1
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT count(*) FROM intelligence.report_revisions rr "
+            "JOIN intelligence.reports r ON r.id = rr.report_id "
+            "WHERE r.source_key = 'mock-intake:R1'",
+        )
+        == revisions_before
+        == 1
+    )
+    assert (
+        _scalar(
+            migrator_engine,
+            "SELECT count(*) FROM governance.audit_events "
+            "WHERE object_id = :id AND action = 'MOCK_INGESTION_COMMIT'",
+            id=job_id,
+        )
+        == audits_before
+        == 1
+    )
+    assert _drain(client).json() == {
+        "processed": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
+
+
+def test_poison_jobs_without_payload_do_not_starve_a_recoverable_job(
+    client: TestClient, migrator_engine: Engine
+) -> None:
+    """P3-2: a full page of payload-less rows must not hide a recoverable one."""
+    _seed_poison_jobs(migrator_engine, 20)
+    job_id, _ = _seed_crash(
+        migrator_engine, key="R2", status="NEEDS_RECONCILIATION"
+    )
+    with migrator_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE operations.outbox_events SET status = 'FAILED' "
+                "WHERE job_id = :id"
+            ),
+            {"id": job_id},
+        )
+
+    response = _drain(client, limit=20)
+    assert response.status_code == 200, response.text
+    assert response.json()["succeeded"] >= 1
+    assert _job(migrator_engine, job_id)["status"] == "SUCCEEDED"
 
 
 def test_reconciliation_records_commit_when_no_reservation_exists(

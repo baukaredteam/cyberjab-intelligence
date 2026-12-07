@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $psql = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
-$root = 'C:\Users\b.tole\.openmausbot\task-workspaces\bfb7074c-20cb-4619-ae4a-3680e5518017\m3-01-004\cyberjab-004'
+$root = Split-Path -Parent $PSScriptRoot
 $sql = Join-Path $root 'backend\tests\sql'
 $log = Join-Path $root 'M3-01-T4-evidence\sql-probes.log'
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null

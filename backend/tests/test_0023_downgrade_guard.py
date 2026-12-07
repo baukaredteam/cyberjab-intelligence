@@ -41,13 +41,20 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, budget_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_pending_job_drop=true"
+        flags.append("-c app.allow_pending_job_drop=true")
+    if budget_waiver:
+        flags.append("-c app.allow_budget_history_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -70,12 +77,13 @@ def _version(engine: Engine) -> str:
 def _ensure_guard_revision(engine: Engine) -> None:
     """Stand exactly on 0023 so `downgrade -1` exercises its guard.
 
-    Head is 0024 since T4; downgrading one step from head would test 0024's
-    unguarded drop instead. This moves 0024 -> 0023 first (the budget tables are
-    recreated by the next upgrade) and then asserts the guard revision.
+    Head is 0024 since T4; downgrading one step from head would exercise 0024's
+    own guard instead. This moves 0024 -> 0023 first with the explicit budget
+    waiver (the budget tables are recreated by the next upgrade) and then
+    asserts the guard revision.
     """
     if _version(engine) == HEAD_REVISION:
-        result = _alembic("downgrade", GUARD_REVISION)
+        result = _alembic("downgrade", GUARD_REVISION, budget_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
     elif _version(engine) not in {GUARD_REVISION, "0022"}:
         result = _alembic("upgrade", GUARD_REVISION)

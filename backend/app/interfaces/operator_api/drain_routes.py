@@ -42,7 +42,7 @@ def drain(
 ) -> DrainResult:
     """Process PENDING events and reconcile marked jobs; never the adapter."""
     ensure_drain_allowed(settings.app_env)
-    outcome = drain_once(session, limit=limit)
+    outcome = drain_once(session, identity=identity, limit=limit)
     return DrainResult(
         processed=outcome.processed,
         succeeded=outcome.succeeded,

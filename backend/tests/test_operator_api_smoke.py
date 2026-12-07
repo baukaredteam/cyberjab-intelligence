@@ -26,6 +26,7 @@ from tests.conftest import build_settings
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
+    "/api/operator/v1/ingestions/{job_id}/retry",
     "/api/operator/v1/ingestions/drain",
     "/api/operator/v1/jobs",
     "/api/operator/v1/budget",

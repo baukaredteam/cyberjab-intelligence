@@ -15,7 +15,7 @@ from app.interfaces.operator_api.schemas import (
     IngestionRequest,
     JobStatus,
 )
-from app.operations.intake import IngestionView, load_job, submit
+from app.operations.intake import IngestionView, load_job, retry, submit
 
 router = APIRouter(tags=["operator"])
 
@@ -23,6 +23,7 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorEnvelope},
     403: {"model": ErrorEnvelope},
     404: {"model": ErrorEnvelope},
+    409: {"model": ErrorEnvelope},
     422: {"model": ErrorEnvelope},
     500: {"model": ErrorEnvelope},
     503: {"model": ErrorEnvelope},
@@ -55,6 +56,22 @@ def create_ingestion(
         session, identity=identity, document_key=body.document_key, port=port
     )
     return _dto(view)
+
+
+@router.post(
+    "/ingestions/{job_id}/retry",
+    response_model=IngestionJobView,
+    status_code=202,
+    responses=RESPONSES,
+)
+def retry_ingestion(
+    job_id: uuid.UUID,
+    session: SessionDep,
+    identity: IdentityDep,
+    port: PortDep,
+) -> IngestionJobView:
+    """Explicitly unlock one safe FAILED job; never a RESERVED attempt."""
+    return _dto(retry(session, identity=identity, job_id=job_id, port=port))
 
 
 @router.get(

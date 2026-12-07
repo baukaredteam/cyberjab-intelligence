@@ -209,10 +209,13 @@ SELECT (:'p4b_state' = '42501') AS ok \gset
   \set failed true
 \endif
 
--- 4c. Account grants: SELECT/INSERT/UPDATE, never DELETE.
+-- 4c. Account grants: SELECT + column UPDATE(used_units), never INSERT/DELETE
+--     and never UPDATE(limit_units): the runtime role cannot raise its ceiling.
 SELECT (has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'SELECT')
-        AND has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'INSERT')
-        AND has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'UPDATE')
+        AND NOT has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'INSERT')
+        AND NOT has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'UPDATE')
+        AND has_column_privilege('cyberjab_app', 'operations.budget_accounts', 'used_units', 'UPDATE')
+        AND NOT has_column_privilege('cyberjab_app', 'operations.budget_accounts', 'limit_units', 'UPDATE')
         AND NOT has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'DELETE')
         AND has_table_privilege('cyberjab_app', 'operations.budget_ledger_entries', 'SELECT')
         AND has_table_privilege('cyberjab_app', 'operations.budget_ledger_entries', 'INSERT')
@@ -220,9 +223,40 @@ SELECT (has_table_privilege('cyberjab_app', 'operations.budget_accounts', 'SELEC
         AND NOT has_table_privilege('cyberjab_app', 'operations.budget_ledger_entries', 'DELETE')) AS ok
 \gset
 \if :ok
-  \echo 'PASS 4c: budget grant matrix is least-privilege'
+  \echo 'PASS 4c: budget grant matrix is least-privilege (column UPDATE only)'
 \else
   \echo 'FAIL 4c: budget grants changed'
+  \set failed true
+\endif
+
+-- 4d. The runtime role cannot raise the limit, but can move used_units.
+\set ON_ERROR_STOP off
+BEGIN;
+SET LOCAL app.operator = 'true';
+UPDATE operations.budget_accounts SET limit_units = limit_units + 100000
+WHERE scope_key = '0024-probe-budget';
+\set p4d_state :SQLSTATE
+ROLLBACK;
+\set ON_ERROR_STOP on
+SELECT (:'p4d_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS 4d: app cannot raise limit_units (42501)'
+\else
+  \echo 'FAIL 4d: app raised limit_units (state=' :p4d_state ')'
+  \set failed true
+\endif
+
+BEGIN;
+SET LOCAL app.operator = 'true';
+UPDATE operations.budget_accounts SET used_units = used_units + 1
+WHERE scope_key = '0024-probe-budget';
+\set p4e_count :ROW_COUNT
+ROLLBACK;
+SELECT (:'p4e_count' = '1') AS ok \gset
+\if :ok
+  \echo 'PASS 4e: app may move used_units (column grant, rolled back)'
+\else
+  \echo 'FAIL 4e: app could not move used_units (rows=' :p4e_count ')'
   \set failed true
 \endif
 

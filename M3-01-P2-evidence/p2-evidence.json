@@ -1,0 +1,92 @@
+{
+  "p2_1_retry": {
+    "first": "SUCCEEDED",
+    "before_retry": {
+      "job_id": "74b6bf4d-fc3b-4cce-8bc1-bf7931ed19d5",
+      "status": "FAILED",
+      "result_revision_id": null,
+      "error_category": "BUDGET_EXHAUSTED"
+    },
+    "after_retry": {
+      "job_id": "74b6bf4d-fc3b-4cce-8bc1-bf7931ed19d5",
+      "status": "SUCCEEDED",
+      "result_revision_id": "5676000c-d182-4fc4-b83e-b6ea963b4c6a",
+      "error_category": null
+    },
+    "used_units": 2,
+    "ledger": {
+      "total": 2,
+      "reservations": 2,
+      "reversals": 0,
+      "commits": 0
+    },
+    "calls": {
+      "total": 2,
+      "failed": 1,
+      "succeeded": 1,
+      "invoked": 1
+    },
+    "retry_audit_rows": 1
+  },
+  "p2_2_reconcile_audit": {
+    "first_drain": {
+      "processed": 1,
+      "succeeded": 0,
+      "failed": 1,
+      "skipped": 0
+    },
+    "second_drain": {
+      "processed": 1,
+      "succeeded": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "job": {
+      "status": "SUCCEEDED",
+      "error_category": null,
+      "result_revision_id": "34f84f43-4e98-4c53-9e07-3f4652507364"
+    },
+    "revisions": 1,
+    "audit_rows": 1,
+    "audit_actor": "b0d4eb45-ab96-5882-8dab-1aaf93c0a6c7",
+    "audit_revision": "34f84f43-4e98-4c53-9e07-3f4652507364",
+    "audit_correlation": "p2-audit-correlation",
+    "audit_payload": {
+      "dedupe_key": "44599e82407804f7ea8b76a4ddaffc8d4553c11d64485bffd204baa15648f8eb",
+      "reconciled": true,
+      "source_key": "mock-intake:R2",
+      "adapter_key": "mock-v1"
+    },
+    "invoke_count": 0
+  },
+  "p2_3_downgrade_guard": {
+    "refused_exit": 1,
+    "refused_message": true,
+    "refused_version": "0024",
+    "refused_used_units": 3,
+    "waived_exit": 0,
+    "waived_version": "0023",
+    "upgrade_exit": 0,
+    "restored_version": "0024",
+    "restored_used_units": 0
+  },
+  "p2_4_post_race": {
+    "drain": {
+      "processed": 1,
+      "succeeded": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "job": {
+      "status": "SUCCEEDED",
+      "error_category": null,
+      "result_revision_id": "cabf0cf5-b8d5-42f0-bc51-8336c3c25f5c"
+    },
+    "expected_revision": "cabf0cf5-b8d5-42f0-bc51-8336c3c25f5c",
+    "revisions_before": 1,
+    "revisions_after": 1,
+    "audits_before": 1,
+    "audits_after": 1,
+    "invoke_count": 1
+  }
+}
