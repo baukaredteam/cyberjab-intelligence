@@ -235,7 +235,14 @@ function runPsqlProcess(
   const result = spawnSync(
     psqlBinary(),
     ["-X", "-w", "-v", "ON_ERROR_STOP=1", ...args],
-    { encoding: "utf8", env: psqlEnvironment(databaseUrl, baseEnv), windowsHide: true },
+    {
+      encoding: "utf8",
+      env: psqlEnvironment(databaseUrl, baseEnv),
+      // Whole-table CSV snapshots exceed spawnSync's 1 MiB default on a seeded
+      // database (matches.csv is already ~2 MB), which surfaces as ENOBUFS.
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    },
   );
   return {
     status: result.status,
