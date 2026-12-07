@@ -36,8 +36,6 @@ down_revision = "0021"
 branch_labels = None
 depends_on = None
 
-TENANT_TABLES = ("analysis.hypotheses", "products.products")
-
 
 def upgrade() -> None:
     # `current_user` is the invoking role inside a trigger, so the migrator
