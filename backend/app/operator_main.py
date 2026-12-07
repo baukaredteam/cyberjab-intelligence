@@ -17,7 +17,6 @@ from app.core.config import AppEnv, Settings
 from app.core.db import (
     assert_unprivileged_runtime_role,
     create_db_engine,
-    create_null_pool_engine,
     create_session_factory,
 )
 from app.core.errors import install_error_handlers
@@ -41,11 +40,6 @@ def create_operator_app(settings: Settings | None = None) -> FastAPI:
     engine = (
         create_db_engine(resolved.database_url) if resolved.database_url else None
     )
-    denial_engine = (
-        create_null_pool_engine(resolved.database_url)
-        if resolved.database_url
-        else None
-    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -56,8 +50,6 @@ def create_operator_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if engine is not None:
                 engine.dispose()
-            if denial_engine is not None:
-                denial_engine.dispose()
 
     app = FastAPI(
         title="CyberJab Operator API",
@@ -69,7 +61,6 @@ def create_operator_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.engine = engine
-    app.state.denial_engine = denial_engine
     app.state.session_factory = create_session_factory(engine) if engine else None
     app.state.intelligence_port = MockIntelligenceAdapter()
     app.add_middleware(CorrelationIdMiddleware)

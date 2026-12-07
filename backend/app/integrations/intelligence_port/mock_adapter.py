@@ -17,8 +17,6 @@ from app.integrations.intelligence_port.port import (
 
 FIXTURES_ROOT = Path(__file__).resolve().parents[4] / "fixtures" / "reports"
 
-ALLOWED_DOCUMENT_KEYS = ("R1", "R2", "with-unknown-keys")
-
 _FIXTURE_BY_KEY = {
     "R1": "R1.yaml",
     "R2": "R2.yaml",
