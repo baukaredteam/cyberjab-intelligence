@@ -30,8 +30,9 @@ The browser uses the real UI; the API contexts use the seeded identities. Every 
 | 7 | `pnpm --dir apps/analyst-web lint` | 0 | eslint clean |
 | 8 | `pnpm --dir apps/analyst-web test` | 0 | 8 files, 43 tests passed |
 | 9 | `pnpm --dir apps/analyst-web build` | 0 | TypeScript 5.9.3 + Vite build, 158 modules |
-| 10 | `node scripts/denylist-scan.mjs --require-all --out …` | 0 | `DENYLIST PASS: 0 hits; 5 term(s) across 70 file(s)` |
-| 11 | `.\scripts\test.ps1 -DbTests -E2E` | 1 | Pre-existing ordering issue, see P3-1; all components above are green on clean DB |
+| 10 | `pnpm --dir apps/analyst-web generate:api` + `git diff --exit-code -- apps/analyst-web/src/api/generated.ts` | 0 | OpenAPI snapshot and `generated.ts` are in sync |
+| 11 | `node scripts/denylist-scan.mjs --require-all --out …` | 0 | `DENYLIST PASS: 0 hits; 5 term(s) across 70 file(s)` |
+| 12 | `.\scripts\test.ps1 -DbTests -E2E` | 1 | Pre-existing ordering issue, see P3-1; all components above are green on clean DB |
 
 Artifacts: [prepare log](../../../M2-07-artifacts/release-4aa3269/m2-e2e-prepare.log),
 [denylist report](../../../M2-07-artifacts/release-4aa3269/denylist-report.json).
@@ -93,7 +94,7 @@ Backend and frontend were stopped and restarted against the same PostgreSQL data
 | Audit history | `m2-history-after-restart.json` contains `PROFILE_IMPORT_COMMIT`, `PIR_COMMIT`, `INVENTORY_COMMIT`, `REVISION_APPROVE`, `MATCH_REASSESS`, `MATCH_OVERRIDE` | PASS |
 | Client state | `localStorage.length === 0` after reload | PASS |
 
-## Negative checks (AC-37 / AC-41 / AC-44)
+## Negative checks (AC-35 / AC-37 / AC-41)
 
 | Case | Identity | Status |
 |---|---|---|
@@ -112,7 +113,7 @@ Backend and frontend were stopped and restarted against the same PostgreSQL data
 
 | AC | Result | Evidence |
 |---|---|---|
-| AC-44 | PASS | `m2-e2e-prepare.log`: full `downgrade base` → `upgrade head` to `0021`; `test_db_privileges.py` + RLS/append-only tests; `test_openapi_matches_frozen_snapshot` |
+| AC-44 | PASS | `m2-e2e-prepare.log`: full `downgrade base` → `upgrade head` to `0021`; `test_db_privileges.py` + RLS/append-only tests; `test_openapi_matches_frozen_snapshot`; `generate:api` + `git diff --exit-code` clean |
 | AC-45 | PARTIAL | Local: ruff, mypy, import-linter, pytest, lint, build, vitest, Playwright, denylist all green with exact SHA. GitHub Actions was not executed from this machine |
 | AC-46 | PASS | parser caps (`test_parsing.py`, `test_profile_import.py`); digest stability and diff determinism (profile/PIR/inventory tests); 20 parallel CAS (`test_twenty_parallel_cas_writers_produce_one_revision`, `test_twenty_parallel_overrides_produce_one_revision`); cross-customer negatives (`test_identity_scope.py`, E2E step 11); stale/self approval (`test_customer_approvals.py`, E2E step 11); reassess no-op (`test_reassessment.py`, E2E step 9); override persistence (`test_match_override.py`, E2E step 10); audit correlation id (`test_approve_current_revision_writes_audit_with_request_id`, `test_commit_records_author_audit…`) |
 | AC-47 | PASS | No P0/P1; no P2 waiver required. Feature Map updated with the M2-07 evidence IDs |
