@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     database_url_migrator: str | None = None
     enable_dev_identity: bool = False
+    enable_operator_api: bool = False
     session_secret: str = DEFAULT_DEV_SESSION_SECRET
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
@@ -50,6 +51,8 @@ class Settings(BaseSettings):
                 raise ValueError("AUTH_MODE=mock is forbidden in production")
             if self.enable_dev_identity:
                 raise ValueError("ENABLE_DEV_IDENTITY is forbidden in production")
+            if self.enable_operator_api:
+                raise ValueError("ENABLE_OPERATOR_API is forbidden in production")
             if not self.database_url:
                 raise ValueError("DATABASE_URL is required in production")
             if (

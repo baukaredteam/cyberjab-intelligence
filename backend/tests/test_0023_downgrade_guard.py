@@ -1,0 +1,160 @@
+"""P2-1 probe: an open job alone must block the 0023 downgrade.
+
+The original guard only looked at outbox events and RESERVED adapter calls, so a
+QUEUED job without either was silently dropped by `alembic downgrade -1`. This
+probe inserts only a job, proves the downgrade is refused and the schema/row are
+intact, then proves the explicit owner waiver still works and `upgrade head`
+restores 0023.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+pytestmark = pytest.mark.skipif(
+    not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
+)
+
+QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
+RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
+GUARD_MESSAGE = "open intake work"
+
+
+@pytest.fixture(scope="module")
+def migrator_engine() -> Iterator[Engine]:
+    assert MIGRATOR_URL
+    engine = create_engine(MIGRATOR_URL)
+    yield engine
+    engine.dispose()
+
+
+def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+    assert MIGRATOR_URL
+    environment = os.environ.copy()
+    environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
+    environment.pop("PGOPTIONS", None)
+    if waiver:
+        environment["PGOPTIONS"] = "-c app.allow_pending_job_drop=true"
+    return subprocess.run(
+        ["uv", "run", "alembic", *arguments],
+        cwd=BACKEND_DIR,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+
+def _version(engine: Engine) -> str:
+    with engine.connect() as connection:
+        return str(
+            connection.execute(
+                text("SELECT version_num FROM public.alembic_version")
+            ).scalar_one()
+        )
+
+
+def _ensure_head(engine: Engine) -> None:
+    if _version(engine) != "0023":
+        result = _alembic("upgrade", "head")
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == "0023"
+
+
+def _insert_job(engine: Engine, job_id: uuid.UUID, key: str, status: str) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO operations.ingestion_jobs "
+                "(id, idempotency_key, dedupe_key, status) "
+                "VALUES (:id, :key, :dedupe, :status) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": job_id,
+                "key": key,
+                "dedupe": "d" * 64,
+                "status": status,
+            },
+        )
+
+
+def _job_exists(engine: Engine, job_id: uuid.UUID) -> bool:
+    with engine.connect() as connection:
+        return bool(
+            connection.execute(
+                text("SELECT count(*) FROM operations.ingestion_jobs WHERE id = :id"),
+                {"id": job_id},
+            ).scalar_one()
+        )
+
+
+def test_queued_job_alone_blocks_downgrade_until_the_owner_waives(
+    migrator_engine: Engine,
+) -> None:
+    _ensure_head(migrator_engine)
+    _insert_job(
+        migrator_engine, QUEUED_JOB, "0023-p2-1-queued-only", "QUEUED"
+    )
+    assert _job_exists(migrator_engine, QUEUED_JOB)
+
+    try:
+        refused = _alembic("downgrade", "-1")
+        output = refused.stdout + refused.stderr
+        assert refused.returncode != 0, output
+        assert GUARD_MESSAGE in output
+        assert _version(migrator_engine) == "0023"
+        assert _job_exists(migrator_engine, QUEUED_JOB), (
+            "a refused downgrade must leave the job row and the schema intact"
+        )
+
+        waived = _alembic("downgrade", "-1", waiver=True)
+        assert waived.returncode == 0, waived.stdout + waived.stderr
+        assert _version(migrator_engine) == "0022"
+        with migrator_engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT to_regclass('operations.ingestion_jobs')")
+                ).scalar_one()
+                is None
+            )
+    finally:
+        if _version(migrator_engine) != "0023":
+            upgraded = _alembic("upgrade", "head")
+            assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert _version(migrator_engine) == "0023"
+
+
+def test_needs_reconciliation_job_also_blocks_downgrade(
+    migrator_engine: Engine,
+) -> None:
+    _ensure_head(migrator_engine)
+    _insert_job(
+        migrator_engine,
+        RECONCILIATION_JOB,
+        "0023-p2-1-needs-reconciliation",
+        "NEEDS_RECONCILIATION",
+    )
+    try:
+        refused = _alembic("downgrade", "-1")
+        output = refused.stdout + refused.stderr
+        assert refused.returncode != 0, output
+        assert GUARD_MESSAGE in output
+        assert _version(migrator_engine) == "0023"
+        assert _job_exists(migrator_engine, RECONCILIATION_JOB)
+    finally:
+        with migrator_engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM operations.ingestion_jobs WHERE id = :id"),
+                {"id": RECONCILIATION_JOB},
+            )

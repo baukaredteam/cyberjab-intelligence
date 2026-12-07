@@ -15,6 +15,8 @@ from sqlalchemy import create_engine, text
 
 NAMESPACE = uuid.UUID("6f1c6f8e-2d5a-4f5e-9c1e-1d2a3b4c5d6e")
 
+ROLES = ("ANALYST", "REVIEWER", "SECURITY_ADMIN", "OPERATOR")
+
 ORGANIZATIONS = [
     {
         "key": "org-a",
@@ -63,6 +65,13 @@ USERS = [
         "roles": ["CUSTOMER_STEWARD"],
         "orgs": ["org-a", "org-b"],
     },
+    {
+        "key": "operator",
+        "email": "operator@cyberjab.local",
+        "display_name": "Synthetic Operator",
+        "roles": ["OPERATOR"],
+        "orgs": [],
+    },
 ]
 
 
@@ -77,6 +86,14 @@ def main() -> None:
     engine = create_engine(url)
     try:
         with engine.begin() as connection:
+            for role in ROLES:
+                connection.execute(
+                    text(
+                        "INSERT INTO identity.roles (name) VALUES (:role) "
+                        "ON CONFLICT DO NOTHING"
+                    ),
+                    {"role": role},
+                )
             for org in ORGANIZATIONS:
                 connection.execute(
                     text(

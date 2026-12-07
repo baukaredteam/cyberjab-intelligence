@@ -1,14 +1,51 @@
-"""The committed OpenAPI snapshot is the frozen analyst contract (M1-01)."""
+"""The committed OpenAPI snapshots are the frozen contracts (M1-01, M3-01-C).
+
+The analyst snapshot must stay byte-for-byte what the analyst web app consumes:
+the operator API is a separate factory and may not widen it.
+"""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.main import create_app
+from app.operator_main import create_operator_app
 from tests.conftest import build_settings
 
-SNAPSHOT = Path(__file__).resolve().parents[2] / "contracts" / "analyst" / "openapi.json"
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+SNAPSHOT = CONTRACTS / "analyst" / "openapi.json"
+OPERATOR_SNAPSHOT = CONTRACTS / "operator" / "openapi.json"
+
+OPERATOR_ONLY_PROPERTIES = {
+    "dedupe_key",
+    "adapter_key",
+    "invoke_count",
+    "budget",
+    "usage",
+    "spend",
+    "raw_error",
+}
+
+OPERATOR_PATHS = {
+    "/api/operator/v1/ingestions",
+    "/api/operator/v1/ingestions/{job_id}",
+}
+
+
+def _property_names(node: Any) -> set[str]:
+    names: set[str] = set()
+    if isinstance(node, dict):
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            names.update(properties)
+        for value in node.values():
+            names |= _property_names(value)
+    elif isinstance(node, list):
+        for value in node:
+            names |= _property_names(value)
+    return names
 
 
 def test_openapi_matches_frozen_snapshot() -> None:
@@ -19,3 +56,34 @@ def test_openapi_matches_frozen_snapshot() -> None:
     expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     current = create_app(build_settings()).openapi()
     assert current == expected
+
+
+def test_analyst_contract_has_no_operator_surface() -> None:
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert not any(path.startswith("/api/operator") for path in expected["paths"])
+    leaked = _property_names(expected) & OPERATOR_ONLY_PROPERTIES
+    assert leaked == set(), f"operator-only properties leaked into analyst: {leaked}"
+    assert create_app(build_settings()).openapi() == expected
+
+
+def test_operator_openapi_matches_frozen_snapshot() -> None:
+    assert OPERATOR_SNAPSHOT.exists(), (
+        "contracts/operator/openapi.json is missing; run "
+        "`uv run --directory backend python export_operator_openapi.py`"
+    )
+    expected = json.loads(OPERATOR_SNAPSHOT.read_text(encoding="utf-8"))
+    current = create_operator_app(build_settings(enable_operator_api=True)).openapi()
+    assert current == expected
+
+
+def test_operator_contract_has_only_named_ingestion_operations() -> None:
+    current = create_operator_app(build_settings(enable_operator_api=True)).openapi()
+    assert set(current["paths"]) == OPERATOR_PATHS
+    assert not any(path.startswith("/api/analyst") for path in current["paths"])
+    # No free-form tool/execution endpoint can hide behind the operator prefix.
+    for path, operations in current["paths"].items():
+        assert set(operations) <= {"get", "post"}, f"{path}: unexpected verbs"
+        for operation in operations.values():
+            request = operation.get("requestBody")
+            if request is not None:
+                assert "tool" not in json.dumps(request).lower()

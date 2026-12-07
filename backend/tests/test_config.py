@@ -15,6 +15,7 @@ def _settings(monkeypatch: pytest.MonkeyPatch, **env: str | None) -> Settings:
         "APP_ENV",
         "AUTH_MODE",
         "ENABLE_DEV_IDENTITY",
+        "ENABLE_OPERATOR_API",
         "SESSION_SECRET",
         "DATABASE_URL",
     ):
@@ -107,6 +108,42 @@ def test_development_allows_mock_identity(monkeypatch: pytest.MonkeyPatch) -> No
         ENABLE_DEV_IDENTITY="1",
     )
     assert settings.enable_dev_identity is True
+
+
+def test_operator_api_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings(monkeypatch, APP_ENV="development", AUTH_MODE="mock")
+    assert settings.enable_operator_api is False
+
+
+def test_operator_api_can_be_enabled_outside_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    development = _settings(
+        monkeypatch,
+        APP_ENV="development",
+        AUTH_MODE="mock",
+        ENABLE_OPERATOR_API="1",
+    )
+    testing = _settings(
+        monkeypatch,
+        APP_ENV="test",
+        AUTH_MODE="mock",
+        ENABLE_OPERATOR_API="1",
+    )
+    assert development.enable_operator_api is True
+    assert testing.enable_operator_api is True
+
+
+def test_production_refuses_the_operator_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValidationError):
+        _settings(
+            monkeypatch,
+            APP_ENV="production",
+            AUTH_MODE="oidc",
+            SESSION_SECRET=VALID_SECRET,
+            DATABASE_URL="postgresql+psycopg://cyberjab_app@localhost/cyberjab_dev",
+            ENABLE_OPERATOR_API="1",
+        )
 
 
 def test_dev_identity_is_refused_outside_development(

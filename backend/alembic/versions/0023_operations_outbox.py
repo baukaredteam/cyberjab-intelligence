@@ -24,9 +24,11 @@ it touches `intelligence.*`. The helper runs as the schema owner (SECURITY
 DEFINER), so the app role keeps its 0003 REVOKE ALL on intelligence tables.
 
 The downgrade is data-destructive by design (an outbox/work ledger has no
-meaning without its tables) and refuses while intake work is still open unless
-the owner sets `app.allow_pending_job_drop=true`. It never touches
-`intelligence.*`, grants or policies from 0018-0022.
+meaning without its tables) and refuses while intake work is still open: a
+QUEUED/NEEDS_RECONCILIATION job, a RESERVED adapter call or a PENDING/PROCESSING
+outbox event blocks it unless the owner sets
+`app.allow_pending_job_drop=true`. It never touches `intelligence.*`, grants or
+policies from 0018-0022.
 """
 
 from __future__ import annotations
@@ -286,6 +288,10 @@ def downgrade() -> None:
              ) <> 'true'
              AND (
                EXISTS (
+                 SELECT 1 FROM operations.ingestion_jobs
+                 WHERE status IN ('QUEUED','NEEDS_RECONCILIATION')
+               )
+               OR EXISTS (
                  SELECT 1 FROM operations.outbox_events
                  WHERE status IN ('PENDING','PROCESSING')
                )
