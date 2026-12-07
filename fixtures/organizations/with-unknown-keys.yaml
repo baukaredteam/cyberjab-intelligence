@@ -1,0 +1,17 @@
+# Synthetic organization profile for the M2-07 import/preview scenario.
+# Not a real customer. It is deliberately a separate organization so the
+# standard fixture import stays idempotent (one revision per profile file);
+# the E2E rebinds `company` to the customer under test before submitting.
+profile:
+  schema: organization-context/v1
+  company: Orion Synthetic Logistics
+  updated: "2026-12-06"
+  sector: aviation
+  geo: [Kazakhstan]
+  platforms: [windows]
+  siem: qradar
+  x-unknown-vendor-ref: "SYNTH-UK-001"
+  future_retention_days: 90
+  x-unknown-nested:
+    owner: "synthetic"
+    note: "preserved verbatim"

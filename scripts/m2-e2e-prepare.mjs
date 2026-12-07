@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+/**
+ * Rebuild the disposable test database for the M2-07 runtime gate.
+ *
+ * Migrates down/up from clean to head (0021), seeds identities and
+ * organizations, imports the synthetic fixtures and recomputes relevance.
+ * The Playwright spec starts its own servers, exactly like the M1 gate.
+ */
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const backendDir = path.join(repoRoot, "backend");
+
+const migratorUrl =
+  process.env.DATABASE_URL_MIGRATOR ??
+  "postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_test";
+const runtimeUrl =
+  process.env.DATABASE_URL ??
+  "postgresql+psycopg://cyberjab_app@localhost:5432/cyberjab_test";
+
+const env = {
+  ...process.env,
+  DATABASE_URL_MIGRATOR: migratorUrl,
+  DATABASE_URL: runtimeUrl,
+};
+
+// The 0018-0021 downgrades are guarded because they reopen closed security
+// holes. This is a disposable database, so the owner waiver is explicit here
+// and nowhere else; it is required for the clean `downgrade base` round-trip.
+const migrationEnv = {
+  ...env,
+  PGOPTIONS: [process.env.PGOPTIONS, "-c app.allow_security_regression=true"]
+    .filter(Boolean)
+    .join(" "),
+};
+
+// 0016 refuses to downgrade while relevance-v2 match revisions exist. The
+// database is disposable, so clear application data first (keeping
+// alembic_version) and let the schema downgrade run from a known state.
+const resetScript = `
+import os
+from sqlalchemy import create_engine, text
+
+engine = create_engine(os.environ["DATABASE_URL_MIGRATOR"])
+with engine.begin() as connection:
+    connection.execute(text("""
+        DO $$
+        DECLARE table_row record;
+        BEGIN
+          FOR table_row IN
+            SELECT schemaname, tablename
+            FROM pg_tables
+            WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+              AND tablename <> 'alembic_version'
+          LOOP
+            EXECUTE format(
+              'TRUNCATE TABLE %I.%I CASCADE',
+              table_row.schemaname,
+              table_row.tablename
+            );
+          END LOOP;
+        END
+        $$;
+    """))
+engine.dispose()
+`;
+
+const steps = [
+  ["reset disposable data", ["run", "python", "-c", resetScript]],
+  ["alembic downgrade base", ["run", "alembic", "downgrade", "base"]],
+  ["alembic upgrade head", ["run", "alembic", "upgrade", "head"]],
+  ["seed", ["run", "python", "scripts/seed.py"]],
+  ["import fixtures", ["run", "python", "scripts/import_fixtures.py"]],
+  ["recompute relevance", ["run", "python", "scripts/recompute_relevance.py"]],
+];
+
+for (const [label, args] of steps) {
+  console.log(`\n== ${label} ==`);
+  const result = spawnSync("uv", args, {
+    cwd: backendDir,
+    env: migrationEnv,
+    stdio: "inherit",
+    windowsHide: true,
+  });
+  if (result.error) {
+    console.error(`${label} failed to start: ${result.error.message}`);
+    process.exit(1);
+  }
+  if (result.status !== 0) {
+    console.error(`${label} failed with exit code ${result.status}`);
+    process.exit(result.status ?? 1);
+  }
+}
+
+console.log("\n== alembic current ==");
+const current = spawnSync("uv", ["run", "alembic", "current"], {
+  cwd: backendDir,
+  env: migrationEnv,
+  encoding: "utf8",
+  windowsHide: true,
+});
+if (current.error) {
+  console.error(`alembic current failed to start: ${current.error.message}`);
+  process.exit(1);
+}
+if (current.status !== 0) {
+  console.error(`alembic current failed with exit code ${current.status}`);
+  process.exit(current.status ?? 1);
+}
+const revisionLine = current.stdout.trim().split(/\r?\n/).at(-1) ?? "";
+process.stdout.write(`${revisionLine}\n`);
+if (!revisionLine.startsWith("0021")) {
+  console.error(`expected head revision 0021, got: ${revisionLine}`);
+  process.exit(1);
+}
+
+console.log("\nM2 test database prepared at head 0021.");
