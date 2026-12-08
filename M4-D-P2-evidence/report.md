@@ -1,12 +1,14 @@
 # M4-D P2 corrections — evidence
 
-- **Worktree:** `..\cyberjab-m4-d`
-- **Branch:** `m4-d-budget-reset`
-- **Base:** `main @ 6525222`
-- **Previous HEAD:** `7dc06d9`
-- **New commit:** this commit (fixes P2-1, P2-2, P2-3, P3-delta)
-- **DB gate:** NOT RUN. `TEST_DATABASE_URL` / `TEST_DATABASE_URL_MIGRATOR` are
-  unset; the local DB is owned by M4-A. DB tests below are skipped, not passed.
+- **Worktree:** `..\cyberjab-m4-d` originally; joined into
+  `m4-e-contract-evidence` at merge commit `48020f9`.
+- **Branch:** `m4-d-budget-reset` → `m4-e-contract-evidence`.
+- **Base:** `main @ 6525222`; corrections were made on top of `7dc06d9`.
+- **Updated:** 2026-12-08 (America/Los_Angeles) after the M4-E join.
+- **DB gate:** **RUN** in the M4-E gate — 368 pytest, SQL probes 0018–0029 all
+  exit 0, `alembic current = 0029 (head)`. Full commands and exit codes:
+  [`../docs/evidence/M4-runtime.md`](../docs/evidence/M4-runtime.md)
+  §3–§5. The earlier "NOT RUN" note in this file was stale.
 - **Push / merge / deploy:** none. `main` untouched.
 
 ## What changed
@@ -68,26 +70,25 @@ The INSERT-side check 5b (WITH CHECK → SQLSTATE 42501) is unchanged.
   `test_defer_terminal_cancels_the_reserved_delta_units` (reserve 2 →
   `cancelled_units == 2`, ledger sum == used == 0).
 
-## Checks (all run in `backend/` unless noted)
+## Checks (M4-E gate, `backend/` unless noted)
 
 | Check | Command | Exit | Result |
 |---|---|---|---|
 | Ruff | `uv run ruff check .` | 0 | All checks passed |
-| Mypy | `uv run mypy app` | 0 | no issues in 81 files |
+| Mypy | `uv run mypy app` | 0 | 86 source files, no issues |
 | Import contracts | `uv run lint-imports` | 0 | 2 kept, 0 broken |
-| Tests (non-DB) | `uv run pytest -q` | 0 | 80 passed, 244 skipped |
-| Denylist | `node scripts/denylist-scan.mjs --require-all contracts backend/app backend/tests apps/analyst-web/src` | 0 | 0 hits / 5 terms / 174 files |
+| Tests | `uv run pytest -q` (DB-gated suites included) | 0 | 368 passed |
+| SQL probes | 0018–0029 via `scripts/test.ps1 -DbTests -E2E` | 0 | 55 psql calls, all exit 0 |
+| Denylist | `node scripts/denylist-scan.mjs --require-all contracts/analyst/openapi.json contracts/operator/openapi.json` | 0 | 0 hits / 5 terms |
 | Whitespace | `git diff --check` | 0 | clean |
-| Frozen surfaces | `git diff HEAD -- backend/app/main.py backend/app/operator_main.py backend/app/interfaces/operator contracts backend/alembic/versions/0029_provider_budget_reset.py` | 0 | empty |
 
-The 244 skips are the DB-gated suites (`TEST_DATABASE_URL*` unset). The new
-DB tests and the rewritten SQL probe were **not executed** in this pass; they
-run in the DB gate once the M4-A database is released.
+Full log: [`../docs/evidence/M4-runtime.md`](../docs/evidence/M4-runtime.md).
 
 ### Frozen items confirmed
 
-- `0029_provider_budget_reset.py` is unchanged (`git diff HEAD` empty);
-  `revision = "0029"`, `down_revision = "0026"` unchanged.
+- `0029_provider_budget_reset.py`: `revision = "0029"`;
+  `down_revision = "0028"` after the M4-E join (it was `0026` on this branch —
+  that is the documented join change, no DDL moved).
 - `main.py`, `operator_main.py`, `contracts/`, `app/interfaces/operator` and the
   analyst DTO are unchanged.
 - Migration SQL, operator/analyst OpenAPI and the frozen job status/category

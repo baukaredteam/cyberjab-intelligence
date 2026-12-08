@@ -9,6 +9,7 @@
 - Environment: Windows Server 2022, PostgreSQL 18.4 native, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Python `3.11.9`, Playwright Chromium
 - Database: disposable `cyberjab_test`; roles `cyberjab_migrator` (owner, `pgpass`) and `cyberjab_app` (runtime); rebuilt from reset → `downgrade base` → `upgrade 0029` → seed → fixtures → relevance
 - Worktree: `cyberjab-m4-e`; `main` and `m4` were not modified. No merge, push or deploy was performed.
+- Post-review correction (P1-1 + P2-2/P3, this commit): `scripts/seed.py` restored in the CI backend job immediately before `import_fixtures.py`; §3 probe count is 55; AC-13 marked Partial; the forward-recovery order moved into ADR-009.
 - **Verdict: GO for merge after the owner's written sign-off.** P0 = 0, P1 = 0, no new P2 merge blockers; carried P2/P3 items are listed in §9.
 
 ## 1. The join and the single head
@@ -57,7 +58,7 @@ Two implementation notes:
 | 2 | `uv run --directory backend ruff check .` | 0 | All checks passed |
 | 3 | `uv run --directory backend mypy app` | 0 | 86 source files, no issues |
 | 4 | `uv run --directory backend lint-imports` | 0 | 2 contracts kept, 0 broken |
-| 5 | SQL probes 0018–0029 (CI role split) | 0 × 53 | every seed/probe/cleanup step exited 0; see §4 |
+| 5 | SQL probes 0018–0029 (CI role split) | 0 × 55 | every seed/probe/cleanup step exited 0; see §4 |
 | 6 | `EXPECTED_HEAD=0029 node scripts/m3-e2e-prepare.mjs` | 0 | full `downgrade base` → `upgrade 0029` → seed/fixtures → relevance; `alembic current = 0029 (head)` |
 | 7 | `node scripts/denylist-scan.mjs --require-all contracts/analyst/openapi.json contracts/operator/openapi.json` | 0 | `DENYLIST PASS: 0 hits; 5 term(s) across 2 text file(s)` |
 | 8 | `git diff --exit-code -- backend/app/main.py backend/app/operator_main.py contracts/operator/openapi.json` | 0 | untouched |
@@ -131,7 +132,7 @@ audit_events      22  e7d43bed1e773830bc97e668c73e3adc
 | AC | Status | Evidence |
 |---|---|---|
 | **AC-01** (INV-M4-01) | PASS | `tests/test_m4b_assessment_review.py`: missing `source_ref_id` → 422, unknown UUID → 404; denylist 0 hits in both contracts |
-| **AC-13** (INV-M4-13) | PASS (open: live 404 probe) | semantic OpenAPI diff is additive only (§2); `main.py`/`operator_main.py`/operator contract diff exit 0; no operator property in the analyst snapshot (`test_analyst_contract_has_no_operator_surface`); denylist 0. The live seeded "operator object → 404" request was not executed (see §9) |
+| **AC-13** (INV-M4-13) | **Partial — open: live 404 probe** | semantic OpenAPI diff is additive only (§2); `main.py`/`operator_main.py`/operator contract diff exit 0; no operator property in the analyst snapshot (`test_analyst_contract_has_no_operator_surface`); denylist 0. The live seeded "operator object → 404" request was not executed, so this AC is not a PASS (see §9) |
 | **AC-14** (INV-M4-14) | PASS | probes 0018–0029 all exit 0; 0026 guard probe green; 0026/0027/0028/0029 downgrade tests refuse without a waiver and succeed with it; no M4 path can approve a customer revision (`test_m4b`/`test_m4c`) |
 | **AC-15** (INV-M4-15) | **Partial — reserved for M5** | M4 ships no release/feedback hook, no notification path, no outbox row and no external call; the 2-business-hour P1 SLA remains a documented process rule, not code. No M4-E code claims to implement it (see §9) |
 
@@ -152,7 +153,7 @@ Downstream ACs verified by the same green suite: AC-02/03/07/09/10/11 in `test_m
 | P3-1 B | M4-B review | **Closed** — `\set ok false` before the migrator block in `0027_review_policy_probe.sql` |
 | P2-2 B | M4-B review | **Closed** — CI writes a `PGPASSFILE` for both `cyberjab_app` and `cyberjab_migrator`; the review-policy probe can `\connect` as the migrator |
 | P3-2 C | M4-C review | **Closed** — 0028 probe `p1`/`p2` now require `:ROW_COUNT = '1'`, so an UPDATE that matches nothing cannot pass |
-| P2-2 C | M4-C review | **Closed in documentation** — forward-recovery from `OBSERVATION_SUPPORTED`/`INSUFFICIENT_DATA` is written down as an owner procedure: re-upgrade restores the CHECK; a client moves a hypothesis to `APPROVED`/`DRAFT` via a **new human revision**, never by mutating a revision (ADR-005). It is not automated in M4 |
+| P2-2 C | M4-C review | **Closed in documentation** — [`ADR-009`](../adr/ADR-009-claims-and-evidence.md) §Rollback and forward recovery now records the real order: 0028 refuses before any DDL while a hypothesis still carries `OBSERVATION_SUPPORTED`/`INSUFFICIENT_DATA`, even with `app.allow_m4_status_drop=true`; the move to `APPROVED`/`DRAFT` through a new human revision happens **before** the downgrade, not after. Not automated in M4 |
 | P2-4, P2-6 M4-D | M4-D review | Open, carried from the M4-D report (report is its own artifact; no code change in M4-E) |
 | P3-1…P3-4 M4-D | M4-D review | Open, carried |
 | P3-1…P3-6 M4-C | M4-C review | Open, carried |

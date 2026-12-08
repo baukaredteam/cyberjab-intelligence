@@ -282,6 +282,7 @@ jobs:
           psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
             -f backend/tests/sql/0029_budget_reset_cleanup.sql
           exit $status
+      - run: uv run --directory backend python scripts/seed.py
       - run: uv run --directory backend python scripts/import_fixtures.py
       - run: uv run --directory backend python scripts/recompute_relevance.py
       - run: uv run --directory backend pytest

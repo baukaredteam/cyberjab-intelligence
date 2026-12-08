@@ -126,6 +126,16 @@ removed with the waiver are not recovered, so they must be exported into an
 evidence artifact first. The migration never updates or deletes a row from
 0001-0026, `intelligence.source_refs` or `governance.audit_events`.
 
+The 0028 hypothesis lifecycle uses the same refuse-before-DDL order. While any
+`analysis.hypotheses` row carries `OBSERVATION_SUPPORTED` or
+`INSUFFICIENT_DATA`, the downgrade raises before it drops anything, even with
+`app.allow_m4_status_drop=true` (`0028_hypothesis_validation_lifecycle.py`).
+Forward recovery therefore happens **before** the downgrade, not after: each
+such hypothesis is moved to `APPROVED` or `DRAFT` through a new human revision
+(never by mutating an existing revision), then the operator retries `downgrade`
+with the waiver; `upgrade head` restores the six-state CHECK and the validation
+tables. M4 does not automate this procedure.
+
 ## M4-B resolution
 
 - **Review policy.** `assessment_reviews_insert` checks the caller and the
