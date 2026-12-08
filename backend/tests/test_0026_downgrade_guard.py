@@ -13,8 +13,9 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0026"
+HEAD_REVISION = "0027"
 GUARD_REVISION = "0025"
+GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "reopens self-approval"
 GUARDED_POLICY = "revision_approvals_insert"
 
@@ -31,13 +32,20 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, assessment_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_security_regression=true"
+        flags.append("-c app.allow_security_regression=true")
+    if assessment_waiver:
+        flags.append("-c app.allow_m4_assessment_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -100,11 +108,20 @@ def test_downgrade_0026_requires_the_security_waiver(
     assert _policy_has_guard(migrator_engine)
     data_before = _data_fingerprint(migrator_engine)
 
+    # 0027 sits above the guarded policy; dropping it keeps the 0026 guard as
+    # the next downgrade step. The assessment tables are empty here.
+    stepped = _alembic(
+        "downgrade", GUARD_HEAD_REVISION, assessment_waiver=True
+    )
+    assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(migrator_engine) == GUARD_HEAD_REVISION
+    assert _policy_has_guard(migrator_engine)
+
     refused = _alembic("downgrade", "-1")
     output = refused.stdout + refused.stderr
     assert refused.returncode != 0, output
     assert GUARD_MESSAGE in output
-    assert _version(migrator_engine) == HEAD_REVISION
+    assert _version(migrator_engine) == GUARD_HEAD_REVISION
     assert _policy_has_guard(migrator_engine)
     assert _data_fingerprint(migrator_engine) == data_before
 
