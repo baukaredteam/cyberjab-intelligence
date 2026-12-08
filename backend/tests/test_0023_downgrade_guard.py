@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0025"
+HEAD_REVISION = "0026"
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +87,9 @@ def _ensure_guard_revision(engine: Engine) -> None:
     by the next upgrade), and finally asserts the 0023 guard revision.
     """
     if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", "0025", security_waiver=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    if _version(engine) == "0025":
         result = _alembic("downgrade", "0024", security_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0024":

@@ -318,9 +318,14 @@ def test_stale_repeat_and_invalidated_approval(client: TestClient) -> None:
             org_id, revisions = _create_org(
                 connection, suffix, [_content(suffix, 1), _content(suffix, 2)]
             )
+            author_id, _ = _add_user(
+                connection, suffix, "author", ["REVIEWER"], [org_id]
+            )
             _, approver = _add_user(
                 connection, suffix, "approver", ["REVIEWER"], [org_id]
             )
+            for revision_id in revisions:
+                _audit_author(connection, org_id, revision_id, author_id)
     finally:
         engine.dispose()
 
@@ -524,9 +529,13 @@ def test_approval_rows_are_immutable_for_every_role(client: TestClient) -> None:
     try:
         with engine.begin() as connection:
             org_id, revisions = _create_org(connection, suffix, [_content(suffix, 1)])
+            author_id, _ = _add_user(
+                connection, suffix, "author", ["REVIEWER"], [org_id]
+            )
             _, approver = _add_user(
                 connection, suffix, "approver", ["REVIEWER"], [org_id]
             )
+            _audit_author(connection, org_id, revisions[0], author_id)
         assert _approve(client, org_id, revisions[0], approver).status_code == 200
         with engine.connect() as connection:
             approval_id = connection.execute(

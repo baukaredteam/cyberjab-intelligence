@@ -1,0 +1,12 @@
+﻿pg_policies fingerprint (excluding revision_approvals_insert by design):
+  0026 before: 5a7df83501c018bf290b186550176ea4
+  0025:        5a7df83501c018bf290b186550176ea4
+  0026 after:  5a7df83501c018bf290b186550176ea4  -> unchanged
+revision_approvals_insert full-policy fingerprint:
+  0026 before/after: 432f8bb613a2f7aad965b5c1af2cefa3
+Data fingerprint (approvals/profile revisions/audit ids):
+  0026:         a960e9c8966f387ff48b23b900b53523
+  0025:         a960e9c8966f387ff48b23b900b53523
+  0026 again:   a960e9c8966f387ff48b23b900b53523  -> unchanged
+Grants (app on revision_approvals): SELECT=t, INSERT=t, UPDATE=f, DELETE=f;
+RLS enabled+forced; policy set: scope+migrator+guarded insert.

@@ -24,6 +24,12 @@ SELECT (current_user = 'cyberjab_app') AS ok \gset
   \set failed true
 \endif
 
+-- 0026 adds approver_id = app.current_user_id() and the author audit check.
+-- The legal 1d/1e/1f controls therefore need a session-level reviewer GUC; the
+-- three author events come from 0026_self_approval_seed.sql. On 0019/0020 this
+-- setting is inert, so the older probe remains meaningful.
+SET app.user_id = '00000000-0000-4000-8000-0000000195a1';
+
 -- Expectations:
 --   tenant A = ...0180a1, tenant B = ...0180b1
 --   profile_rev_a = ...0185a1 (rev 1, digest repeat('p',64))

@@ -84,7 +84,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0018_orgs 
+ leftover_0018_orgs
 --------------------
                   0
 (1 row)
@@ -186,7 +186,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0018_orgs 
+ leftover_0018_orgs
 --------------------
                   0
 (1 row)
@@ -212,21 +212,29 @@ INSERT 0 3
 INSERT 0 3
 INSERT 0 1
 EXIT 0  cyberjab_migrator  0020_residual_ties_seed.sql
+INSERT 0 3
+PASS seed: three author audit events are present
+BEGIN
+INSERT 0 1
+ROLLBACK
+PASS seed: migrator bypass accepted INSERT 0 1 (rolled back)
+EXIT 0  cyberjab_migrator  0026_self_approval_seed.sql
 == 0020 residual tie probes: approvals (S1) ==
 PASS role: running as cyberjab_app
+SET
 BEGIN
 SET
-psql:<sql>:47: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:53: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1a: approval naming another entity type rejected (42501)
 BEGIN
 SET
-psql:<sql>:69: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:75: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1b: approval naming another tenant's revision rejected (42501)
 BEGIN
 SET
-psql:<sql>:92: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:98: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1c: approval with a forged content digest rejected (42501)
 BEGIN
@@ -246,7 +254,7 @@ ROLLBACK
 PASS 1f: legal inventory approval accepted (INSERT 0 1)
 BEGIN
 SET
-psql:<sql>:182: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:188: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2a: reason on a mismatched revision/match chain rejected (42501)
 BEGIN
@@ -256,17 +264,17 @@ ROLLBACK
 PASS 2b: consistent reason accepted (INSERT 0 1)
 BEGIN
 SET
-psql:<sql>:223: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:229: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2c: another tenant's reason rejected (42501)
 BEGIN
 SET
-psql:<sql>:239: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:245: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3a: hypothesis pointer to another hypothesis rejected (42501)
 BEGIN
 SET
-psql:<sql>:256: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:262: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3b: hypothesis pointer to another tenant rejected (42501)
 BEGIN
@@ -281,12 +289,12 @@ ROLLBACK
 PASS 3d: status-only update with a NULL pointer accepted (UPDATE 1)
 BEGIN
 SET
-psql:<sql>:307: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:313: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4a: product pointer to another product rejected (42501)
 BEGIN
 SET
-psql:<sql>:323: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:329: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4b: product pointer to another tenant rejected (42501)
 BEGIN
@@ -300,6 +308,19 @@ PASS 6a: approval and reason grants stay insert-only
 PASS 6b: the 0019 provenance helper is still a migrator-owned definer
 ALL 0020 RESIDUAL-TIE CHECKS PASSED
 EXIT 0  cyberjab_app  0020_residual_ties.sql
+BEGIN
+ALTER TABLE
+DELETE 3
+COMMIT
+BEGIN
+ALTER TABLE
+COMMIT
+ leftover_0026_audit_rows
+--------------------------
+                        0
+(1 row)
+
+EXIT 0  cyberjab_migrator  0026_self_approval_cleanup.sql
 BEGIN
 ALTER TABLE
 ALTER TABLE
@@ -326,7 +347,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0020_users 
+ leftover_0020_users
 ---------------------
                    0
 (1 row)
@@ -352,7 +373,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0018_orgs 
+ leftover_0018_orgs
 --------------------
                   0
 (1 row)
@@ -499,7 +520,7 @@ BEGIN
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0021_analyses 
+ leftover_0021_analyses
 ------------------------
                       0
 (1 row)
@@ -531,7 +552,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0020_users 
+ leftover_0020_users
 ---------------------
                    0
 (1 row)
@@ -557,7 +578,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0018_orgs 
+ leftover_0018_orgs
 --------------------
                   0
 (1 row)
@@ -688,7 +709,7 @@ BEGIN
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0022_analyses 
+ leftover_0022_analyses
 ------------------------
                       0
 (1 row)
@@ -720,7 +741,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0020_users 
+ leftover_0020_users
 ---------------------
                    0
 (1 row)
@@ -746,7 +767,7 @@ ALTER TABLE
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0018_orgs 
+ leftover_0018_orgs
 --------------------
                   0
 (1 row)
@@ -828,12 +849,12 @@ BEGIN
 ALTER TABLE
 ALTER TABLE
 COMMIT
- leftover_0023_reports 
+ leftover_0023_reports
 -----------------------
                      0
 (1 row)
 
- leftover_0023_jobs 
+ leftover_0023_jobs
 --------------------
                   0
 (1 row)
@@ -905,7 +926,7 @@ ALL 0024 BUDGET CHECKS PASSED
 EXIT 0  cyberjab_app  0024_budget_probe.sql
 DELETE 0
 DELETE 1
- leftover_0024_probe_accounts 
+ leftover_0024_probe_accounts
 ------------------------------
                             0
 (1 row)
@@ -927,3 +948,152 @@ PASS 3: app may move used_units through the column grant
 PASS 4: budget ledger stays append-only
 ALL 0025 BUDGET-GRANT CHECKS PASSED
 EXIT 0  cyberjab_app  0025_budget_grant_probe.sql
+INSERT 0 2
+INSERT 0 2
+INSERT 0 3
+INSERT 0 3
+INSERT 0 3
+INSERT 0 3
+UPDATE 1
+UPDATE 1
+UPDATE 1
+EXIT 0  cyberjab_migrator  0018_pointer_ties_seed.sql
+INSERT 0 2
+INSERT 0 2
+INSERT 0 2
+INSERT 0 3
+INSERT 0 3
+INSERT 0 3
+INSERT 0 3
+INSERT 0 3
+INSERT 0 1
+EXIT 0  cyberjab_migrator  0020_residual_ties_seed.sql
+INSERT 0 3
+PASS seed: three author audit events are present
+BEGIN
+INSERT 0 1
+ROLLBACK
+PASS seed: migrator bypass accepted INSERT 0 1 (rolled back)
+EXIT 0  cyberjab_migrator  0026_self_approval_seed.sql
+== 0026 self-approval probes: approvals ==
+PASS role: running as cyberjab_app
+SET
+SET
+BEGIN
+SET
+psql:<sql>:42: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 1a: self APPROVED rejected (42501)
+BEGIN
+SET
+psql:<sql>:63: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 1b: self REJECTED rejected (42501)
+SET
+BEGIN
+SET
+INSERT 0 1
+ROLLBACK
+PASS 2a: legitimate APPROVED accepted (INSERT 0 1)
+BEGIN
+SET
+INSERT 0 1
+ROLLBACK
+PASS 2b: legitimate REJECTED accepted (INSERT 0 1)
+BEGIN
+SET
+psql:<sql>:133: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 3a: APPROVED without author audit rejected (42501)
+BEGIN
+SET
+psql:<sql>:154: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 3b: REJECTED without author audit rejected (42501)
+BEGIN
+SET
+psql:<sql>:176: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 4a: forged approver_id rejected (42501)
+RESET
+BEGIN
+SET
+psql:<sql>:199: ERROR:  new row violates row-level security policy for table "revision_approvals"
+ROLLBACK
+PASS 4b: missing app.user_id rejected (42501)
+PASS 6a: revision_approvals_insert carries the author guard and actions
+PASS 6b: the approval policy set is unchanged except the insert guard
+PASS 6c: approval grants and forced RLS are unchanged
+ALL 0026 SELF-APPROVAL CHECKS PASSED
+EXIT 0  cyberjab_app  0026_self_approval_probe.sql
+BEGIN
+ALTER TABLE
+DELETE 3
+COMMIT
+BEGIN
+ALTER TABLE
+COMMIT
+ leftover_0026_audit_rows
+--------------------------
+                        0
+(1 row)
+
+EXIT 0  cyberjab_migrator  0026_self_approval_cleanup.sql
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 3
+UPDATE 3
+DELETE 3
+DELETE 3
+DELETE 3
+DELETE 3
+DELETE 3
+DELETE 0
+DELETE 1
+DELETE 2
+DELETE 2
+DELETE 2
+COMMIT
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+ leftover_0020_users
+---------------------
+                   0
+(1 row)
+
+EXIT 0  cyberjab_migrator  0020_residual_ties_cleanup.sql
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 3
+DELETE 0
+DELETE 3
+DELETE 3
+DELETE 2
+DELETE 3
+DELETE 3
+DELETE 2
+COMMIT
+BEGIN
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+ leftover_0018_orgs
+--------------------
+                  0
+(1 row)
+
+EXIT 0  cyberjab_migrator  0018_pointer_ties_cleanup.sql

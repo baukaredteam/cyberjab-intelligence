@@ -17,7 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
 GUARD_REVISION = "0024"
-HEAD_REVISION = "0025"
+HEAD_REVISION = "0026"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -76,6 +76,9 @@ def _ensure_guard_revision(engine: Engine) -> None:
     """Stand on 0024 so `downgrade -1` exercises the 0024 guard, not 0025."""
     _ensure_head(engine)
     if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", "0025", security_waiver=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    if _version(engine) == "0025":
         result = _alembic("downgrade", GUARD_REVISION, security_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
     assert _version(engine) == GUARD_REVISION

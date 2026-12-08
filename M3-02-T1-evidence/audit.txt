@@ -1,0 +1,7 @@
+﻿Read-only audit (design-note 3.3), run as cyberjab_migrator.
+Clean migrated+seeded database (no fixtures): 0 findings.
+After import_fixtures.py: 3 inherited profile revisions without an author audit
+  (fixture importer passes actor_id=None). Recorded as incident/quarantine:
+  these revisions fail closed for approval under 0026; no immutable row was
+  backfilled or mutated. Owner decision required before approving fixture
+  profiles; T2/T3 must not silently widen the policy.
