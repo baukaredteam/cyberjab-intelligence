@@ -34,8 +34,7 @@ _CLAIM_FEED_COLUMNS = (
     "id, claim_key, revision_no, content_digest, statement, claim_kind, "
     "estimative_language, confidence, severity, tlp, provenance, "
     "pending_research, caveat, truncated, freshness_basis, as_of, "
-    "source_ref_id, source_revision_no, confirmed_by_other_sources, "
-    "independent_lines, created_by, created_at"
+    "source_ref_id, source_revision_no, created_by, created_at"
 )
 _EVIDENCE_FEED_COLUMNS = (
     "id, claim_id, source_ref_id, source_revision_no, locator, relation, "
@@ -62,7 +61,6 @@ class SingleOriginError(ValidationError):
 @dataclass(frozen=True)
 class SourceRefInfo:
     source_key: str
-    report_revision_id: uuid.UUID
     report_revision_no: int
 
 
@@ -93,8 +91,6 @@ class ClaimRow:
     as_of: datetime | None
     source_ref_id: uuid.UUID
     source_revision_no: int
-    confirmed_by_other_sources: bool
-    independent_lines: int
     created_by: uuid.UUID | None
     created_at: datetime
 
@@ -209,7 +205,7 @@ def _source_ref_info(
 ) -> SourceRefInfo | None:
     row = session.execute(
         text(
-            "SELECT source_key, report_revision_id, report_revision_no "
+            "SELECT source_key, report_revision_no "
             "FROM assessment.source_ref_info(:source_ref_id)"
         ),
         {"source_ref_id": source_ref_id},
@@ -218,8 +214,7 @@ def _source_ref_info(
         return None
     return SourceRefInfo(
         source_key=str(row[0]),
-        report_revision_id=cast(uuid.UUID, row[1]),
-        report_revision_no=int(row[2]),
+        report_revision_no=int(row[1]),
     )
 
 
@@ -252,10 +247,8 @@ def _claim_row(session: Session, claim_id: uuid.UUID) -> ClaimRow | None:
         as_of=cast(datetime | None, row[15]),
         source_ref_id=cast(uuid.UUID, row[16]),
         source_revision_no=int(row[17]),
-        confirmed_by_other_sources=bool(row[18]),
-        independent_lines=int(row[19]),
-        created_by=cast(uuid.UUID | None, row[20]),
-        created_at=cast(datetime, row[21]),
+        created_by=cast(uuid.UUID | None, row[18]),
+        created_at=cast(datetime, row[19]),
     )
 
 

@@ -63,8 +63,6 @@ class ClaimRequest(BaseModel):
 
 
 class EvidenceRequest(BaseModel):
-    """One immutable evidence row attached to a claim revision."""
-
     model_config = ConfigDict(extra="forbid")
 
     claim_id: uuid.UUID
@@ -155,8 +153,6 @@ class RatingOut(BaseModel):
 
 
 class ClaimDetail(ClaimOut):
-    """A claim revision with its evidence, ratings and derived review state."""
-
     statement: str
     claim_kind: ClaimKind
     estimative_language: str | None
