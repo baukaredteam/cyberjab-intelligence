@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0027"
+HEAD_REVISION = "0028"
 BASE_REVISION = "0024"
 
 pytestmark = pytest.mark.skipif(
@@ -29,13 +29,22 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, security_waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str,
+    security_waiver: bool = False,
+    status_waiver: bool = False,
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if security_waiver:
-        environment["PGOPTIONS"] = "-c app.allow_security_regression=true"
+        flags.append("-c app.allow_security_regression=true")
+    if status_waiver:
+        flags.append("-c app.allow_m4_status_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -98,7 +107,9 @@ def test_0025_is_idempotent_and_fixes_an_existing_0024_database(
 
     # Reproduce the real post-T4 state: 0024 already applied with its original
     # table-level INSERT/UPDATE. `upgrade head` must apply 0025 and narrow it.
-    downgraded = _alembic("downgrade", BASE_REVISION, security_waiver=True)
+    downgraded = _alembic(
+        "downgrade", BASE_REVISION, security_waiver=True, status_waiver=True
+    )
     assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
     assert _version(migrator_engine) == BASE_REVISION
     before = _grants(migrator_engine)

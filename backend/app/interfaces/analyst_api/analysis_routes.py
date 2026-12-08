@@ -16,12 +16,19 @@ from app.interfaces.analyst_api.analysis_schemas import (
     HistoryEntry,
     HypothesisOut,
     HypothesisRevisionOut,
+    ObservationOut,
+    ObservationRequest,
     StartAnalysisRequest,
     SubmitHypothesisRequest,
+    ValidationOutcomeRequest,
 )
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.analysis import service
-from app.modules.analysis.models import HypothesisRevision, HypothesisStatus
+from app.modules.analysis.models import (
+    HypothesisRevision,
+    HypothesisStatus,
+    ObservationResult,
+)
 
 router = APIRouter(prefix="/api/analyst/v1", tags=["analysis"])
 
@@ -31,6 +38,14 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"model": ErrorEnvelope},
     500: {"model": ErrorEnvelope},
     503: {"model": ErrorEnvelope},
+}
+
+# The two M4-C routes are hidden from the frozen contract until M4-E; this dict
+# only drives their (not yet generated) documentation.
+VALIDATION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RESPONSES,
+    403: {"model": ErrorEnvelope},
+    422: {"model": ErrorEnvelope},
 }
 
 
@@ -149,6 +164,78 @@ def get_history(
 ) -> list[HistoryEntry]:
     rows = service.history(session, identity, analysis_id)
     return [HistoryEntry.model_validate(row) for row in rows]
+
+
+@router.post(
+    "/analyses/{analysis_id}/observations",
+    response_model=ObservationOut,
+    status_code=201,
+    responses=VALIDATION_RESPONSES,
+    # M4-E mounts these paths in the frozen analyst contract and regenerates it.
+    include_in_schema=False,
+)
+def record_observation(
+    analysis_id: uuid.UUID,
+    body: ObservationRequest,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> ObservationOut:
+    observation = service.record_observation(
+        session,
+        identity,
+        analysis_id=analysis_id,
+        hypothesis_revision_id=body.hypothesis_revision_id,
+        customer_id=body.customer_id,
+        claim_id=body.claim_id,
+        scope=body.scope,
+        period_start=body.period_start,
+        period_end=body.period_end,
+        method=body.method,
+        result=body.result,
+        limitations=body.limitations,
+        verifier_id=body.verifier_id,
+    )
+    return ObservationOut(
+        id=observation.id,
+        hypothesis_revision_id=observation.hypothesis_revision_id,
+        customer_id=observation.customer_id,
+        claim_id=observation.claim_id,
+        scope=observation.scope,
+        period_start=observation.period_start,
+        period_end=observation.period_end,
+        method=observation.method,
+        result=cast(ObservationResult, observation.result),
+        limitations=observation.limitations,
+        verifier_id=observation.verifier_id,
+        created_at=observation.created_at,
+    )
+
+
+@router.post(
+    "/analyses/{analysis_id}/validation-outcomes",
+    response_model=HypothesisOut,
+    status_code=201,
+    responses=VALIDATION_RESPONSES,
+    # M4-E mounts these paths in the frozen analyst contract and regenerates it.
+    include_in_schema=False,
+)
+def record_validation_outcome(
+    analysis_id: uuid.UUID,
+    body: ValidationOutcomeRequest,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> HypothesisOut:
+    service.record_validation_outcome(
+        session,
+        identity,
+        analysis_id=analysis_id,
+        hypothesis_revision_id=body.hypothesis_revision_id,
+        customer_id=body.customer_id,
+        observation_id=body.observation_id,
+        outcome=body.outcome,
+        rationale=body.rationale,
+    )
+    return _detail(session, identity, analysis_id).hypothesis
 
 
 def _customer_of_match(session: SessionDep, match_revision_id: uuid.UUID) -> uuid.UUID:

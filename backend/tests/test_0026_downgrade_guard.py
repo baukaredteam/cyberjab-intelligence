@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0027"
+HEAD_REVISION = "0028"
 GUARD_REVISION = "0025"
 GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "reopens self-approval"
@@ -33,7 +33,10 @@ def migrator_engine() -> Iterator[Engine]:
 
 
 def _alembic(
-    *arguments: str, waiver: bool = False, assessment_waiver: bool = False
+    *arguments: str,
+    waiver: bool = False,
+    assessment_waiver: bool = False,
+    status_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
@@ -44,6 +47,8 @@ def _alembic(
         flags.append("-c app.allow_security_regression=true")
     if assessment_waiver:
         flags.append("-c app.allow_m4_assessment_drop=true")
+    if status_waiver:
+        flags.append("-c app.allow_m4_status_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
@@ -111,7 +116,10 @@ def test_downgrade_0026_requires_the_security_waiver(
     # 0027 sits above the guarded policy; dropping it keeps the 0026 guard as
     # the next downgrade step. The assessment tables are empty here.
     stepped = _alembic(
-        "downgrade", GUARD_HEAD_REVISION, assessment_waiver=True
+        "downgrade",
+        GUARD_HEAD_REVISION,
+        assessment_waiver=True,
+        status_waiver=True,
     )
     assert stepped.returncode == 0, stepped.stdout + stepped.stderr
     assert _version(migrator_engine) == GUARD_HEAD_REVISION

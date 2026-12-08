@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
 from app.modules.analysis.models import (
     Analysis,
     AnalysisStep,
     Hypothesis,
     HypothesisRevision,
+    Observation,
+    ObservationResult,
+    ValidationOutcome,
 )
 from app.modules.audit.service import record
 from app.modules.customers.importing import canonical_digest
@@ -23,6 +32,21 @@ from app.modules.relevance.models import MatchRevision
 from app.modules.review.models import ReviewDecision
 
 STEP_TITLES = ("Relevance review", "Hypothesis", "Limitations", "Independent review")
+
+# P3-17 fixator: the validation path owns exactly these audit actions. The M4-C
+# test asserts the set, so a new action cannot silently enter the lifecycle.
+OBSERVATION_ACTIONS = frozenset({"observation.recorded"})
+VALIDATION_ACTIONS = frozenset({"validation.outcome.recorded"})
+
+# Validation is only meaningful after a human approval of the exact revision.
+VALIDATABLE_STATUSES = frozenset(
+    {"APPROVED", "OBSERVATION_SUPPORTED", "INSUFFICIENT_DATA"}
+)
+_OUTCOME_STATUS: dict[str, str] = {
+    "OBSERVED": "OBSERVATION_SUPPORTED",
+    "NOT_OBSERVED": "APPROVED",
+    "INCONCLUSIVE": "INSUFFICIENT_DATA",
+}
 
 
 @dataclass(frozen=True)
@@ -299,6 +323,220 @@ def submit_hypothesis(
         customer_id=hypothesis.customer_id,
         revision_id=current.id,
         payload={"analysis_id": str(hypothesis.analysis_id), "revision_no": current.revision_no},
+    )
+    return hypothesis
+
+
+def _reviewed_revision(
+    session: Session,
+    hypothesis: Hypothesis,
+    revision_id: uuid.UUID,
+) -> HypothesisRevision:
+    """The exact current revision must have passed human review.
+
+    `OBSERVATION_SUPPORTED` and `INSUFFICIENT_DATA` are reachable only after
+    this check, so a validation outcome can never precede an approval. The
+    hypothesis row is already locked by the caller.
+    """
+    if hypothesis.current_revision_id != revision_id:
+        raise ConflictError("Stale revision: a newer revision exists")
+    revision = session.get(HypothesisRevision, revision_id)
+    if revision is None or revision.hypothesis_id != hypothesis.id:
+        raise ConflictError("Hypothesis revision not found")
+    decision = session.execute(
+        select(ReviewDecision.decision).where(
+            ReviewDecision.hypothesis_revision_id == revision_id
+        )
+    ).scalar_one_or_none()
+    if decision != "APPROVE":
+        raise ConflictError("Hypothesis revision has not been approved")
+    return revision
+
+
+def _observation_facts(
+    session: Session, observation_id: uuid.UUID
+) -> dict[str, object]:
+    row = session.execute(
+        text(
+            "SELECT id, hypothesis_revision_id, customer_id, result "
+            "FROM analysis.observation_facts(:observation_id)"
+        ),
+        {"observation_id": observation_id},
+    ).mappings().one_or_none()
+    if row is None:
+        raise NotFoundError("Observation not found")
+    return dict(row)
+
+
+def _check_observation_binding(
+    facts: dict[str, object],
+    *,
+    hypothesis: Hypothesis,
+    revision: HypothesisRevision,
+) -> None:
+    """A cited observation must belong to the same revision and customer.
+
+    A mismatch is reported as 404, never as a distinguishable tenant error.
+    """
+    if (
+        facts["hypothesis_revision_id"] != revision.id
+        or facts["customer_id"] != hypothesis.customer_id
+    ):
+        raise NotFoundError("Observation not found")
+
+
+def record_observation(
+    session: Session,
+    identity: Identity,
+    *,
+    analysis_id: uuid.UUID,
+    hypothesis_revision_id: uuid.UUID,
+    customer_id: uuid.UUID | None,
+    claim_id: uuid.UUID | None,
+    scope: str,
+    period_start: date,
+    period_end: date,
+    method: str,
+    result: ObservationResult,
+    limitations: str | None,
+    verifier_id: uuid.UUID,
+) -> Observation:
+    """Append one bounded observation to an approved hypothesis revision.
+
+    Only the current revision can be observed. The verifier is the caller: a
+    client cannot attribute an observation to another user. A supplied customer
+    id must match the hypothesis tenant and is otherwise a plain 404.
+    """
+    hypothesis = _locked_hypothesis(session, analysis_id)
+    if hypothesis.customer_id not in identity.customer_ids:
+        raise NotFoundError("Analysis not found")
+    if customer_id is not None and customer_id != hypothesis.customer_id:
+        raise NotFoundError("Analysis not found")
+    if verifier_id != identity.user_id:
+        raise ForbiddenError("The verifier must be the caller")
+    if hypothesis.status not in VALIDATABLE_STATUSES:
+        raise ConflictError(
+            f"Hypothesis is {hypothesis.status}; observations need an approved revision"
+        )
+    revision = _reviewed_revision(session, hypothesis, hypothesis_revision_id)
+    if period_end < period_start:
+        raise ValidationError("period_end must not precede period_start")
+    if claim_id is not None:
+        claim = session.execute(
+            text(
+                "SELECT 1 FROM assessment.authorized_claim_feed() WHERE id = :claim_id"
+            ),
+            {"claim_id": claim_id},
+        ).first()
+        if claim is None:
+            raise NotFoundError("Claim not found")
+
+    observation = Observation(
+        id=uuid.uuid4(),
+        hypothesis_revision_id=revision.id,
+        customer_id=hypothesis.customer_id,
+        claim_id=claim_id,
+        scope=scope,
+        period_start=period_start,
+        period_end=period_end,
+        method=method,
+        result=result,
+        limitations=limitations,
+        verifier_id=identity.user_id,
+        created_at=datetime.now(UTC),
+    )
+    session.add(observation)
+    session.flush()
+    record(
+        session,
+        actor_id=identity.user_id,
+        action="observation.recorded",
+        object_type="hypothesis",
+        object_id=hypothesis.id,
+        customer_id=hypothesis.customer_id,
+        revision_id=revision.id,
+        payload={
+            "analysis_id": str(analysis_id),
+            "revision_no": revision.revision_no,
+            "observation_id": str(observation.id),
+            "result": result,
+        },
+    )
+    return observation
+
+
+def record_validation_outcome(
+    session: Session,
+    identity: Identity,
+    *,
+    analysis_id: uuid.UUID,
+    hypothesis_revision_id: uuid.UUID,
+    customer_id: uuid.UUID | None,
+    observation_id: uuid.UUID | None,
+    outcome: ObservationResult,
+    rationale: str,
+) -> Hypothesis:
+    """Append a validation outcome and project it onto the hypothesis.
+
+    The outcome table is the source of truth; `hypotheses.validation_outcome`
+    and `status` are derived projections of the latest outcome. `NOT_OBSERVED`
+    keeps `APPROVED`, `OBSERVED` promotes only through an observation recorded
+    as `OBSERVED` on the reviewed revision, and `INCONCLUSIVE` yields
+    `INSUFFICIENT_DATA`. Neither immutable revisions nor review decisions are
+    touched by this path.
+    """
+    hypothesis = _locked_hypothesis(session, analysis_id)
+    if hypothesis.customer_id not in identity.customer_ids:
+        raise NotFoundError("Analysis not found")
+    if customer_id is not None and customer_id != hypothesis.customer_id:
+        raise NotFoundError("Analysis not found")
+    if hypothesis.status not in VALIDATABLE_STATUSES:
+        raise ConflictError(
+            f"Hypothesis is {hypothesis.status}; validation needs an approved revision"
+        )
+    revision = _reviewed_revision(session, hypothesis, hypothesis_revision_id)
+
+    if outcome == "OBSERVED" and observation_id is None:
+        raise ValidationError("OBSERVED requires a reviewed observation")
+    if observation_id is not None:
+        facts = _observation_facts(session, observation_id)
+        _check_observation_binding(facts, hypothesis=hypothesis, revision=revision)
+        if outcome == "OBSERVED" and facts["result"] != "OBSERVED":
+            raise ValidationError(
+                "OBSERVATION_SUPPORTED requires an observation recorded as OBSERVED"
+            )
+
+    validation = ValidationOutcome(
+        id=uuid.uuid4(),
+        hypothesis_revision_id=revision.id,
+        customer_id=hypothesis.customer_id,
+        observation_id=observation_id,
+        outcome=outcome,
+        rationale=rationale,
+        recorded_by=identity.user_id,
+        created_at=datetime.now(UTC),
+    )
+    session.add(validation)
+    session.flush()
+
+    hypothesis.validation_outcome = outcome
+    hypothesis.status = _OUTCOME_STATUS[outcome]
+    session.flush()
+    record(
+        session,
+        actor_id=identity.user_id,
+        action="validation.outcome.recorded",
+        object_type="hypothesis",
+        object_id=hypothesis.id,
+        customer_id=hypothesis.customer_id,
+        revision_id=revision.id,
+        payload={
+            "analysis_id": str(analysis_id),
+            "revision_no": revision.revision_no,
+            "validation_outcome_id": str(validation.id),
+            "outcome": outcome,
+            "status": hypothesis.status,
+        },
     )
     return hypothesis
 

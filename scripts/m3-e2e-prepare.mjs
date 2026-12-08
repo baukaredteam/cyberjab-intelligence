@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0027).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0027";
+// tracks the current branch head (0028).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0028";
 
 const env = {
   ...process.env,

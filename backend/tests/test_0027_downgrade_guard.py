@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0027"
+HEAD_REVISION = "0028"
 GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "app.allow_m4_assessment_drop"
 
@@ -31,13 +31,20 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, status_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m4_assessment_drop=true"
+        flags.append("-c app.allow_m4_assessment_drop=true")
+    if status_waiver:
+        flags.append("-c app.allow_m4_status_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -110,11 +117,18 @@ def test_downgrade_0027_requires_the_assessment_waiver(
     _insert_claim(migrator_engine)
     assert _claim_count(migrator_engine) >= 1
 
+    # 0028 sits above the guarded 0027 policy. Leave it with the status waiver
+    # so the next step exercises the 0027 assessment guard, not the 0028 one.
+    stepped = _alembic("downgrade", "0027", status_waiver=True)
+    assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(migrator_engine) == "0027"
+    assert _claim_count(migrator_engine) >= 1
+
     refused = _alembic("downgrade", GUARD_HEAD_REVISION)
     output = refused.stdout + refused.stderr
     assert refused.returncode != 0, output
     assert GUARD_MESSAGE in output
-    assert _version(migrator_engine) == HEAD_REVISION
+    assert _version(migrator_engine) == "0027"
     assert _claim_count(migrator_engine) >= 1
 
     waived = _alembic("downgrade", GUARD_HEAD_REVISION, waiver=True)

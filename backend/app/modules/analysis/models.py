@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 
-HypothesisStatus = Literal["DRAFT", "UNDER_REVIEW", "APPROVED", "REJECTED"]
+HypothesisStatus = Literal[
+    "DRAFT",
+    "UNDER_REVIEW",
+    "APPROVED",
+    "OBSERVATION_SUPPORTED",
+    "REJECTED",
+    "INSUFFICIENT_DATA",
+]
+ObservationResult = Literal["OBSERVED", "NOT_OBSERVED", "INCONCLUSIVE"]
 
 
 class Analysis(Base):
@@ -93,7 +101,7 @@ class Hypothesis(Base):
     author_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("identity.users.id", name="fk_hypotheses_author")
     )
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="DRAFT")
     current_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
@@ -151,3 +159,58 @@ class HypothesisEvidence(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
     source_ref: Mapped[str] = mapped_column(Text, nullable=False)
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class Observation(Base):
+    """Append-only bounded verification of one approved hypothesis revision."""
+
+    __tablename__ = "observations"
+    __table_args__ = {"schema": "analysis"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    hypothesis_revision_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # The FK to `assessment.claims` lives in the migration; the ORM mapping
+    # stays independent so the analysis module never imports the assessment
+    # models just to resolve metadata.
+    claim_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    scope: Mapped[str] = mapped_column(Text, nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    method: Mapped[str] = mapped_column(Text, nullable=False)
+    result: Mapped[str] = mapped_column(String(20), nullable=False)
+    limitations: Mapped[str | None] = mapped_column(Text)
+    verifier_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("identity.users.id", name="fk_observations_verifier"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ValidationOutcome(Base):
+    """Append-only judgement that projects the latest outcome onto the hypothesis."""
+
+    __tablename__ = "validation_outcomes"
+    __table_args__ = {"schema": "analysis"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    hypothesis_revision_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    observation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    outcome: Mapped[str] = mapped_column(String(20), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("identity.users.id", name="fk_outcomes_recorded_by"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0027"
+HEAD_REVISION = "0028"
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +46,7 @@ def _alembic(
     waiver: bool = False,
     budget_waiver: bool = False,
     security_waiver: bool = False,
+    status_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
@@ -58,6 +59,8 @@ def _alembic(
         flags.append("-c app.allow_budget_history_drop=true")
     if security_waiver:
         flags.append("-c app.allow_security_regression=true")
+    if status_waiver:
+        flags.append("-c app.allow_m4_status_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
@@ -87,6 +90,9 @@ def _ensure_guard_revision(engine: Engine) -> None:
     by the next upgrade), and finally asserts the 0023 guard revision.
     """
     if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", "0027", status_waiver=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    if _version(engine) == "0027":
         result = _alembic("downgrade", "0025", security_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0025":

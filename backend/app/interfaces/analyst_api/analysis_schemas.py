@@ -3,12 +3,36 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
 
 MAX_TEXT = 4000
+
+HypothesisStatus = Literal[
+    "DRAFT",
+    "UNDER_REVIEW",
+    "APPROVED",
+    "OBSERVATION_SUPPORTED",
+    "REJECTED",
+    "INSUFFICIENT_DATA",
+]
+ObservationResult = Literal["OBSERVED", "NOT_OBSERVED", "INCONCLUSIVE"]
+
+# M4-C validates all six states at runtime, but `contracts/analyst/openapi.json`
+# is frozen until M4-E regenerates it. The documented enum therefore stays at
+# the four existing values; M4-E removes this annotation together with the
+# `include_in_schema=False` markers on the two new routes.
+HypothesisStatusDocumented = Annotated[
+    HypothesisStatus,
+    WithJsonSchema(
+        {
+            "type": "string",
+            "enum": ["DRAFT", "UNDER_REVIEW", "APPROVED", "REJECTED"],
+        }
+    ),
+]
 
 
 class StartAnalysisRequest(BaseModel):
@@ -54,9 +78,57 @@ class HypothesisOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
-    status: Literal["DRAFT", "UNDER_REVIEW", "APPROVED", "REJECTED"]
+    status: HypothesisStatusDocumented
     validation_outcome: str | None
     current_revision: HypothesisRevisionOut
+
+
+class ObservationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hypothesis_revision_id: uuid.UUID
+    customer_id: uuid.UUID | None = None
+    claim_id: uuid.UUID | None = None
+    scope: str = Field(min_length=1, max_length=500)
+    period_start: date
+    period_end: date
+    method: str = Field(min_length=1, max_length=MAX_TEXT)
+    result: ObservationResult
+    limitations: str | None = Field(default=None, max_length=MAX_TEXT)
+    verifier_id: uuid.UUID
+
+    @model_validator(mode="after")
+    def _period_is_ordered(self) -> ObservationRequest:
+        if self.period_end < self.period_start:
+            raise ValueError("period_end must not precede period_start")
+        return self
+
+
+class ObservationOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    hypothesis_revision_id: uuid.UUID
+    customer_id: uuid.UUID
+    claim_id: uuid.UUID | None
+    scope: str
+    period_start: date
+    period_end: date
+    method: str
+    result: ObservationResult
+    limitations: str | None
+    verifier_id: uuid.UUID
+    created_at: datetime
+
+
+class ValidationOutcomeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hypothesis_revision_id: uuid.UUID
+    customer_id: uuid.UUID | None = None
+    observation_id: uuid.UUID | None = None
+    outcome: ObservationResult
+    rationale: str = Field(min_length=1, max_length=MAX_TEXT)
 
 
 class AnalysisStepOut(BaseModel):
