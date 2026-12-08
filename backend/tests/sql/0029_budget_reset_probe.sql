@@ -131,14 +131,36 @@ WHERE id = '00000000-0000-4000-8000-0000002904a1'
 \endif
 ROLLBACK;
 
--- 5a. Without the GUC the window table is invisible (RLS filter).
-SELECT (count(*) = 0) AS ok FROM operations.provider_reset_windows \gset
-\if :ok
-  \echo 'PASS 5a: provider_reset_windows is empty without app.operator'
+-- 5a. Without the GUC the window table hides a row that exists (RLS filter).
+-- The seed lives in this transaction so the zero count proves the policy, not
+-- an empty table.
+BEGIN;
+SET LOCAL app.operator = 'true';
+INSERT INTO operations.provider_reset_windows (
+  id, scope_key, reset_at, timezone, used_units)
+VALUES ('00000000-0000-4000-8000-0000002905a1', '0029-probe-budget',
+        '2026-12-11T05:00:00Z', 'America/Toronto', 0);
+SELECT (count(*) = 1) AS seeded
+FROM operations.provider_reset_windows
+WHERE id = '00000000-0000-4000-8000-0000002905a1'
+\gset
+SET LOCAL app.operator = 'false';
+SELECT (count(*) = 0) AS ok
+FROM operations.provider_reset_windows
+WHERE id = '00000000-0000-4000-8000-0000002905a1'
+\gset
+\if :seeded
+  \if :ok
+    \echo 'PASS 5a: provider_reset_windows hides a seeded row without app.operator'
+  \else
+    \echo 'FAIL 5a: the runtime role saw the seeded window without app.operator'
+    \set failed true
+  \endif
 \else
-  \echo 'FAIL 5a: the runtime role read windows without app.operator'
+  \echo 'FAIL 5a: the seeded window was invisible even with app.operator'
   \set failed true
 \endif
+ROLLBACK;
 
 -- 5b. Without the GUC an INSERT is refused by the WITH CHECK policy.
 \set ON_ERROR_STOP off

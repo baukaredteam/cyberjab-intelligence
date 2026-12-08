@@ -47,6 +47,7 @@ from app.integrations.intelligence_port.port import (
     TerminalProviderError,
 )
 from app.operations import budget
+from app.operations.errors import NO_TERMINAL_ERROR, OPERATOR_CATEGORY
 from app.operations.normalization import (
     SOURCE_KEY_PREFIX,
     NormalizationError,
@@ -527,9 +528,17 @@ def _attach_payload(
 
 
 def _fail_job(
-    session: Session, reservation: _Reservation, category: str
+    session: Session,
+    reservation: _Reservation,
+    category: str,
+    *,
+    terminal_error: str = NO_TERMINAL_ERROR,
 ) -> None:
-    """Close a refused paid attempt and reverse its reservation, never retrying."""
+    """Close a refused paid attempt and reverse its reservation, never retrying.
+
+    The reversal keeps the precise terminal code when one is known; the job
+    keeps only the coarse operator category.
+    """
     assert reservation.call_id is not None
     try:
         with session.begin():
@@ -552,9 +561,11 @@ def _fail_job(
             )
             if reservation.budget_reservation_id is not None:
                 budget.release(
-                    session, reservation_id=reservation.budget_reservation_id
+                    session,
+                    reservation_id=reservation.budget_reservation_id,
+                    terminal_error=terminal_error,
                 )
-    except SQLAlchemyError:
+    except (SQLAlchemyError, RuntimeError):
         # The original refusal is still the truthful answer; a stale QUEUED job
         # is picked up by the drain stale sweep instead.
         logger.exception(
@@ -575,33 +586,54 @@ def _defer(
     no fifth status), `deferred_until` holds the Toronto midnight, and the
     reversal ledger row carries the precise terminal code. No new reservation
     is taken and no automatic retry is scheduled.
+
+    A job that is no longer QUEUED lost a race with another attempt; the paid
+    attempt is still cancelled, so its reservation is returned through the
+    FAIL path instead of staying charged.
     """
     assert reservation.call_id is not None
+    outcome: budget.DeferralOutcome | None = None
     try:
         with session.begin():
             set_operator_scope(session)
-            budget.defer_terminal(
+            outcome = budget.defer_terminal(
                 session,
                 job_id=reservation.job_id,
                 adapter_call_id=reservation.call_id,
                 budget_reservation_id=reservation.budget_reservation_id,
                 terminal_error=terminal_error,
             )
-            record_operator_audit(
-                session,
-                identity=identity,
-                action=DEFER_AUDIT_ACTION,
-                job_id=reservation.job_id,
-                revision_id=None,
-                payload={
-                    "terminal_error": terminal_error,
-                    "adapter_key": ADAPTER_KEY,
-                    "outcome": "DEFERRED",
-                },
-            )
-    except SQLAlchemyError:
+            if outcome is not None:
+                record_operator_audit(
+                    session,
+                    identity=identity,
+                    action=DEFER_AUDIT_ACTION,
+                    job_id=reservation.job_id,
+                    revision_id=None,
+                    payload={
+                        "terminal_error": terminal_error,
+                        "adapter_key": ADAPTER_KEY,
+                        "outcome": "DEFERRED",
+                    },
+                )
+    except (SQLAlchemyError, RuntimeError):
         logger.exception("operator deferral failed for job %s", reservation.job_id)
+        _fail_job(
+            session,
+            reservation,
+            OPERATOR_CATEGORY,
+            terminal_error=terminal_error,
+        )
         raise ServiceUnavailableError("Ingestion deferral failed") from None
+    if outcome is None:
+        logger.warning("operator deferral raced for job %s", reservation.job_id)
+        _fail_job(
+            session,
+            reservation,
+            OPERATOR_CATEGORY,
+            terminal_error=terminal_error,
+        )
+        raise ServiceUnavailableError("Ingestion deferral failed")
     return load_job(session, reservation.job_id)
 
 

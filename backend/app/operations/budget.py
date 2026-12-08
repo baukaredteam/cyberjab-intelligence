@@ -58,8 +58,8 @@ _ACCOUNT_ID = text(
     "SELECT id FROM operations.budget_accounts WHERE scope_key = :scope"
 )
 _RESERVATION = text(
-    "SELECT account_id, job_id, adapter_call_id, cost_code, tool_family, "
-    "composite "
+    "SELECT account_id, job_id, adapter_call_id, delta_units, cost_code, "
+    "tool_family, composite "
     "FROM operations.budget_ledger_entries "
     "WHERE id = :id AND reason = 'RESERVATION'"
 )
@@ -307,10 +307,15 @@ def release(
     session: Session,
     *,
     reservation_id: uuid.UUID,
-    units: int = UNITS_PER_REQUEST,
+    units: int | None = None,
     terminal_error: str = NO_TERMINAL_ERROR,
-) -> bool:
+) -> int:
     """Append `REVERSAL -units` for a reservation that will not be charged.
+
+    `units` defaults to the reservation's own `delta_units`, so a tariff that
+    reserves more than one unit is fully returned and `used_units` keeps
+    matching `sum(delta_units)`. Returns the number of units returned (0 when
+    the reservation was already reversed).
 
     The reservation row is the durable link; the reversal copies its job,
     adapter-call, cost and composite facts. A second release for the same job
@@ -328,18 +333,20 @@ def release(
     )
     if reservation is None:
         raise RuntimeError(f"unknown budget reservation {reservation_id}")
+    if units is None:
+        units = int(reservation["delta_units"])
     call_id = reservation["adapter_call_id"]
     job_id = reservation["job_id"]
     if call_id is not None:
         if session.execute(
             _REVERSED_ATTEMPT, {"call_id": call_id}
         ).scalar_one_or_none():
-            return False
+            return 0
     elif job_id is not None and session.execute(
         _REVERSED_JOB, {"job_id": job_id}
     ).scalar_one_or_none():
         # Legacy/reservation rows without a call id still use the job key.
-        return False
+        return 0
 
     account = session.execute(_LOCK_ACCOUNT, {"scope": SCOPE_KEY}).mappings().one()
     used = int(account["used_units"])
@@ -365,7 +372,7 @@ def release(
             "terminal_error": terminal_error,
         },
     )
-    return True
+    return units
 
 
 def ensure_committed(
@@ -424,7 +431,7 @@ def defer_terminal(
     budget_reservation_id: uuid.UUID | None,
     terminal_error: str,
     moment: datetime | None = None,
-) -> DeferralOutcome:
+) -> DeferralOutcome | None:
     """Defer one job to the next Toronto window after a terminal refusal.
 
     The job keeps `status = 'FAILED'` (the frozen operator DTO has no fifth
@@ -432,6 +439,11 @@ def defer_terminal(
     `BUDGET_EXHAUSTED`, and the precise code is written on the reversal ledger
     row. The existing reservation is reversed, so a terminal refusal spends
     nothing and the caller must not reserve again before the window opens.
+
+    Returns None when the job is no longer QUEUED: another attempt won the
+    race. Nothing was deferred and nothing was reversed, so the caller owns
+    the cleanup of its own reservation (the `_defer` FAIL path does exactly
+    that); a lost reservation can never stay charged.
     """
     _require_transaction(session)
     code = require_terminal_code(terminal_error)
@@ -445,13 +457,13 @@ def defer_terminal(
         },
     ).scalar_one_or_none()
     if deferred is None:
-        raise RuntimeError(f"job {job_id} is not QUEUED; cannot defer it")
+        return None
     session.execute(_FAIL_CALL, {"call_id": adapter_call_id})
     cancelled = 0
-    if budget_reservation_id is not None and release(
-        session, reservation_id=budget_reservation_id, terminal_error=code
-    ):
-        cancelled = UNITS_PER_REQUEST
+    if budget_reservation_id is not None:
+        cancelled = release(
+            session, reservation_id=budget_reservation_id, terminal_error=code
+        )
     return DeferralOutcome(
         reset_at=reset_at, terminal_error=code, cancelled_units=cancelled
     )
