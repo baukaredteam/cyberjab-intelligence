@@ -44,6 +44,7 @@ from app.core.logging import get_correlation_id
 from app.integrations.intelligence_port.port import (
     AdapterUnavailableError,
     PrivateIntelligencePort,
+    TerminalProviderError,
 )
 from app.operations import budget
 from app.operations.normalization import (
@@ -62,6 +63,7 @@ ADAPTER_KEY = "mock-v1"
 OUTBOX_EVENT_TYPE = "INGESTION_COMMIT"
 AUDIT_ACTION = "MOCK_INGESTION_COMMIT"
 RETRY_AUDIT_ACTION = "OPERATOR_INGESTION_RETRY"
+DEFER_AUDIT_ACTION = "OPERATOR_INGESTION_DEFERRED"
 SOURCE_KIND = "synthetic-advisory"
 RETRYABLE_CATEGORIES = frozenset(
     {
@@ -191,6 +193,16 @@ def _run(
     """Shared paid tail: fetch, normalize, attach and finalize."""
     try:
         raw = port.fetch(document_key)
+    except TerminalProviderError as exc:
+        # A quota/entitlement refusal cannot be retried or swapped for another
+        # tool; hold the job until the provider's Toronto window opens.
+        logger.warning("operator adapter terminal refusal: %s", exc.code)
+        return _defer(
+            session,
+            identity=identity,
+            reservation=reservation,
+            terminal_error=exc.code,
+        )
     except AdapterUnavailableError as exc:
         logger.warning("operator adapter unavailable: %s", exc)
         _fail_job(session, reservation, "ADAPTER_UNAVAILABLE")
@@ -266,7 +278,8 @@ def _reopen_failed(
         set_operator_scope(session)
         row = session.execute(
             text(
-                "SELECT idempotency_key, status, error_category "
+                "SELECT idempotency_key, status, error_category, "
+                "coalesce(deferred_until > now(), false) AS deferred_active "
                 "FROM operations.ingestion_jobs WHERE id = :job_id FOR UPDATE"
             ),
             {"job_id": job_id},
@@ -277,6 +290,10 @@ def _reopen_failed(
         category = str(row["error_category"] or "")
         if status != "FAILED" or category not in RETRYABLE_CATEGORIES:
             raise ConflictError("The job is not retryable")
+        if row["deferred_active"]:
+            raise ConflictError(
+                "The job is deferred until its provider reset window"
+            )
         source_key = str(row["idempotency_key"])
         if not source_key.startswith(SOURCE_KEY_PREFIX):
             raise ConflictError("The job has no operator document key")
@@ -287,7 +304,7 @@ def _reopen_failed(
                 "UPDATE operations.ingestion_jobs "
                 "SET status = 'QUEUED', error_category = NULL, "
                 "result_revision_id = NULL, finished_at = NULL, "
-                "dedupe_key = :dedupe "
+                "deferred_until = NULL, dedupe_key = :dedupe "
                 "WHERE id = :job_id AND status = 'FAILED'"
             ),
             {"dedupe": provisional, "job_id": job_id},
@@ -543,6 +560,49 @@ def _fail_job(
         logger.exception(
             "operator refusal cleanup failed for job %s", reservation.job_id
         )
+
+
+def _defer(
+    session: Session,
+    *,
+    identity: Identity,
+    reservation: _Reservation,
+    terminal_error: str,
+) -> IngestionView:
+    """Close a terminal refusal into the next provider reset window.
+
+    The job stays `FAILED` with `BUDGET_EXHAUSTED` (the frozen operator DTO has
+    no fifth status), `deferred_until` holds the Toronto midnight, and the
+    reversal ledger row carries the precise terminal code. No new reservation
+    is taken and no automatic retry is scheduled.
+    """
+    assert reservation.call_id is not None
+    try:
+        with session.begin():
+            set_operator_scope(session)
+            budget.defer_terminal(
+                session,
+                job_id=reservation.job_id,
+                adapter_call_id=reservation.call_id,
+                budget_reservation_id=reservation.budget_reservation_id,
+                terminal_error=terminal_error,
+            )
+            record_operator_audit(
+                session,
+                identity=identity,
+                action=DEFER_AUDIT_ACTION,
+                job_id=reservation.job_id,
+                revision_id=None,
+                payload={
+                    "terminal_error": terminal_error,
+                    "adapter_key": ADAPTER_KEY,
+                    "outcome": "DEFERRED",
+                },
+            )
+    except SQLAlchemyError:
+        logger.exception("operator deferral failed for job %s", reservation.job_id)
+        raise ServiceUnavailableError("Ingestion deferral failed") from None
+    return load_job(session, reservation.job_id)
 
 
 def _finalize(
