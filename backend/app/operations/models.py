@@ -113,19 +113,3 @@ class BudgetLedgerEntry(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-
-
-class ProviderResetWindow(Base):
-    __tablename__ = "provider_reset_windows"
-    __table_args__ = {"schema": "operations"}  # noqa: RUF012 - SQLAlchemy table options
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    scope_key: Mapped[str] = mapped_column(Text, nullable=False)
-    reset_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
-    timezone: Mapped[str] = mapped_column(Text, nullable=False)
-    used_units: Mapped[int] = mapped_column(Integer, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )

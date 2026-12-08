@@ -6,7 +6,7 @@ The codes are operator-only: they never reach the analyst contract, and the
 frozen operator DTO still reports the coarse `BUDGET_EXHAUSTED` category.
 
 `NONE` is the absence of a terminal error on a ledger row; it is not an error
-code, so both helpers answer `False` for it.
+code, so `is_terminal_error` answers `False` for it.
 """
 
 from __future__ import annotations
@@ -19,13 +19,7 @@ TerminalErrorCode: TypeAlias = Literal[
     "FREE_MCP_LIMIT_REACHED",
     "FREE_MCP_TOOL_EXCLUDED",
 ]
-TerminalError: TypeAlias = Literal[
-    "CREDITS_REQUIRED",
-    "API_CAP_REACHED",
-    "FREE_MCP_LIMIT_REACHED",
-    "FREE_MCP_TOOL_EXCLUDED",
-    "NONE",
-]
+TerminalError: TypeAlias = Literal[TerminalErrorCode, "NONE"]
 
 TERMINAL_ERROR_CODES: Final[frozenset[str]] = frozenset(get_args(TerminalErrorCode))
 TERMINAL_ERROR_VALUES: Final[frozenset[str]] = frozenset(get_args(TerminalError))
@@ -43,7 +37,7 @@ def is_terminal_error(code: str | None) -> bool:
 
 
 def is_retryable(code: str | None) -> bool:
-    """A terminal refusal is never retryable; every other value is not terminal."""
+    """The inverse of `is_terminal_error`."""
     return not is_terminal_error(code)
 
 

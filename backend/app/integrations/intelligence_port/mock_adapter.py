@@ -23,7 +23,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from app.integrations.intelligence_port.port import (
-    MAX_COMPOSITE_IDS,
     AdapterUnavailableError,
     CompositeRequest,
     CompositeResponse,
@@ -156,7 +155,7 @@ class MockIntelligenceAdapter:
         content = json.dumps(
             {
                 "tool_family": request.tool_family,
-                "items": list(request.item_ids[:MAX_COMPOSITE_IDS]),
+                "items": list(request.item_ids),
                 "composite": True,
             },
             sort_keys=True,
