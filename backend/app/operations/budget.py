@@ -7,16 +7,10 @@ refusal or a lost reservation race appends `REVERSAL -1`. `COMMIT +1` is only
 used when a recovered job has no reservation to keep (the reconciliation path),
 never on top of an existing reservation.
 
-M4-D adds the operator-only economy facts:
-
-* a reset window is the next midnight in `America/Toronto`; two calls on
-  different Toronto days have different windows, and a closed window is
-  appended once to `operations.provider_reset_windows`;
-* a terminal provider refusal defers the job to that window with
-  `deferred_until`, keeps the coarse `BUDGET_EXHAUSTED` operator category, and
-  writes the precise terminal code on the reversal ledger row;
-* one composite call (at most 20 ids, a bulk lookup or one hunt aggregate) is
-  one `RESERVATION` row and one abstract unit.
+M4-D adds the operator-only economy facts: a reset window is the next midnight
+in `America/Toronto`, a terminal refusal defers the job to that window while the
+precise code stays on the reversal ledger row, and one composite call of 1..20
+ids is one `RESERVATION` row and one abstract unit.
 
 All functions here are transaction participants: the caller owns the
 transaction and must already have set `app.operator` with SET LOCAL.

@@ -37,7 +37,6 @@ def is_terminal_error(code: str | None) -> bool:
 
 
 def is_retryable(code: str | None) -> bool:
-    """The inverse of `is_terminal_error`."""
     return not is_terminal_error(code)
 
 

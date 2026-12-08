@@ -582,10 +582,7 @@ def _defer(
 ) -> IngestionView:
     """Close a terminal refusal into the next provider reset window.
 
-    The job stays `FAILED` with `BUDGET_EXHAUSTED` (the frozen operator DTO has
-    no fifth status), `deferred_until` holds the Toronto midnight, and the
-    reversal ledger row carries the precise terminal code. No new reservation
-    is taken and no automatic retry is scheduled.
+    No new reservation is taken and no automatic retry is scheduled.
 
     A job that is no longer QUEUED lost a race with another attempt; the paid
     attempt is still cancelled, so its reservation is returned through the

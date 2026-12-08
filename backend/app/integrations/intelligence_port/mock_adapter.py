@@ -98,8 +98,6 @@ class MockIntelligenceAdapter:
     def fetch(self, document_key: str) -> RawDocument:
         terminal = _TERMINAL_BY_KEY.get(document_key)
         if terminal is not None:
-            # The detail stays in the server log; the code is the only durable
-            # fact the caller records.
             raise TerminalProviderError(
                 terminal, f"synthetic terminal refusal for {document_key!r}"
             )
