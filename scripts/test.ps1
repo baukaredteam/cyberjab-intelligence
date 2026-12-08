@@ -33,6 +33,42 @@ try {
         # disposable database (migrate down/up, seed, fixtures, relevance).
         node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
+
+        # The M4 SQL probes are part of the gate, not an optional extra: they
+        # prove the 0027/0028/0029 storage boundaries that pytest exercises
+        # through the service layer. Each probe raises and exits 3 on failure.
+        $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
+        if (-not $psql) {
+            $candidate = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin\psql.exe' -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1
+            if ($candidate) { $psql = $candidate.FullName }
+        }
+        if (-not $psql) { throw 'psql was not found; the 0027-0029 SQL probes cannot run.' }
+
+        $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
+        $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
+        $sqlDir = Join-Path $backendDir 'tests\sql'
+
+        $sqlSteps = @(
+            @{ Url = $migratorUrl; File = '0027_assessment_schema_seed.sql' },
+            @{ Url = $appUrl; File = '0027_assessment_schema_probe.sql' },
+            @{ Url = $migratorUrl; File = '0027_assessment_schema_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0027_assessment_schema_seed.sql' },
+            @{ Url = $appUrl; File = '0027_review_policy_probe.sql' },
+            @{ Url = $migratorUrl; File = '0027_assessment_schema_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0028_hypothesis_validation_seed.sql' },
+            @{ Url = $appUrl; File = '0028_hypothesis_validation_probe.sql' },
+            @{ Url = $migratorUrl; File = '0028_hypothesis_validation_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0029_budget_reset_seed.sql' },
+            @{ Url = $appUrl; File = '0029_budget_reset_probe.sql' },
+            @{ Url = $migratorUrl; File = '0029_budget_reset_cleanup.sql' }
+        )
+        foreach ($step in $sqlSteps) {
+            & $psql $step.Url -v ON_ERROR_STOP=1 -f (Join-Path $sqlDir $step.File)
+            if ($LASTEXITCODE -ne 0) {
+                throw "SQL probe $($step.File) failed with exit code $LASTEXITCODE"
+            }
+        }
     }
     uv run pytest
     if ($LASTEXITCODE -ne 0) { throw "Backend tests failed with exit code $LASTEXITCODE" }

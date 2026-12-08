@@ -26,6 +26,8 @@ jobs:
       APP_ENV: test
       AUTH_MODE: mock
       PGPASSWORD: postgres
+      PGPASSFILE: ${{ runner.temp }}/pgpass
+      EXPECTED_HEAD: "0029"
       DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
       DATABASE_URL: postgresql+psycopg://cyberjab_app:ci-app@localhost:5432/cyberjab_ci
       TEST_DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
@@ -39,15 +41,29 @@ jobs:
       - name: Provision CI roles
         run: |
           psql -h localhost -U postgres -d cyberjab_ci -v ON_ERROR_STOP=1 -f db/ci-bootstrap.sql
+      - name: Write pgpass for both CI roles
+        run: |
+          printf 'localhost:5432:cyberjab_ci:cyberjab_migrator:ci-migrator\nlocalhost:5432:cyberjab_ci:cyberjab_app:ci-app\n' > "$PGPASSFILE"
+          chmod 600 "$PGPASSFILE"
       - run: uv run --directory backend ruff check .
       - run: uv run --directory backend mypy app
       - run: uv run --directory backend lint-imports
       - run: uv run --directory backend alembic upgrade head
-      - name: Downgrade to base (explicit 0018/0019 security-regression waiver)
+      - name: Pin migration head (EXPECTED_HEAD)
+        run: |
+          actual=$(uv run --directory backend alembic current | tail -n 1)
+          echo "$actual"
+          case "$actual" in
+            "$EXPECTED_HEAD"*) ;;
+            *) echo "::error::expected head $EXPECTED_HEAD, got: $actual"; exit 1 ;;
+          esac
+      - name: Downgrade to base (explicit owner waivers)
         env:
           PGOPTIONS: >-
             -c app.allow_security_regression=true
             -c app.allow_budget_history_drop=true
+            -c app.allow_m4_assessment_drop=true
+            -c app.allow_m4_status_drop=true
         run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
       - name: Relevance pointer/override ties (0018)
@@ -202,7 +218,70 @@ jobs:
           PGPASSWORD=ci-migrator psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
             -f backend/tests/sql/0018_pointer_ties_cleanup.sql
           exit $status
-      - run: uv run --directory backend python scripts/seed.py
+      - name: Assessment schema (0027)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          unset PGPASSWORD
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_seed.sql
+          status=0
+          psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_probe.sql || status=$?
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_cleanup.sql
+          exit $status
+      - name: Assessment review policy (0027)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          unset PGPASSWORD
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_seed.sql
+          status=0
+          psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_review_policy_probe.sql || status=$?
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_cleanup.sql
+          exit $status
+      - name: Hypothesis validation lifecycle (0028)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          unset PGPASSWORD
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_seed.sql
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0028_hypothesis_validation_seed.sql
+          status=0
+          psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0028_hypothesis_validation_probe.sql || status=$?
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0028_hypothesis_validation_cleanup.sql
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0027_assessment_schema_cleanup.sql
+          exit $status
+      - name: Provider budget reset (0029)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: cyberjab_ci
+        run: |
+          unset PGPASSWORD
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0029_budget_reset_seed.sql
+          status=0
+          psql -U cyberjab_app -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0029_budget_reset_probe.sql || status=$?
+          psql -U cyberjab_migrator -v ON_ERROR_STOP=1 \
+            -f backend/tests/sql/0029_budget_reset_cleanup.sql
+          exit $status
       - run: uv run --directory backend python scripts/import_fixtures.py
       - run: uv run --directory backend python scripts/recompute_relevance.py
       - run: uv run --directory backend pytest

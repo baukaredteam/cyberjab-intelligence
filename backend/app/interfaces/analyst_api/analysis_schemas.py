@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_TEXT = 4000
 
@@ -19,18 +19,6 @@ HypothesisStatus = Literal[
     "INSUFFICIENT_DATA",
 ]
 ObservationResult = Literal["OBSERVED", "NOT_OBSERVED", "INCONCLUSIVE"]
-
-# The frozen `contracts/analyst/openapi.json` documents four statuses until
-# M4-E regenerates it; runtime validation accepts all six.
-HypothesisStatusDocumented = Annotated[
-    HypothesisStatus,
-    WithJsonSchema(
-        {
-            "type": "string",
-            "enum": ["DRAFT", "UNDER_REVIEW", "APPROVED", "REJECTED"],
-        }
-    ),
-]
 
 
 class StartAnalysisRequest(BaseModel):
@@ -76,8 +64,8 @@ class HypothesisOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
-    status: HypothesisStatusDocumented
-    validation_outcome: str | None
+    status: HypothesisStatus
+    validation_outcome: ObservationResult | None
     current_revision: HypothesisRevisionOut
 
 

@@ -17,7 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
 GUARD_REVISION = "0024"
-HEAD_REVISION = "0028"
+HEAD_REVISION = "0029"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -36,6 +36,7 @@ def _alembic(
     *arguments: str,
     waiver: bool = False,
     security_waiver: bool = False,
+    assessment_waiver: bool = False,
     status_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
@@ -47,6 +48,8 @@ def _alembic(
         flags.append("-c app.allow_budget_history_drop=true")
     if security_waiver:
         flags.append("-c app.allow_security_regression=true")
+    if assessment_waiver:
+        flags.append("-c app.allow_m4_assessment_drop=true")
     if status_waiver:
         flags.append("-c app.allow_m4_status_drop=true")
     if flags:
@@ -81,10 +84,14 @@ def _ensure_guard_revision(engine: Engine) -> None:
     """Stand on 0024 so `downgrade -1` exercises the 0024 guard, not 0025."""
     _ensure_head(engine)
     if _version(engine) == HEAD_REVISION:
-        result = _alembic("downgrade", "0027", status_waiver=True)
+        result = _alembic(
+            "downgrade", "0027", status_waiver=True, waiver=True
+        )
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0027":
-        result = _alembic("downgrade", "0025", security_waiver=True)
+        result = _alembic(
+            "downgrade", "0025", security_waiver=True, assessment_waiver=True
+        )
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0025":
         result = _alembic("downgrade", GUARD_REVISION, security_waiver=True)

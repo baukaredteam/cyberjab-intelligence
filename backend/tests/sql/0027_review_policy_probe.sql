@@ -378,6 +378,7 @@ SELECT (:'p8_state' = '23505') AS ok \gset
 \connect - cyberjab_migrator
 SELECT (current_user = 'cyberjab_migrator') AS is_migrator \gset
 \if :is_migrator
+  \set ok false
   BEGIN;
   CREATE FUNCTION assessment._m4_default_privilege_probe()
   RETURNS integer

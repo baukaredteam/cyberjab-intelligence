@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0028"
+HEAD_REVISION = "0029"
 GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "app.allow_m4_assessment_drop"
 
@@ -32,7 +32,10 @@ def migrator_engine() -> Iterator[Engine]:
 
 
 def _alembic(
-    *arguments: str, waiver: bool = False, status_waiver: bool = False
+    *arguments: str,
+    waiver: bool = False,
+    status_waiver: bool = False,
+    budget_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
@@ -43,6 +46,8 @@ def _alembic(
         flags.append("-c app.allow_m4_assessment_drop=true")
     if status_waiver:
         flags.append("-c app.allow_m4_status_drop=true")
+    if budget_waiver:
+        flags.append("-c app.allow_budget_history_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
@@ -117,9 +122,11 @@ def test_downgrade_0027_requires_the_assessment_waiver(
     _insert_claim(migrator_engine)
     assert _claim_count(migrator_engine) >= 1
 
-    # 0028 sits above the guarded 0027 policy. Leave it with the status waiver
-    # so the next step exercises the 0027 assessment guard, not the 0028 one.
-    stepped = _alembic("downgrade", "0027", status_waiver=True)
+    # 0028-0029 sit above the guarded 0027 policy. Leave them with their
+    # waivers so the next step exercises the 0027 assessment guard.
+    stepped = _alembic(
+        "downgrade", "0027", status_waiver=True, budget_waiver=True
+    )
     assert stepped.returncode == 0, stepped.stdout + stepped.stderr
     assert _version(migrator_engine) == "0027"
     assert _claim_count(migrator_engine) >= 1

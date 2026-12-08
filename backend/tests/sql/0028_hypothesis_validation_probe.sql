@@ -92,8 +92,9 @@ UPDATE analysis.hypotheses
 SET status = 'OBSERVATION_SUPPORTED'
 WHERE id = '00000000-0000-4000-8000-0000000287a1';
 \set p1_ok :ERROR
+\set p1_count :ROW_COUNT
 ROLLBACK;
-SELECT (:'p1_ok' = 'false') AS ok \gset
+SELECT (:'p1_ok' = 'false' AND :'p1_count' = '1') AS ok \gset
 \if :ok
   \echo 'PASS state: OBSERVATION_SUPPORTED is accepted'
 \else
@@ -110,8 +111,9 @@ UPDATE analysis.hypotheses
 SET status = 'INSUFFICIENT_DATA'
 WHERE id = '00000000-0000-4000-8000-0000000287a1';
 \set p2_ok :ERROR
+\set p2_count :ROW_COUNT
 ROLLBACK;
-SELECT (:'p2_ok' = 'false') AS ok \gset
+SELECT (:'p2_ok' = 'false' AND :'p2_count' = '1') AS ok \gset
 \if :ok
   \echo 'PASS state: INSUFFICIENT_DATA is accepted'
 \else

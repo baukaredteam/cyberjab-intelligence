@@ -144,6 +144,581 @@
         "title": "ApproveRequest",
         "type": "object"
       },
+      "AssessmentReviewOut": {
+        "additionalProperties": false,
+        "description": "One append-only review decision; `active` is derived from the head row.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_EVIDENCE"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From State"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "reviewer_id": {
+            "format": "uuid",
+            "title": "Reviewer Id",
+            "type": "string"
+          },
+          "subject_id": {
+            "format": "uuid",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_type": {
+            "enum": [
+              "CLAIM",
+              "RATING"
+            ],
+            "title": "Subject Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject_type",
+          "subject_id",
+          "decision",
+          "from_state",
+          "reviewer_id",
+          "rationale",
+          "active",
+          "created_at"
+        ],
+        "title": "AssessmentReviewOut",
+        "type": "object"
+      },
+      "AssessmentReviewRequest": {
+        "additionalProperties": false,
+        "description": "Append-only review decision on an exact claim or rating revision.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_EVIDENCE"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "rationale": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "decision",
+          "rationale"
+        ],
+        "title": "AssessmentReviewRequest",
+        "type": "object"
+      },
+      "ClaimDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "caveat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat"
+          },
+          "claim_key": {
+            "format": "uuid",
+            "title": "Claim Key",
+            "type": "string"
+          },
+          "claim_kind": {
+            "enum": [
+              "FACT",
+              "ASSESSMENT",
+              "MACHINE_CORRELATION"
+            ],
+            "title": "Claim Kind",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MODERATE",
+                  "HIGH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "confirmed_by_other_sources": {
+            "const": false,
+            "title": "Confirmed By Other Sources",
+            "type": "boolean"
+          },
+          "content_digest": {
+            "title": "Content Digest",
+            "type": "string"
+          },
+          "estimative_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimative Language"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "freshness_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Basis"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "independent_lines": {
+            "const": 1,
+            "title": "Independent Lines",
+            "type": "integer"
+          },
+          "pending_research": {
+            "title": "Pending Research",
+            "type": "boolean"
+          },
+          "provenance": {
+            "enum": [
+              "CURATED",
+              "RESEARCHED_ASSESSMENT",
+              "MACHINE_DERIVED",
+              "COMMUNITY",
+              "UPSTREAM_AI_LABEL"
+            ],
+            "title": "Provenance",
+            "type": "string"
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/RatingOut"
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "review_state": {
+            "enum": [
+              "PENDING",
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_EVIDENCE"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "revision_no": {
+            "title": "Revision No",
+            "type": "integer"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CRITICAL",
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "INFO"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "source_ref_id": {
+            "format": "uuid",
+            "title": "Source Ref Id",
+            "type": "string"
+          },
+          "source_revision_no": {
+            "title": "Source Revision No",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "tlp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CLEAR",
+                  "GREEN",
+                  "AMBER",
+                  "AMBER+STRICT",
+                  "RED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tlp"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "claim_key",
+          "revision_no",
+          "content_digest",
+          "review_state",
+          "active",
+          "statement",
+          "claim_kind",
+          "estimative_language",
+          "confidence",
+          "severity",
+          "tlp",
+          "provenance",
+          "pending_research",
+          "caveat",
+          "truncated",
+          "freshness_basis",
+          "as_of",
+          "source_ref_id",
+          "source_revision_no",
+          "confirmed_by_other_sources",
+          "independent_lines",
+          "evidence",
+          "ratings"
+        ],
+        "title": "ClaimDetail",
+        "type": "object"
+      },
+      "ClaimOut": {
+        "additionalProperties": false,
+        "description": "Headline state of a claim revision; `active` is derived, never stored.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "claim_key": {
+            "format": "uuid",
+            "title": "Claim Key",
+            "type": "string"
+          },
+          "content_digest": {
+            "title": "Content Digest",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "review_state": {
+            "enum": [
+              "PENDING",
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_EVIDENCE"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "revision_no": {
+            "title": "Revision No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "claim_key",
+          "revision_no",
+          "content_digest",
+          "review_state",
+          "active"
+        ],
+        "title": "ClaimOut",
+        "type": "object"
+      },
+      "ClaimRequest": {
+        "additionalProperties": false,
+        "description": "One new revision of a claim; `claim_key` and digest are server-derived.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "caveat": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat"
+          },
+          "claim_kind": {
+            "enum": [
+              "FACT",
+              "ASSESSMENT",
+              "MACHINE_CORRELATION"
+            ],
+            "title": "Claim Kind",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MODERATE",
+                  "HIGH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "estimative_language": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimative Language"
+          },
+          "freshness_basis": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Basis"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "pending_research": {
+            "default": false,
+            "title": "Pending Research",
+            "type": "boolean"
+          },
+          "provenance": {
+            "enum": [
+              "CURATED",
+              "RESEARCHED_ASSESSMENT",
+              "MACHINE_DERIVED",
+              "COMMUNITY",
+              "UPSTREAM_AI_LABEL"
+            ],
+            "title": "Provenance",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CRITICAL",
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "INFO"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "source_ref_id": {
+            "format": "uuid",
+            "title": "Source Ref Id",
+            "type": "string"
+          },
+          "source_revision_no": {
+            "minimum": 1.0,
+            "title": "Source Revision No",
+            "type": "integer"
+          },
+          "statement": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "tlp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CLEAR",
+                  "GREEN",
+                  "AMBER",
+                  "AMBER+STRICT",
+                  "RED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tlp"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_ref_id",
+          "source_revision_no",
+          "claim_kind",
+          "statement",
+          "provenance"
+        ],
+        "title": "ClaimRequest",
+        "type": "object"
+      },
       "CustomerHistoryEntry": {
         "additionalProperties": false,
         "properties": {
@@ -506,6 +1081,130 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "EvidenceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "caveat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat"
+          },
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "content_digest": {
+            "title": "Content Digest",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "freshness_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Basis"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locator"
+          },
+          "pending_research": {
+            "title": "Pending Research",
+            "type": "boolean"
+          },
+          "provenance": {
+            "enum": [
+              "CURATED",
+              "RESEARCHED_ASSESSMENT",
+              "MACHINE_DERIVED",
+              "COMMUNITY",
+              "UPSTREAM_AI_LABEL"
+            ],
+            "title": "Provenance",
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "SUPPORTS",
+              "CONTRADICTS",
+              "NONDIAGNOSTIC"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "source_ref_id": {
+            "format": "uuid",
+            "title": "Source Ref Id",
+            "type": "string"
+          },
+          "source_revision_no": {
+            "title": "Source Revision No",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "claim_id",
+          "source_ref_id",
+          "source_revision_no",
+          "locator",
+          "relation",
+          "content_digest",
+          "provenance",
+          "pending_research",
+          "caveat",
+          "truncated",
+          "freshness_basis",
+          "as_of",
+          "created_at"
+        ],
+        "title": "EvidenceOut",
+        "type": "object"
+      },
       "EvidencePointer": {
         "additionalProperties": false,
         "properties": {
@@ -528,6 +1227,113 @@
           "value"
         ],
         "title": "EvidencePointer",
+        "type": "object"
+      },
+      "EvidenceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "caveat": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat"
+          },
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "freshness_basis": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Basis"
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locator"
+          },
+          "pending_research": {
+            "default": false,
+            "title": "Pending Research",
+            "type": "boolean"
+          },
+          "provenance": {
+            "enum": [
+              "CURATED",
+              "RESEARCHED_ASSESSMENT",
+              "MACHINE_DERIVED",
+              "COMMUNITY",
+              "UPSTREAM_AI_LABEL"
+            ],
+            "title": "Provenance",
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "SUPPORTS",
+              "CONTRADICTS",
+              "NONDIAGNOSTIC"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "source_ref_id": {
+            "format": "uuid",
+            "title": "Source Ref Id",
+            "type": "string"
+          },
+          "source_revision_no": {
+            "minimum": 1.0,
+            "title": "Source Revision No",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "claim_id",
+          "source_ref_id",
+          "source_revision_no",
+          "relation",
+          "provenance"
+        ],
+        "title": "EvidenceRequest",
         "type": "object"
       },
       "FactorOut": {
@@ -758,7 +1564,9 @@
               "DRAFT",
               "UNDER_REVIEW",
               "APPROVED",
-              "REJECTED"
+              "OBSERVATION_SUPPORTED",
+              "REJECTED",
+              "INSUFFICIENT_DATA"
             ],
             "title": "Status",
             "type": "string"
@@ -766,6 +1574,11 @@
           "validation_outcome": {
             "anyOf": [
               {
+                "enum": [
+                  "OBSERVED",
+                  "NOT_OBSERVED",
+                  "INCONCLUSIVE"
+                ],
                 "type": "string"
               },
               {
@@ -1551,6 +2364,195 @@
         "title": "MeResponse",
         "type": "object"
       },
+      "ObservationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "hypothesis_revision_id": {
+            "format": "uuid",
+            "title": "Hypothesis Revision Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "limitations": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitations"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "OBSERVED",
+              "NOT_OBSERVED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "verifier_id": {
+            "format": "uuid",
+            "title": "Verifier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hypothesis_revision_id",
+          "customer_id",
+          "claim_id",
+          "scope",
+          "period_start",
+          "period_end",
+          "method",
+          "result",
+          "limitations",
+          "verifier_id",
+          "created_at"
+        ],
+        "title": "ObservationOut",
+        "type": "object"
+      },
+      "ObservationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id"
+          },
+          "customer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "hypothesis_revision_id": {
+            "format": "uuid",
+            "title": "Hypothesis Revision Id",
+            "type": "string"
+          },
+          "limitations": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitations"
+          },
+          "method": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "OBSERVED",
+              "NOT_OBSERVED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "scope": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Scope",
+            "type": "string"
+          },
+          "verifier_id": {
+            "format": "uuid",
+            "title": "Verifier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis_revision_id",
+          "scope",
+          "period_start",
+          "period_end",
+          "method",
+          "result",
+          "verifier_id"
+        ],
+        "title": "ObservationRequest",
+        "type": "object"
+      },
       "OverrideRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1969,6 +2971,226 @@
         "title": "ProfileResponse",
         "type": "object"
       },
+      "RatingOut": {
+        "additionalProperties": false,
+        "description": "Rating state; single origin and unreachable credibility are constants.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "analyst_confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MODERATE",
+                  "HIGH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyst Confidence"
+          },
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credibility_1_reachable": {
+            "const": false,
+            "default": false,
+            "title": "Credibility 1 Reachable",
+            "type": "boolean"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "information_credibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Information Credibility"
+          },
+          "origin_backed": {
+            "const": false,
+            "default": false,
+            "title": "Origin Backed",
+            "type": "boolean"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "review_state": {
+            "enum": [
+              "PENDING",
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_EVIDENCE"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "source_reliability": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "E",
+                  "F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Reliability"
+          }
+        },
+        "required": [
+          "id",
+          "claim_id",
+          "evidence_id",
+          "source_reliability",
+          "information_credibility",
+          "analyst_confidence",
+          "rationale",
+          "review_state",
+          "active",
+          "created_at"
+        ],
+        "title": "RatingOut",
+        "type": "object"
+      },
+      "RatingRequest": {
+        "additionalProperties": false,
+        "description": "Two independent Admiralty codes plus a separate analyst confidence.",
+        "properties": {
+          "analyst_confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LOW",
+                  "MODERATE",
+                  "HIGH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyst Confidence"
+          },
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "information_credibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Information Credibility"
+          },
+          "rationale": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "source_reliability": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "E",
+                  "F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Reliability"
+          }
+        },
+        "required": [
+          "claim_id",
+          "rationale"
+        ],
+        "title": "RatingRequest",
+        "type": "object"
+      },
       "ReadyStatus": {
         "description": "Readiness answer; 503 means the database is not usable yet.",
         "properties": {
@@ -2384,6 +3606,62 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "ValidationOutcomeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "hypothesis_revision_id": {
+            "format": "uuid",
+            "title": "Hypothesis Revision Id",
+            "type": "string"
+          },
+          "observation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Id"
+          },
+          "outcome": {
+            "enum": [
+              "OBSERVED",
+              "NOT_OBSERVED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "rationale": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis_revision_id",
+          "outcome",
+          "rationale"
+        ],
+        "title": "ValidationOutcomeRequest",
+        "type": "object"
       }
     }
   },
@@ -2777,6 +4055,119 @@
         ]
       }
     },
+    "/api/analyst/v1/analyses/{analysis_id}/observations": {
+      "post": {
+        "operationId": "record_observation_api_analyst_v1_analyses__analysis_id__observations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record Observation",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
     "/api/analyst/v1/analyses/{analysis_id}/review-decisions": {
       "post": {
         "operationId": "review_decision_api_analyst_v1_analyses__analysis_id__review_decisions_post",
@@ -2998,6 +4389,643 @@
         "summary": "Submit Hypothesis",
         "tags": [
           "analysis"
+        ]
+      }
+    },
+    "/api/analyst/v1/analyses/{analysis_id}/validation-outcomes": {
+      "post": {
+        "operationId": "record_validation_outcome_api_analyst_v1_analyses__analysis_id__validation_outcomes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidationOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HypothesisOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record Validation Outcome",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/analyst/v1/assessment/admiralty-ratings": {
+      "post": {
+        "operationId": "create_rating_api_analyst_v1_assessment_admiralty_ratings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Rating",
+        "tags": [
+          "analyst",
+          "assessment"
+        ]
+      }
+    },
+    "/api/analyst/v1/assessment/claims": {
+      "post": {
+        "operationId": "create_claim_api_analyst_v1_assessment_claims_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Claim",
+        "tags": [
+          "analyst",
+          "assessment"
+        ]
+      }
+    },
+    "/api/analyst/v1/assessment/claims/{claim_id}": {
+      "get": {
+        "operationId": "get_claim_api_analyst_v1_assessment_claims__claim_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "claim_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Claim Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Claim",
+        "tags": [
+          "analyst",
+          "assessment"
+        ]
+      }
+    },
+    "/api/analyst/v1/assessment/claims/{claim_id}:review": {
+      "post": {
+        "operationId": "review_claim_api_analyst_v1_assessment_claims__claim_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "claim_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Claim Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssessmentReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Review Claim",
+        "tags": [
+          "analyst",
+          "assessment"
+        ]
+      }
+    },
+    "/api/analyst/v1/assessment/evidence": {
+      "post": {
+        "operationId": "create_evidence_api_analyst_v1_assessment_evidence_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Evidence",
+        "tags": [
+          "analyst",
+          "assessment"
         ]
       }
     },

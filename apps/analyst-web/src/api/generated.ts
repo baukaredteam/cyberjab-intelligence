@@ -72,6 +72,23 @@ export interface paths {
         patch: operations["edit_hypothesis_api_analyst_v1_analyses__analysis_id__hypothesis_patch"];
         trace?: never;
     };
+    "/api/analyst/v1/analyses/{analysis_id}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Observation */
+        post: operations["record_observation_api_analyst_v1_analyses__analysis_id__observations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/analyses/{analysis_id}/review-decisions": {
         parameters: {
             query?: never;
@@ -100,6 +117,108 @@ export interface paths {
         put?: never;
         /** Submit Hypothesis */
         post: operations["submit_hypothesis_api_analyst_v1_analyses__analysis_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/analyses/{analysis_id}/validation-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Validation Outcome */
+        post: operations["record_validation_outcome_api_analyst_v1_analyses__analysis_id__validation_outcomes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/assessment/admiralty-ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Rating */
+        post: operations["create_rating_api_analyst_v1_assessment_admiralty_ratings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/assessment/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Claim */
+        post: operations["create_claim_api_analyst_v1_assessment_claims_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/assessment/claims/{claim_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Claim */
+        get: operations["get_claim_api_analyst_v1_assessment_claims__claim_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/assessment/claims/{claim_id}:review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Claim */
+        post: operations["review_claim_api_analyst_v1_assessment_claims__claim_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/assessment/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Evidence */
+        post: operations["create_evidence_api_analyst_v1_assessment_evidence_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -679,6 +798,221 @@ export interface components {
              */
             revision_id: string;
         };
+        /**
+         * AssessmentReviewOut
+         * @description One append-only review decision; `active` is derived from the head row.
+         */
+        AssessmentReviewOut: {
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT" | "REQUEST_EVIDENCE";
+            /** From State */
+            from_state: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Rationale */
+            rationale: string | null;
+            /**
+             * Reviewer Id
+             * Format: uuid
+             */
+            reviewer_id: string;
+            /**
+             * Subject Id
+             * Format: uuid
+             */
+            subject_id: string;
+            /**
+             * Subject Type
+             * @enum {string}
+             */
+            subject_type: "CLAIM" | "RATING";
+        };
+        /**
+         * AssessmentReviewRequest
+         * @description Append-only review decision on an exact claim or rating revision.
+         */
+        AssessmentReviewRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT" | "REQUEST_EVIDENCE";
+            /** Rationale */
+            rationale: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+        };
+        /** ClaimDetail */
+        ClaimDetail: {
+            /** Active */
+            active: boolean;
+            /** As Of */
+            as_of: string | null;
+            /** Caveat */
+            caveat: string | null;
+            /**
+             * Claim Key
+             * Format: uuid
+             */
+            claim_key: string;
+            /**
+             * Claim Kind
+             * @enum {string}
+             */
+            claim_kind: "FACT" | "ASSESSMENT" | "MACHINE_CORRELATION";
+            /** Confidence */
+            confidence: ("LOW" | "MODERATE" | "HIGH") | null;
+            /**
+             * Confirmed By Other Sources
+             * @constant
+             */
+            confirmed_by_other_sources: false;
+            /** Content Digest */
+            content_digest: string;
+            /** Estimative Language */
+            estimative_language: string | null;
+            /** Evidence */
+            evidence: components["schemas"]["EvidenceOut"][];
+            /** Freshness Basis */
+            freshness_basis: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Independent Lines
+             * @constant
+             */
+            independent_lines: 1;
+            /** Pending Research */
+            pending_research: boolean;
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "CURATED" | "RESEARCHED_ASSESSMENT" | "MACHINE_DERIVED" | "COMMUNITY" | "UPSTREAM_AI_LABEL";
+            /** Ratings */
+            ratings: components["schemas"]["RatingOut"][];
+            /**
+             * Review State
+             * @enum {string}
+             */
+            review_state: "PENDING" | "ACCEPT" | "REJECT" | "REQUEST_EVIDENCE";
+            /** Revision No */
+            revision_no: number;
+            /** Severity */
+            severity: ("CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO") | null;
+            /**
+             * Source Ref Id
+             * Format: uuid
+             */
+            source_ref_id: string;
+            /** Source Revision No */
+            source_revision_no: number;
+            /** Statement */
+            statement: string;
+            /** Tlp */
+            tlp: ("CLEAR" | "GREEN" | "AMBER" | "AMBER+STRICT" | "RED") | null;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /**
+         * ClaimOut
+         * @description Headline state of a claim revision; `active` is derived, never stored.
+         */
+        ClaimOut: {
+            /** Active */
+            active: boolean;
+            /**
+             * Claim Key
+             * Format: uuid
+             */
+            claim_key: string;
+            /** Content Digest */
+            content_digest: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Review State
+             * @enum {string}
+             */
+            review_state: "PENDING" | "ACCEPT" | "REJECT" | "REQUEST_EVIDENCE";
+            /** Revision No */
+            revision_no: number;
+        };
+        /**
+         * ClaimRequest
+         * @description One new revision of a claim; `claim_key` and digest are server-derived.
+         */
+        ClaimRequest: {
+            /** As Of */
+            as_of?: string | null;
+            /** Caveat */
+            caveat?: string | null;
+            /**
+             * Claim Kind
+             * @enum {string}
+             */
+            claim_kind: "FACT" | "ASSESSMENT" | "MACHINE_CORRELATION";
+            /** Confidence */
+            confidence?: ("LOW" | "MODERATE" | "HIGH") | null;
+            /** Estimative Language */
+            estimative_language?: string | null;
+            /** Freshness Basis */
+            freshness_basis?: string | null;
+            /** Next Step */
+            next_step?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /**
+             * Pending Research
+             * @default false
+             */
+            pending_research: boolean;
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "CURATED" | "RESEARCHED_ASSESSMENT" | "MACHINE_DERIVED" | "COMMUNITY" | "UPSTREAM_AI_LABEL";
+            /** Severity */
+            severity?: ("CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO") | null;
+            /**
+             * Source Ref Id
+             * Format: uuid
+             */
+            source_ref_id: string;
+            /** Source Revision No */
+            source_revision_no: number;
+            /** Statement */
+            statement: string;
+            /** Tlp */
+            tlp?: ("CLEAR" | "GREEN" | "AMBER" | "AMBER+STRICT" | "RED") | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
         /** CustomerHistoryEntry */
         CustomerHistoryEntry: {
             /** Action */
@@ -800,6 +1134,55 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** EvidenceOut */
+        EvidenceOut: {
+            /** As Of */
+            as_of: string | null;
+            /** Caveat */
+            caveat: string | null;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /** Content Digest */
+            content_digest: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Freshness Basis */
+            freshness_basis: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Locator */
+            locator: string | null;
+            /** Pending Research */
+            pending_research: boolean;
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "CURATED" | "RESEARCHED_ASSESSMENT" | "MACHINE_DERIVED" | "COMMUNITY" | "UPSTREAM_AI_LABEL";
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "SUPPORTS" | "CONTRADICTS" | "NONDIAGNOSTIC";
+            /**
+             * Source Ref Id
+             * Format: uuid
+             */
+            source_ref_id: string;
+            /** Source Revision No */
+            source_revision_no: number;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** EvidencePointer */
         EvidencePointer: {
             /** Field */
@@ -808,6 +1191,49 @@ export interface components {
             source: string;
             /** Value */
             value: string;
+        };
+        /** EvidenceRequest */
+        EvidenceRequest: {
+            /** As Of */
+            as_of?: string | null;
+            /** Caveat */
+            caveat?: string | null;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /** Freshness Basis */
+            freshness_basis?: string | null;
+            /** Locator */
+            locator?: string | null;
+            /**
+             * Pending Research
+             * @default false
+             */
+            pending_research: boolean;
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "CURATED" | "RESEARCHED_ASSESSMENT" | "MACHINE_DERIVED" | "COMMUNITY" | "UPSTREAM_AI_LABEL";
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "SUPPORTS" | "CONTRADICTS" | "NONDIAGNOSTIC";
+            /**
+             * Source Ref Id
+             * Format: uuid
+             */
+            source_ref_id: string;
+            /** Source Revision No */
+            source_revision_no: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** FactorOut */
         FactorOut: {
@@ -902,9 +1328,9 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "DRAFT" | "UNDER_REVIEW" | "APPROVED" | "REJECTED";
+            status: "DRAFT" | "UNDER_REVIEW" | "APPROVED" | "OBSERVATION_SUPPORTED" | "REJECTED" | "INSUFFICIENT_DATA";
             /** Validation Outcome */
-            validation_outcome: string | null;
+            validation_outcome: ("OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE") | null;
         };
         /** HypothesisRevisionOut */
         HypothesisRevisionOut: {
@@ -1203,6 +1629,95 @@ export interface components {
             /** Roles */
             roles: string[];
         };
+        /** ObservationOut */
+        ObservationOut: {
+            /** Claim Id */
+            claim_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+            /**
+             * Hypothesis Revision Id
+             * Format: uuid
+             */
+            hypothesis_revision_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Limitations */
+            limitations: string | null;
+            /** Method */
+            method: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE";
+            /** Scope */
+            scope: string;
+            /**
+             * Verifier Id
+             * Format: uuid
+             */
+            verifier_id: string;
+        };
+        /** ObservationRequest */
+        ObservationRequest: {
+            /** Claim Id */
+            claim_id?: string | null;
+            /** Customer Id */
+            customer_id?: string | null;
+            /**
+             * Hypothesis Revision Id
+             * Format: uuid
+             */
+            hypothesis_revision_id: string;
+            /** Limitations */
+            limitations?: string | null;
+            /** Method */
+            method: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE";
+            /** Scope */
+            scope: string;
+            /**
+             * Verifier Id
+             * Format: uuid
+             */
+            verifier_id: string;
+        };
         /** OverrideRequest */
         OverrideRequest: {
             /** Expected Revision */
@@ -1361,6 +1876,77 @@ export interface components {
              * Format: uuid
              */
             customer_id: string;
+        };
+        /**
+         * RatingOut
+         * @description Rating state; single origin and unreachable credibility are constants.
+         */
+        RatingOut: {
+            /** Active */
+            active: boolean;
+            /** Analyst Confidence */
+            analyst_confidence: ("LOW" | "MODERATE" | "HIGH") | null;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Credibility 1 Reachable
+             * @default false
+             * @constant
+             */
+            credibility_1_reachable: false;
+            /** Evidence Id */
+            evidence_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Information Credibility */
+            information_credibility: ("1" | "2" | "3" | "4" | "5" | "6") | null;
+            /**
+             * Origin Backed
+             * @default false
+             * @constant
+             */
+            origin_backed: false;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Review State
+             * @enum {string}
+             */
+            review_state: "PENDING" | "ACCEPT" | "REJECT" | "REQUEST_EVIDENCE";
+            /** Source Reliability */
+            source_reliability: ("A" | "B" | "C" | "D" | "E" | "F") | null;
+        };
+        /**
+         * RatingRequest
+         * @description Two independent Admiralty codes plus a separate analyst confidence.
+         */
+        RatingRequest: {
+            /** Analyst Confidence */
+            analyst_confidence?: ("LOW" | "MODERATE" | "HIGH") | null;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /** Evidence Id */
+            evidence_id?: string | null;
+            /** Information Credibility */
+            information_credibility?: ("1" | "2" | "3" | "4" | "5" | "6") | null;
+            /** Rationale */
+            rationale: string;
+            /** Source Reliability */
+            source_reliability?: ("A" | "B" | "C" | "D" | "E" | "F") | null;
         };
         /**
          * ReadyStatus
@@ -1548,6 +2134,25 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** ValidationOutcomeRequest */
+        ValidationOutcomeRequest: {
+            /** Customer Id */
+            customer_id?: string | null;
+            /**
+             * Hypothesis Revision Id
+             * Format: uuid
+             */
+            hypothesis_revision_id: string;
+            /** Observation Id */
+            observation_id?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE";
+            /** Rationale */
+            rationale: string;
         };
     };
     responses: never;
@@ -1868,6 +2473,95 @@ export interface operations {
             };
         };
     };
+    record_observation_api_analyst_v1_analyses__analysis_id__observations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObservationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     review_decision_api_analyst_v1_analyses__analysis_id__review_decisions_post: {
         parameters: {
             query?: never;
@@ -2015,6 +2709,530 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    record_validation_outcome_api_analyst_v1_analyses__analysis_id__validation_outcomes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidationOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HypothesisOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_rating_api_analyst_v1_assessment_admiralty_ratings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_claim_api_analyst_v1_assessment_claims_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_claim_api_analyst_v1_assessment_claims__claim_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    review_claim_api_analyst_v1_assessment_claims__claim_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssessmentReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentReviewOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_evidence_api_analyst_v1_assessment_evidence_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Internal Server Error */

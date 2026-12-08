@@ -78,7 +78,9 @@ def _detail(session: SessionDep, identity: IdentityDep, analysis_id: uuid.UUID) 
         hypothesis=HypothesisOut(
             id=hypothesis.id,
             status=cast(HypothesisStatus, hypothesis.status),
-            validation_outcome=hypothesis.validation_outcome,
+            validation_outcome=cast(
+                ObservationResult | None, hypothesis.validation_outcome
+            ),
             current_revision=_revision_out(revision),
         ),
         steps=[
@@ -169,8 +171,6 @@ def get_history(
     response_model=ObservationOut,
     status_code=201,
     responses=VALIDATION_RESPONSES,
-    # M4-E adds these paths to the frozen contract and regenerates it.
-    include_in_schema=False,
 )
 def record_observation(
     analysis_id: uuid.UUID,
@@ -214,7 +214,6 @@ def record_observation(
     response_model=HypothesisOut,
     status_code=201,
     responses=VALIDATION_RESPONSES,
-    include_in_schema=False,
 )
 def record_validation_outcome(
     analysis_id: uuid.UUID,

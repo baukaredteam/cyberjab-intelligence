@@ -1,7 +1,7 @@
 """Provider budget readiness: Toronto reset windows, cost codes, terminal errors.
 
 Revision ID: 0029
-Revises: 0026
+Revises: 0028
 Create Date: 2026-12-08
 
 This revision turns the abstract M3 unit counter into an operator-ready budget:
@@ -34,10 +34,9 @@ is required while a reset window, a terminal ledger row or a deferred job
 exists. The waiver path drops the new columns and table; it never touches
 0001-0026 data or immutable tables.
 
-Parallel-lineage note: 0027 (assessment) and 0028 (hypothesis lifecycle) are
-built on separate M4 branches from 0026. This file therefore revises 0026 so
-the slice is independently gateable; the M4-E join rebases it onto 0028 to
-restore the 0026 -> 0027 -> 0028 -> 0029 chain from the locked spec.
+Chain note: M4-D was developed on its own branch and originally revised 0026
+so the operator slice could be gated alone. The M4-E join rebases it onto 0028,
+restoring the single 0026 -> 0027 -> 0028 -> 0029 chain from the locked spec.
 """
 
 from __future__ import annotations
@@ -48,7 +47,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "0029"
-down_revision = "0026"
+down_revision = "0028"
 branch_labels = None
 depends_on = None
 

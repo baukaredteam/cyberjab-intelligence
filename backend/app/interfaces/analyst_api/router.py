@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
+from app.interfaces.analyst_api.assessment_routes import router as assessment_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
@@ -33,6 +34,9 @@ router.include_router(pir_router)
 router.include_router(inventory_router)
 router.include_router(reassessment_router)
 router.include_router(override_router)
+# The analysis routes stay mounted on their own router in main.py; only the
+# assessment slice joins here, so the frozen contract gains its paths once.
+router.include_router(assessment_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

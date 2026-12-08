@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0028"
+HEAD_REVISION = "0029"
 GUARD_HEAD_REVISION = "0027"
 GUARD_MESSAGE = "app.allow_m4_status_drop"
 
@@ -32,14 +32,19 @@ def migrator_engine() -> Iterator[Engine]:
 
 
 def _alembic(
-    *arguments: str, waiver: bool = False
+    *arguments: str, waiver: bool = False, budget_waiver: bool = False
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m4_status_drop=true"
+        flags.append("-c app.allow_m4_status_drop=true")
+    if budget_waiver:
+        flags.append("-c app.allow_budget_history_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -208,13 +213,15 @@ def test_downgrade_0028_requires_the_status_waiver_and_no_new_state(
 
     state = _create_validation_state(migrator_engine)
 
-    refused = _alembic("downgrade", GUARD_HEAD_REVISION)
+    refused = _alembic("downgrade", GUARD_HEAD_REVISION, budget_waiver=True)
     output = refused.stdout + refused.stderr
     assert refused.returncode != 0, output
     assert GUARD_MESSAGE in output
     assert _version(migrator_engine) == HEAD_REVISION
 
-    waived = _alembic("downgrade", GUARD_HEAD_REVISION, waiver=True)
+    waived = _alembic(
+        "downgrade", GUARD_HEAD_REVISION, waiver=True, budget_waiver=True
+    )
     waived_output = waived.stdout + waived.stderr
     assert waived.returncode != 0, waived_output
     assert "new state" in waived_output
@@ -222,7 +229,9 @@ def test_downgrade_0028_requires_the_status_waiver_and_no_new_state(
 
     _resolve_with_new_revision(migrator_engine, state)
 
-    dropped = _alembic("downgrade", GUARD_HEAD_REVISION, waiver=True)
+    dropped = _alembic(
+        "downgrade", GUARD_HEAD_REVISION, waiver=True, budget_waiver=True
+    )
     assert dropped.returncode == 0, dropped.stdout + dropped.stderr
     assert _version(migrator_engine) == GUARD_HEAD_REVISION
 

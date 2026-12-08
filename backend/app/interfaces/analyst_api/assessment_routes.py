@@ -1,9 +1,10 @@
 """Assessment routes: claims, evidence, Admiralty ratings and reviews (M4-B).
 
-The router is mounted by the ticket's test app; registering it in the shared
-`router.py` belongs to M4-E. A self-review or missing author is a 403 and writes
-a denial audit on a separate connection, so the event survives the request
-transaction rollback. No provider name, spend or raw error crosses this layer.
+The router is included by the shared analyst router under `/api/analyst/v1`
+and the application factory mounts that router. A self-review or missing author
+is a 403 and writes a denial audit on a separate connection, so the event
+survives the request transaction rollback. No provider name, spend or raw error
+crosses this layer.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.assessment import service as assessment
 from app.modules.assessment.schemas import (
     AssessmentReviewOut,
+    AssessmentReviewRequest,
     ClaimDetail,
     ClaimOut,
     ClaimRequest,
@@ -30,11 +32,10 @@ from app.modules.assessment.schemas import (
     EvidenceRequest,
     RatingOut,
     RatingRequest,
-    ReviewDecisionRequest,
 )
 from app.modules.review import service as review
 
-router = APIRouter(prefix="/api/analyst/v1/assessment", tags=["assessment"])
+router = APIRouter(prefix="/assessment", tags=["assessment"])
 
 RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorEnvelope},
@@ -96,7 +97,7 @@ def create_claim(
 )
 def review_claim(
     claim_id: uuid.UUID,
-    body: ReviewDecisionRequest,
+    body: AssessmentReviewRequest,
     request: Request,
     identity: IdentityDep,
     session: SessionDep,

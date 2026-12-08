@@ -91,7 +91,7 @@ class RatingRequest(BaseModel):
     rationale: str = Field(min_length=1, max_length=MAX_RATIONALE)
 
 
-class ReviewDecisionRequest(BaseModel):
+class AssessmentReviewRequest(BaseModel):
     """Append-only review decision on an exact claim or rating revision."""
 
     model_config = ConfigDict(extra="forbid")

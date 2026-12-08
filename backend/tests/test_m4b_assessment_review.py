@@ -1,8 +1,8 @@
 """M4-B: Admiralty, assessment reviews and their 422/403/409 contract.
 
-Requires the real test database (the gate prepares it at 0027). The router is
-mounted only in this test app; registering it in the shared router belongs to
-M4-E.
+Requires the real test database (the gate prepares it at 0029). The router is
+registered in the shared analyst router since M4-E, so the test app is the real
+application factory.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import AppEnv
-from app.interfaces.analyst_api.assessment_routes import router as assessment_router
 from app.main import create_app
 from app.modules.assessment import schemas as assessment_schemas
 from tests.conftest import build_settings
@@ -69,7 +68,6 @@ def client() -> Iterator[TestClient]:
         database_url=RUNTIME_URL,
     )
     app = create_app(settings)
-    app.include_router(assessment_router)
     with TestClient(app) as test_client:
         yield test_client
 

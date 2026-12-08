@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0028"
+HEAD_REVISION = "0029"
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +46,7 @@ def _alembic(
     waiver: bool = False,
     budget_waiver: bool = False,
     security_waiver: bool = False,
+    assessment_waiver: bool = False,
     status_waiver: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
@@ -59,6 +60,8 @@ def _alembic(
         flags.append("-c app.allow_budget_history_drop=true")
     if security_waiver:
         flags.append("-c app.allow_security_regression=true")
+    if assessment_waiver:
+        flags.append("-c app.allow_m4_assessment_drop=true")
     if status_waiver:
         flags.append("-c app.allow_m4_status_drop=true")
     if flags:
@@ -85,15 +88,20 @@ def _version(engine: Engine) -> str:
 def _ensure_guard_revision(engine: Engine) -> None:
     """Stand exactly on 0023 so `downgrade -1` exercises its guard.
 
-    Head is 0025; this moves 0025 -> 0024 with the security waiver, then
-    0024 -> 0023 with the explicit budget waiver (the budget tables are recreated
+    Head is 0029; this steps 0029 -> 0027 with the provider-budget and
+    hypothesis-lifecycle waivers, 0027 -> 0025 with the security waiver, then
+    0025 -> 0023 with the explicit budget waiver (the budget tables are recreated
     by the next upgrade), and finally asserts the 0023 guard revision.
     """
     if _version(engine) == HEAD_REVISION:
-        result = _alembic("downgrade", "0027", status_waiver=True)
+        result = _alembic(
+            "downgrade", "0027", status_waiver=True, budget_waiver=True
+        )
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0027":
-        result = _alembic("downgrade", "0025", security_waiver=True)
+        result = _alembic(
+            "downgrade", "0025", security_waiver=True, assessment_waiver=True
+        )
         assert result.returncode == 0, result.stdout + result.stderr
     if _version(engine) == "0025":
         result = _alembic("downgrade", "0024", security_waiver=True)
