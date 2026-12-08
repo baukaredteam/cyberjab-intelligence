@@ -119,7 +119,7 @@ semantics onto shared intelligence. It is therefore not reused.
 
 The downgrade guard runs before any DDL and refuses while any of the four tables
 holds a row unless the owner sets `app.allow_m4_assessment_drop=true`. With the
-waiver it drops the two functions, `review.assessment_reviews`,
+waiver it drops the seven functions, `review.assessment_reviews`,
 `assessment.admiralty_ratings`, `assessment.evidence`, `assessment.claims` and
 the `assessment` schema. Re-running `upgrade head` recreates empty tables; rows
 removed with the waiver are not recovered, so they must be exported into an
