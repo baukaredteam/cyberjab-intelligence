@@ -64,6 +64,16 @@ def client() -> Iterator[TestClient]:
             for path in sorted((FIXTURES / "reports").glob("*.yaml")):
                 import_report(session, parse_report_file(path))
         with Session(engine) as session, session.begin():
+            # A changed report body yields a fresh match revision for this
+            # module, so an analysis another module left on a shared revision
+            # is never silently reused by start_analysis.
+            tag = uuid.uuid4()
+            for path in sorted((FIXTURES / "reports").glob("*.yaml")):
+                data = parse_report_file(path)
+                import_report(
+                    session,
+                    {**data, "summary": f"{data['summary']} (isolation {tag})"},
+                )
             recompute_all(session)
     finally:
         engine.dispose()
