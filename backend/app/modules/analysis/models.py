@@ -172,9 +172,8 @@ class Observation(Base):
         UUID(as_uuid=True), nullable=False
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    # The FK to `assessment.claims` lives in the migration; the ORM mapping
-    # stays independent so the analysis module never imports the assessment
-    # models just to resolve metadata.
+    # The FK to `assessment.claims` lives in the migration, so this module
+    # never imports the assessment models.
     claim_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     scope: Mapped[str] = mapped_column(Text, nullable=False)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
@@ -193,7 +192,7 @@ class Observation(Base):
 
 
 class ValidationOutcome(Base):
-    """Append-only judgement that projects the latest outcome onto the hypothesis."""
+    """Append-only judgement; the latest row projects onto the hypothesis."""
 
     __tablename__ = "validation_outcomes"
     __table_args__ = {"schema": "analysis"}

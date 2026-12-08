@@ -40,8 +40,6 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     503: {"model": ErrorEnvelope},
 }
 
-# The two M4-C routes are hidden from the frozen contract until M4-E; this dict
-# only drives their (not yet generated) documentation.
 VALIDATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     **RESPONSES,
     403: {"model": ErrorEnvelope},
@@ -171,7 +169,7 @@ def get_history(
     response_model=ObservationOut,
     status_code=201,
     responses=VALIDATION_RESPONSES,
-    # M4-E mounts these paths in the frozen analyst contract and regenerates it.
+    # M4-E adds these paths to the frozen contract and regenerates it.
     include_in_schema=False,
 )
 def record_observation(
@@ -216,7 +214,6 @@ def record_observation(
     response_model=HypothesisOut,
     status_code=201,
     responses=VALIDATION_RESPONSES,
-    # M4-E mounts these paths in the frozen analyst contract and regenerates it.
     include_in_schema=False,
 )
 def record_validation_outcome(

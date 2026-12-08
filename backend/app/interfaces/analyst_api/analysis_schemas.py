@@ -20,10 +20,8 @@ HypothesisStatus = Literal[
 ]
 ObservationResult = Literal["OBSERVED", "NOT_OBSERVED", "INCONCLUSIVE"]
 
-# M4-C validates all six states at runtime, but `contracts/analyst/openapi.json`
-# is frozen until M4-E regenerates it. The documented enum therefore stays at
-# the four existing values; M4-E removes this annotation together with the
-# `include_in_schema=False` markers on the two new routes.
+# The frozen `contracts/analyst/openapi.json` documents four statuses until
+# M4-E regenerates it; runtime validation accepts all six.
 HypothesisStatusDocumented = Annotated[
     HypothesisStatus,
     WithJsonSchema(

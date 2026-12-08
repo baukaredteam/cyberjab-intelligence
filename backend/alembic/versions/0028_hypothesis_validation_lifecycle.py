@@ -4,43 +4,35 @@ Revision ID: 0028
 Revises: 0027
 Create Date: 2026-12-08
 
-The hypothesis CHECK from 0005 is widened from four to exactly six states:
-`DRAFT`, `UNDER_REVIEW`, `APPROVED`, `OBSERVATION_SUPPORTED`, `REJECTED` and
-`INSUFFICIENT_DATA`. A seventh value is refused by the database. `status` and
+The 0005 hypothesis CHECK widens from four to exactly six states — `DRAFT`,
+`UNDER_REVIEW`, `APPROVED`, `OBSERVATION_SUPPORTED`, `REJECTED` and
+`INSUFFICIENT_DATA`; a seventh value is refused. `status` and
 `validation_outcome` stay separate columns: approval is not confirmation.
 
 `analysis.observations` records a bounded verification (scope, period, method,
-result, limitations, verifier) and `analysis.validation_outcomes` records the
-derived judgement over one observation. Both are append-only: the runtime role
-gets INSERT only, ENABLE+FORCE RLS is on, and `app.forbid_mutation()` blocks
-UPDATE/DELETE for every role. Reads go through the SECURITY DEFINER
-`analysis.observation_facts(uuid)` projection, so the runtime role never gets a
-direct SELECT on the observation table. `hypotheses.validation_outcome` remains
-the existing nullable `String(30)` column and is a derived projection of the
-latest outcome, never the source of truth.
+result, limitations, verifier) and `analysis.validation_outcomes` the judgement
+over one observation. Both are append-only: the runtime role has INSERT only,
+ENABLE+FORCE RLS is on, and `app.forbid_mutation()` blocks UPDATE/DELETE for
+every role. Reads go through the SECURITY DEFINER
+`analysis.observation_facts(uuid)` projection. `hypotheses.validation_outcome`
+is a derived projection of the latest outcome, never the source of truth.
 
-Tenant ties are composite foreign keys, not client-supplied customer ids:
-`analysis.hypothesis_revisions` gains `UNIQUE(customer_id, id)`, observations
-reference `(customer_id, hypothesis_revision_id)`, and outcomes reference both
-the revision and the observation on `(customer_id, ...)` plus the revision id.
-A foreign key also proves the observation belongs to the same revision. The
-INSERT policy repeats the tenant tie through an `EXISTS` on
-`analysis.hypothesis_revisions.customer_id`.
+Tenant ties are composite foreign keys on `(customer_id, ...)`, never
+client-supplied ids: revisions gain `UNIQUE(customer_id, id)`, observations
+reference that pair, outcomes reference both the revision and the observation.
+The INSERT policy repeats the tie through an `EXISTS` on the revision.
 
-The validation path is separate from `review.decide()`: `review.review_decisions`
-and `analysis.hypothesis_revisions` are not touched, and editing a hypothesis
-while it is `UNDER_REVIEW` still returns 409 (ADR-005:14). `NOT_OBSERVED` keeps
-`status = APPROVED`; `OBSERVATION_SUPPORTED` needs an observation result
-`OBSERVED` on a reviewed (approved) revision; `INSUFFICIENT_DATA` comes from an
-`INCONCLUSIVE` outcome, never from a review decision.
+The validation path is separate from `review.decide()`: editing a hypothesis
+while `UNDER_REVIEW` still returns 409 (ADR-005:14), `NOT_OBSERVED` keeps
+`status = APPROVED`, and `INSUFFICIENT_DATA` comes from an `INCONCLUSIVE`
+outcome, never from a review decision.
 
 The downgrade guard runs before any DDL: it requires
 `app.allow_m4_status_drop=true` and refuses while any hypothesis still carries
-one of the two new states. With the waiver it restores the 0005 four-state CHECK
-and drops the two tables and the projection; historical `review.review_decisions`
-are untouched and immutable rows are never updated or deleted. Forward recovery
-is `upgrade head`; a client that used a new state must move it to `APPROVED` or
-`DRAFT` through a new human revision, never by mutating an immutable revision.
+one of the two new states. With the waiver it restores the 0005 four-state
+CHECK and drops the two tables and the projection. Immutable rows are never
+updated or deleted; a client that used a new state moves it to `APPROVED` or
+`DRAFT` through a new human revision.
 """
 
 from __future__ import annotations
@@ -276,8 +268,8 @@ def upgrade() -> None:
         )
         _immutable(table)
 
-    # Append-only: the runtime role may insert but never read, update or delete
-    # these rows directly. Validation reads the observation through the definer.
+    # INSERT only: validation reads an observation through the definer function,
+    # never with a direct SELECT.
     for table in (OBSERVATIONS, OUTCOMES):
         op.execute(f"REVOKE ALL ON {table} FROM cyberjab_app")
         op.execute(f"GRANT INSERT ON {table} TO cyberjab_app")

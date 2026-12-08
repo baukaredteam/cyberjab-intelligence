@@ -334,9 +334,8 @@ def _reviewed_revision(
 ) -> HypothesisRevision:
     """The exact current revision must have passed human review.
 
-    `OBSERVATION_SUPPORTED` and `INSUFFICIENT_DATA` are reachable only after
-    this check, so a validation outcome can never precede an approval. The
-    hypothesis row is already locked by the caller.
+    This is what keeps `OBSERVATION_SUPPORTED` and `INSUFFICIENT_DATA`
+    unreachable before an approval. The hypothesis row is already locked.
     """
     if hypothesis.current_revision_id != revision_id:
         raise ConflictError("Stale revision: a newer revision exists")
@@ -376,7 +375,7 @@ def _check_observation_binding(
 ) -> None:
     """A cited observation must belong to the same revision and customer.
 
-    A mismatch is reported as 404, never as a distinguishable tenant error.
+    A mismatch is a 404, never a distinguishable tenant error.
     """
     if (
         facts["hypothesis_revision_id"] != revision.id
@@ -403,9 +402,9 @@ def record_observation(
 ) -> Observation:
     """Append one bounded observation to an approved hypothesis revision.
 
-    Only the current revision can be observed. The verifier is the caller: a
-    client cannot attribute an observation to another user. A supplied customer
-    id must match the hypothesis tenant and is otherwise a plain 404.
+    Only the current revision can be observed, and the verifier is always the
+    caller. A supplied customer id must match the hypothesis tenant; otherwise
+    the answer is a plain 404.
     """
     hypothesis = _locked_hypothesis(session, analysis_id)
     if hypothesis.customer_id not in identity.customer_ids:
@@ -479,11 +478,10 @@ def record_validation_outcome(
     """Append a validation outcome and project it onto the hypothesis.
 
     The outcome table is the source of truth; `hypotheses.validation_outcome`
-    and `status` are derived projections of the latest outcome. `NOT_OBSERVED`
+    and `status` are derived projections of the latest row. `NOT_OBSERVED`
     keeps `APPROVED`, `OBSERVED` promotes only through an observation recorded
     as `OBSERVED` on the reviewed revision, and `INCONCLUSIVE` yields
-    `INSUFFICIENT_DATA`. Neither immutable revisions nor review decisions are
-    touched by this path.
+    `INSUFFICIENT_DATA`. Revisions and review decisions are never touched.
     """
     hypothesis = _locked_hypothesis(session, analysis_id)
     if hypothesis.customer_id not in identity.customer_ids:
