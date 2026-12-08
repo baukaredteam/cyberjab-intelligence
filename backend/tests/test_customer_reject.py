@@ -484,7 +484,7 @@ def test_role_scope_and_payload_validation(
 
 
 def test_reject_audit_failure_rolls_back(
-    client: TestClient, migrator_engine: Engine, pir_setup: dict[str, Any]
+    migrator_engine: Engine, pir_setup: dict[str, Any]
 ) -> None:
     with migrator_engine.begin() as connection:
         connection.execute(
