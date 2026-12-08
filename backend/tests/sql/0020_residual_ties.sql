@@ -61,9 +61,11 @@ SELECT (:'p1a_state' = '42501') AS ok \gset
   \set failed true
 \endif
 
--- 1b. Correct entity type, revision of another tenant.
+-- 1b. Correct entity type, revision of another tenant. Widen the scope to A,B
+-- so the tenant-B author audit is visible and 0026's author check passes; only
+-- the 0020 tenant check may refuse this row.
 BEGIN;
-SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1';
+SET LOCAL app.customer_ids = '00000000-0000-4000-8000-0000000180a1,00000000-0000-4000-8000-0000000180b1';
 INSERT INTO customers.revision_approvals (
   id, customer_id, entity_type, revision_id, revision_no, content_digest,
   decision, approver_id, rationale, correlation_id)

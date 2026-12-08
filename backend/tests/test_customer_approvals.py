@@ -375,7 +375,7 @@ def test_import_profile_waits_for_the_revision_lock() -> None:
 
         def run_import() -> None:
             with Session(engine) as session, session.begin():
-                import_profile(session, profile)
+                import_profile(session, profile, allow_authorless=True)
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(run_import)
@@ -483,9 +483,13 @@ def test_audit_failure_rolls_back_the_approval(client: TestClient) -> None:
     try:
         with engine.begin() as connection:
             org_id, revisions = _create_org(connection, suffix, [_content(suffix, 1)])
+            author_id, _ = _add_user(
+                connection, suffix, "author", ["REVIEWER"], [org_id]
+            )
             _, approver = _add_user(
                 connection, suffix, "approver", ["REVIEWER"], [org_id]
             )
+            _audit_author(connection, org_id, revisions[0], author_id)
         with engine.begin() as connection:
             connection.execute(
                 text("REVOKE INSERT ON governance.audit_events FROM cyberjab_app")

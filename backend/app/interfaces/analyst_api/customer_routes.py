@@ -227,6 +227,31 @@ def approve_revision(
 
 
 @router.post(
+    "/customers/{customer_id}/revisions/{entity_type}:reject",
+    response_model=RevisionOut,
+    responses=RESPONSES,
+)
+def reject_revision(
+    request: Request,
+    customer_id: uuid.UUID,
+    entity_type: EntityType,
+    body: ApproveRequest,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> RevisionOut:
+    ensure_customer_access(request, identity, customer_id)
+    state = approval_service.reject(
+        session,
+        identity,
+        customer_id=customer_id,
+        entity_type=entity_type,
+        revision_id=body.revision_id,
+        rationale=body.rationale,
+    )
+    return revision_out(session, state, entity_type)
+
+
+@router.post(
     "/customers/{customer_id}/revisions/{entity_type}:diff",
     response_model=DiffResponse,
     responses=RESPONSES,

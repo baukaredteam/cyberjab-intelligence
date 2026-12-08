@@ -26,6 +26,7 @@ from app.modules.customers.models import ProfileRevision, RevisionApproval
 from app.modules.customers.pir_models import PirRevision
 
 EntityType: TypeAlias = Literal["profile", "pir", "inventory"]
+Decision: TypeAlias = Literal["APPROVED", "REJECTED"]
 RevisionRow: TypeAlias = ProfileRevision | PirRevision | InventoryRevision
 RevisionModel: TypeAlias = (
     type[ProfileRevision] | type[PirRevision] | type[InventoryRevision]
@@ -65,6 +66,11 @@ AUTHOR_ACTIONS: dict[str, tuple[str, ...]] = {
     "profile": ("PROFILE_IMPORT_COMMIT", "PROFILE_FORM_COMMIT"),
     "pir": ("PIR_COMMIT",),
     "inventory": ("INVENTORY_COMMIT",),
+}
+
+DECISION_AUDIT_ACTION: dict[Decision, str] = {
+    "APPROVED": "REVISION_APPROVE",
+    "REJECTED": "REVISION_REJECT",
 }
 
 
@@ -334,6 +340,49 @@ def approve(
     rationale: str,
 ) -> RevisionState:
     """Approve the exact current revision; author and approver must differ."""
+    return _decide(
+        session,
+        identity,
+        customer_id=customer_id,
+        entity_type=entity_type,
+        revision_id=revision_id,
+        rationale=rationale,
+        decision="APPROVED",
+    )
+
+
+def reject(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    entity_type: str,
+    revision_id: uuid.UUID,
+    rationale: str,
+) -> RevisionState:
+    """Reject the exact current revision; author and approver must differ."""
+    return _decide(
+        session,
+        identity,
+        customer_id=customer_id,
+        entity_type=entity_type,
+        revision_id=revision_id,
+        rationale=rationale,
+        decision="REJECTED",
+    )
+
+
+def _decide(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    entity_type: str,
+    revision_id: uuid.UUID,
+    rationale: str,
+    decision: Decision,
+) -> RevisionState:
+    """Shared approve/reject path; the decision only changes the row and audit."""
     require_customer_access(identity, customer_id)
     require_role(identity, "REVIEWER")
 
@@ -345,8 +394,14 @@ def approve(
     current = states[0] if states else None
     if current is None or current.revision.revision_no != revision.revision_no:
         raise ConflictError("Stale revision: a newer revision exists")
-    if _revision_author_id(session, entity_type, revision_id) == identity.user_id:
-        raise ForbiddenError("The author cannot approve their own revision")
+
+    author = _revision_author_id(session, entity_type, revision_id)
+    if author is None:
+        # The 0026 policy would also refuse the INSERT, but the API must say
+        # why with a safe 403 instead of surfacing a 500 RLS error.
+        raise ForbiddenError("The revision has no recorded author")
+    if author == identity.user_id:
+        raise ForbiddenError("The author cannot decide their own revision")
 
     existing = session.execute(
         select(RevisionApproval.id).where(
@@ -365,7 +420,7 @@ def approve(
         revision_id=revision.id,
         revision_no=revision.revision_no,
         content_digest=revision.content_digest,
-        decision="APPROVED",
+        decision=decision,
         approver_id=identity.user_id,
         rationale=rationale,
         correlation_id=get_correlation_id() or "-",
@@ -380,7 +435,7 @@ def approve(
     record(
         session,
         actor_id=identity.user_id,
-        action="REVISION_APPROVE",
+        action=DECISION_AUDIT_ACTION[decision],
         object_type=f"{entity_type}_revision",
         object_id=revision.id,
         customer_id=customer_id,
@@ -391,7 +446,7 @@ def approve(
             "content_digest": revision.content_digest,
         },
     )
-    return RevisionState(revision, approval, active=True)
+    return RevisionState(revision, approval, active=decision == "APPROVED")
 
 
 def _render(value: Any) -> str:

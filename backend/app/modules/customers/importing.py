@@ -29,6 +29,8 @@ NAMESPACE = uuid.UUID("6f1c6f8e-2d5a-4f5e-9c1e-1d2a3b4c5d6e")
 
 PROFILE_IMPORT_ACTION = "PROFILE_IMPORT_COMMIT"
 PROFILE_FORM_ACTION = "PROFILE_FORM_COMMIT"
+FIXTURE_ACTOR_EMAIL = "fixture-importer@cyberjab.local"
+FIXTURE_BACKFILL_CORRELATION = "backfill-m3-02-fixture-author"
 
 # Imported text is data. These markers make a document unusable as a profile
 # rather than something the UI would render; unknown keys never widen trust.
@@ -308,14 +310,79 @@ def commit_profile_revision(
     )
 
 
+def fixture_actor_id(session: Session) -> uuid.UUID | None:
+    """The stable non-human actor used by fixture imports and backfill."""
+    return cast(
+        uuid.UUID | None,
+        session.execute(
+            text("SELECT id FROM identity.users WHERE email = :email"),
+            {"email": FIXTURE_ACTOR_EMAIL},
+        ).scalar_one_or_none(),
+    )
+
+
+def ensure_fixture_actor(session: Session) -> uuid.UUID:
+    """Return the fixture actor, creating the deterministic user if absent."""
+    actor_id = fixture_actor_id(session)
+    if actor_id is not None:
+        return actor_id
+    actor_id = uuid.uuid5(NAMESPACE, "user:fixture-importer")
+    session.execute(
+        text(
+            "INSERT INTO identity.users (id, email, display_name) "
+            "VALUES (:id, :email, 'Fixture Importer') "
+            "ON CONFLICT (email) DO NOTHING"
+        ),
+        {"id": actor_id, "email": FIXTURE_ACTOR_EMAIL},
+    )
+    existing = fixture_actor_id(session)
+    if existing is None:
+        raise RuntimeError("fixture actor could not be created")
+    return existing
+
+
+def backfill_fixture_authors(session: Session, actor_id: uuid.UUID) -> int:
+    """Insert truthful author audit for profile revisions that have none.
+
+    Append-only: only INSERTs audit rows, never updates/deletes a revision or an
+    existing audit row. `occurred_at` is the revision's own `created_at`.
+    Idempotent through `WHERE NOT EXISTS`; returns the number inserted.
+    """
+    result = session.execute(
+        text(
+            "INSERT INTO governance.audit_events "
+            "(id, occurred_at, actor_id, action, object_type, object_id, "
+            "revision_id, customer_id, correlation_id, payload) "
+            "SELECT gen_random_uuid(), r.created_at, :actor_id, "
+            "'PROFILE_IMPORT_COMMIT', 'profile_revision', r.id, r.id, "
+            "r.customer_id, :correlation_id, "
+            "jsonb_build_object('revision_no', r.revision_no, "
+            "'content_digest', r.content_digest, 'backfilled', true) "
+            "FROM customers.profile_revisions r "
+            "WHERE NOT EXISTS ("
+            "  SELECT 1 FROM governance.audit_events e "
+            "  WHERE e.revision_id = r.id AND e.action = ANY("
+            "    ARRAY['PROFILE_IMPORT_COMMIT','PROFILE_FORM_COMMIT']))"
+        ),
+        {
+            "actor_id": actor_id,
+            "correlation_id": FIXTURE_BACKFILL_CORRELATION,
+        },
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def import_profile(
     session: Session,
     profile: dict[str, Any],
     *,
     actor_id: uuid.UUID | None = None,
+    allow_authorless: bool = False,
     action: str = PROFILE_IMPORT_ACTION,
 ) -> tuple[uuid.UUID, bool]:
     """CLI/fixture import: upsert the organization, then add a revision if changed."""
+    if actor_id is None and not allow_authorless:
+        raise ValueError("actor_id is required for profile imports")
     name = str(profile["company"])
     existing_id = session.execute(
         select(Organization.id).where(Organization.name == name)

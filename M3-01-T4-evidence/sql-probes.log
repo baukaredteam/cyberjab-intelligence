@@ -212,7 +212,7 @@ INSERT 0 3
 INSERT 0 3
 INSERT 0 1
 EXIT 0  cyberjab_migrator  0020_residual_ties_seed.sql
-INSERT 0 3
+INSERT 0 5
 PASS seed: three author audit events are present
 BEGIN
 INSERT 0 1
@@ -229,12 +229,12 @@ ROLLBACK
 PASS 1a: approval naming another entity type rejected (42501)
 BEGIN
 SET
-psql:<sql>:75: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:77: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1b: approval naming another tenant's revision rejected (42501)
 BEGIN
 SET
-psql:<sql>:98: ERROR:  new row violates row-level security policy for table "revision_approvals"
+psql:<sql>:100: ERROR:  new row violates row-level security policy for table "revision_approvals"
 ROLLBACK
 PASS 1c: approval with a forged content digest rejected (42501)
 BEGIN
@@ -254,7 +254,7 @@ ROLLBACK
 PASS 1f: legal inventory approval accepted (INSERT 0 1)
 BEGIN
 SET
-psql:<sql>:188: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:190: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2a: reason on a mismatched revision/match chain rejected (42501)
 BEGIN
@@ -264,17 +264,17 @@ ROLLBACK
 PASS 2b: consistent reason accepted (INSERT 0 1)
 BEGIN
 SET
-psql:<sql>:229: ERROR:  new row violates row-level security policy for table "match_reasons"
+psql:<sql>:231: ERROR:  new row violates row-level security policy for table "match_reasons"
 ROLLBACK
 PASS 2c: another tenant's reason rejected (42501)
 BEGIN
 SET
-psql:<sql>:245: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:247: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3a: hypothesis pointer to another hypothesis rejected (42501)
 BEGIN
 SET
-psql:<sql>:262: ERROR:  new row violates row-level security policy for table "hypotheses"
+psql:<sql>:264: ERROR:  new row violates row-level security policy for table "hypotheses"
 ROLLBACK
 PASS 3b: hypothesis pointer to another tenant rejected (42501)
 BEGIN
@@ -289,12 +289,12 @@ ROLLBACK
 PASS 3d: status-only update with a NULL pointer accepted (UPDATE 1)
 BEGIN
 SET
-psql:<sql>:313: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:315: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4a: product pointer to another product rejected (42501)
 BEGIN
 SET
-psql:<sql>:329: ERROR:  new row violates row-level security policy for table "products"
+psql:<sql>:331: ERROR:  new row violates row-level security policy for table "products"
 ROLLBACK
 PASS 4b: product pointer to another tenant rejected (42501)
 BEGIN
@@ -310,7 +310,7 @@ ALL 0020 RESIDUAL-TIE CHECKS PASSED
 EXIT 0  cyberjab_app  0020_residual_ties.sql
 BEGIN
 ALTER TABLE
-DELETE 3
+DELETE 5
 COMMIT
 BEGIN
 ALTER TABLE
@@ -968,7 +968,7 @@ INSERT 0 3
 INSERT 0 3
 INSERT 0 1
 EXIT 0  cyberjab_migrator  0020_residual_ties_seed.sql
-INSERT 0 3
+INSERT 0 5
 PASS seed: three author audit events are present
 BEGIN
 INSERT 0 1
@@ -1028,7 +1028,7 @@ ALL 0026 SELF-APPROVAL CHECKS PASSED
 EXIT 0  cyberjab_app  0026_self_approval_probe.sql
 BEGIN
 ALTER TABLE
-DELETE 3
+DELETE 5
 COMMIT
 BEGIN
 ALTER TABLE

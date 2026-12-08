@@ -1,0 +1,17 @@
+﻿M3-02 T2 backfill evidence
+==========================
+Fresh test DB (m3-e2e-prepare @0026, importer uses fixture-importer):
+  authorless profile revisions after import_fixtures: 0
+  backfill run 1: 0
+  backfill run 2: 0
+
+Persistent dev DB (migrated 0011 -> 0026, seed + import):
+  authorless profile revisions before backfill: 2
+  backfill run 1: 2
+  backfill run 2: 0
+  authorless profile revisions after backfill: 0
+  actor: fixture-importer@cyberjab.local (non-human, no roles)
+  occurred_at = revision.created_at; correlation=backfill-m3-02-fixture-author
+  only INSERT; no revision/audit mutation; no trigger disabled
+observed test authorless=0 dev authorless=0
+clean test rerun: 'backfilled 0 profile author audit row(s)' exit=0; 'backfilled 0 profile author audit row(s)' exit=0

@@ -72,6 +72,13 @@ USERS = [
         "roles": ["OPERATOR"],
         "orgs": [],
     },
+    {
+        "key": "fixture-importer",
+        "email": "fixture-importer@cyberjab.local",
+        "display_name": "Fixture Importer",
+        "roles": [],
+        "orgs": [],
+    },
 ]
 
 

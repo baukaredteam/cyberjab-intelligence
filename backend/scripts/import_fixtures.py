@@ -17,7 +17,13 @@ if str(BACKEND_ROOT) not in sys.path:
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app.modules.customers.importing import import_profile, parse_profile_file  # noqa: E402
+from app.modules.customers.importing import (  # noqa: E402
+    FIXTURE_ACTOR_EMAIL,
+    fixture_actor_id,
+    import_profile,
+    parse_profile_file,
+)
+from app.modules.identity import models as _identity_models  # noqa: E402, F401
 from app.modules.intelligence.importing import import_report, parse_report_file  # noqa: E402
 
 ROOT = BACKEND_ROOT.parent
@@ -32,8 +38,15 @@ def main() -> None:
     engine = create_engine(url)
     try:
         with Session(engine) as session, session.begin():
+            actor_id = fixture_actor_id(session)
+            if actor_id is None:
+                raise SystemExit(
+                    f"fixture actor {FIXTURE_ACTOR_EMAIL} is missing; run seed.py"
+                )
             for path in sorted(ORGANIZATIONS.glob("*.yaml")):
-                org_id, created = import_profile(session, parse_profile_file(path))
+                org_id, created = import_profile(
+                    session, parse_profile_file(path), actor_id=actor_id
+                )
                 print(f"profile {path.name}: {org_id} {'new revision' if created else 'unchanged'}")
             for path in sorted(REPORTS.glob("*.yaml")):
                 report_id, created = import_report(session, parse_report_file(path))

@@ -1,0 +1,8 @@
+﻿== M3-02 T2 full gate ==
+alembic current: 0026 (head)
+pytest: 298 passed
+vitest: 43 passed
+playwright: 2 passed
+downgrade base -> upgrade 0026: passed twice
+All requested test suites passed.
+exit: 0

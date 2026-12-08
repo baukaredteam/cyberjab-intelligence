@@ -17,7 +17,11 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from app.modules.customers.importing import import_profile, parse_profile_file
+from app.modules.customers.importing import (
+    fixture_actor_id,
+    import_profile,
+    parse_profile_file,
+)
 from app.modules.intelligence.importing import import_report, parse_report_file
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
@@ -46,11 +50,21 @@ def runtime_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
+def _fixture_actor(engine: Engine) -> uuid.UUID:
+    with Session(engine) as session:
+        actor_id = fixture_actor_id(session)
+    assert actor_id is not None, "fixture-importer is missing; run seed.py"
+    return actor_id
+
+
 def _import_all(engine: Engine) -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
+    actor_id = _fixture_actor(engine)
     with Session(engine) as session, session.begin():
         for path in sorted((FIXTURES / "organizations").glob("*.yaml")):
-            _, created = import_profile(session, parse_profile_file(path))
+            _, created = import_profile(
+                session, parse_profile_file(path), actor_id=actor_id
+            )
             results.append((path.name, created))
         for path in sorted((FIXTURES / "reports").glob("*.yaml")):
             _, created = import_report(session, parse_report_file(path))
@@ -79,6 +93,66 @@ def test_import_is_idempotent(migrator_engine: Engine) -> None:
     assert _counts(migrator_engine) == first
     assert all(not created for _, created in second_run)
     assert first[0] >= 2 and first[2] >= 2
+
+
+def test_fixture_import_writes_one_author_audit_per_revision(
+    migrator_engine: Engine,
+) -> None:
+    _import_all(migrator_engine)
+    actor_id = _fixture_actor(migrator_engine)
+    companies = [
+        parse_profile_file(path)["company"]
+        for path in sorted((FIXTURES / "organizations").glob("*.yaml"))
+    ]
+    with migrator_engine.connect() as connection:
+        revision_ids = connection.execute(
+            text(
+                "SELECT r.id FROM customers.profile_revisions r "
+                "JOIN customers.organizations o ON o.id = r.customer_id "
+                "WHERE o.name = ANY(:names)"
+            ),
+            {"names": companies},
+        ).scalars().all()
+        before = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE action = 'PROFILE_IMPORT_COMMIT' AND actor_id = :actor"
+            ),
+            {"actor": actor_id},
+        ).scalar_one()
+    assert revision_ids
+    with migrator_engine.connect() as connection:
+        for revision_id in revision_ids:
+            count = connection.execute(
+                text(
+                    "SELECT count(*) FROM governance.audit_events "
+                    "WHERE revision_id = :id AND action = 'PROFILE_IMPORT_COMMIT' "
+                    "AND actor_id = :actor"
+                ),
+                {"id": revision_id, "actor": actor_id},
+            ).scalar_one()
+            assert count == 1
+
+    second = _import_all(migrator_engine)
+    assert all(not created for _, created in second)
+    with migrator_engine.connect() as connection:
+        after = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE action = 'PROFILE_IMPORT_COMMIT' AND actor_id = :actor"
+            ),
+            {"actor": actor_id},
+        ).scalar_one()
+        revision_count = connection.execute(
+            text(
+                "SELECT count(*) FROM customers.profile_revisions r "
+                "JOIN customers.organizations o ON o.id = r.customer_id "
+                "WHERE o.name = ANY(:names)"
+            ),
+            {"names": companies},
+        ).scalar_one()
+    assert after == before
+    assert revision_count == len(revision_ids)
 
 
 def test_report_identity_is_stable(migrator_engine: Engine) -> None:

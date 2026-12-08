@@ -28,6 +28,10 @@ OPERATOR_ONLY_PROPERTIES = {
     "raw_error",
 }
 
+ANALYST_REJECT_PATH = (
+    "/api/analyst/v1/customers/{customer_id}/revisions/{entity_type}:reject"
+)
+
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
@@ -69,6 +73,16 @@ def test_analyst_contract_has_no_operator_surface() -> None:
     leaked = _property_names(expected) & OPERATOR_ONLY_PROPERTIES
     assert leaked == set(), f"operator-only properties leaked into analyst: {leaked}"
     assert create_app(build_settings()).openapi() == expected
+
+
+def test_analyst_contract_has_the_reject_path_only() -> None:
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert ANALYST_REJECT_PATH in expected["paths"]
+    assert "reject" in json.dumps(expected["paths"][ANALYST_REJECT_PATH]).lower()
+    assert ANALYST_REJECT_PATH not in OPERATOR_PATHS
+    assert not any(path.endswith(":reject") for path in OPERATOR_PATHS)
+    leaked = _property_names(expected["paths"][ANALYST_REJECT_PATH]) & OPERATOR_ONLY_PROPERTIES
+    assert leaked == set(), f"operator-only properties in reject: {leaked}"
 
 
 def test_operator_openapi_matches_frozen_snapshot() -> None:

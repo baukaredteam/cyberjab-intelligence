@@ -28,10 +28,25 @@ VALUES
    '00000000-0000-4000-8000-0000000195b1', 'INVENTORY_COMMIT',
    'inventory_revision', '00000000-0000-4000-8000-0000000187a1',
    '00000000-0000-4000-8000-0000000187a1',
-   '00000000-0000-4000-8000-0000000180a1', 'fixture-0026')
+   '00000000-0000-4000-8000-0000000180a1', 'fixture-0026'),
+  -- P2-1 unmask: 1a names a profile revision with entity_type='pir'; this
+  -- PIR author row lets 0026 pass so the 0020 entity check is the one that
+  -- refuses. It is not a valid approval author for the profile entity.
+  ('00000000-0000-4000-8000-0000000261a4',
+   '00000000-0000-4000-8000-0000000195b1', 'PIR_COMMIT',
+   'pir_revision', '00000000-0000-4000-8000-0000000185a1',
+   '00000000-0000-4000-8000-0000000185a1',
+   '00000000-0000-4000-8000-0000000180a1', 'fixture-0026'),
+  -- Tenant-B author for 1b; the probe widens app.customer_ids to A,B so the
+  -- 0026 author check passes and only the 0020 tenant check can refuse.
+  ('00000000-0000-4000-8000-0000000261a5',
+   '00000000-0000-4000-8000-0000000195b1', 'PIR_COMMIT',
+   'pir_revision', '00000000-0000-4000-8000-0000000186b1',
+   '00000000-0000-4000-8000-0000000186b1',
+   '00000000-0000-4000-8000-0000000180b1', 'fixture-0026')
 ON CONFLICT DO NOTHING;
 
-SELECT (count(*) = 3) AS ok
+SELECT (count(*) = 5) AS ok
 FROM governance.audit_events
 WHERE correlation_id = 'fixture-0026'
   AND actor_id = '00000000-0000-4000-8000-0000000195b1'

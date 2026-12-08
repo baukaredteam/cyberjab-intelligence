@@ -1,0 +1,13 @@
+﻿M3-02 T2 dev policy verification (cyberjab_app, rolled back)
+================================================================
+reviewer INSERT for Meridian backfilled profile: INSERT 0 1
+fixture-importer self INSERT: 42501 (row-level security)
+BEGIN
+SET
+SET
+INSERT 0 1
+ROLLBACK
+BEGIN
+SET
+SET
+ERROR:  new row violates row-level security policy for table "revision_approvals"

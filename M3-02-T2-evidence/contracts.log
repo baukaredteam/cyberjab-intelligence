@@ -1,0 +1,9 @@
+﻿M3-02 T2 contract evidence
+==========================
+git diff 3abc7ff --stat -- contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts
+ contracts/analyst/openapi.json             | 128 +++++++++++++++++++++++++
+ apps/analyst-web/src/api/generated.ts      | 107 +++++++++++++++++++++
+Reject path added exactly once:
+    "/api/analyst/v1/customers/{customer_id}/revisions/{entity_type}:reject": {
+Operator/main/base-contract drift:
+(no lines above means unchanged)

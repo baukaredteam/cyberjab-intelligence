@@ -58,7 +58,9 @@ def client() -> Iterator[TestClient]:
     try:
         with Session(engine) as session, session.begin():
             for path in sorted((FIXTURES / "organizations").glob("*.yaml")):
-                import_profile(session, parse_profile_file(path))
+                import_profile(
+                    session, parse_profile_file(path), allow_authorless=True
+                )
             for path in sorted((FIXTURES / "reports").glob("*.yaml")):
                 import_report(session, parse_report_file(path))
         with Session(engine) as session, session.begin():
