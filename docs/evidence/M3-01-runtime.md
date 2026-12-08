@@ -42,7 +42,7 @@ The literal ticket gate `.\scripts\test.ps1 -DbTests -E2E` exits 0 on the merged
 4. seed, fixture import, relevance recompute;
 5. `alembic current` = `0025 (head)`.
 
-The same round-trip ran twice inside the gate (before pytest and before Playwright) with exit 0. The full log is in the verification artifact `roundtrip.log`.
+The same round-trip ran twice inside the gate (before pytest and before Playwright) with exit 0. The round-trip transcript is in the verification artifact `roundtrip.log`; the gate result itself is recorded in the summary `M3-01-P2-evidence/full-gate.log` (there is no single full gate transcript).
 
 ## Absence-of-leak
 
@@ -70,7 +70,7 @@ With the operator revision present:
 | Analyst check | Result |
 |---|---|
 | `GET /api/analyst/v1/intelligence?customer_id=<Meridian>` as `analyst@cyberjab.local` | 200; 1 MATCH item; response contains **no** `mock-intake`, **no** operator term |
-| Same feed as `limited@cyberjab.local` (Northwind) | 200; 0 MATCH items (Northwind fixtures are `NO_MATCH`); no operator data |
+| Same feed as `limited@cyberjab.local` (Northwind) | 200; 1 synthetic MATCH item on `synthetic-advisory-corpus/R1` (baseline fixture); no operator data, 0 matches on `mock-intake` |
 | `GET /api/analyst/v1/intelligence/<operator report id>?customer_id=<Meridian>` as analyst | **404 NOT_FOUND** |
 | Same detail as limited | **404 NOT_FOUND** |
 
@@ -96,6 +96,7 @@ These are the documented limitations carried into M3-01. They are not new featur
 6. **Dead-ends.** A `NEEDS_RECONCILIATION` job with no outbox payload is not guessed at and stays for a human; a job with `INVALID_PAYLOAD` is excluded from drain candidates and is not retryable (retry accepts only `FAILED`), so it requires manual resolution.
 7. **Production operator API.** It is forbidden by design: `ENABLE_OPERATOR_API` is rejected in `APP_ENV=production` by both the settings validator and `create_operator_app()`. The real provider, its price/429/5xx behaviour, and a production preflight are outside M3-01 and were not verified here.
 8. **Remote CI.** GitHub Actions was not executed from this host; the YAML and the same local commands were validated. `pip-audit` / `pnpm audit` were not run.
+9. **Retry audit timing.** The `OPERATOR_INGESTION_RETRY` audit row is written with `outcome=QUEUED` before the adapter fetch and finalized afterwards; a mid-flight read can therefore show the attempt as queued rather than its terminal outcome. The durable job state remains authoritative.
 
 ## Verdict
 
