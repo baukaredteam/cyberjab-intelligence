@@ -22,6 +22,7 @@ from tests.test_operator_budget import (
     _FailingPort,
     _ledger,
     _one,
+    _post,
     _reset,
     _scalar,
     _used,
@@ -48,12 +49,6 @@ def _clean_state(migrator_engine: Engine) -> Iterator[None]:
     _reset(migrator_engine)
     yield
     _reset(migrator_engine)
-
-
-def _post(client: TestClient, key: str) -> Any:
-    return client.post(
-        f"{BASE}/ingestions", json={"document_key": key}, headers=OPERATOR
-    )
 
 
 def _retry(client: TestClient, job_id: str) -> Any:

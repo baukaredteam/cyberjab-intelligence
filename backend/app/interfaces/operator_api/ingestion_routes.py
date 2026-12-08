@@ -1,4 +1,4 @@
-"""Named ingestion operations only: submit one document, read one job."""
+"""Named ingestion operations only: submit or retry one document, read one job."""
 
 from __future__ import annotations
 
