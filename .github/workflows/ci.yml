@@ -27,7 +27,7 @@ jobs:
       APP_ENV: test
       AUTH_MODE: mock
       PGPASSWORD: postgres
-      PGPASSFILE: ${{ runner.temp }}/pgpass
+      PGPASSFILE: ${{ github.workspace }}/.pgpass
       EXPECTED_HEAD: "0029"
       DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
       DATABASE_URL: postgresql+psycopg://cyberjab_app:ci-app@localhost:5432/cyberjab_ci
