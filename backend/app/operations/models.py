@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +32,7 @@ class IngestionJob(Base):
         DateTime(timezone=True), nullable=False
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deferred_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AdapterCall(Base):
@@ -82,6 +83,9 @@ class BudgetAccount(Base):
     )
     limit_units: Mapped[int] = mapped_column(Integer, nullable=False)
     used_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    reset_timezone: Mapped[str] = mapped_column(Text, nullable=False)
+    reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cost_model: Mapped[str] = mapped_column(String(30), nullable=False)
 
 
 class BudgetLedgerEntry(Base):
@@ -102,6 +106,10 @@ class BudgetLedgerEntry(Base):
     )
     delta_units: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    cost_code: Mapped[str | None] = mapped_column(String(40))
+    tool_family: Mapped[str | None] = mapped_column(String(40))
+    composite: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    terminal_error: Mapped[str] = mapped_column(String(40), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
