@@ -1,9 +1,10 @@
 # ADR-009 - Claims, evidence and Admiralty ratings
 
-- **Status:** draft (finalized by M4-B)
+- **Status:** accepted (finalized by M4-B)
 - **Date:** 2026-12-08
-- **Implementation:** M4-A, migration `0027_assessment_claims_evidence`
-- **Invariants:** INV-M4-01, INV-M4-02, INV-M4-04, INV-M4-05, INV-M4-06, INV-M4-07, INV-M4-11, INV-M4-14
+- **Implementation:** M4-A and M4-B, migration `0027_assessment_claims_evidence`
+- **Invariants:** INV-M4-01, INV-M4-02, INV-M4-03, INV-M4-04, INV-M4-05,
+  INV-M4-06, INV-M4-07, INV-M4-09, INV-M4-10, INV-M4-11, INV-M4-14
 
 ## Context
 
@@ -69,11 +70,37 @@ semantics onto shared intelligence. It is therefore not reused.
 7. **Claim reviews live in a new review table.**
    `review.assessment_reviews` has `subject_type` (`CLAIM` / `RATING`),
    `subject_id`, `decision`, `from_state`, `reviewer_id` and one row per subject.
-   M4-A creates the table, RLS and append-only grants; M4-B adds the
-   author/reviewer INSERT policy derived from the audit trail. Until that policy
-   exists the table is fail closed for the runtime role, which is proven by the
-   0027 SQL probe. `customers.revision_approvals`, `review.review_decisions` and
-   the 0026 guard are untouched.
+   The INSERT policy is fail closed: the reviewer must equal
+   `app.current_user_id()` and the latest `CLAIM_PROPOSED` / `ADMIRALTY_PROPOSED`
+   audit event for the subject must exist with an actor different from the
+   reviewer. Shared claim/rating audit rows have no customer id, so the author is
+   read through the definer `assessment.latest_proposal_actor(...)`; a direct
+   `EXISTS` under the scoped `audit_events_read` policy would always be false.
+   `customers.revision_approvals`, `review.review_decisions` and the 0026 guard
+   are untouched.
+
+8. **Admiralty ratings and claim reviews are append-only API paths.**
+   `POST /assessment/claims`, `/evidence`, `/admiralty-ratings` write immutable
+   rows; `POST /assessment/claims/{id}:review` appends one decision on the exact
+   revision. Author = reviewer is a 403 with a denial audit; an authorless row is
+   403, never 500. A non-head revision, a second decision and a repeated decision
+   after `REQUEST_EVIDENCE` are 409. An advisory lock on
+   `(subject_type, subject_id)` plus `UNIQUE(subject_type, subject_id)` make 20
+   concurrent decisions resolve to one 201 and nineteen 409s, never a 500.
+
+9. **`active` is derived on read, never stored.**
+   A review on claim revision N is active only for `ACCEPT` while N is the head
+   revision of its `claim_key`. A new revision N+1 therefore makes the old
+   approval inactive without an UPDATE; the decision row stays readable. Rows
+   remain immutable and every UPDATE/DELETE is blocked by
+   `app.forbid_mutation()`.
+
+10. **The review policy derives from the proposed action set, not a drift-prone
+    list.** `latest_proposal_actor` recognises exactly `CLAIM_PROPOSED` and
+    `ADMIRALTY_PROPOSED`; a different action for the same subject is denied. The
+    SQL probe pins that fixture (INV-M4-09, §4 #17). The dictionary is closed:
+    TLP 2.0 is `CLEAR` / `GREEN` / `AMBER` / `AMBER+STRICT` / `RED` (NULL means
+    UNKNOWN), severity is `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` / `INFO`.
 
 ## Consequences
 
@@ -99,11 +126,30 @@ removed with the waiver are not recovered, so they must be exported into an
 evidence artifact first. The migration never updates or deletes a row from
 0001-0026, `intelligence.source_refs` or `governance.audit_events`.
 
-## Open points for M4-B
+## M4-B resolution
 
-- The `assessment_reviews_insert` policy (author from `governance.audit_events`,
-  `actor_id <> reviewer_id`, fail closed) and the review service.
-- Derived `review_state` / `active` for `ClaimOut`, CAS by exact revision and the
-  409 on a second decision.
-- API-level `422` for a missing `source_ref_id`, `404` for an unknown one and
-  `422 SINGLE_ORIGIN` for credibility `'1'`.
+- **Review policy.** `assessment_reviews_insert` checks the caller and the
+  proposer through `assessment.latest_proposal_actor(...)`; a missing, NULL or
+  equal actor is a 42501 at the storage boundary, fail closed. The policy is
+  proven by `backend/tests/sql/0027_review_policy_probe.sql`.
+- **Service contract.** `POST /assessment/claims` returns 422 for a missing or
+  mismatched `source_revision_no` and 404 for an unknown source ref. A client
+  `confirmed_by_other_sources` is rejected by `extra="forbid"`. Credibility
+  `'1'` is a 422 `SINGLE_ORIGIN` with the M7 waiver marked in code.
+- **Review contract.** Self-review and an unknown author are 403 (the denial is
+  audited on a separate connection); a stale revision, a second decision and a
+  decision after `REQUEST_EVIDENCE` are 409. Concurrent decisions resolve to one
+  201 and nineteen 409s.
+- **Derived state.** `review_state` is the latest decision or `PENDING`;
+  `active` is `ACCEPT` and head-revision only. A new revision deactivates the
+  previous approval without mutating it.
+- **Schema hardening.** `source_revision_no` is re-checked by a BEFORE INSERT
+  trigger against the cited report revision (mismatch is 23514). Evidence has
+  `UNIQUE(id, claim_id)` and ratings carry the composite
+  `(evidence_id, claim_id)` FK, so evidence cannot be attached across claims.
+  The `assessment` schema sets `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON
+  FUNCTIONS FROM PUBLIC`, and `source_ref_info`, `authorized_rating_feed` and
+  `authorized_assessment_review_feed` are definer-only reads.
+- **Downgrade.** `backend/tests/test_0027_downgrade_guard.py` proves a claim row
+  refuses `downgrade 0026` without `app.allow_m4_assessment_drop=true`, accepts
+  it with the waiver, and `upgrade head` recreates an empty schema.

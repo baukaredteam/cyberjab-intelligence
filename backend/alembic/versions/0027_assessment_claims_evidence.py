@@ -18,9 +18,12 @@ projections in the `assessment` schema (the same pattern as
 ENABLE+FORCE RLS with an explicit migrator policy so the definer sees all rows.
 `app.forbid_mutation()` blocks UPDATE/DELETE for every role, including the owner.
 
-`review.assessment_reviews` is created here without its INSERT policy: the
-author/reviewer guard is added by M4-B in this same revision file. Until then the
-table is fail closed for the runtime role.
+`review.assessment_reviews` carries the M4-B INSERT policy: the reviewer is the
+caller and the latest `CLAIM_PROPOSED` / `ADMIRALTY_PROPOSED` audit event must
+name a different actor. Because shared audit rows have no customer id, the actor
+is read through the definer `assessment.latest_proposal_actor(...)`; a missing
+event or an equal actor fails closed. A source revision must match the cited
+report revision on every claim/evidence insert (BEFORE INSERT trigger, 23514).
 
 The downgrade guard runs before any DDL and refuses while any new table holds a
 row unless the owner sets `app.allow_m4_assessment_drop=true`. With the waiver it
@@ -51,6 +54,10 @@ ASSESSMENT_TABLES = (
 REVIEW_TABLE = "review.assessment_reviews"
 CLAIM_FEED = "assessment.authorized_claim_feed()"
 EVIDENCE_FEED = "assessment.authorized_evidence_feed()"
+RATING_FEED = "assessment.authorized_rating_feed()"
+REVIEW_FEED = "review.authorized_assessment_review_feed()"
+PROPOSER_FN = "assessment.latest_proposal_actor(text, uuid)"
+SOURCE_INFO_FN = "assessment.source_ref_info(uuid)"
 
 
 def _immutable(table: str) -> None:
@@ -59,6 +66,107 @@ def _immutable(table: str) -> None:
         f"CREATE TRIGGER {trigger} BEFORE UPDATE OR DELETE ON {table} "
         "FOR EACH ROW EXECUTE FUNCTION app.forbid_mutation()"
     )
+
+
+def _support_functions() -> None:
+    """Definer helpers for the runtime role (no direct shared-table SELECT).
+
+    `source_ref_info` exposes only the opaque source key and the report revision
+    number behind a source ref, so the service can reject an unknown ref with
+    404 without a grant on `intelligence`. `latest_proposal_actor` is the author
+    source for the review policy: shared claim/rating audit rows have no customer
+    id, so the runtime role cannot see them through `audit_events_read`; a
+    definer projection reads the latest proposal event and returns its actor.
+    `assert_source_revision` re-checks the cited source revision on every insert
+    and is a definer because the runtime role cannot read `intelligence`.
+    """
+    op.execute(
+        """
+        CREATE FUNCTION assessment.source_ref_info(p_source_ref_id uuid)
+        RETURNS TABLE (
+          source_key text,
+          report_revision_id uuid,
+          report_revision_no integer
+        )
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = pg_catalog
+        AS $$
+          SELECT sr.source_key, sr.report_revision_id, rr.revision_no
+          FROM intelligence.source_refs sr
+          JOIN intelligence.report_revisions rr
+            ON rr.id = sr.report_revision_id
+          WHERE sr.id = p_source_ref_id
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION assessment.latest_proposal_actor(
+          p_subject_type text, p_subject_id uuid
+        )
+        RETURNS uuid
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = pg_catalog
+        AS $$
+          SELECT e.actor_id
+          FROM governance.audit_events e
+          WHERE e.revision_id = p_subject_id
+            AND e.action = CASE p_subject_type
+                             WHEN 'CLAIM' THEN 'CLAIM_PROPOSED'
+                             WHEN 'RATING' THEN 'ADMIRALTY_PROPOSED'
+                           END
+          ORDER BY e.occurred_at DESC, e.id DESC
+          LIMIT 1
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION assessment.assert_source_revision()
+        RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path = pg_catalog
+        AS $$
+        DECLARE
+          expected integer;
+        BEGIN
+          -- Let NOT NULL and the FK report a missing or unknown source ref;
+          -- this trigger only rejects a mismatch against a real source ref.
+          IF NEW.source_ref_id IS NULL THEN
+            RETURN NEW;
+          END IF;
+          SELECT rr.revision_no INTO expected
+          FROM intelligence.source_refs sr
+          JOIN intelligence.report_revisions rr
+            ON rr.id = sr.report_revision_id
+          WHERE sr.id = NEW.source_ref_id;
+          IF NOT FOUND THEN
+            RETURN NEW;
+          END IF;
+          IF expected <> NEW.source_revision_no THEN
+            RAISE EXCEPTION
+              'source_revision_no % does not match the cited source revision',
+              NEW.source_revision_no
+              USING ERRCODE = '23514';
+          END IF;
+          RETURN NEW;
+        END
+        $$
+        """
+    )
+    for function in (SOURCE_INFO_FN, PROPOSER_FN, "assessment.assert_source_revision()"):
+        op.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {SOURCE_INFO_FN} TO cyberjab_app")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {PROPOSER_FN} TO cyberjab_app")
+
+
+def _source_revision_triggers() -> None:
+    for table in ("assessment.claims", "assessment.evidence"):
+        op.execute(
+            f"CREATE TRIGGER trg_{table.replace('.', '_')}_source_revision "
+            f"BEFORE INSERT ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION assessment.assert_source_revision()"
+        )
 
 
 def _feed_functions() -> None:
@@ -135,7 +243,54 @@ def _feed_functions() -> None:
         $$
         """
     )
-    for function in (CLAIM_FEED, EVIDENCE_FEED):
+    op.execute(
+        """
+        CREATE FUNCTION assessment.authorized_rating_feed()
+        RETURNS TABLE (
+          id uuid,
+          claim_id uuid,
+          evidence_id uuid,
+          source_reliability text,
+          information_credibility text,
+          analyst_confidence text,
+          rationale text,
+          author_id uuid,
+          content_digest text,
+          created_at timestamptz
+        )
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = assessment, pg_catalog
+        AS $$
+          SELECT r.id, r.claim_id, r.evidence_id, r.source_reliability::text,
+                 r.information_credibility::text, r.analyst_confidence::text,
+                 r.rationale, r.author_id, r.content_digest::text, r.created_at
+          FROM assessment.admiralty_ratings r
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION review.authorized_assessment_review_feed()
+        RETURNS TABLE (
+          id uuid,
+          subject_type text,
+          subject_id uuid,
+          decision text,
+          from_state text,
+          reviewer_id uuid,
+          rationale text,
+          created_at timestamptz
+        )
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = review, pg_catalog
+        AS $$
+          SELECT v.id, v.subject_type::text, v.subject_id, v.decision::text,
+                 v.from_state, v.reviewer_id, v.rationale, v.created_at
+          FROM review.assessment_reviews v
+        $$
+        """
+    )
+    for function in (CLAIM_FEED, EVIDENCE_FEED, RATING_FEED, REVIEW_FEED):
         op.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC")
         op.execute(f"GRANT EXECUTE ON FUNCTION {function} TO cyberjab_app")
 
@@ -143,6 +298,13 @@ def _feed_functions() -> None:
 def upgrade() -> None:
     op.execute("CREATE SCHEMA assessment")
     op.execute("GRANT USAGE ON SCHEMA assessment TO cyberjab_app")
+    # 0001 set this default on the original schemas only; a new schema would let
+    # every later SECURITY DEFINER function default to EXECUTE for PUBLIC.
+    op.execute(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator "
+        "IN SCHEMA assessment REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
+    )
+    _support_functions()
 
     op.create_table(
         "claims",
@@ -155,7 +317,7 @@ def upgrade() -> None:
         sa.Column("estimative_language", sa.Text),
         sa.Column("confidence", sa.String(10)),
         sa.Column("severity", sa.String(20)),
-        sa.Column("tlp", sa.String(10)),
+        sa.Column("tlp", sa.String(20)),
         sa.Column(
             "owner_id",
             postgresql.UUID(as_uuid=True),
@@ -207,6 +369,16 @@ def upgrade() -> None:
             "provenance IN ('CURATED','RESEARCHED_ASSESSMENT','MACHINE_DERIVED',"
             "'COMMUNITY','UPSTREAM_AI_LABEL')",
             name="ck_claims_provenance",
+        ),
+        sa.CheckConstraint(
+            "tlp IS NULL OR tlp IN "
+            "('CLEAR','GREEN','AMBER','AMBER+STRICT','RED')",
+            name="ck_claims_tlp",
+        ),
+        sa.CheckConstraint(
+            "severity IS NULL OR severity IN "
+            "('CRITICAL','HIGH','MEDIUM','LOW','INFO')",
+            name="ck_claims_severity",
         ),
         sa.UniqueConstraint(
             "claim_key", "revision_no", name="uq_claims_key_revision"
@@ -270,6 +442,7 @@ def upgrade() -> None:
             "'COMMUNITY','UPSTREAM_AI_LABEL')",
             name="ck_evidence_provenance",
         ),
+        sa.UniqueConstraint("id", "claim_id", name="uq_evidence_id_claim"),
         schema="assessment",
     )
 
@@ -285,7 +458,6 @@ def upgrade() -> None:
         sa.Column(
             "evidence_id",
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("assessment.evidence.id", name="fk_ratings_evidence"),
         ),
         sa.Column("source_reliability", sa.String(1)),
         sa.Column("information_credibility", sa.String(1)),
@@ -322,6 +494,11 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "char_length(rationale) BETWEEN 1 AND 2000",
             name="ck_ratings_rationale_length",
+        ),
+        sa.ForeignKeyConstraint(
+            ["evidence_id", "claim_id"],
+            ["assessment.evidence.id", "assessment.evidence.claim_id"],
+            name="fk_ratings_evidence_claim",
         ),
         sa.UniqueConstraint(
             "claim_id",
@@ -366,6 +543,8 @@ def upgrade() -> None:
         schema="review",
     )
 
+    _source_revision_triggers()
+
     op.execute(
         "CREATE INDEX ix_evidence_claim ON assessment.evidence (claim_id)"
     )
@@ -393,6 +572,20 @@ def upgrade() -> None:
         f"CREATE POLICY assessment_reviews_migrator ON {REVIEW_TABLE} "
         "FOR ALL TO cyberjab_migrator USING (true) WITH CHECK (true)"
     )
+    # Fail closed: the reviewer is the caller, the latest proposal audit event
+    # exists and its actor is a different user. Shared claim/rating audit rows
+    # have no customer id, so the author is read through a definer function, not
+    # through the scoped `audit_events_read` policy.
+    op.execute(
+        f"CREATE POLICY assessment_reviews_insert ON {REVIEW_TABLE} "
+        "FOR INSERT TO cyberjab_app WITH CHECK ("
+        "  reviewer_id = app.current_user_id()"
+        "  AND assessment.latest_proposal_actor(subject_type, subject_id) "
+        "IS NOT NULL"
+        "  AND assessment.latest_proposal_actor(subject_type, subject_id) "
+        "<> reviewer_id"
+        ")"
+    )
     _immutable(REVIEW_TABLE)
 
     for table in ASSESSMENT_TABLES:
@@ -403,6 +596,9 @@ def upgrade() -> None:
     op.execute(f"GRANT INSERT ON {REVIEW_TABLE} TO cyberjab_app")
 
     _feed_functions()
+    op.execute(
+        "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA assessment FROM PUBLIC"
+    )
 
 
 def downgrade() -> None:
@@ -428,10 +624,16 @@ def downgrade() -> None:
         """
     )
 
+    op.execute(f"DROP FUNCTION IF EXISTS {REVIEW_FEED}")
+    op.execute(f"DROP FUNCTION IF EXISTS {RATING_FEED}")
     op.execute(f"DROP FUNCTION IF EXISTS {EVIDENCE_FEED}")
     op.execute(f"DROP FUNCTION IF EXISTS {CLAIM_FEED}")
     op.execute(f"DROP TABLE IF EXISTS {REVIEW_TABLE}")
     op.execute("DROP TABLE IF EXISTS assessment.admiralty_ratings")
     op.execute("DROP TABLE IF EXISTS assessment.evidence")
     op.execute("DROP TABLE IF EXISTS assessment.claims")
+    op.execute("DROP FUNCTION IF EXISTS assessment.assert_source_revision()")
+    op.execute(f"DROP FUNCTION IF EXISTS {PROPOSER_FN}")
+    op.execute(f"DROP FUNCTION IF EXISTS {SOURCE_INFO_FN}")
+    # DROP SCHEMA also removes the schema's ALTER DEFAULT PRIVILEGES entry.
     op.execute("DROP SCHEMA IF EXISTS assessment")

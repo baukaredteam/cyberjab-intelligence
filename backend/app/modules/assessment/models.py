@@ -19,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     String,
     Text,
@@ -52,7 +53,7 @@ class Claim(Base):
     estimative_language: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[str | None] = mapped_column(String(10))
     severity: Mapped[str | None] = mapped_column(String(20))
-    tlp: Mapped[str | None] = mapped_column(String(10))
+    tlp: Mapped[str | None] = mapped_column(String(20))
     owner_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("identity.users.id", name="fk_claims_owner")
     )
@@ -93,7 +94,10 @@ class Evidence(Base):
     """Immutable evidence attached to a claim revision."""
 
     __tablename__ = "evidence"
-    __table_args__ = {"schema": "assessment"}
+    __table_args__ = (
+        UniqueConstraint("id", "claim_id", name="uq_evidence_id_claim"),
+        {"schema": "assessment"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     claim_id: Mapped[uuid.UUID] = mapped_column(
@@ -131,6 +135,11 @@ class AdmiraltyRating(Base):
 
     __tablename__ = "admiralty_ratings"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "claim_id"],
+            ["assessment.evidence.id", "assessment.evidence.claim_id"],
+            name="fk_ratings_evidence_claim",
+        ),
         UniqueConstraint(
             "claim_id",
             "evidence_id",
@@ -146,10 +155,7 @@ class AdmiraltyRating(Base):
         ForeignKey("assessment.claims.id", name="fk_ratings_claim"),
         nullable=False,
     )
-    evidence_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("assessment.evidence.id", name="fk_ratings_evidence"),
-    )
+    evidence_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     source_reliability: Mapped[str | None] = mapped_column(String(1))
     information_credibility: Mapped[str | None] = mapped_column(String(1))
     analyst_confidence: Mapped[str | None] = mapped_column(String(10))
