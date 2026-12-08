@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -529,16 +530,33 @@ def test_reject_audit_failure_rolls_back(
             )
 
 
-def test_sql_policy_actions_match_author_actions(migrator_engine: Engine) -> None:
+def test_sql_policy_actions_match_author_actions_per_entity(
+    migrator_engine: Engine,
+) -> None:
     with migrator_engine.connect() as connection:
-        definition = connection.execute(
-            text(
-                "SELECT with_check FROM pg_policies "
-                "WHERE schemaname = 'customers' "
-                "AND tablename = 'revision_approvals' "
-                "AND policyname = 'revision_approvals_insert'"
-            )
-        ).scalar_one()
-    for actions in AUTHOR_ACTIONS.values():
-        for action in actions:
-            assert action in (definition or "")
+        definition = str(
+            connection.execute(
+                text(
+                    "SELECT with_check FROM pg_policies "
+                    "WHERE schemaname = 'customers' "
+                    "AND tablename = 'revision_approvals' "
+                    "AND policyname = 'revision_approvals_insert'"
+                )
+            ).scalar_one()
+        )
+
+    def branch(entity: str) -> set[str]:
+        match = re.search(
+            rf"WHEN '{entity}'::text\s+THEN\s+ARRAY\[(.*?)\]",
+            definition,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        assert match is not None, f"policy has no {entity} branch"
+        return set(re.findall(r"'([A-Z][A-Z_]+)'", match.group(1)))
+
+    for entity, actions in AUTHOR_ACTIONS.items():
+        assert branch(entity) == set(actions), entity
+
+    quoted = set(re.findall(r"'([A-Z][A-Z_]+)'", definition))
+    expected = {action for actions in AUTHOR_ACTIONS.values() for action in actions}
+    assert quoted == expected

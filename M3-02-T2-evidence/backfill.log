@@ -15,3 +15,13 @@ Persistent dev DB (migrated 0011 -> 0026, seed + import):
   only INSERT; no revision/audit mutation; no trigger disabled
 observed test authorless=0 dev authorless=0
 clean test rerun: 'backfilled 0 profile author audit row(s)' exit=0; 'backfilled 0 profile author audit row(s)' exit=0
+Strict fixture-actor / fixture-scope rework
+==========================================
+ensure_fixture_actor removed. Missing seed actor is a hard precondition:
+  require_fixture_actor -> RuntimeError 'run seed.py'; no user INSERT.
+Backfill default scope: fixture organizations only; authorless outside -> ValueError
+before any INSERT. --allow-non-fixture is the explicit opt-in.
+Test DB (fresh prepare @0026): 'backfilled 0 profile author audit row(s)' exit=0; repeat 'backfilled 0 profile author audit row(s)' exit=0.
+Dev DB (0026, already backfilled): 'backfilled 0 profile author audit row(s)' exit=0; repeat 'backfilled 0 profile author audit row(s)' exit=0.
+Tests: test_missing_fixture_actor_is_a_hard_precondition,
+       test_backfill_refuses_authorless_outside_fixture_organizations.

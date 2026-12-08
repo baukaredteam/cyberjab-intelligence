@@ -11,7 +11,7 @@
 - Fixture-author инцидент закрыт: `import_fixtures.py` передаёт системного `fixture-importer@cyberjab.local`; новые ревизии получают author-audit; `import_profile` больше не принимает `actor_id=None` без явного `allow_authorless`.
 - Backfill: `scripts/backfill_fixture_author.py` — только INSERT, truthful `occurred_at = r.created_at`, идемпотентно; dev DB 2 → 0 authorless, test DB 0.
 - 0020 P2-1 размаскирован: 0026-seed получил author для 1a/1b, 1b скоуп A,B; 0020-проба снова проверяет tenant/entity.
-- Полный gate exit 0: **298 pytest, 43 vitest, 2 Playwright**; `alembic current=0026`.
+- Полный gate exit 0: **300 pytest, 43 vitest, 2 Playwright**; `alembic current=0026`.
 
 ## T2 AC
 
@@ -53,11 +53,11 @@ Dev-policy verification: reviewer INSERT для Meridian — `INSERT 0 1`; `fixt
 | `ruff check .` | 0 |
 | `mypy app` | 0 (80 files) |
 | `lint-imports` | 0 (2 kept) |
-| `pytest -q` | 0 (298 passed) |
+| `pytest -q` | 0 (300 passed) |
 | SQL-пробы 0018–0026 | 0 |
 | `m3-e2e-prepare` (`EXPECTED_HEAD=0026`) | 0 |
 | denylist analyst + operator | 0 hits / 5 terms |
-| `\.\scripts\test.ps1 -DbTests -E2E` | 0 (298 / 43 / 2) |
+| `\.\scripts\test.ps1 -DbTests -E2E` | 0 (300 / 43 / 2) |
 
 ## Файлы
 
@@ -78,3 +78,10 @@ Dev-policy verification: reviewer INSERT для Meridian — `INSERT 0 1`; `fixt
 ## Evidence
 
 `M3-02-T2-evidence/`: `report.md`, `full-gate.log`, `backfill.log`, `dev-verify.log`, `fixture-audit.log`, `contracts.log`, `denylist-*.json`; SQL-пробы — `M3-01-T4-evidence/sql-probes.log`.
+
+## Notes
+
+- `report.md` — валидный UTF-8; открывать как UTF-8. Mojibake в PowerShell 5.1 — ложное срабатывание просмотрщика; файл не перекодировать.
+- `ensure_fixture_actor` удалён: `backfill_fixture_author.py` требует seed-актора, иначе `SystemExit` до любых INSERT; пользователи не создаются.
+- Backfill по умолчанию ограничен fixture-организациями; authorless вне набора → отказ до INSERT; `--allow-non-fixture` — явный обход.
+- Drift-тест `AUTHOR_ACTIONS` проверяет per-entity ветки policy, не только inclusion.

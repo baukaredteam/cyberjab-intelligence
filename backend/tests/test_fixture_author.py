@@ -17,8 +17,8 @@ from app.core.config import AppEnv
 from app.main import create_app
 from app.modules.customers.importing import (
     backfill_fixture_authors,
-    ensure_fixture_actor,
     import_profile,
+    require_fixture_actor,
 )
 from tests.conftest import build_settings
 
@@ -115,7 +115,7 @@ def _import(
 ) -> tuple[uuid.UUID, uuid.UUID, bool]:
     with Session(engine) as session, session.begin():
         if actor_id is None and not allow_authorless:
-            actor_id = ensure_fixture_actor(session)
+            actor_id = require_fixture_actor(session)
         org_id, created = import_profile(
             session,
             profile,
@@ -252,8 +252,13 @@ def test_backfill_is_truthful_and_idempotent(migrator_engine: Engine) -> None:
             {"id": revision_id},
         ).mappings().one()
     with Session(migrator_engine) as session, session.begin():
-        actor_id = ensure_fixture_actor(session)
-        inserted = backfill_fixture_authors(session, actor_id)
+        actor_id = require_fixture_actor(session)
+        inserted = backfill_fixture_authors(
+            session,
+            actor_id,
+            allowed_organization_names=[profile["company"]],
+            allow_non_fixture=True,
+        )
     assert inserted >= 1
     with migrator_engine.connect() as connection:
         audit = connection.execute(
@@ -278,5 +283,75 @@ def test_backfill_is_truthful_and_idempotent(migrator_engine: Engine) -> None:
     assert after == before
 
     with Session(migrator_engine) as session, session.begin():
-        assert backfill_fixture_authors(session, actor_id) == 0
+        assert (
+            backfill_fixture_authors(
+                session,
+                actor_id,
+                allowed_organization_names=[profile["company"]],
+                allow_non_fixture=True,
+            )
+            == 0
+        )
     assert _audit_count(migrator_engine, revision_id, "PROFILE_IMPORT_COMMIT") == 1
+
+
+def test_missing_fixture_actor_is_a_hard_precondition(
+    migrator_engine: Engine,
+) -> None:
+    """No fallback user INSERT: absent seed actor is a clear refusal."""
+    with migrator_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                text(
+                    "UPDATE identity.users SET email = :missing "
+                    "WHERE email = 'fixture-importer@cyberjab.local'"
+                ),
+                {"missing": f"missing-{uuid.uuid4().hex}@test.local"},
+            )
+            with Session(bind=connection) as session:
+                users_before = session.execute(
+                    text("SELECT count(*) FROM identity.users")
+                ).scalar_one()
+                audit_before = session.execute(
+                    text("SELECT count(*) FROM governance.audit_events")
+                ).scalar_one()
+                with pytest.raises(RuntimeError, match=r"run seed\.py"):
+                    require_fixture_actor(session)
+                assert (
+                    session.execute(
+                        text("SELECT count(*) FROM identity.users")
+                    ).scalar_one()
+                    == users_before
+                )
+                assert (
+                    session.execute(
+                        text("SELECT count(*) FROM governance.audit_events")
+                    ).scalar_one()
+                    == audit_before
+                )
+        finally:
+            transaction.rollback()
+
+
+def test_backfill_refuses_authorless_outside_fixture_organizations(
+    migrator_engine: Engine,
+) -> None:
+    suffix = uuid.uuid4().hex[:10]
+    profile = _profile(suffix)
+    _, revision_id, _ = _import(
+        migrator_engine, profile, allow_authorless=True
+    )
+    with Session(migrator_engine) as session, session.begin():
+        actor_id = require_fixture_actor(session)
+        with pytest.raises(ValueError, match="outside fixture organizations"):
+            backfill_fixture_authors(
+                session,
+                actor_id,
+                allowed_organization_names=[
+                    "Meridian Fintech",
+                    "Northwind Aviation",
+                    "Orion Synthetic Logistics",
+                ],
+            )
+    assert _audit_count(migrator_engine, revision_id, "PROFILE_IMPORT_COMMIT") == 0

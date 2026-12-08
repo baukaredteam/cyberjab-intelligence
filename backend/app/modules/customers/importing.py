@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -321,33 +322,74 @@ def fixture_actor_id(session: Session) -> uuid.UUID | None:
     )
 
 
-def ensure_fixture_actor(session: Session) -> uuid.UUID:
-    """Return the fixture actor, creating the deterministic user if absent."""
+def require_fixture_actor(session: Session) -> uuid.UUID:
+    """The fixture actor is a seed precondition; never create users here."""
     actor_id = fixture_actor_id(session)
-    if actor_id is not None:
-        return actor_id
-    actor_id = uuid.uuid5(NAMESPACE, "user:fixture-importer")
-    session.execute(
+    if actor_id is None:
+        raise RuntimeError(
+            f"fixture actor {FIXTURE_ACTOR_EMAIL} is missing; run seed.py first"
+        )
+    return actor_id
+
+
+def _authorless_profile_organizations(session: Session) -> set[str]:
+    rows = session.execute(
         text(
-            "INSERT INTO identity.users (id, email, display_name) "
-            "VALUES (:id, :email, 'Fixture Importer') "
-            "ON CONFLICT (email) DO NOTHING"
-        ),
-        {"id": actor_id, "email": FIXTURE_ACTOR_EMAIL},
-    )
-    existing = fixture_actor_id(session)
-    if existing is None:
-        raise RuntimeError("fixture actor could not be created")
-    return existing
+            "SELECT DISTINCT o.name FROM customers.profile_revisions r "
+            "JOIN customers.organizations o ON o.id = r.customer_id "
+            "WHERE NOT EXISTS ("
+            "  SELECT 1 FROM governance.audit_events e "
+            "  WHERE e.revision_id = r.id AND e.action = ANY("
+            "    ARRAY['PROFILE_IMPORT_COMMIT','PROFILE_FORM_COMMIT']))"
+        )
+    ).scalars()
+    return {str(name) for name in rows}
 
 
-def backfill_fixture_authors(session: Session, actor_id: uuid.UUID) -> int:
-    """Insert truthful author audit for profile revisions that have none.
+def backfill_fixture_authors(
+    session: Session,
+    actor_id: uuid.UUID,
+    *,
+    allowed_organization_names: Sequence[str] | None = None,
+    allow_non_fixture: bool = False,
+) -> int:
+    """Insert truthful author audit for fixture profile revisions that have none.
 
     Append-only: only INSERTs audit rows, never updates/deletes a revision or an
     existing audit row. `occurred_at` is the revision's own `created_at`.
-    Idempotent through `WHERE NOT EXISTS`; returns the number inserted.
+    Idempotent through `WHERE NOT EXISTS`.
+
+    By default the caller must name the known fixture organizations; any
+    authorless revision outside that set aborts before a single INSERT. An
+    explicit `allow_non_fixture=True` is the only way to include it.
     """
+    authorless = _authorless_profile_organizations(session)
+    allowed = set(allowed_organization_names or ())
+    outside = authorless - allowed
+    if outside and not allow_non_fixture:
+        names = ", ".join(sorted(outside))
+        raise ValueError(
+            "authorless profile revisions outside fixture organizations: "
+            f"{names}; pass allow_non_fixture=True (CLI --allow-non-fixture)"
+        )
+
+    filters = [
+        "FROM customers.profile_revisions r ",
+        "WHERE NOT EXISTS (",
+        "  SELECT 1 FROM governance.audit_events e ",
+        "  WHERE e.revision_id = r.id AND e.action = ANY(",
+        "    ARRAY['PROFILE_IMPORT_COMMIT','PROFILE_FORM_COMMIT']))",
+    ]
+    parameters: dict[str, object] = {
+        "actor_id": actor_id,
+        "correlation_id": FIXTURE_BACKFILL_CORRELATION,
+    }
+    if not allow_non_fixture:
+        filters.append(
+            " AND r.customer_id IN ("
+            "SELECT id FROM customers.organizations WHERE name = ANY(:names))"
+        )
+        parameters["names"] = sorted(allowed)
     result = session.execute(
         text(
             "INSERT INTO governance.audit_events "
@@ -358,16 +400,9 @@ def backfill_fixture_authors(session: Session, actor_id: uuid.UUID) -> int:
             "r.customer_id, :correlation_id, "
             "jsonb_build_object('revision_no', r.revision_no, "
             "'content_digest', r.content_digest, 'backfilled', true) "
-            "FROM customers.profile_revisions r "
-            "WHERE NOT EXISTS ("
-            "  SELECT 1 FROM governance.audit_events e "
-            "  WHERE e.revision_id = r.id AND e.action = ANY("
-            "    ARRAY['PROFILE_IMPORT_COMMIT','PROFILE_FORM_COMMIT']))"
+            + "".join(filters)
         ),
-        {
-            "actor_id": actor_id,
-            "correlation_id": FIXTURE_BACKFILL_CORRELATION,
-        },
+        parameters,
     )
     return int(getattr(result, "rowcount", 0) or 0)
 
