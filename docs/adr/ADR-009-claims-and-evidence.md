@@ -147,9 +147,19 @@ evidence artifact first. The migration never updates or deletes a row from
   trigger against the cited report revision (mismatch is 23514). Evidence has
   `UNIQUE(id, claim_id)` and ratings carry the composite
   `(evidence_id, claim_id)` FK, so evidence cannot be attached across claims.
-  The `assessment` schema sets `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON
-  FUNCTIONS FROM PUBLIC`, and `source_ref_info`, `authorized_rating_feed` and
-  `authorized_assessment_review_feed` are definer-only reads.
+  Function EXECUTE is removed from PUBLIC by a **global**
+  `ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator REVOKE EXECUTE ON
+  FUNCTIONS FROM PUBLIC`, not by an `IN SCHEMA assessment` variant: PostgreSQL
+  accepts the schema-scoped statement but records no default ACL, so a new
+  function still gets `proacl = NULL` and is executable by PUBLIC. The global
+  form is defense-in-depth for **every** function the migrator creates from now
+  on, in `assessment` and in all later schemas, not just the seven in this
+  migration; each runtime entry point gets an explicit `GRANT EXECUTE` to
+  `cyberjab_app`, and `assert_source_revision` stays trigger-only. The downgrade
+  issues the opposite global `GRANT EXECUTE ON FUNCTIONS TO PUBLIC` so a
+  rollback does not leave that restriction behind. `source_ref_info`,
+  `authorized_rating_feed` and `authorized_assessment_review_feed` are
+  definer-only reads.
 - **Downgrade.** `backend/tests/test_0027_downgrade_guard.py` proves a claim row
   refuses `downgrade 0026` without `app.allow_m4_assessment_drop=true`, accepts
   it with the waiver, and `upgrade head` recreates an empty schema.

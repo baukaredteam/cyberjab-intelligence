@@ -12,6 +12,10 @@
 --
 -- Usage:
 --   psql "$APP_URL" -f backend/tests/sql/0027_review_policy_probe.sql
+--
+-- The final default-privileges check reconnects as cyberjab_migrator through
+-- psql \connect (same host/database) to create the function whose default ACL
+-- is under test; pgpass must therefore know both roles.
 
 \set ON_ERROR_STOP off
 \set failed false
@@ -361,6 +365,48 @@ SELECT (:'p8_state' = '23505') AS ok \gset
   \echo 'PASS unique: a second decision on the same subject is rejected (23505)'
 \else
   \echo 'FAIL unique: a second decision was accepted (state=' :p8_state ')'
+  \set failed true
+\endif
+
+\echo '== 0027 default privileges: a new migrator function is not PUBLIC-executable =='
+
+-- The default ACL belongs to the creating role, so only the migrator can
+-- reproduce it. psql keeps its client variables (including :failed) and the
+-- ON_ERROR_STOP setting across \connect, and the local pgpass entry supplies
+-- the migrator password. The function is created and rolled back in one
+-- transaction, so the probe leaves no object behind.
+\connect - cyberjab_migrator
+SELECT (current_user = 'cyberjab_migrator') AS is_migrator \gset
+\if :is_migrator
+  BEGIN;
+  CREATE FUNCTION assessment._m4_default_privilege_probe()
+  RETURNS integer
+  LANGUAGE sql
+  AS 'SELECT 1';
+  SELECT coalesce((
+    SELECT (
+      p.proacl IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM aclexplode(p.proacl) AS acl
+        WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+      )
+      AND NOT has_function_privilege('cyberjab_app', p.oid, 'EXECUTE')
+    )
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'assessment'
+      AND p.proname = '_m4_default_privilege_probe'
+  ), false) AS ok
+  \gset
+  ROLLBACK;
+\else
+  \set ok false
+\endif
+\if :ok
+  \echo 'PASS default privileges: a new migrator function has no PUBLIC EXECUTE'
+\else
+  \echo 'FAIL default privileges: a new migrator function is PUBLIC-executable'
   \set failed true
 \endif
 

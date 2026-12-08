@@ -298,11 +298,18 @@ def _feed_functions() -> None:
 def upgrade() -> None:
     op.execute("CREATE SCHEMA assessment")
     op.execute("GRANT USAGE ON SCHEMA assessment TO cyberjab_app")
-    # 0001 set this default on the original schemas only; a new schema would let
-    # every later SECURITY DEFINER function default to EXECUTE for PUBLIC.
+    # A schema-scoped `IN SCHEMA ... REVOKE EXECUTE ON FUNCTIONS` is a no-op in
+    # PostgreSQL: it records no pg_default_acl row and a new function still gets
+    # proacl = NULL, which means EXECUTE for PUBLIC. Only the global FOR ROLE
+    # form removes that built-in default. It covers every function the migrator
+    # creates from here on, in this schema and in later ones, so it is the
+    # defense-in-depth baseline rather than an assessment-only tweak. The
+    # explicit GRANTs below add back only the runtime entry points. It runs
+    # before the first CREATE FUNCTION so it applies to the seven functions
+    # this migration owns.
     op.execute(
         "ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator "
-        "IN SCHEMA assessment REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
+        "REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
     )
     _support_functions()
 
@@ -635,5 +642,12 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS assessment.assert_source_revision()")
     op.execute(f"DROP FUNCTION IF EXISTS {PROPOSER_FN}")
     op.execute(f"DROP FUNCTION IF EXISTS {SOURCE_INFO_FN}")
-    # DROP SCHEMA also removes the schema's ALTER DEFAULT PRIVILEGES entry.
+    # The global default privilege is not tied to the schema, so DROP SCHEMA
+    # does not remove it. Restore the built-in PUBLIC EXECUTE default; otherwise
+    # a rollback would leave a hidden restriction on every later migrator
+    # function in every schema.
+    op.execute(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE cyberjab_migrator "
+        "GRANT EXECUTE ON FUNCTIONS TO PUBLIC"
+    )
     op.execute("DROP SCHEMA IF EXISTS assessment")
