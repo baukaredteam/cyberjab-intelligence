@@ -98,7 +98,6 @@ WHERE (n.nspname, c.relname) IN (
   \set failed true
 \endif
 
--- Direct reads are the whole point of the definer projections.
 BEGIN;
 SELECT count(*) FROM assessment.claims;
 \set p1_state :SQLSTATE

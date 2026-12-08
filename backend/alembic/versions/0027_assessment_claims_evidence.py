@@ -395,8 +395,6 @@ def upgrade() -> None:
     )
     _immutable(REVIEW_TABLE)
 
-    # Append-only: the runtime role may insert, never read the shared rows
-    # directly (the definer projections are the read path) and never mutate.
     for table in ASSESSMENT_TABLES:
         qualified = f"assessment.{table}"
         op.execute(f"REVOKE ALL ON {qualified} FROM cyberjab_app")
@@ -408,9 +406,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Rows in the new tables are assessment history; a rollback must not drop
-    # them silently. The guard runs before any DDL; Alembic's transaction leaves
-    # the schema intact when it raises.
     op.execute(
         """
         DO $$

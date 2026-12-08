@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
@@ -30,32 +29,6 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-
-
-class ClaimKind(StrEnum):
-    FACT = "FACT"
-    ASSESSMENT = "ASSESSMENT"
-    MACHINE_CORRELATION = "MACHINE_CORRELATION"
-
-
-class Provenance(StrEnum):
-    CURATED = "CURATED"
-    RESEARCHED_ASSESSMENT = "RESEARCHED_ASSESSMENT"
-    MACHINE_DERIVED = "MACHINE_DERIVED"
-    COMMUNITY = "COMMUNITY"
-    UPSTREAM_AI_LABEL = "UPSTREAM_AI_LABEL"
-
-
-class Confidence(StrEnum):
-    LOW = "LOW"
-    MODERATE = "MODERATE"
-    HIGH = "HIGH"
-
-
-class Relation(StrEnum):
-    SUPPORTS = "SUPPORTS"
-    CONTRADICTS = "CONTRADICTS"
-    NONDIAGNOSTIC = "NONDIAGNOSTIC"
 
 
 class Claim(Base):
