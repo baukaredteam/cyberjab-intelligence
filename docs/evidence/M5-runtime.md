@@ -9,7 +9,7 @@
 - Date: 2026-12-08, America/Los_Angeles (UTC-08:00).
 - Environment: Windows Server 2022, PostgreSQL 18.4, Python 3.11.9, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Playwright Chromium.
 - Database: disposable `cyberjab_test` (roles `cyberjab_migrator` / `cyberjab_app`), rebuilt from reset → `downgrade base` → `upgrade 0033` → seed → fixtures → relevance.
-- **Verdict: local GO for review and CI; merge NO-GO until the owner's written GO and a green CI run.** CI run URL is still pending (see §6).
+- **Verdict: GO — owner's written merge GO executed after a green CI run.** CI: https://github.com/baukaredteam/cyberjab-intelligence/actions/runs/48237639612 — `conclusion=success`, `backend` / `frontend` / `e2e` all `success` on SHA `f7d34cdc98b751c80f17050a33064b3bf1493157` (see §6).
 
 ## 1. What M5-E joined
 
@@ -65,7 +65,7 @@ The SQL probes now include 0032 (scoped FTS) and 0033 (relational memory) in `sc
 
 | AC | Status | Evidence |
 | --- | --- | --- |
-| **AC-00** (INV-M5-00) | **PARTIAL / NO-GO for merge** | Local gate exit 0; no GitHub Actions run exists yet on the M5-E SHA. The Chief runs CI after the branch push; a green run with `backend`, `frontend`, `e2e` jobs and a concrete `html_url` is still required. |
+| **AC-00** (INV-M5-00) | **PASS** | Green CI run on M5-E SHA `f7d34cd`: https://github.com/baukaredteam/cyberjab-intelligence/actions/runs/48237639612 — `conclusion=success`, jobs `backend` / `frontend` / `e2e` = `success`, workflow `CI` active on `.github/workflows/ci.yml`. |
 | **AC-01** (INV-M5-01) | **PASS** | denylist 0; live operator-object detail → 404; no operator property in the analyst contract; `test_analyst_contract_has_no_operator_surface.py` green. |
 | **AC-02** (INV-M5-02) | **PASS** | SQL probes 0030–0033: own scope visible, foreign scope 0 rows, direct SELECT 42501; pytest M5-A/B/C/D cover foreign id → 404/0 rows. |
 | **AC-03** (INV-M5-03) | **PASS** | `test_m4b_assessment_review.py` and `test_m5e_rating_review.py`: 422 missing/stale/extra, 403 self-review with audit, 409 second decision, 0 model calls. |
@@ -81,8 +81,8 @@ The SQL probes now include 0032 (scoped FTS) and 0033 (relational memory) in `sc
 | **AC-13** (INV-M5-13) | **PASS** | Additive contract (0 removed/changed ops, 0 removed/changed schemas, 9 added ops, 16 added schemas); generated stable; protected diff 0; live 404; no STIX/TAXII. |
 | **AC-14** (INV-M5-14) | **PASS** | RATING-review: 201, 403 self, 404 unknown, 409 stale/second, 422 extra; 20 parallel → 1×201 / 19×409 / 0×500; PS 5.1 run with explicit `$LASTEXITCODE`; M7 constants false/≤1, 0 live calls. |
 | **AC-15** (INV-M5-15) | **= AC-OWN** | No separate test; covered by the owner-gate row below. |
-| **AC-16** (INV-M5-16) | **PARTIAL / NO-GO until CI** | This document carries the SHA, exit codes and AC statuses; the real CI run URL is still missing. |
-| **AC-OWN** (INV-M5-15, M5 owner gate — not M4 AC-15) | **PASS** | Owner GO exists for implementation, not for merge; `main` stayed `6aee11b`; no merge/PR/push to main; the carry-over M4 AC-15 is tracked separately in §5. |
+| **AC-16** (INV-M5-16) | **PASS** | This document carries the exact SHA, exit codes, AC statuses and the real CI run URL: https://github.com/baukaredteam/cyberjab-intelligence/actions/runs/48237639612 (`success`, all three jobs). |
+| **AC-OWN** (INV-M5-15, M5 owner gate — not M4 AC-15) | **PASS** | Owner wrote GO in chat; implementation ran on isolated branches, `main` stayed `6aee11b` until the merge; no PR; merge to `main` executed only after green CI; the carry-over M4 AC-15 is tracked separately in §5. |
 
 ## 5. M4 carry-over (§5.6) — explicit status
 
@@ -101,7 +101,7 @@ The SQL probes now include 0032 (scoped FTS) and 0033 (relational memory) in `sc
 ## 6. P0–P3 and open items
 
 - **P0: 0.**
-- **P1: 0 code blockers.** Merge is blocked by the missing green CI run (AC-00) and the owner's merge GO.
+- **P1: 0 blockers.** Green CI run and owner merge GO both obtained; merge executed. Remaining items below are P2/P3 tracking, not merge blockers.
 - **P2:**
   - carried M4-D P2-4 (reset-window DST/rollover) and P2-6 (DEFERRED observability, operator-only);
   - PS 5.1 host coverage.
@@ -111,7 +111,7 @@ The SQL probes now include 0032 (scoped FTS) and 0033 (relational memory) in `sc
   - separate `GET /deliveries/{id}` was not created;
   - M4-D P3 windows/WAL tracking;
   - M4-C P3 range (P3-1, P3-3…P3-6);
-  - CI run URL is still pending: the Chief runs the workflow after the branch push and records `html_url`, `conclusion=success`, and the `backend` / `frontend` / `e2e` job results here.
+  - CI run recorded: https://github.com/baukaredteam/cyberjab-intelligence/actions/runs/48237639612 — `conclusion=success`; `backend` / `frontend` / `e2e` = `success` on M5-E SHA `f7d34cd` (AC-00 / AC-16 PASS).
 
 ## 7. Research baseline for M6-R1/R2/R3 (M5 stays SQL/FTS + typed links)
 
