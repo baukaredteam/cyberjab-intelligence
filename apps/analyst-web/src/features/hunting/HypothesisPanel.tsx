@@ -24,9 +24,8 @@ function statusLabel(status: HypothesisProposal["status"]): string {
 }
 
 /**
- * Read-only list of model proposals plus the explicit human ACCEPT/REJECT.
- * Nothing here runs on its own: the model only ever writes `PROPOSED`, and a
- * decision is one authenticated reviewer click, never an automatic action.
+ * The model only ever writes `PROPOSED`; a decision is one authenticated
+ * reviewer click, never an automatic action.
  */
 export function HypothesisPanel() {
   const { devEmail, customerId } = useWorkspace();

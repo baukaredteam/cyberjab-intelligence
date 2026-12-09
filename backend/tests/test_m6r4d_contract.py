@@ -1,11 +1,8 @@
-"""M6-R4-D: the hunting slice is registered once and joined to the B check.
+"""M6-R4-D join of the hunting slice to the B environment check.
 
-The contract is additive: the three M6 operations appear exactly once in the
-analyst snapshot, no operator path or operator-only property appears, and the
-environment port is built from the request session through the frozen B
-implementation. `app.state.environment_port` stays the explicit override seam
-the M6-R4-C slice tests use; production has no global port because the check is
-scoped to one customer head.
+`app.state.environment_port` stays the explicit override seam the M6-R4-C slice
+tests use; production has no global port because the check is scoped to one
+customer head.
 """
 
 from __future__ import annotations
