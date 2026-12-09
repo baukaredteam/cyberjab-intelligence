@@ -1,0 +1,2 @@
+{"external_id":"m7a-report-1","published_at":"2026-12-01T10:00:00Z","tlp":"CLEAR","payload":{"title":"Synthetic credential phishing cluster","summary":"A synthetic report used only in tests.","indicators":["198.51.100.10","evil.invalid"],"ttps":["T1566","T1071"],"references":["https://example.invalid/reports/m7a-1"]}}
+{"external_id":"m7a-report-2","published_at":"2026-12-02T11:30:00Z","tlp":"GREEN","payload":{"title":"Synthetic edge device scanning","summary":"A synthetic summary without external references.","detected_ports":[22,443]}}

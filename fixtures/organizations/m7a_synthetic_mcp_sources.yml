@@ -1,0 +1,12 @@
+# Synthetic MCP source configuration for M7-A tests. The address is a
+# placeholder; the token is a Vault reference, never a credential.
+sources:
+  - url: "https://intel.threadlinqs.com/mcp"
+    authMode: "cimd_oauth"
+    authSecretRef: "vault://m7a/synthetic/threadlinqs"
+    toolAllowlist:
+      - "list_reports"
+      - "get_report"
+    syncSchedule: "*/15 * * * *"
+    enabled: false
+    sourceReliability: "B"

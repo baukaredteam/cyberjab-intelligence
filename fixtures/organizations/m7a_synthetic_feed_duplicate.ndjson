@@ -1,0 +1,1 @@
+{"payload":{"ttps":["T1566","T1071"],"references":["https://example.invalid/reports/m7a-1"],"summary":"A synthetic report used only in tests.","indicators":["198.51.100.10","evil.invalid"],"title":"Synthetic credential phishing cluster"},"tlp":"CLEAR","published_at":"2026-12-01T10:00:00Z","external_id":"m7a-report-1"}
