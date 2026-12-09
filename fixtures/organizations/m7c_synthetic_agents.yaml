@@ -1,0 +1,123 @@
+# Synthetic agent-studio fixture (M7-C). Not a real customer.
+#
+# The `profile` block keeps this file importable by the shared fixture loader,
+# which treats every fixtures/organizations/*.yaml as an organization profile.
+# Four fixed roles, one approved skill per role, bounded prompts and a closed
+# output schema. The runner is mock-only, so no provider name, endpoint or
+# spend field appears here.
+profile:
+  schema: organization-context/v1
+  company: M7-C Synthetic
+  updated: "2026-12-09"
+  sector: aviation
+  geo: [Kazakhstan]
+  platforms: [synthetic]
+  siem: qradar
+schema: agent-studio/v1
+customer: M7-C Synthetic
+definitions:
+  - role: intel_ingest_triager
+    name: Synthetic intel ingest triager
+    model: neutral-triager
+    toolAllowlist: [read_feed_item, propose_hypothesis]
+    skill: intel_ingest_triager.md
+    guardrails:
+      maxFindings: 5
+      requireCitation: true
+    outputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        hypothesis:
+          type: string
+        confidence:
+          type: number
+        citations:
+          type: array
+          items:
+            type: string
+  - role: field_onboarding
+    name: Synthetic field onboarding assistant
+    model: neutral-onboarding
+    toolAllowlist: [read_field_proposal, propose_field_suggestion]
+    skill: field_onboarding.md
+    guardrails:
+      maxFields: 50
+      piiMarksRequired: true
+    outputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        sourceCategory:
+          type: string
+        fields:
+          type: array
+          items:
+            type: string
+  - role: hypothesis_generator
+    name: Synthetic hypothesis generator
+    model: neutral-hypothesis
+    toolAllowlist: [read_feed_item, read_field_proposal, propose_hypothesis]
+    skill: hypothesis_generator.md
+    guardrails:
+      maxProposals: 3
+      requireDiscriminator: true
+    outputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        statement:
+          type: string
+        discriminator:
+          type: string
+        logSources:
+          type: array
+          items:
+            type: string
+  - role: hunt_planner
+    name: Synthetic hunt planner
+    model: neutral-hunt
+    toolAllowlist: [read_feed_item, propose_hypothesis]
+    skill: hunt_planner.md
+    guardrails:
+      maxSteps: 10
+      requireTechnique: true
+    outputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        techniqueId:
+          type: string
+        steps:
+          type: array
+          items:
+            type: string
+workers:
+  - role: intel_ingest_triager
+    trigger: event
+    limits:
+      maxTokens: 4096
+      maxCost: 0.25
+      maxToolCalls: 4
+      maxDurationSeconds: 120
+  - role: field_onboarding
+    trigger: manual
+    limits:
+      maxTokens: 8192
+      maxCost: 0.5
+      maxToolCalls: 6
+      maxDurationSeconds: 180
+  - role: hypothesis_generator
+    trigger: schedule
+    limits:
+      maxTokens: 8192
+      maxCost: 0.5
+      maxToolCalls: 8
+      maxDurationSeconds: 240
+  - role: hunt_planner
+    trigger: manual
+    limits:
+      maxTokens: 4096
+      maxCost: 0.25
+      maxToolCalls: 6
+      maxDurationSeconds: 180
