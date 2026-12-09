@@ -2,14 +2,14 @@
 
 - Ticket: M6-R4-D (join of M6-R4-A/B/C; routes, contract, head pins, evidence).
 - Integration base: `m6-r4-integration` = `5252a2deabc387efef4db86de1643402a54e22a9` (A `9ae5367`, B `984588f`, C `5b232d7` already merged).
-- Code head: `33c207618ccdc6f70a8cb2c6fcdd6523d3447f80` (`m6-r4-d-contract-evidence`); this evidence commit adds only this file.
+- Code head: `4c48b26ce22f44f63cafa5ec6274a618f74a9936` (`m6-r4-ci-fix`); the CI-pin fix is this commit.
 - Parent chain: `main` = `origin/main` = `4ae7cc6b425963e31aa8b7eb82339ee2d5229bb9` (not modified).
-- Branch: `m6-r4-d-contract-evidence`; no merge to `main`, no PR, no push to `main`.
+- Branch: `m6-r4-ci-fix`, cut from the cleaned `m6-r4-clean` = `ceec1252df145184f9604fe74c534a69c65cf3c9` (the original join branch was `m6-r4-d-contract-evidence`); no merge to `main`, no PR, no push to `main`.
 - Migration head: **0034** (`0033 -> 0034`, one head; `down_revision = "0033"`).
 - Date: 2026-12-09, America/Los_Angeles (UTC-08:00).
-- Environment: Windows Server 2022, PostgreSQL 18.4, Python 3.11.9, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Playwright Chromium. The worktree lives at `C:\Users\b.tole\Desktop\cyberjab-m6r4-d-contract-evidence`: the original nested path broke pnpm junctions past Windows `MAX_PATH` for `vitest`; the branch and worktree name are unchanged.
+- Environment: Windows Server 2022, PostgreSQL 18.4, Python 3.11.9, Node `v22.23.1`, pnpm `12.26.0`, uv `0.11.26`, Playwright Chromium. The delivery worktree is `C:\Users\b.tole\Desktop\cyberjab-m6r4-ci-fix`; worktrees are kept at the top level because the nested path broke pnpm junctions past Windows `MAX_PATH` for `vitest`.
 - Database: disposable `cyberjab_test` (roles `cyberjab_migrator` / `cyberjab_app`), rebuilt from reset → `downgrade base` → `upgrade 0034` → seed → fixtures → relevance.
-- **Verdict: M6-R4-D complete on the branch — routes registered, additive contract exported, B port joined, 0034 head pins and SQL probes in place, full local gate green. The CI run URL is pending (the Chief runs CI); merge to `main` requires a separate written GO.**
+- **Verdict: M6-R4-D complete on the branch — routes registered, additive contract exported, B port joined, 0034 head pins and SQL probes in place, full local gate green. The P1 CI-pin (`EXPECTED_HEAD` was still `0033`) is fixed in `4c48b26`: the workflow now expects `0034` and passes `app.allow_m6_r4_drop=true` on the downgrade. The real GitHub run URL is still pending (the Chief runs CI); merge to `main` requires a separate written GO.**
 
 ## 1. What M6-R4-D joined
 
@@ -55,7 +55,7 @@ Operator surface: `git diff --exit-code -- backend/app/main.py backend/app/opera
 | 8 | `node scripts/denylist-scan.mjs --require-all contracts/analyst/openapi.json contracts/operator/openapi.json apps/analyst-web/dist` | **0** | `DENYLIST PASS: 0 hits; 5 term(s) across 6 text file(s)` |
 | 9 | `pnpm --dir apps/analyst-web build` | **0** | tsc + vite production build (dist used by the scan) |
 | 10 | `git diff --exit-code -- backend/app/main.py backend/app/operator_main.py contracts/operator/openapi.json` | **0** | untouched |
-| 11 | `git diff --stat m6-r4-integration...HEAD` | — | code commit: 22 files, **1641 insertions / 39 deletions**; this evidence file is the 23rd |
+| 11 | `git diff --stat ceec125...HEAD` | — | CI fix: 3 files (`ci.yml`, `m3-e2e-prepare.mjs`, this evidence file); the original join against `m6-r4-integration` remains 22 files, 1641/39 plus this evidence |
 
 The 0034 SQL probe re-verified the schema surface non-vacuously: unknown run status and a >3 proposal list are rejected (23514), UPDATE/DELETE on declarations/proposals/runs are rejected (42501), and no forbidden column exists. Cleanup confirmed the 0034 fixture family is gone.
 
@@ -93,7 +93,8 @@ Frozen holdout as exercised: the synthetic `m6r4_synthetic_environment_valid.yam
 - **Live Threat-Intel MCP / egress / credentials**: forbidden here; separate GO, ticket and evidence.
 - **Closure, backpressure, positive control, SIEM/EDR**: M6-R5+.
 - **ADEF CLI/MCP runtime and vendor connectors**: non-scope, anti-goal in ADEF.
-- **CI run URL**: pending; the Chief runs CI after this result and records the real URL.
+- **CI run URL**: pending; the Chief runs CI after this result and records the real URL. **P1 CI-pin closed in `4c48b26`**: `.github/workflows/ci.yml` now sets `EXPECTED_HEAD: "0034"` and the downgrade step passes `app.allow_m6_r4_drop=true`.
+- **P2 nav `/work` vs `/hypotheses`**: advisory, left as an open item; no navigation change was made in this fix.
 - **Merge GO**: pending; `main` is untouched and no PR was opened.
 
 ## 7. Reproduce
