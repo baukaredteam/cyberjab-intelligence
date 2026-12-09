@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:20:00Z","device":"kerio-synthetic-01","rule":"Traffic-Rule-1","srcip":"10.160.17.81","dstip":"10.170.18.91","dstport":443,"protocol":"TCP","action":"permit","user":"svc_synthetic","bytes":4096}
+{"timestamp":"2026-12-01T10:21:00Z","device":"kerio-synthetic-01","rule":"Traffic-Rule-2","srcip":"10.160.17.82","dstip":"10.170.18.92","dstport":22,"protocol":"TCP","action":"block","user":"svc_synthetic","bytes":0}

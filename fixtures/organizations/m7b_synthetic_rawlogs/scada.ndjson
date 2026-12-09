@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:10:00Z","station":"hmi-line-1","protocol":"modbus","function_code":3,"register":40001,"value":42,"quality":"good","operator":"svc_synthetic"}
+{"timestamp":"2026-12-01T10:11:00Z","station":"plc-line-2","protocol":"s7comm","function_code":4,"register":100,"value":7,"quality":"good","operator":"svc_synthetic"}

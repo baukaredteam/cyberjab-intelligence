@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:08:00Z","user":"svc_synthetic","database":"appdb","statement":"SELECT 1","duration_ms":12,"success":true,"client_addr":"10.90.10.21"}
+{"timestamp":"2026-12-01T10:09:00Z","user":"svc_synthetic","database":"appdb","statement":"CREATE TABLE synthetic_probe(id integer)","duration_ms":44,"success":true,"client_addr":"10.90.10.21"}

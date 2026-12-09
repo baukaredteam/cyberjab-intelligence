@@ -1,0 +1,2 @@
+{"EventID":4624,"Channel":"Security","Computer":"win-a.synthetic.local","TargetUserName":"svc_synthetic","IpAddress":"10.10.20.11","LogonType":3,"TimeCreated":"2026-12-01T10:00:00Z"}
+{"EventID":4688,"Channel":"Security","Computer":"win-a.synthetic.local","SubjectUserName":"svc_synthetic","NewProcessName":"C:\\Windows\\System32\\cmd.exe","ProcessId":4242,"TimeCreated":"2026-12-01T10:01:00Z"}

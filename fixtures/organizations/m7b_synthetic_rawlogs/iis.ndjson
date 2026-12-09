@@ -1,0 +1,2 @@
+{"date":"2026-12-01","time":"10:12:00","s-ip":"10.110.12.31","cs-method":"GET","cs-uri-stem":"/synthetic/index.html","sc-status":200,"cs-host":"portal.synthetic.local","cs(User-Agent)":"synthetic-agent/1.0","time-taken":14}
+{"date":"2026-12-01","time":"10:13:00","s-ip":"10.110.12.31","cs-method":"POST","cs-uri-stem":"/synthetic/api/login","sc-status":401,"cs-host":"portal.synthetic.local","cs(User-Agent)":"synthetic-agent/1.0","time-taken":22}

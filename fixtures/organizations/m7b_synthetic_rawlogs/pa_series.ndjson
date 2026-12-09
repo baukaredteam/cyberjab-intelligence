@@ -1,0 +1,2 @@
+{"receive_time":"2026-12-01 10:02:00","serial":"PA-SYNTH-01","type":"TRAFFIC","subtype":"end","src":"10.30.40.51","dst":"10.60.70.81","sport":49152,"dport":443,"proto":"tcp","app":"ssl","action":"allow","rule":"Allow-Web","bytes":2048,"sessions":1}
+{"receive_time":"2026-12-01 10:03:00","serial":"PA-SYNTH-01","type":"THREAT","subtype":"vulnerability","src":"10.30.40.52","dst":"10.60.70.82","sport":49153,"dport":80,"proto":"tcp","threatid":"90001","severity":"high","action":"alert","rule":"Block-Web"}

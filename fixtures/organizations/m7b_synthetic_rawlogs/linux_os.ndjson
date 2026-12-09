@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:04:00Z","host":"linux-synthetic-01","program":"sshd","pid":2201,"message":"Accepted publickey for svc_synthetic from 10.70.80.91 port 40122 ssh2","user":"svc_synthetic","srcip":"10.70.80.91"}
+{"timestamp":"2026-12-01T10:05:00Z","host":"linux-synthetic-01","program":"sudo","pid":2202,"message":"session opened for user root","user":"svc_synthetic","command":"/usr/bin/id"}
