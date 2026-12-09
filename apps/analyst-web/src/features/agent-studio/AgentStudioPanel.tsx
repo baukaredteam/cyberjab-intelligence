@@ -28,7 +28,7 @@ const ROLE_LABELS: Record<DefinitionIn["role"], string> = {
   hunt_planner: "Планировщик охоты",
 };
 
-/** A line-level summary; the UI never shows a provider name or model rollout. */
+/** Counts only: the UI never shows a provider name or model rollout. */
 export function summarizeVersionDiff(
   previous: string,
   next: string,

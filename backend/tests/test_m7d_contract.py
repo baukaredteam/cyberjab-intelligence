@@ -1,10 +1,5 @@
-"""M7-D join contract: the three M7 routers enter the analyst snapshot additively.
-
-The join is the only place where the feed, onboarding and agent surfaces meet the
-frozen analyst contract. This test guards four things at once: every M7 path is
-registered exactly once with its human-gate verb, the change is additive for the
-pre-M7 DTOs (no rename, no removal), no operator surface leaks in, and every M7
-DTO keeps ``extra="forbid"``.
+"""M7-D join contract: the feed, onboarding and agent routers join the analyst
+snapshot additively, each path exactly once and behind its human gate.
 """
 
 from __future__ import annotations
