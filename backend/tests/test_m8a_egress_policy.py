@@ -440,35 +440,18 @@ def _create_user(connection: Any, key: str) -> tuple[uuid.UUID, str]:
     return user_id, email
 
 
-def _disable_guards(connection: Any) -> None:
-    for trigger in (
-        "trg_intel_mcp_egress_audit_immutable",
-        "trg_intel_mcp_sources_immutable",
+def _set_guards(connection: Any, *, enable: bool) -> None:
+    action = "ENABLE" if enable else "DISABLE"
+    for table, trigger in (
+        ("intel.mcp_egress_audit", "trg_intel_mcp_egress_audit_immutable"),
+        ("intel.mcp_sources", "trg_intel_mcp_sources_immutable"),
     ):
-        table = (
-            "intel.mcp_egress_audit"
-            if "egress_audit" in trigger
-            else "intel.mcp_sources"
-        )
-        connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER {trigger}"))
-
-
-def _enable_guards(connection: Any) -> None:
-    for trigger in (
-        "trg_intel_mcp_egress_audit_immutable",
-        "trg_intel_mcp_sources_immutable",
-    ):
-        table = (
-            "intel.mcp_egress_audit"
-            if "egress_audit" in trigger
-            else "intel.mcp_sources"
-        )
-        connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}"))
+        connection.execute(text(f"ALTER TABLE {table} {action} TRIGGER {trigger}"))
 
 
 def _reset_work(engine: Engine) -> None:
     with engine.begin() as connection:
-        _disable_guards(connection)
+        _set_guards(connection, enable=False)
         connection.execute(
             text("DELETE FROM intel.mcp_egress_audit WHERE customer_id IN (:a, :b)"),
             {"a": ORG_A, "b": ORG_B},
@@ -477,7 +460,7 @@ def _reset_work(engine: Engine) -> None:
             text("DELETE FROM intel.mcp_sources WHERE customer_id IN (:a, :b)"),
             {"a": ORG_A, "b": ORG_B},
         )
-        _enable_guards(connection)
+        _set_guards(connection, enable=True)
 
 
 def _purge(engine: Engine, user_ids: Sequence[uuid.UUID]) -> None:

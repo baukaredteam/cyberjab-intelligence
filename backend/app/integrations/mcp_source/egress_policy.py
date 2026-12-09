@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 
-DESTINATION_ALLOWLIST_DEFAULT: tuple[str, ...] = ()
 # The first (and, until G-3, only) production destination. Pinned host + path.
 THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
 MAX_DESTINATION_ALLOWLIST = 16
@@ -292,7 +291,6 @@ def select_tool(tool_allowlist: Sequence[str], requested: str | None = None) -> 
 
 
 __all__ = [
-    "DESTINATION_ALLOWLIST_DEFAULT",
     "MAX_DESTINATION_ALLOWLIST",
     "MAX_QUERY_CHARS",
     "MAX_QUERY_TERMS",

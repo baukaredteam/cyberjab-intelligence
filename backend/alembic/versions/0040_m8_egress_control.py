@@ -33,15 +33,15 @@ AUTHORIZED_AUDIT = "intel.authorized_egress_audit(text, uuid[])"
 AUTHORIZED_POLICY = "intel.authorized_egress_policy(text, uuid[])"
 FUNCTIONS = (AUTHORIZED_AUDIT, AUTHORIZED_POLICY)
 
-EGRESS_COLUMNS = (
-    "egress_enabled",
-    "destination_allowlist",
-    "query_profile_ref",
-    "max_attempts",
-    "timeout_ms",
-    "rate_per_minute",
-    "max_concurrency",
-)
+EGRESS_COLUMNS = {
+    "egress_enabled": "boolean NOT NULL DEFAULT false",
+    "destination_allowlist": "text[] NOT NULL DEFAULT ARRAY[]::text[]",
+    "query_profile_ref": "text NOT NULL DEFAULT ''",
+    "max_attempts": "smallint NOT NULL DEFAULT 1",
+    "timeout_ms": "integer NOT NULL DEFAULT 5000",
+    "rate_per_minute": "integer NOT NULL DEFAULT 6",
+    "max_concurrency": "smallint NOT NULL DEFAULT 1",
+}
 
 EGRESS_STATUSES = ("ATTEMPTED", "SENT", "OK", "DENIED", "FAILED", "KILLED")
 TLP_DECISIONS = ("STORED", "REJECTED", "UNKNOWN")
@@ -49,15 +49,7 @@ MAX_AUDIT_PAYLOAD_BYTES = 4096
 
 
 def _columns() -> None:
-    for name, definition in (
-        ("egress_enabled", "boolean NOT NULL DEFAULT false"),
-        ("destination_allowlist", "text[] NOT NULL DEFAULT ARRAY[]::text[]"),
-        ("query_profile_ref", "text NOT NULL DEFAULT ''"),
-        ("max_attempts", "smallint NOT NULL DEFAULT 1"),
-        ("timeout_ms", "integer NOT NULL DEFAULT 5000"),
-        ("rate_per_minute", "integer NOT NULL DEFAULT 6"),
-        ("max_concurrency", "smallint NOT NULL DEFAULT 1"),
-    ):
+    for name, definition in EGRESS_COLUMNS.items():
         op.execute(f"ALTER TABLE {MCP_SOURCES} ADD COLUMN {name} {definition}")
 
     for name, expression in (
