@@ -1,0 +1,15 @@
+# Synthetic ADEF declaration that uses a YAML anchor/alias node.
+# The parser must refuse it: `fields[].aliases` (a synonym list) is allowed,
+# a YAML alias node is not.
+version: 1
+sources:
+  - name: endpoint-telemetry
+    scope: edr-endpoint
+    fields: [process_name]
+fields:
+  - name: process_name
+    type: text
+    aliases: &process_names [image, executable]
+  - name: parent_process_name
+    type: text
+    aliases: *process_names

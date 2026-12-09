@@ -1,0 +1,13 @@
+# Synthetic ADEF declaration with a duplicate root key.
+# The bounded loader must refuse the duplicate before any declaration is built.
+version: 1
+version: 1
+sources:
+  - name: endpoint-telemetry
+    scope: edr-endpoint
+    fields: [process_name]
+fields:
+  - name: process_name
+    type: text
+    aliases: []
+    values: []

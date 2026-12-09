@@ -1,0 +1,32 @@
+# Synthetic ADEF environment declaration for the M6-R4 declaration parser.
+# Not a real customer environment and never connected to a live source.
+version: 1
+provenance: declared
+sources:
+  - name: endpoint-telemetry
+    scope: edr-endpoint
+    fields: [process_name, parent_process_name, command_line]
+  - name: identity-events
+    scope: identity-provider
+    fields: [user_name, source_ip]
+fields:
+  - name: process_name
+    type: text
+    aliases: [image, executable]
+    values: []
+  - name: parent_process_name
+    type: text
+    aliases: [parent_image]
+    values: []
+  - name: command_line
+    type: text
+    aliases: [cmdline]
+    values: []
+  - name: user_name
+    type: text
+    aliases: [account_name]
+    values: []
+  - name: source_ip
+    type: text
+    aliases: [ip_address]
+    values: []
