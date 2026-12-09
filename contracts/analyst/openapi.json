@@ -1527,7 +1527,7 @@
           },
           "source_refs": {
             "items": {
-              "$ref": "#/components/schemas/app__interfaces__analyst_api__analysis_schemas__SourceRefOut"
+              "$ref": "#/components/schemas/SourceRefOut"
             },
             "title": "Source Refs",
             "type": "array"
@@ -2883,7 +2883,7 @@
           },
           "sourceRefs": {
             "items": {
-              "$ref": "#/components/schemas/app__interfaces__analyst_api__memory_routes__SourceRefOut"
+              "$ref": "#/components/schemas/MemorySourceRefOut"
             },
             "title": "Sourcerefs",
             "type": "array"
@@ -2941,6 +2941,31 @@
           "unknownFactors"
         ],
         "title": "MemoryRecordOut",
+        "type": "object"
+      },
+      "MemorySourceRefOut": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "revisionId": {
+            "format": "uuid",
+            "title": "Revisionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "revisionId",
+          "digest"
+        ],
+        "title": "MemorySourceRefOut",
         "type": "object"
       },
       "ObservationOut": {
@@ -3436,7 +3461,7 @@
           },
           "source_refs": {
             "items": {
-              "$ref": "#/components/schemas/app__interfaces__analyst_api__analysis_schemas__SourceRefOut"
+              "$ref": "#/components/schemas/SourceRefOut"
             },
             "title": "Source Refs",
             "type": "array"
@@ -4103,7 +4128,7 @@
           },
           "source_refs": {
             "items": {
-              "$ref": "#/components/schemas/app__modules__search__models__SourceRefOut"
+              "$ref": "#/components/schemas/SearchSourceRefOut"
             },
             "title": "Source Refs",
             "type": "array"
@@ -4201,6 +4226,32 @@
         "title": "SearchRequest",
         "type": "object"
       },
+      "SearchSourceRefOut": {
+        "additionalProperties": false,
+        "description": "Opaque lineage pointer; never a provider name or transport id.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "revision_id",
+          "digest"
+        ],
+        "title": "SearchSourceRefOut",
+        "type": "object"
+      },
       "SourceRefIn": {
         "additionalProperties": false,
         "properties": {
@@ -4230,6 +4281,36 @@
           "digest"
         ],
         "title": "SourceRefIn",
+        "type": "object"
+      },
+      "SourceRefOut": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "entity": {
+            "enum": [
+              "report",
+              "profile",
+              "match",
+              "hypothesis"
+            ],
+            "title": "Entity",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "revision_id",
+          "digest"
+        ],
+        "title": "SourceRefOut",
         "type": "object"
       },
       "StartAnalysisRequest": {
@@ -4377,87 +4458,6 @@
           "rationale"
         ],
         "title": "ValidationOutcomeRequest",
-        "type": "object"
-      },
-      "app__interfaces__analyst_api__analysis_schemas__SourceRefOut": {
-        "additionalProperties": false,
-        "properties": {
-          "digest": {
-            "title": "Digest",
-            "type": "string"
-          },
-          "entity": {
-            "enum": [
-              "report",
-              "profile",
-              "match",
-              "hypothesis"
-            ],
-            "title": "Entity",
-            "type": "string"
-          },
-          "revision_id": {
-            "title": "Revision Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "entity",
-          "revision_id",
-          "digest"
-        ],
-        "title": "SourceRefOut",
-        "type": "object"
-      },
-      "app__interfaces__analyst_api__memory_routes__SourceRefOut": {
-        "additionalProperties": false,
-        "properties": {
-          "digest": {
-            "title": "Digest",
-            "type": "string"
-          },
-          "entity": {
-            "title": "Entity",
-            "type": "string"
-          },
-          "revisionId": {
-            "format": "uuid",
-            "title": "Revisionid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "entity",
-          "revisionId",
-          "digest"
-        ],
-        "title": "SourceRefOut",
-        "type": "object"
-      },
-      "app__modules__search__models__SourceRefOut": {
-        "additionalProperties": false,
-        "description": "Opaque lineage pointer; never a provider name or transport id.",
-        "properties": {
-          "digest": {
-            "title": "Digest",
-            "type": "string"
-          },
-          "entity": {
-            "title": "Entity",
-            "type": "string"
-          },
-          "revision_id": {
-            "format": "uuid",
-            "title": "Revision Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "entity",
-          "revision_id",
-          "digest"
-        ],
-        "title": "SourceRefOut",
         "type": "object"
       }
     }

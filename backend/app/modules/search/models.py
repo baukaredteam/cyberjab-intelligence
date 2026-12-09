@@ -41,7 +41,7 @@ class SearchRequest(BaseModel):
     scope_key: uuid.UUID | None = Field(default=None, alias="scopeKey")
 
 
-class SourceRefOut(BaseModel):
+class SearchSourceRefOut(BaseModel):
     """Opaque lineage pointer; never a provider name or transport id."""
 
     model_config = ConfigDict(extra="forbid")
@@ -63,7 +63,7 @@ class SearchHit(BaseModel):
     title: str
     snippet: str
     position: int
-    source_refs: list[SourceRefOut]
+    source_refs: list[SearchSourceRefOut]
 
 
 class SearchOut(BaseModel):

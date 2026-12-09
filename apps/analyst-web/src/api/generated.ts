@@ -1492,7 +1492,7 @@ export interface components {
              */
             revision_id: string;
             /** Source Refs */
-            source_refs: components["schemas"]["app__interfaces__analyst_api__analysis_schemas__SourceRefOut"][];
+            source_refs: components["schemas"]["SourceRefOut"][];
         };
         /**
          * ExportRequest
@@ -2056,7 +2056,7 @@ export interface components {
             /** Scopekey */
             scopeKey: string;
             /** Sourcerefs */
-            sourceRefs: components["schemas"]["app__interfaces__analyst_api__memory_routes__SourceRefOut"][];
+            sourceRefs: components["schemas"]["MemorySourceRefOut"][];
             /** Statement */
             statement: string;
             /**
@@ -2071,6 +2071,18 @@ export interface components {
             uncertainty: "LOW" | "MODERATE" | "HIGH";
             /** Unknownfactors */
             unknownFactors: string[];
+        };
+        /** MemorySourceRefOut */
+        MemorySourceRefOut: {
+            /** Digest */
+            digest: string;
+            /** Entity */
+            entity: string;
+            /**
+             * Revisionid
+             * Format: uuid
+             */
+            revisionId: string;
         };
         /** ObservationOut */
         ObservationOut: {
@@ -2285,7 +2297,7 @@ export interface components {
             /** Revision No */
             revision_no: number;
             /** Source Refs */
-            source_refs: components["schemas"]["app__interfaces__analyst_api__analysis_schemas__SourceRefOut"][];
+            source_refs: components["schemas"]["SourceRefOut"][];
             /** Title */
             title: string;
         };
@@ -2561,7 +2573,7 @@ export interface components {
             /** Snippet */
             snippet: string;
             /** Source Refs */
-            source_refs: components["schemas"]["app__modules__search__models__SourceRefOut"][];
+            source_refs: components["schemas"]["SearchSourceRefOut"][];
             /** Title */
             title: string;
         };
@@ -2599,6 +2611,21 @@ export interface components {
             /** Scopekey */
             scopeKey?: string | null;
         };
+        /**
+         * SearchSourceRefOut
+         * @description Opaque lineage pointer; never a provider name or transport id.
+         */
+        SearchSourceRefOut: {
+            /** Digest */
+            digest: string;
+            /** Entity */
+            entity: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+        };
         /** SourceRefIn */
         SourceRefIn: {
             /** Digest */
@@ -2613,6 +2640,18 @@ export interface components {
              * Format: uuid
              */
             revisionId: string;
+        };
+        /** SourceRefOut */
+        SourceRefOut: {
+            /** Digest */
+            digest: string;
+            /**
+             * Entity
+             * @enum {string}
+             */
+            entity: "report" | "profile" | "match" | "hypothesis";
+            /** Revision Id */
+            revision_id: string;
         };
         /** StartAnalysisRequest */
         StartAnalysisRequest: {
@@ -2664,45 +2703,6 @@ export interface components {
             outcome: "OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE";
             /** Rationale */
             rationale: string;
-        };
-        /** SourceRefOut */
-        app__interfaces__analyst_api__analysis_schemas__SourceRefOut: {
-            /** Digest */
-            digest: string;
-            /**
-             * Entity
-             * @enum {string}
-             */
-            entity: "report" | "profile" | "match" | "hypothesis";
-            /** Revision Id */
-            revision_id: string;
-        };
-        /** SourceRefOut */
-        app__interfaces__analyst_api__memory_routes__SourceRefOut: {
-            /** Digest */
-            digest: string;
-            /** Entity */
-            entity: string;
-            /**
-             * Revisionid
-             * Format: uuid
-             */
-            revisionId: string;
-        };
-        /**
-         * SourceRefOut
-         * @description Opaque lineage pointer; never a provider name or transport id.
-         */
-        app__modules__search__models__SourceRefOut: {
-            /** Digest */
-            digest: string;
-            /** Entity */
-            entity: string;
-            /**
-             * Revision Id
-             * Format: uuid
-             */
-            revision_id: string;
         };
     };
     responses: never;

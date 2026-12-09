@@ -83,7 +83,7 @@ class MemoryProposalIn(BaseModel):
     links: list[LinkIn] = Field(default_factory=list, max_length=20)
 
 
-class SourceRefOut(BaseModel):
+class MemorySourceRefOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     entity: str
@@ -115,7 +115,7 @@ class MemoryRecordOut(BaseModel):
     statement: str
     uncertainty: Uncertainty
     rationale: str
-    sourceRefs: list[SourceRefOut]
+    sourceRefs: list[MemorySourceRefOut]
     links: list[LinkOut]
     occurredAt: datetime
     retentionUntil: datetime
@@ -171,7 +171,7 @@ def _out(view: memory_service.RecordView) -> MemoryRecordOut:
         uncertainty=cast(Uncertainty, view.uncertainty),
         rationale=view.rationale,
         sourceRefs=[
-            SourceRefOut(
+            MemorySourceRefOut(
                 entity=source.entity,
                 revisionId=source.revision_id,
                 digest=source.digest,

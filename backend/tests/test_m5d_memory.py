@@ -100,6 +100,8 @@ def _source_ref(engine: Engine) -> tuple[str, int]:
                 "FROM intelligence.source_refs sr "
                 "JOIN intelligence.report_revisions rr "
                 "ON rr.id = sr.report_revision_id "
+                "JOIN intelligence.reports r ON r.id = rr.report_id "
+                "WHERE r.source_key NOT LIKE 'mock-intake:%' "
                 "ORDER BY sr.id LIMIT 1"
             )
         ).first()

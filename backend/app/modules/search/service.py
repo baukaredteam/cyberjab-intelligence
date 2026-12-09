@@ -66,19 +66,19 @@ def _clean_query(value: str) -> str:
     return cleaned
 
 
-def _source_refs(raw: str) -> list[models.SourceRefOut]:
+def _source_refs(raw: str) -> list[models.SearchSourceRefOut]:
     """Parse the opaque lineage array; a malformed entry is not fabricated."""
     parsed = cast(object, json.loads(raw))
     if not isinstance(parsed, list):
         return []
-    refs: list[models.SourceRefOut] = []
+    refs: list[models.SearchSourceRefOut] = []
     for item in parsed:
         if not isinstance(item, dict):
             continue
         entry = cast(dict[str, Any], item)
         try:
             refs.append(
-                models.SourceRefOut(
+                models.SearchSourceRefOut(
                     entity=str(entry["entity"]),
                     revision_id=uuid.UUID(str(entry["revision_id"])),
                     digest=str(entry["digest"]),
