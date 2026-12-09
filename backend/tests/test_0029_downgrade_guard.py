@@ -16,7 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
-HEAD_REVISION = "0030"
+HEAD_REVISION = "0031"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -36,7 +36,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    options = ["-c app.allow_m5_release_drop=true"]
+    options = [
+        "-c app.allow_m5_release_drop=true",
+        "-c app.allow_m5_delivery_drop=true",
+    ]
     if waiver:
         options.append("-c app.allow_budget_history_drop=true")
     environment["PGOPTIONS"] = " ".join(options)

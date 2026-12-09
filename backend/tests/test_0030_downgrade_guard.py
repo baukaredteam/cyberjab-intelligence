@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0030"
+HEAD_REVISION = "0031"
 GUARD_HEAD_REVISION = "0029"
 GUARD_MESSAGE = "app.allow_m5_release_drop"
 
@@ -53,8 +53,10 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    options = ["-c app.allow_m5_delivery_drop=true"]
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m5_release_drop=true"
+        options.insert(0, "-c app.allow_m5_release_drop=true")
+    environment["PGOPTIONS"] = " ".join(options)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

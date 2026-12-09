@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { fetchProducts, type Product } from "../api/review";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { DeliveryHistory } from "../features/products/DeliveryHistory";
 import { ExportPanel } from "../features/products/ExportPanel";
 import { useWorkspace } from "../workspace";
 
@@ -49,6 +50,11 @@ export function ReportsPage() {
               Источники: {product.current_revision.source_refs.map((ref) => ref.entity).join(", ")}
             </small>
             <ExportPanel
+              productId={product.id}
+              revisionId={product.current_revision.id}
+              devEmail={devEmail}
+            />
+            <DeliveryHistory
               productId={product.id}
               revisionId={product.current_revision.id}
               devEmail={devEmail}
