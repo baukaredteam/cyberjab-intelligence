@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0032"
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +88,7 @@ def _version(engine: Engine) -> str:
 def _ensure_guard_revision(engine: Engine) -> None:
     """Stand exactly on 0023 so `downgrade -1` exercises its guard.
 
-    Head is 0029; this steps 0029 -> 0027 with the provider-budget and
+    Head is 0032; this steps 0032 -> 0027 with the provider-budget and
     hypothesis-lifecycle waivers, 0027 -> 0025 with the security waiver, then
     0025 -> 0023 with the explicit budget waiver (the budget tables are recreated
     by the next upgrade), and finally asserts the 0023 guard revision.

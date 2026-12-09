@@ -22,6 +22,7 @@ import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
+import { SearchPanel } from "../features/search/SearchPanel";
 import { useWorkspace } from "../workspace";
 
 type Tab = "overview" | "analysis" | "evidence" | "history";
@@ -740,6 +741,7 @@ export function IntelligencePage() {
   return (
     <div className={`workspace${reportId ? " workspace--with-drawer" : ""}`}>
       <section className="library" aria-label="Библиотека разведки">
+        <SearchPanel context={context} customerId={customerId} />
         <div className="library__toolbar">
           <input
             type="search"

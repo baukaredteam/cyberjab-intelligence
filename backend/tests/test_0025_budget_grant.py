@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0032"
 BASE_REVISION = "0024"
 
 pytestmark = pytest.mark.skipif(

@@ -16,7 +16,8 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0032"
+GUARD_REVISION = "0029"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -126,14 +127,22 @@ def _seed_terminal_ledger(engine: Engine) -> None:
         )
 
 
+def _step_to_guard_revision(engine: Engine) -> None:
+    """Stand on 0029 so `downgrade -1` exercises the 0029 guard itself."""
+    result = _alembic("downgrade", GUARD_REVISION)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == GUARD_REVISION
+
+
 def _assert_guarded(engine: Engine) -> None:
     _ensure_head(engine)
+    _step_to_guard_revision(engine)
     try:
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(engine) == HEAD_REVISION
+        assert _version(engine) == GUARD_REVISION
         assert _table_exists(engine)
 
         waived = _alembic("downgrade", "-1", waiver=True)
