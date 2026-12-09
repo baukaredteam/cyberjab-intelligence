@@ -1,0 +1,13 @@
+TTP:
+- synthetic-ttp-1 [T1059] PowerShell child process started from an office document
+- synthetic-ttp-2 [T1059] Encoded command appears in a process command line
+
+DECLARED FIELDS:
+command_line
+parent_process_name
+process_name
+source_ip
+user_name
+
+DISCRIMINATOR:
+process_name is powershell.exe followed by an encoded command

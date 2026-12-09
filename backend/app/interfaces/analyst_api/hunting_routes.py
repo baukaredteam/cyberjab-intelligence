@@ -1,0 +1,153 @@
+"""Thin analyst routes for environment-aware hypothesis generation (M6-R4-C).
+
+The router carries the absolute customer paths but no `/api/analyst/v1` prefix:
+the join ticket registers it on the shared analyst router. Policy, validation,
+dedup, cap and the human gate live in `app.modules.hunting.generator`; these
+handlers only translate HTTP to that service.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.auth import Identity
+from app.core.errors import ErrorEnvelope, ServiceUnavailableError
+from app.core.logging import get_correlation_id
+from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.modules.hunting import generator
+
+router = APIRouter(tags=["hunting"])
+
+RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorEnvelope},
+    403: {"model": ErrorEnvelope},
+    404: {"model": ErrorEnvelope},
+    409: {"model": ErrorEnvelope},
+    422: {"model": ErrorEnvelope},
+    500: {"model": ErrorEnvelope},
+    503: {"model": ErrorEnvelope},
+}
+
+
+def get_environment_port(request: Request) -> generator.EnvironmentResultPort:
+    """The frozen M6-R4-B port, wired by the join; absent means unavailable."""
+    port = getattr(request.app.state, "environment_port", None)
+    if port is None:
+        raise ServiceUnavailableError("Environment check is not configured")
+    return cast(generator.EnvironmentResultPort, port)
+
+
+EnvironmentPortDep = Annotated[
+    generator.EnvironmentResultPort, Depends(get_environment_port)
+]
+
+
+def _record_self_review_denial(
+    request: Request,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+) -> None:
+    """Persist the denial on its own connection; the request transaction rolls back."""
+    engine = request.app.state.denial_engine
+    if engine is None:
+        return
+    with Session(engine) as denial, denial.begin():
+        denial.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(customer_id)},
+        )
+        denial.execute(
+            text(
+                "INSERT INTO governance.audit_events "
+                "(id, actor_id, action, object_type, object_id, customer_id, "
+                "correlation_id, payload) VALUES "
+                "(:id, :actor_id, :action, 'hypothesis_proposal', :object_id, "
+                ":customer_id, :correlation_id, CAST(:payload AS jsonb))"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "actor_id": identity.user_id,
+                "action": generator.DENIED_ACTION,
+                "object_id": proposal_id,
+                "customer_id": customer_id,
+                "correlation_id": get_correlation_id() or "-",
+                "payload": '{"reason": "author_is_reviewer"}',
+            },
+        )
+
+
+@router.post(
+    "/customers/{customer_id}/hypothesis-generations",
+    response_model=generator.GenerationOut,
+    status_code=201,
+    responses=RESPONSES,
+)
+def generate_hypothesis(
+    customer_id: uuid.UUID,
+    body: generator.HypothesisDraftIn,
+    response: Response,
+    identity: IdentityDep,
+    session: SessionDep,
+    environment: EnvironmentPortDep,
+) -> generator.GenerationOut:
+    outcome = generator.generate(
+        session,
+        identity,
+        customer_id=customer_id,
+        draft=body,
+        environment=environment,
+    )
+    if not outcome.created:
+        response.status_code = 200
+    return generator.GenerationOut(run=outcome.run, proposals=outcome.proposals)
+
+
+@router.get(
+    "/customers/{customer_id}/hypothesis-proposals",
+    response_model=list[generator.HypothesisDraftOut],
+    responses=RESPONSES,
+)
+def list_hypothesis_proposals(
+    customer_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> list[generator.HypothesisDraftOut]:
+    return generator.list_proposals(session, identity, customer_id=customer_id)
+
+
+@router.post(
+    "/customers/{customer_id}/hypothesis-proposals/{proposal_id}/decisions",
+    response_model=generator.DecisionOut,
+    responses=RESPONSES,
+)
+def decide_hypothesis_proposal(
+    customer_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    body: generator.DecisionRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> generator.DecisionOut:
+    try:
+        return generator.decide(
+            session,
+            identity,
+            customer_id=customer_id,
+            proposal_id=proposal_id,
+            request=body,
+        )
+    except generator.SelfReviewDenied:
+        _record_self_review_denial(
+            request,
+            identity,
+            customer_id=customer_id,
+            proposal_id=proposal_id,
+        )
+        raise
