@@ -40,7 +40,7 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     options = ["-c app.allow_m5_release_drop=true", "-c app.allow_m5_delivery_drop=true", "-c app.allow_m5_fts_drop=true", "-c app.allow_m5_memory_drop=true"]
     if waiver:
         options.append("-c app.allow_budget_history_drop=true")
-    environment["PGOPTIONS"] = " .join(options)
+    environment["PGOPTIONS"] = " ".join(options)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
