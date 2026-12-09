@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
+from app.core.db_errors import integrity_error
 from app.core.errors import NotFoundError
 from app.core.policy import require_customer_access
 from app.integrations.mcp_source.config import (
@@ -266,44 +267,51 @@ def create_source(
     require_customer_access(identity, customer_id)
     source_id = uuid.uuid4()
     feed_id = uuid.uuid4()
-    session.execute(
-        text(
-            "INSERT INTO intel.mcp_sources ("
-            "id, customer_id, scope_key, url, auth_mode, auth_secret_ref, "
-            "tool_allowlist, sync_schedule, enabled, source_reliability, status) "
-            "VALUES (:id, :customer_id, :scope_key, :url, :auth_mode, "
-            ":auth_secret_ref, :tool_allowlist, :sync_schedule, :enabled, "
-            ":source_reliability, 'ACTIVE')"
-        ),
-        {
-            "id": source_id,
-            "customer_id": customer_id,
-            "scope_key": scope_key(customer_id),
-            "url": body.url,
-            "auth_mode": body.authMode,
-            "auth_secret_ref": body.authSecretRef,
-            "tool_allowlist": body.toolAllowlist,
-            "sync_schedule": body.syncSchedule,
-            "enabled": body.enabled,
-            "source_reliability": body.sourceReliability,
-        },
-    )
-    session.execute(
-        text(
-            "INSERT INTO intel.feed_sources ("
-            "id, customer_id, scope_key, mcp_source_id, channel_key, "
-            "source_reliability, status) VALUES ("
-            ":id, :customer_id, :scope_key, :mcp_source_id, 'primary', "
-            ":source_reliability, 'ACTIVE')"
-        ),
-        {
-            "id": feed_id,
-            "customer_id": customer_id,
-            "scope_key": scope_key(customer_id),
-            "mcp_source_id": source_id,
-            "source_reliability": body.sourceReliability,
-        },
-    )
+    try:
+        session.execute(
+            text(
+                "INSERT INTO intel.mcp_sources ("
+                "id, customer_id, scope_key, url, auth_mode, auth_secret_ref, "
+                "tool_allowlist, sync_schedule, enabled, source_reliability, status) "
+                "VALUES (:id, :customer_id, :scope_key, :url, :auth_mode, "
+                ":auth_secret_ref, :tool_allowlist, :sync_schedule, :enabled, "
+                ":source_reliability, 'ACTIVE')"
+            ),
+            {
+                "id": source_id,
+                "customer_id": customer_id,
+                "scope_key": scope_key(customer_id),
+                "url": body.url,
+                "auth_mode": body.authMode,
+                "auth_secret_ref": body.authSecretRef,
+                "tool_allowlist": body.toolAllowlist,
+                "sync_schedule": body.syncSchedule,
+                "enabled": body.enabled,
+                "source_reliability": body.sourceReliability,
+            },
+        )
+        session.execute(
+            text(
+                "INSERT INTO intel.feed_sources ("
+                "id, customer_id, scope_key, mcp_source_id, channel_key, "
+                "source_reliability, status) VALUES ("
+                ":id, :customer_id, :scope_key, :mcp_source_id, 'primary', "
+                ":source_reliability, 'ACTIVE')"
+            ),
+            {
+                "id": feed_id,
+                "customer_id": customer_id,
+                "scope_key": scope_key(customer_id),
+                "mcp_source_id": source_id,
+                "source_reliability": body.sourceReliability,
+            },
+        )
+    except IntegrityError as exc:
+        raise integrity_error(
+            exc,
+            conflict="Feed source already exists",
+            missing="Customer not found",
+        ) from exc
     record_audit(
         session,
         actor_id=identity.user_id,
@@ -517,16 +525,30 @@ def _item_out(row: Mapping[str, Any]) -> FeedItemOut:
 
 
 def list_items(
-    session: Session, identity: Identity, *, customer_id: uuid.UUID
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[FeedItemOut]:
+    """One bounded page; the raw JSONB body never arrives for an unbounded set."""
+    bounded = max(1, min(limit, MAX_PAGE))
+    start = max(0, offset)
     rows = session.execute(
         text(
             "SELECT id, customer_id, source_id, external_id, content_digest, raw, "
             "tlp, published_at, fetched_at, report_id "
             "FROM intel.authorized_feed_items("
-            ":scope_key, CAST(:ids AS uuid[])) ORDER BY fetched_at DESC, id"
+            ":scope_key, CAST(:ids AS uuid[])) "
+            "ORDER BY fetched_at DESC, id LIMIT :limit OFFSET :offset"
         ),
-        {"scope_key": scope_key(customer_id), "ids": _ids(identity, customer_id)},
+        {
+            "scope_key": scope_key(customer_id),
+            "ids": _ids(identity, customer_id),
+            "limit": bounded,
+            "offset": start,
+        },
     ).mappings()
     return [_item_out(_row(row)) for row in rows]
 

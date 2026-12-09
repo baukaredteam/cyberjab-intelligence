@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import socket
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -65,7 +66,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HAS_0035 = any((BACKEND_DIR / "alembic" / "versions").glob("0035_*.py"))
-HEAD_REVISION = "0038"
+HEAD_REVISION = "0039"
 
 SOURCE_FILES = (
     "windows_security.ndjson",
@@ -94,6 +95,8 @@ CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-00000007e0a1")
 CUSTOMER_B = uuid.UUID("00000000-0000-4000-8000-00000007e0b1")
 PROPOSER_A = uuid.UUID("00000000-0000-4000-8000-00000007e1a1")
 REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-00000007e2a1")
+REVIEWER_B = uuid.UUID("00000000-0000-4000-8000-00000007e5a1")
+PROPOSER_ANALYST_A = uuid.UUID("00000000-0000-4000-8000-00000007e6a1")
 AGENT_A = uuid.UUID("00000000-0000-4000-8000-00000007e3a1")
 SELF_REVIEW_A = uuid.UUID("00000000-0000-4000-8000-00000007e4a1")
 
@@ -498,6 +501,10 @@ def harness() -> Iterator[dict[str, Any]]:
         _create_user(
             connection, REVIEWER_A, ("REVIEWER", "CUSTOMER_STEWARD"), CUSTOMER_A
         )
+        _create_user(
+            connection, REVIEWER_B, ("REVIEWER", "CUSTOMER_STEWARD"), CUSTOMER_A
+        )
+        _create_user(connection, PROPOSER_ANALYST_A, ("ANALYST",), CUSTOMER_A)
         _create_user(connection, AGENT_A, ("AGENT",), CUSTOMER_A)
         _create_user(
             connection,
@@ -898,3 +905,95 @@ def test_human_reject_appends_no_revisions(harness: dict[str, Any]) -> None:
     assert outcome.status == "REJECTED"
     assert outcome.inventoryRevisionId is None
     assert outcome.declarationRevisionId is None
+
+@db
+def test_a_non_steward_cannot_propose_a_field_suggestion(
+    harness: dict[str, Any],
+) -> None:
+    steward = _identity(PROPOSER_A, ("ANALYST", "CUSTOMER_STEWARD"), (CUSTOMER_A,))
+    analyst = _identity(PROPOSER_ANALYST_A, ("ANALYST",), (CUSTOMER_A,))
+    thread_id, _, upload = _prepare(harness, steward)
+    with (
+        _session(harness["runtime"], CUSTOMER_A, analyst.user_id) as session,
+        pytest.raises(ForbiddenError) as refused,
+    ):
+        analyze_upload(
+            session,
+            analyst,
+            customer_id=CUSTOMER_A,
+            thread_id=thread_id,
+            upload_id=upload.id,
+            request=SuggestionRequest(),
+            port=MockFieldSuggestionPort(),
+        )
+    assert "CUSTOMER_STEWARD" in refused.value.message
+
+
+@db
+def test_two_reviewers_cannot_append_two_decisions(
+    harness: dict[str, Any],
+) -> None:
+    proposer = _identity(PROPOSER_A, ("ANALYST", "CUSTOMER_STEWARD"), (CUSTOMER_A,))
+    thread_id, _, upload = _prepare(harness, proposer)
+    with _session(harness["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        suggestion = analyze_upload(
+            session,
+            proposer,
+            customer_id=CUSTOMER_A,
+            thread_id=thread_id,
+            upload_id=upload.id,
+            request=SuggestionRequest(maskIps=True),
+            port=MockFieldSuggestionPort(),
+        )
+        session.commit()
+
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def reject(user_id: uuid.UUID) -> None:
+        reviewer = _identity(
+            user_id, ("REVIEWER", "CUSTOMER_STEWARD"), (CUSTOMER_A,)
+        )
+        with _session(harness["runtime"], CUSTOMER_A, user_id) as session:
+            try:
+                barrier.wait(timeout=10)
+                decide_suggestion(
+                    session,
+                    reviewer,
+                    customer_id=CUSTOMER_A,
+                    suggestion_id=suggestion.id,
+                    request=RevisionProposalRequest(
+                        suggestionId=suggestion.id,
+                        expectedRevisionId=suggestion.id,
+                        decision="REJECT",
+                        rationale="concurrent reject probe",
+                    ),
+                )
+                session.commit()
+                outcomes.append("ok")
+            except ConflictError:
+                session.rollback()
+                outcomes.append("conflict")
+
+    threads = [
+        threading.Thread(target=reject, args=(REVIEWER_A,)),
+        threading.Thread(target=reject, args=(REVIEWER_B,)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert sorted(outcomes) == ["conflict", "ok"]
+
+    with harness["migrator"].connect() as connection:
+        count = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :customer AND object_type = 'field_suggestion' "
+                "AND object_id = :suggestion "
+                "AND action IN ('FIELD_SUGGESTION_ACCEPTED', "
+                "'FIELD_SUGGESTION_REJECTED')"
+            ),
+            {"customer": CUSTOMER_A, "suggestion": suggestion.id},
+        ).scalar_one()
+    assert count == 1

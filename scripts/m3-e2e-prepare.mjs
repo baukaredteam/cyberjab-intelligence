@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0038), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0039), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0038).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0038";
+// tracks the current branch head (0039).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0039";
 
 const env = {
   ...process.env,

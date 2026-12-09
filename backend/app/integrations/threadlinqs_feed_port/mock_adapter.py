@@ -76,6 +76,10 @@ class MockThreadlinqsFeedPort:
         raw_items = result.get("items")
         if not isinstance(raw_items, list):
             raise FeedAdapterUnavailableError("the list tool returned no items array")
+        if len(raw_items) > bounded:
+            raise FeedAdapterUnavailableError(
+                f"the list tool returned {len(raw_items)} items for a {bounded} limit"
+            )
         items = tuple(
             _normalize(item, str(self._config.config_id))
             for item in raw_items

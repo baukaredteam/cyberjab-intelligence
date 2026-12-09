@@ -7,6 +7,7 @@ any row is written or any adapter is built.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Sequence
 from urllib.parse import urlsplit
@@ -24,6 +25,37 @@ from app.integrations.mcp_source.port import (
 VAULT_PREFIX = "vault://"
 _INTERVAL_RE = re.compile(r"^interval:[1-9][0-9]{0,3}(s|m|h)$")
 _CRON_FIELDS = 5
+# Single-label internal suffixes and the classic metadata names. A public DNS
+# name cannot end in these, so refusing them costs no legitimate source.
+_INTERNAL_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".home.arpa",
+    ".lan",
+    ".corp",
+    ".intranet",
+)
+_NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9.]+)$")
+
+
+def _is_forbidden_host(host: str) -> bool:
+    """Loopback, link-local, private, reserved and internal names are SSRF."""
+    cleaned = host.rstrip(".").lower()
+    if not cleaned:
+        return True
+    if cleaned == "localhost" or cleaned.endswith(_INTERNAL_SUFFIXES):
+        return True
+    try:
+        address = ipaddress.ip_address(cleaned)
+    except ValueError:
+        # Decimal/hex integer forms (`2130706433`, `0x7f000001`) resolve to
+        # loopback in browsers even though ipaddress refuses them.
+        return bool(_NUMERIC_HOST_RE.fullmatch(cleaned))
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return not address.is_global
 
 
 class McpConfigError(ValueError):
@@ -39,6 +71,11 @@ def validate_url(value: str) -> str:
         raise McpConfigError("source url must be an absolute https url")
     if parts.username or parts.password:
         raise McpConfigError("source url must not embed credentials")
+    if _is_forbidden_host(parts.hostname):
+        raise McpConfigError(
+            "source url must not target a loopback, link-local, private or "
+            "internal host"
+        )
     return cleaned
 
 

@@ -26,6 +26,7 @@ from app.core.errors import (
     NotFoundError,
     ValidationError,
 )
+from app.core.locking import lock_decision
 from app.core.policy import require_customer_access, require_role
 from app.modules.agents import guardrails
 from app.modules.agents.guardrails import (
@@ -390,6 +391,12 @@ def decide_definition(
     """Append one human decision under CAS; the immutable row is untouched."""
     _ids(identity, customer_id)
     require_role(identity, "REVIEWER")
+    lock_decision(
+        session,
+        customer_id=customer_id,
+        kind="agent_definition",
+        object_id=definition_id,
+    )
     row = _row(session, customer_id, definition_id, request.expectedVersion)
     if row is None:
         raise NotFoundError("Agent definition not found")

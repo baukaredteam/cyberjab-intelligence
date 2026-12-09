@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0038"
+HEAD_REVISION = "0039"
 GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "app.allow_m4_assessment_drop"
 

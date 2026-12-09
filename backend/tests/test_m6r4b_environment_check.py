@@ -51,7 +51,7 @@ MODULES = Path(__file__).resolve().parents[1] / "app" / "modules" / "hunting"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0038"
+HEAD_REVISION = "0039"
 
 CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-00000006b0a1")
 CUSTOMER_B = uuid.UUID("00000000-0000-4000-8000-00000006b0b1")

@@ -26,18 +26,29 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic import (
+    ValidationError as PydanticValidationError,
+)
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
+from app.core.db_errors import integrity_error
 from app.core.errors import (
     ConflictError,
     ForbiddenError,
     NotFoundError,
     ValidationError,
 )
+from app.core.locking import lock_decision
 from app.core.parsing import MAX_BYTES, BoundedParseError
 from app.core.policy import require_customer_access, require_role
 from app.integrations.field_suggestion_port.port import FieldSuggestionPort
@@ -304,6 +315,12 @@ class OnboardingParseError(BoundedParseError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class StewardRoleRequired(ForbiddenError):
+    """A proposal that can become an inventory revision needs a steward."""
+
+    message = "Only a CUSTOMER_STEWARD can propose a field suggestion"
 
 
 class SuggestedField(BaseModel):
@@ -582,8 +599,14 @@ def build_suggestion(
 ) -> FieldSuggestionSetIn:
     """Turn parsed records into bounded fields; no raw row is ever returned."""
     assert_safe_content({"records": list(parsed.records)})
+    names = parsed.field_names()
+    if len(names) > MAX_FIELDS:
+        raise OnboardingParseError(
+            "FIELD_LIMIT",
+            f"the log has {len(names)} fields; at most {MAX_FIELDS} are allowed",
+        )
     examples_by_name: dict[str, list[str]] = {}
-    for name in parsed.field_names():
+    for name in names:
         examples_by_name[name] = _distinct(
             [record.get(name) for record in parsed.records if record.get(name) is not None]
         )
@@ -672,10 +695,15 @@ def _thread_rows(
 def _thread_row(
     session: Session, customer_ids: Sequence[uuid.UUID], thread_id: uuid.UUID
 ) -> Mapping[str, Any] | None:
-    for row in _thread_rows(session, customer_ids):
-        if cast(uuid.UUID, row["id"]) == thread_id:
-            return row
-    return None
+    row = session.execute(
+        text(
+            "SELECT id, customer_id, title, created_at "
+            "FROM onboarding.authorized_threads(CAST(:ids AS uuid[])) "
+            "WHERE id = :thread"
+        ),
+        {"ids": [str(item) for item in customer_ids], "thread": thread_id},
+    ).mappings().one_or_none()
+    return cast(Mapping[str, Any], row) if row is not None else None
 
 
 def _message_rows(
@@ -696,17 +724,24 @@ def _message_rows(
 def _upload_rows(
     session: Session,
     customer_ids: Sequence[uuid.UUID],
-    thread_id: uuid.UUID | None,
+    thread_id: uuid.UUID,
+    *,
+    message_id: uuid.UUID | None = None,
 ) -> list[Mapping[str, Any]]:
+    """Metadata only: the stored payload never leaves the database for a lookup."""
     result = session.execute(
         text(
             "SELECT id, customer_id, thread_id, message_id, filename, "
-            "content_type, size_bytes, digest, storage_ref, payload, created_at "
-            "FROM onboarding.authorized_uploads("
-            "CAST(:ids AS uuid[]), CAST(:thread AS uuid)) "
+            "content_type, size_bytes, digest, storage_ref, created_at "
+            "FROM onboarding.authorized_upload_meta("
+            "CAST(:ids AS uuid[]), CAST(:thread AS uuid), CAST(:message AS uuid)) "
             "ORDER BY created_at, id"
         ),
-        {"ids": [str(item) for item in customer_ids], "thread": thread_id},
+        {
+            "ids": [str(item) for item in customer_ids],
+            "thread": thread_id,
+            "message": message_id,
+        },
     )
     return [cast(Mapping[str, Any], row) for row in result.mappings().all()]
 
@@ -731,10 +766,20 @@ def _suggestion_rows(
 def _suggestion_row(
     session: Session, customer_ids: Sequence[uuid.UUID], suggestion_id: uuid.UUID
 ) -> Mapping[str, Any] | None:
-    for row in _suggestion_rows(session, customer_ids, None):
-        if cast(uuid.UUID, row["id"]) == suggestion_id:
-            return row
-    return None
+    row = session.execute(
+        text(
+            "SELECT id, customer_id, thread_id, upload_id, source_category, "
+            "product, detected_format, source_digest, suggestion, proposed_by, "
+            "status, rationale, created_at "
+            "FROM onboarding.authorized_suggestion("
+            "CAST(:ids AS uuid[]), CAST(:suggestion AS uuid))"
+        ),
+        {
+            "ids": [str(item) for item in customer_ids],
+            "suggestion": suggestion_id,
+        },
+    ).mappings().one_or_none()
+    return cast(Mapping[str, Any], row) if row is not None else None
 
 
 # --- chat and uploads -------------------------------------------------------
@@ -804,21 +849,27 @@ def append_message(
         raise NotFoundError("Chat thread not found")
     assert_safe_content({"content": body.content})
     message_id = uuid.uuid4()
-    session.execute(
-        text(
-            "INSERT INTO onboarding.chat_messages "
-            "(id, customer_id, thread_id, role, content, created_by) VALUES "
-            "(:id, :customer, :thread, :role, :content, :created_by)"
-        ),
-        {
-            "id": message_id,
-            "customer": customer_id,
-            "thread": thread_id,
-            "role": body.role,
-            "content": body.content,
-            "created_by": identity.user_id,
-        },
-    )
+    try:
+        session.execute(
+            text(
+                "INSERT INTO onboarding.chat_messages "
+                "(id, customer_id, thread_id, role, content, created_by) VALUES "
+                "(:id, :customer, :thread, :role, :content, :created_by)"
+            ),
+            {
+                "id": message_id,
+                "customer": customer_id,
+                "thread": thread_id,
+                "role": body.role,
+                "content": body.content,
+                "created_by": identity.user_id,
+            },
+        )
+    except IntegrityError as exc:
+        raise integrity_error(
+            exc, conflict="The chat message could not be created",
+            missing="Chat thread not found",
+        ) from exc
     for row in _message_rows(session, [customer_id], thread_id):
         if cast(uuid.UUID, row["id"]) == message_id:
             return MessageOut(
@@ -871,9 +922,8 @@ def store_upload(
         for row in _message_rows(session, [customer_id], thread_id)
     ):
         raise NotFoundError("Chat message not found")
-    if any(
-        cast(uuid.UUID, row["message_id"]) == message_id
-        for row in _upload_rows(session, [customer_id], thread_id)
+    if _upload_rows(
+        session, [customer_id], thread_id, message_id=message_id
     ):
         raise ConflictError("This message already has a file")
     data = decode_upload(body)
@@ -932,18 +982,25 @@ def store_upload(
 def _upload_row(
     session: Session, customer_ids: Sequence[uuid.UUID], upload_id: uuid.UUID
 ) -> UploadRow | None:
-    for row in _upload_rows(session, customer_ids, None):
-        if cast(uuid.UUID, row["id"]) == upload_id:
-            return UploadRow(
-                id=upload_id,
-                customer_id=cast(uuid.UUID, row["customer_id"]),
-                thread_id=cast(uuid.UUID, row["thread_id"]),
-                message_id=cast(uuid.UUID, row["message_id"]),
-                filename=str(row["filename"]),
-                digest=str(row["digest"]),
-                payload=bytes(cast(bytes, row["payload"])),
-            )
-    return None
+    row = session.execute(
+        text(
+            "SELECT id, customer_id, thread_id, message_id, filename, digest, "
+            "payload FROM onboarding.authorized_upload("
+            "CAST(:ids AS uuid[]), CAST(:upload AS uuid))"
+        ),
+        {"ids": [str(item) for item in customer_ids], "upload": upload_id},
+    ).mappings().one_or_none()
+    if row is None:
+        return None
+    return UploadRow(
+        id=cast(uuid.UUID, row["id"]),
+        customer_id=cast(uuid.UUID, row["customer_id"]),
+        thread_id=cast(uuid.UUID, row["thread_id"]),
+        message_id=cast(uuid.UUID, row["message_id"]),
+        filename=str(row["filename"]),
+        digest=str(row["digest"]),
+        payload=bytes(cast(bytes, row["payload"])),
+    )
 
 
 def suggest_from_text(
@@ -980,6 +1037,12 @@ def suggest_from_text(
             mask_ips=mask_ips,
             mask_usernames=mask_usernames,
         )
+    except OnboardingParseError as exc:
+        if exc.code == "FIELD_LIMIT":
+            raise ValidationError(str(exc)) from exc
+        raise
+    except PydanticValidationError as exc:
+        raise ValidationError("the field proposal exceeds the bounded schema") from exc
     except BoundedParseError as exc:
         raise OnboardingParseError("UNSAFE_TEXT", str(exc)) from exc
     return proposal, parsed.format, "parser"
@@ -997,6 +1060,11 @@ def analyze_upload(
 ) -> FieldSuggestionOut:
     """Parse a stored upload; call the port only for an unknown format, post-redaction."""
     _require_customer(identity, customer_id)
+    if "CUSTOMER_STEWARD" not in identity.roles:
+        raise StewardRoleRequired(
+            "accepting a field suggestion appends an inventory revision under "
+            "the proposer's authority"
+        )
     upload = _upload_row(session, identity.customer_ids, upload_id)
     if (
         upload is None
@@ -1042,35 +1110,42 @@ def analyze_upload(
         ):
             return _suggestion_out(session, customer_id, existing_row)
     suggestion_id = uuid.uuid4()
-    session.execute(
-        text(
-            "INSERT INTO onboarding.field_suggestions ("
-            "id, customer_id, thread_id, upload_id, source_category, product, "
-            "detected_format, source_digest, suggestion, proposed_by, status, "
-            "rationale, created_by) VALUES ("
-            ":id, :customer, :thread, :upload, :source_category, :product, "
-            ":format, :digest, CAST(:suggestion AS jsonb), :proposed_by, "
-            "'PROPOSED', :rationale, :created_by)"
-        ),
-        {
-            "id": suggestion_id,
-            "customer": customer_id,
-            "thread": thread_id,
-            "upload": upload_id,
-            "source_category": proposal.sourceCategory,
-            "product": proposal.product,
-            "format": detected_format,
-            "digest": source_digest,
-            "suggestion": json.dumps(normalized, sort_keys=True),
-            "proposed_by": proposed_by,
-            "rationale": (
-                "deterministic parser"
-                if proposed_by == "parser"
-                else "mock field-suggestion port after redaction"
+    try:
+        session.execute(
+            text(
+                "INSERT INTO onboarding.field_suggestions ("
+                "id, customer_id, thread_id, upload_id, source_category, product, "
+                "detected_format, source_digest, suggestion, proposed_by, status, "
+                "rationale, created_by) VALUES ("
+                ":id, :customer, :thread, :upload, :source_category, :product, "
+                ":format, :digest, CAST(:suggestion AS jsonb), :proposed_by, "
+                "'PROPOSED', :rationale, :created_by)"
             ),
-            "created_by": identity.user_id,
-        },
-    )
+            {
+                "id": suggestion_id,
+                "customer": customer_id,
+                "thread": thread_id,
+                "upload": upload_id,
+                "source_category": proposal.sourceCategory,
+                "product": proposal.product,
+                "format": detected_format,
+                "digest": source_digest,
+                "suggestion": json.dumps(normalized, sort_keys=True),
+                "proposed_by": proposed_by,
+                "rationale": (
+                    "deterministic parser"
+                    if proposed_by == "parser"
+                    else "mock field-suggestion port after redaction"
+                ),
+                "created_by": identity.user_id,
+            },
+        )
+    except IntegrityError as exc:
+        raise integrity_error(
+            exc,
+            conflict="This upload already has a field suggestion",
+            missing="Uploaded file not found",
+        ) from exc
     record_audit(
         session,
         actor_id=identity.user_id,
@@ -1398,6 +1473,12 @@ def decide_suggestion(
         raise ValidationError("suggestionId does not match the path")
     if request.reviewerId is not None and request.reviewerId != identity.user_id:
         raise ForbiddenError("Reviewer identity does not match the caller")
+    lock_decision(
+        session,
+        customer_id=customer_id,
+        kind="field_suggestion",
+        object_id=suggestion_id,
+    )
     row = _suggestion_row(session, identity.customer_ids, suggestion_id)
     if row is None:
         raise NotFoundError("Field suggestion not found")

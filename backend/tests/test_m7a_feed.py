@@ -7,6 +7,7 @@ the test database URLs are unset.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import socket
@@ -51,7 +52,7 @@ FIXTURES = REPO_ROOT / "fixtures" / "organizations"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0038"
+HEAD_REVISION = "0039"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000007a0a1")
@@ -627,7 +628,7 @@ def _count(engine: Engine, table: str) -> int:
 
 @db
 def test_migration_head_is_the_current_chain(harness: dict[str, Any]) -> None:
-    assert _version(harness["migrator"]) == "0038"
+    assert _version(harness["migrator"]) == "0039"
 
 
 @db
@@ -882,3 +883,66 @@ def test_feed_ingestion_does_not_change_relevance_digests(api: dict[str, Any]) -
     created = _create_source(api)
     _fetch_via_api(api, created["id"])
     assert snapshot() == before
+
+@db
+def test_a_repeated_feed_source_is_a_409_not_a_500(api: dict[str, Any]) -> None:
+    _create_source(api)
+    response = api["client"].post(
+        f"{BASE}/customers/{ORG_A}/feed-sources",
+        json=_create_source_body(),
+        headers=_headers(api, "analyst"),
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "CONFLICT"
+
+
+@db
+def test_feed_raw_above_64_kib_is_refused_by_the_database(api: dict[str, Any]) -> None:
+    _create_source(api)
+    oversized = base64.b64encode(os.urandom(80_000)).decode("ascii")
+    with api["migrator"].connect() as connection:
+        feed_id = connection.execute(
+            text(
+                "SELECT id FROM intel.feed_sources WHERE customer_id = :customer "
+                "ORDER BY created_at, id LIMIT 1"
+            ),
+            {"customer": ORG_A},
+        ).scalar_one()
+        transaction = connection.get_transaction()
+        with pytest.raises(DBAPIError), connection.begin_nested():
+            connection.execute(
+                text(
+                    "INSERT INTO intel.feed_items ("
+                    "id, customer_id, scope_key, source_id, external_id, "
+                    "content_digest, raw) VALUES ("
+                    ":id, :customer, :scope, :source, :external, :digest, "
+                    "CAST(:raw AS jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "customer": ORG_A,
+                    "scope": "customer:" + str(ORG_A),
+                    "source": feed_id,
+                    "external": "oversized-raw",
+                    "digest": "a" * 64,
+                    "raw": json.dumps({"body": oversized}),
+                },
+            )
+        assert transaction is not None
+        transaction.rollback()
+
+
+@db
+def test_feed_list_is_one_bounded_page(api: dict[str, Any]) -> None:
+    created = _create_source(api)
+    _fetch_via_api(api, created["id"])
+    analyst = _identity(api, "analyst")
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        page = feed_ingestion.list_items(
+            session, analyst, customer_id=ORG_A, limit=1
+        )
+    assert len(page) == 1

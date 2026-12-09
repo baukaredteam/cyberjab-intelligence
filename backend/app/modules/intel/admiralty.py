@@ -19,9 +19,11 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
+from app.core.db_errors import integrity_error
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.core.policy import require_customer_access, require_role
 from app.integrations.admiralty_proposal_port import (
@@ -272,30 +274,35 @@ def propose_ratings(
         )
         if (proposed_by, credibility, rationale) in existing:
             continue
-        with session.begin_nested():
-            session.execute(
-                text(
-                    "INSERT INTO intel.feed_item_ratings ("
-                    "id, customer_id, scope_key, item_id, record_kind, "
-                    "source_reliability, credibility, proposed_by, author_id, "
-                    "rationale, content_digest) "
-                    "VALUES (:id, :customer_id, :scope_key, :item_id, 'PROPOSAL', "
-                    ":source_reliability, :credibility, :proposed_by, :author_id, "
-                    ":rationale, :content_digest)"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "customer_id": customer_id,
-                    "scope_key": scope_key(customer_id),
-                    "item_id": item_id,
-                    "source_reliability": reliability,
-                    "credibility": credibility,
-                    "proposed_by": proposed_by,
-                    "author_id": identity.user_id,
-                    "rationale": rationale,
-                    "content_digest": digest,
-                },
-            )
+        try:
+            with session.begin_nested():
+                session.execute(
+                    text(
+                        "INSERT INTO intel.feed_item_ratings ("
+                        "id, customer_id, scope_key, item_id, record_kind, "
+                        "source_reliability, credibility, proposed_by, author_id, "
+                        "rationale, content_digest) "
+                        "VALUES (:id, :customer_id, :scope_key, :item_id, 'PROPOSAL', "
+                        ":source_reliability, :credibility, :proposed_by, :author_id, "
+                        ":rationale, :content_digest)"
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "customer_id": customer_id,
+                        "scope_key": scope_key(customer_id),
+                        "item_id": item_id,
+                        "source_reliability": reliability,
+                        "credibility": credibility,
+                        "proposed_by": proposed_by,
+                        "author_id": identity.user_id,
+                        "rationale": rationale,
+                        "content_digest": digest,
+                    },
+                )
+        except IntegrityError:
+            # Another proposer appended the same digest between the check and
+            # the insert; the unique index keeps one row and this is a no-op.
+            continue
         record_audit(
             session,
             actor_id=identity.user_id,
@@ -387,32 +394,39 @@ def decide(
             "rationale": rationale,
         }
     )
-    session.execute(
-        text(
-            "INSERT INTO intel.feed_item_ratings ("
-            "id, customer_id, scope_key, item_id, record_kind, proposal_id, "
-            "source_reliability, credibility, proposed_by, author_id, decided_by, "
-            "decision, rationale, content_digest) VALUES ("
-            ":id, :customer_id, :scope_key, :item_id, 'DECISION', :proposal_id, "
-            ":source_reliability, :credibility, :proposed_by, :author_id, "
-            ":decided_by, :decision, :rationale, :content_digest)"
-        ),
-        {
-            "id": decision_id,
-            "customer_id": customer_id,
-            "scope_key": scope_key(customer_id),
-            "item_id": item_id,
-            "proposal_id": proposal_id,
-            "source_reliability": proposal["source_reliability"],
-            "credibility": proposal["credibility"],
-            "proposed_by": proposal["proposed_by"],
-            "author_id": proposal["author_id"],
-            "decided_by": identity.user_id,
-            "decision": semantic,
-            "rationale": rationale[:MAX_RATIONALE],
-            "content_digest": content_digest,
-        },
-    )
+    try:
+        session.execute(
+            text(
+                "INSERT INTO intel.feed_item_ratings ("
+                "id, customer_id, scope_key, item_id, record_kind, proposal_id, "
+                "source_reliability, credibility, proposed_by, author_id, decided_by, "
+                "decision, rationale, content_digest) VALUES ("
+                ":id, :customer_id, :scope_key, :item_id, 'DECISION', :proposal_id, "
+                ":source_reliability, :credibility, :proposed_by, :author_id, "
+                ":decided_by, :decision, :rationale, :content_digest)"
+            ),
+            {
+                "id": decision_id,
+                "customer_id": customer_id,
+                "scope_key": scope_key(customer_id),
+                "item_id": item_id,
+                "proposal_id": proposal_id,
+                "source_reliability": proposal["source_reliability"],
+                "credibility": proposal["credibility"],
+                "proposed_by": proposal["proposed_by"],
+                "author_id": proposal["author_id"],
+                "decided_by": identity.user_id,
+                "decision": semantic,
+                "rationale": rationale[:MAX_RATIONALE],
+                "content_digest": content_digest,
+            },
+        )
+    except IntegrityError as exc:
+        raise integrity_error(
+            exc,
+            conflict="This proposal already has a decision",
+            missing="Admiralty proposal not found",
+        ) from exc
     record_audit(
         session,
         actor_id=identity.user_id,
@@ -459,18 +473,31 @@ def decide(
 
 
 def list_ratings(
-    session: Session, identity: Identity, *, customer_id: uuid.UUID
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[AdmiraltyRatingOut]:
     require_customer_access(identity, customer_id)
+    bounded = max(1, min(limit, 200))
+    start = max(0, offset)
     rows = session.execute(
         text(
             "SELECT id, customer_id, item_id, proposal_id, source_reliability, "
             "credibility, proposed_by, decision, decided_by, rationale, created_at "
             "FROM intel.authorized_feed_ratings("
             ":scope_key, CAST(:ids AS uuid[])) "
-            "WHERE record_kind = 'DECISION' ORDER BY created_at DESC, id"
+            "WHERE record_kind = 'DECISION' "
+            "ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"
         ),
-        {"scope_key": scope_key(customer_id), "ids": list(identity.customer_ids)},
+        {
+            "scope_key": scope_key(customer_id),
+            "ids": list(identity.customer_ids),
+            "limit": bounded,
+            "offset": start,
+        },
     ).mappings()
     return [
         AdmiraltyRatingOut(

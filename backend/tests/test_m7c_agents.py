@@ -13,6 +13,7 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -26,17 +27,20 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.core.config import AppEnv
-from app.core.errors import ForbiddenError, ValidationError
+from app.core.errors import ConflictError, ForbiddenError, ValidationError
 from app.integrations.model_port.mock_adapter import MockModelPort
 from app.integrations.threadlinqs_feed_port.port import FeedItemRef
 from app.interfaces.analyst_api.agent_routes import router as agent_router
 from app.main import create_app
-from app.modules.agents import guardrails
+from app.modules.agents import definitions, guardrails
 from app.modules.agents.definitions import (
     AGENT_ROLES,
     AgentDefinitionIn,
+    DefinitionDecisionRequest,
 )
 from app.modules.agents.executor import (
     AgentPlan,
@@ -62,13 +66,14 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HAS_0036 = any((BACKEND_DIR / "alembic" / "versions").glob("0036_*.py"))
-HEAD_REVISION = "0038"
+HEAD_REVISION = "0039"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000007d0a1")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-00000007d0b1")
 ANALYST_A = uuid.UUID("00000000-0000-4000-8000-00000007d1a1")
 REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-00000007d2a1")
+REVIEWER_B = uuid.UUID("00000000-0000-4000-8000-00000007d4a1")
 SELF_A = uuid.UUID("00000000-0000-4000-8000-00000007d3a1")
 
 db = pytest.mark.skipif(
@@ -556,7 +561,7 @@ def _purge(engine: Engine) -> None:
             {
                 "a": ORG_A,
                 "b": ORG_B,
-                "users": [str(ANALYST_A), str(REVIEWER_A), str(SELF_A)],
+                "users": [str(ANALYST_A), str(REVIEWER_A), str(REVIEWER_B), str(SELF_A)],
             },
         )
         connection.execute(
@@ -564,11 +569,11 @@ def _purge(engine: Engine) -> None:
                 "DELETE FROM identity.user_roles "
                 "WHERE user_id = ANY(CAST(:users AS uuid[]))"
             ),
-            {"users": [str(ANALYST_A), str(REVIEWER_A), str(SELF_A)]},
+            {"users": [str(ANALYST_A), str(REVIEWER_A), str(REVIEWER_B), str(SELF_A)]},
         )
         connection.execute(
             text("DELETE FROM identity.users WHERE id = ANY(CAST(:users AS uuid[]))"),
-            {"users": [str(ANALYST_A), str(REVIEWER_A), str(SELF_A)]},
+            {"users": [str(ANALYST_A), str(REVIEWER_A), str(REVIEWER_B), str(SELF_A)]},
         )
         connection.execute(
             text("DELETE FROM customers.organizations WHERE id IN (:a, :b)"),
@@ -629,6 +634,7 @@ def harness() -> Iterator[dict[str, Any]]:
         )
         _create_user(connection, ANALYST_A, ("ANALYST",), ORG_A)
         _create_user(connection, REVIEWER_A, ("REVIEWER",), ORG_A)
+        _create_user(connection, REVIEWER_B, ("REVIEWER",), ORG_A)
         _create_user(connection, SELF_A, ("ANALYST", "REVIEWER"), ORG_A)
 
     settings = build_settings(
@@ -1063,3 +1069,71 @@ def test_immutable_rows_refuse_update_and_delete_for_the_migrator(
             {"id": uuid.UUID(definition["id"])},
         )
     assert getattr(delete_error.value.orig, "sqlstate", "") == "42501"
+
+@db
+def test_two_reviewers_cannot_append_two_definition_decisions(
+    api: dict[str, Any],
+) -> None:
+    created = _create_definition(api)
+    definition_id = uuid.UUID(created["id"])
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def reject(user_id: uuid.UUID) -> None:
+        reviewer = Identity(
+            user_id=user_id,
+            email=f"m7c-{user_id.hex[-8:]}@test.local",
+            display_name="M7-C synthetic reviewer",
+            roles=("REVIEWER",),
+            customer_ids=(ORG_A,),
+        )
+        with Session(api["runtime"]) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(ORG_A)},
+            )
+            session.execute(
+                text("SELECT set_config('app.user_id', :user, true)"),
+                {"user": str(user_id)},
+            )
+            try:
+                barrier.wait(timeout=10)
+                definitions.decide_definition(
+                    session,
+                    reviewer,
+                    customer_id=ORG_A,
+                    definition_id=definition_id,
+                    request=DefinitionDecisionRequest(
+                        expectedVersion=1,
+                        decision="REJECT",
+                        rationale="concurrent reject probe",
+                    ),
+                )
+                session.commit()
+                outcomes.append("ok")
+            except ConflictError:
+                session.rollback()
+                outcomes.append("conflict")
+
+    threads = [
+        threading.Thread(target=reject, args=(REVIEWER_A,)),
+        threading.Thread(target=reject, args=(REVIEWER_B,)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert sorted(outcomes) == ["conflict", "ok"]
+
+    with api["migrator"].connect() as connection:
+        count = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :customer AND object_type = 'agent_definition' "
+                "AND object_id = :definition "
+                "AND action IN ('AGENT_DEFINITION_APPROVED', "
+                "'AGENT_DEFINITION_REJECTED')"
+            ),
+            {"customer": ORG_A, "definition": definition_id},
+        ).scalar_one()
+    assert count == 1

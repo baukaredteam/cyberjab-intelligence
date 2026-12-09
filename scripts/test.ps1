@@ -53,7 +53,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
 
         # The M4/M5/M6/M7 SQL probes are part of the gate, not an optional
-        # extra: they prove the 0027-0038 storage boundaries that pytest
+        # extra: they prove the 0027-0039 storage boundaries that pytest
         # exercises through the service layer. Each probe raises and exits 3 on
         # failure.
         $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
@@ -62,7 +62,7 @@ try {
                 Sort-Object FullName -Descending | Select-Object -First 1
             if ($candidate) { $psql = $candidate.FullName }
         }
-        if (-not $psql) { throw 'psql was not found; the 0027-0038 SQL probes cannot run.' }
+        if (-not $psql) { throw 'psql was not found; the 0027-0039 SQL probes cannot run.' }
 
         $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
         $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
