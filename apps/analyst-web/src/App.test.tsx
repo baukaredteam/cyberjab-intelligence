@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import { App, NAV_ITEMS } from "./App";
 import { WorkspaceProvider } from "./workspace";
 
-function renderShell(): string {
+function renderShell(entry = "/intelligence"): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/intelligence"]}>
+      <MemoryRouter initialEntries={[entry]}>
         <WorkspaceProvider>
           <App />
         </WorkspaceProvider>
@@ -20,13 +20,13 @@ function renderShell(): string {
 }
 
 describe("App shell", () => {
-  it("shows all seven reference navigation items and marks the non-M1 ones", () => {
+  it("shows the reference navigation and marks the single non-M7 item", () => {
     const html = renderShell();
-    expect(NAV_ITEMS).toHaveLength(7);
+    expect(NAV_ITEMS).toHaveLength(9);
     for (const item of NAV_ITEMS) {
       expect(html).toContain(item.label);
     }
-    expect(html.match(/nav-badge/g)).toHaveLength(2);
+    expect(html.match(/nav-badge/g)).toHaveLength(1);
   });
 
   it("renders the development identity switcher and the organization selector", () => {
@@ -35,5 +35,13 @@ describe("App shell", () => {
     expect(html).toContain('data-testid="auth-switch-reviewer"');
     expect(html).toContain('data-testid="auth-switch-limited"');
     expect(html).toContain('data-testid="org-selector"');
+  });
+
+  it.each([
+    ["/feed", "feed-triage-panel"],
+    ["/onboarding", "field-onboarding-panel"],
+    ["/agents", "agent-studio-panel"],
+  ])("mounts the M7 route %s", (entry, testId) => {
+    expect(renderShell(entry)).toContain(`data-testid="${testId}"`);
   });
 });

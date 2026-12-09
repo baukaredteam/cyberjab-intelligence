@@ -1,6 +1,9 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
+import { FieldOnboardingPanel } from "./features/customers/FieldOnboardingPanel";
+import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
+import { AgentStudioPage } from "./pages/AgentStudioPage";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
@@ -14,15 +17,17 @@ type NavItem = {
   readonly inM1: boolean;
 };
 
-/** Seven navigation items of the approved reference; non-M1 items are visible but disabled. */
+/** Navigation of the approved reference; only "Обзор работы" stays out of M7. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Разведка", path: "/intelligence", inM1: true },
+  { label: "Лента фидов", path: "/feed", inM1: true },
   { label: "Гипотезы", path: "/hypotheses", inM1: true },
   { label: "На ревью", path: "/reviews", inM1: true },
   { label: "Организации", path: "/organizations", inM1: true },
+  { label: "Онбординг логов", path: "/onboarding", inM1: true },
   { label: "Отчёты", path: "/reports", inM1: true },
   { label: "Обзор работы", path: "/ops", inM1: false },
-  { label: "AI Studio", path: "/ai", inM1: false },
+  { label: "Agent Studio", path: "/agents", inM1: true },
 ];
 
 function Sidebar() {
@@ -116,6 +121,9 @@ export function App() {
           <Route path="/" element={<Navigate to="/intelligence" replace />} />
           <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/intelligence/:reportId" element={<IntelligencePage />} />
+          <Route path="/feed" element={<FeedTriagePanel />} />
+          <Route path="/onboarding" element={<FieldOnboardingPanel />} />
+          <Route path="/agents" element={<AgentStudioPage />} />
           <Route path="/organizations" element={<OrganizationsPage />} />
           <Route path="/work" element={<MemoryPage />} />
           <Route path="/reviews" element={<ReviewsPage />} />

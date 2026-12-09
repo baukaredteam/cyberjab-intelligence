@@ -52,16 +52,17 @@ try {
         Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
 
-        # The M4/M5/M6 SQL probes are part of the gate, not an optional extra:
-        # they prove the 0027-0034 storage boundaries that pytest exercises
-        # through the service layer. Each probe raises and exits 3 on failure.
+        # The M4/M5/M6/M7 SQL probes are part of the gate, not an optional
+        # extra: they prove the 0027-0038 storage boundaries that pytest
+        # exercises through the service layer. Each probe raises and exits 3 on
+        # failure.
         $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
         if (-not $psql) {
             $candidate = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin\psql.exe' -ErrorAction SilentlyContinue |
                 Sort-Object FullName -Descending | Select-Object -First 1
             if ($candidate) { $psql = $candidate.FullName }
         }
-        if (-not $psql) { throw 'psql was not found; the 0027-0034 SQL probes cannot run.' }
+        if (-not $psql) { throw 'psql was not found; the 0027-0038 SQL probes cannot run.' }
 
         $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
         $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
@@ -94,7 +95,16 @@ try {
             @{ Url = $migratorUrl; File = '0033_memory_cleanup.sql' },
             @{ Url = $migratorUrl; File = '0034_environment_seed.sql' },
             @{ Url = $appUrl; File = '0034_environment_probe.sql' },
-            @{ Url = $migratorUrl; File = '0034_environment_cleanup.sql' }
+            @{ Url = $migratorUrl; File = '0034_environment_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0035_feed_seed.sql' },
+            @{ Url = $appUrl; File = '0035_feed_probe.sql' },
+            @{ Url = $migratorUrl; File = '0035_feed_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0036_onboarding_seed.sql' },
+            @{ Url = $appUrl; File = '0036_onboarding_probe.sql' },
+            @{ Url = $migratorUrl; File = '0036_onboarding_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0037_agent_seed.sql' },
+            @{ Url = $appUrl; File = '0037_agent_probe.sql' },
+            @{ Url = $migratorUrl; File = '0037_agent_cleanup.sql' }
         )
         foreach ($step in $sqlSteps) {
             Invoke-Native -Command $psql -Arguments @($step.Url, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $sqlDir $step.File))

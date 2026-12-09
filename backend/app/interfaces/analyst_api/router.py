@@ -10,15 +10,18 @@ from sqlalchemy import text
 
 from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
+from app.interfaces.analyst_api.agent_routes import router as agent_router
 from app.interfaces.analyst_api.assessment_routes import router as assessment_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.export_routes import router as export_router
+from app.interfaces.analyst_api.feed_routes import router as feed_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
 from app.interfaces.analyst_api.memory_routes import router as memory_router
+from app.interfaces.analyst_api.onboarding_routes import router as onboarding_router
 from app.interfaces.analyst_api.override_routes import router as override_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
 from app.interfaces.analyst_api.profile_import_routes import router as profile_import_router
@@ -45,6 +48,12 @@ router.include_router(assessment_router)
 router.include_router(search_router)
 router.include_router(memory_router)
 router.include_router(hunting_router)
+# M7 join: the three M7 routers carry absolute customer paths and no prefix, so
+# this router applies `/api/analyst/v1` exactly once. They stay additive: no
+# operator path, verb or payload field enters the analyst contract here.
+router.include_router(feed_router)
+router.include_router(onboarding_router)
+router.include_router(agent_router)
 # Export and delivery modules already carry the absolute `/api/analyst/v1`
 # prefix because their slice tests mount them on the app directly. Extending the
 # route table registers them here without applying this router's prefix twice.

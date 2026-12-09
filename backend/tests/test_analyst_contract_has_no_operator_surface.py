@@ -38,6 +38,19 @@ M6_PATHS = {
     "{proposal_id}/decisions",
 }
 
+M7_PATHS = {
+    "/api/analyst/v1/customers/{customer_id}/feed-sources",
+    "/api/analyst/v1/customers/{customer_id}/feed-items",
+    "/api/analyst/v1/customers/{customer_id}/feed-ratings",
+    "/api/analyst/v1/customers/{customer_id}/onboarding/threads",
+    "/api/analyst/v1/customers/{customer_id}/onboarding/suggestions/"
+    "{suggestion_id}/preview",
+    "/api/analyst/v1/customers/{customer_id}/agents/definitions",
+    "/api/analyst/v1/customers/{customer_id}/agents/skills",
+    "/api/analyst/v1/customers/{customer_id}/agents/workers",
+    "/api/analyst/v1/customers/{customer_id}/agents/runs",
+}
+
 OPERATOR_ONLY_PROPERTIES = {
     "dedupe_key",
     "adapter_key",
@@ -81,6 +94,16 @@ def test_m5_routes_are_registered() -> None:
 
 def test_m6_r4_routes_are_registered() -> None:
     assert set(_contract()["paths"]) >= M6_PATHS
+
+
+def test_m7_join_routes_are_registered() -> None:
+    contract = _contract()
+    assert set(contract["paths"]) >= M7_PATHS
+    # The join must not rename an existing DTO: the pre-M7 RatingOut stays put.
+    schemas = contract["components"]["schemas"]
+    assert "RatingOut" in schemas
+    ratings = schemas["ClaimDetail"]["properties"]["ratings"]["items"]["$ref"]
+    assert ratings == "#/components/schemas/RatingOut"
 
 
 def test_rating_review_is_additive_201() -> None:

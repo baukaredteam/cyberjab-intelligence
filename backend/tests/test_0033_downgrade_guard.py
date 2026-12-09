@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "memory history"
-HEAD_REVISION = "0035"
+HEAD_REVISION = "0038"
 GUARD_HEAD_REVISION = "0033"
 
 pytestmark = pytest.mark.skipif(

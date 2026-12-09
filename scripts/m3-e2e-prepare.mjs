@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0034), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0038), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0034).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0034";
+// tracks the current branch head (0038).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0038";
 
 const env = {
   ...process.env,
@@ -35,7 +35,8 @@ const env = {
 // open intake work, 0024 refuses to drop budget history, 0027-0029 refuse to
 // drop assessment, hypothesis-lifecycle and provider-budget history, and
 // 0030-0034 refuse to drop M5 release, delivery, search and memory history or
-// the M6-R4 environment/declaration rows. This is a disposable database and
+// the M6-R4 environment/declaration rows; 0035-0037 refuse to drop the M7 feed,
+// onboarding and agent history. This is a disposable database and
 // its data is truncated first, so all owner waivers are explicit here and
 // nowhere else.
 const migrationEnv = {
@@ -52,6 +53,9 @@ const migrationEnv = {
     "-c app.allow_m5_fts_drop=true",
     "-c app.allow_m5_memory_drop=true",
     "-c app.allow_m6_r4_drop=true",
+    "-c app.allow_m7_a_drop=true",
+    "-c app.allow_m7_b_drop=true",
+    "-c app.allow_m7_c_drop=true",
   ]
     .filter(Boolean)
     .join(" "),

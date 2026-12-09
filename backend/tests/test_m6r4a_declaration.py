@@ -42,7 +42,7 @@ FIXTURES = REPO_ROOT / "fixtures" / "environments"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0035"
+HEAD_REVISION = "0038"
 
 CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-00000006a0a1")
 CUSTOMER_B = uuid.UUID("00000000-0000-4000-8000-00000006a0b1")
@@ -377,8 +377,8 @@ def _sqlstate(error: DBAPIError) -> str | None:
 
 
 @db
-def test_0034_is_the_migration_head(migrated: Engine) -> None:
-    assert _version(migrated) == "0035"
+def test_the_migration_head_is_the_current_chain(migrated: Engine) -> None:
+    assert _version(migrated) == "0038"
 
 
 @db

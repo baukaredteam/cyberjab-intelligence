@@ -206,7 +206,7 @@ def propose_feed_ratings(
 
 @router.post(
     "/customers/{customer_id}/feed-proposals/{proposal_id}/decisions",
-    response_model=admiralty.RatingOut,
+    response_model=admiralty.AdmiraltyRatingOut,
     status_code=201,
     responses=RESPONSES,
 )
@@ -217,7 +217,7 @@ def decide_feed_rating(
     request: Request,
     identity: IdentityDep,
     session: SessionDep,
-) -> admiralty.RatingOut:
+) -> admiralty.AdmiraltyRatingOut:
     try:
         out = admiralty.decide(
             session,
@@ -240,10 +240,10 @@ def decide_feed_rating(
 
 @router.get(
     "/customers/{customer_id}/feed-ratings",
-    response_model=list[admiralty.RatingOut],
+    response_model=list[admiralty.AdmiraltyRatingOut],
     responses=RESPONSES,
 )
 def list_feed_ratings(
     customer_id: uuid.UUID, identity: IdentityDep, session: SessionDep
-) -> list[admiralty.RatingOut]:
+) -> list[admiralty.AdmiraltyRatingOut]:
     return admiralty.list_ratings(session, identity, customer_id=customer_id)

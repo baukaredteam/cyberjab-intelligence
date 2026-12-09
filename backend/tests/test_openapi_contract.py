@@ -49,6 +49,18 @@ M6_R4_JOIN_PATHS = {
     "{proposal_id}/decisions",
 }
 
+M7_JOIN_PATHS = {
+    "/api/analyst/v1/customers/{customer_id}/feed-items",
+    "/api/analyst/v1/customers/{customer_id}/feed-proposals",
+    "/api/analyst/v1/customers/{customer_id}/feed-proposals/"
+    "{proposal_id}/decisions",
+    "/api/analyst/v1/customers/{customer_id}/onboarding/threads",
+    "/api/analyst/v1/customers/{customer_id}/onboarding/suggestions/"
+    "{suggestion_id}/decisions",
+    "/api/analyst/v1/customers/{customer_id}/agents/definitions",
+    "/api/analyst/v1/customers/{customer_id}/agents/runs",
+}
+
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
@@ -119,6 +131,18 @@ def test_m6_r4_join_paths_are_registered_once() -> None:
     ]
     assert set(generation) == {"post"}
     assert "201" in generation["post"]["responses"]
+    assert not any(path.startswith("/api/operator") for path in expected["paths"])
+
+
+def test_m7_join_paths_are_registered_once() -> None:
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert set(expected["paths"]) >= M7_JOIN_PATHS
+    decisions = expected["paths"][
+        "/api/analyst/v1/customers/{customer_id}/feed-proposals/"
+        "{proposal_id}/decisions"
+    ]
+    assert set(decisions) == {"post"}
+    assert "201" in decisions["post"]["responses"]
     assert not any(path.startswith("/api/operator") for path in expected["paths"])
 
 

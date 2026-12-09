@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0035"
+HEAD_REVISION = "0038"
 GUARD_HEAD_REVISION = "0030"
 GUARD_MESSAGE = "app.allow_m5_delivery_drop"
 

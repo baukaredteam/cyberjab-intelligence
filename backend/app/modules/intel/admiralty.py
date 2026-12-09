@@ -85,7 +85,7 @@ class RatingDecisionRequest(BaseModel):
     rationale: str = Field(default="", max_length=MAX_RATIONALE)
 
 
-class RatingOut(BaseModel):
+class AdmiraltyRatingOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: uuid.UUID
@@ -329,7 +329,7 @@ def decide(
     customer_id: uuid.UUID,
     proposal_id: uuid.UUID,
     request: RatingDecisionRequest,
-) -> RatingOut:
+) -> AdmiraltyRatingOut:
     """Append one human decision under CAS; the proposal row stays untouched."""
     require_role(identity, "REVIEWER")
     require_customer_access(identity, customer_id)
@@ -443,7 +443,7 @@ def decide(
             "id": decision_id,
         },
     ).mappings().one()
-    return RatingOut(
+    return AdmiraltyRatingOut(
         id=cast(uuid.UUID, row["id"]),
         customerId=cast(uuid.UUID, row["customer_id"]),
         itemId=cast(uuid.UUID, row["item_id"]),
@@ -460,7 +460,7 @@ def decide(
 
 def list_ratings(
     session: Session, identity: Identity, *, customer_id: uuid.UUID
-) -> list[RatingOut]:
+) -> list[AdmiraltyRatingOut]:
     require_customer_access(identity, customer_id)
     rows = session.execute(
         text(
@@ -473,7 +473,7 @@ def list_ratings(
         {"scope_key": scope_key(customer_id), "ids": list(identity.customer_ids)},
     ).mappings()
     return [
-        RatingOut(
+        AdmiraltyRatingOut(
             id=cast(uuid.UUID, row["id"]),
             customerId=cast(uuid.UUID, row["customer_id"]),
             itemId=cast(uuid.UUID, row["item_id"]),
@@ -497,8 +497,8 @@ __all__ = [
     "REJECTED_ACTION",
     "AdmiraltyProposalIn",
     "AdmiraltyProposalOut",
+    "AdmiraltyRatingOut",
     "RatingDecisionRequest",
-    "RatingOut",
     "SelfReviewDenied",
     "decide",
     "deterministic_credibility",

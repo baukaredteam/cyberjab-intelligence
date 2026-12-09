@@ -15,7 +15,8 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "feed items"
-HEAD_REVISION = "0035"
+HEAD_REVISION = "0038"
+GUARD_HEAD_REVISION = "0035"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000007d0a1")
 SOURCE = uuid.UUID("00000000-0000-4000-8000-00000007d1a1")
@@ -66,6 +67,14 @@ def _ensure_head(engine: Engine) -> None:
         result = _alembic("upgrade", "head")
         assert result.returncode == 0, result.stdout + result.stderr
     assert _version(engine) == HEAD_REVISION
+
+
+def _ensure_guard_revision(engine: Engine) -> None:
+    """Stand on 0035 so `downgrade -1` exercises the 0035 feed guard."""
+    _ensure_head(engine)
+    stepped = _alembic("downgrade", GUARD_HEAD_REVISION)
+    assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(engine) == GUARD_HEAD_REVISION
 
 
 def _table_exists(engine: Engine) -> bool:
@@ -197,14 +206,14 @@ def _reset(engine: Engine) -> None:
 def test_feed_items_block_the_downgrade_until_the_owner_waives(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _seed(migrator_engine)
     try:
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == HEAD_REVISION
+        assert _version(migrator_engine) == GUARD_HEAD_REVISION
         assert _table_exists(migrator_engine)
 
         waived = _alembic("downgrade", "-1", waiver=True)
