@@ -102,7 +102,9 @@ def create_delivery(
         expected_revision_id=body.expected_revision_id,
         note=body.note,
     )
-    return _delivery_out(row)
+    out = _delivery_out(row)
+    session.commit()
+    return out
 
 
 @router.get(

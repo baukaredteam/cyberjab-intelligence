@@ -103,7 +103,9 @@ def commit_profile_import(
         document=body.yaml,
         expected_revision=body.expected_revision,
     )
-    return revision_out(session, state, "profile")
+    out = revision_out(session, state, "profile")
+    session.commit()
+    return out
 
 
 @router.patch(
@@ -127,4 +129,6 @@ def update_profile_content(
         content=body.content,
         expected_revision=body.expected_revision,
     )
-    return revision_out(session, state, "profile")
+    out = revision_out(session, state, "profile")
+    session.commit()
+    return out

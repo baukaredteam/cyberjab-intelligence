@@ -235,6 +235,29 @@ FROM m6.authorized_generation_runs(
   \echo 'FAIL runs: the tenant-B generation run is missing or mis-scoped'
   \set failed true
 \endif
+
+SELECT (count(*) = 1) AS ok
+FROM m6.authorized_declarations(
+  'customer:00000000-0000-4000-8000-0000000340b1',
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS declarations: tenant B sees its own revision under its server scope'
+\else
+  \echo 'FAIL declarations: the tenant-B revision is missing or mis-scoped'
+  \set failed true
+\endif
+
+SELECT (count(*) = 1) AS ok
+FROM m6.authorized_proposals(
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS proposals: tenant B sees its own proposal under its server scope'
+\else
+  \echo 'FAIL proposals: the tenant-B proposal is missing or mis-scoped'
+  \set failed true
+\endif
 ROLLBACK;
 
 \echo '== 0034 writes: append-only, scope and closed vocabularies =='

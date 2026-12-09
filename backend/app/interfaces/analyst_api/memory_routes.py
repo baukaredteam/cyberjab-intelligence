@@ -213,7 +213,9 @@ def create_memory_record(
         _proposal(body),
         denial_engine=denial_engine,
     )
-    return _out(view)
+    out = _out(view)
+    session.commit()
+    return out
 
 
 @router.get(

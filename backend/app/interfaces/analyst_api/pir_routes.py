@@ -78,7 +78,9 @@ def commit_pir(
         content=body.content.model_dump(),
         expected_revision=body.expected_revision,
     )
-    return revision_out(session, state, "pir")
+    out = revision_out(session, state, "pir")
+    session.commit()
+    return out
 
 
 @router.get(

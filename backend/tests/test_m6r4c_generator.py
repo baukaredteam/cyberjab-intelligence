@@ -40,6 +40,7 @@ from app.modules.hunting.generator import (
     HypothesisDraftIn,
     build_prompt,
     content_digest,
+    discriminator_digest,
     normalized_title_words,
     plan_candidates,
 )
@@ -194,6 +195,7 @@ def test_plan_candidates_dedups_caps_and_surfaces_near_duplicates() -> None:
             log_sources=drafts[0].logSources,
             title=drafts[0].title,
         ),
+        discriminator_digest=discriminator_digest(drafts[0].discriminator),
     )
     plan = plan_candidates(drafts, existing=[duplicate])
     assert duplicate.id in plan.duplicate_ids
@@ -206,11 +208,32 @@ def test_plan_candidates_dedups_caps_and_surfaces_near_duplicates() -> None:
         log_sources=("endpoint-telemetry",),
         title_words=frozenset({"encoded", "powershell", "document"}),
         content_digest="f" * 64,
+        discriminator_digest="0" * 64,
     )
     near_draft = HypothesisDraftIn.model_validate(_draft_body())
     near = plan_candidates([near_draft], existing=[near_existing])
     assert near.accepted == (near_draft,)
     assert near.near_duplicate_ids == (near_existing.id,)
+
+
+def test_same_content_with_a_different_discriminator_is_a_conflict() -> None:
+    draft = HypothesisDraftIn.model_validate(_draft_body())
+    stored = ExistingProposal(
+        id=uuid.uuid4(),
+        technique_id=draft.techniqueId,
+        log_sources=tuple(sorted(draft.logSources)),
+        title_words=frozenset(normalized_title_words(draft.title)),
+        content_digest=content_digest(
+            technique_id=draft.techniqueId,
+            log_sources=draft.logSources,
+            title=draft.title,
+        ),
+        discriminator_digest=discriminator_digest("a different discriminator"),
+    )
+    plan = plan_candidates([draft], existing=[stored])
+    assert plan.duplicate_ids == ()
+    assert plan.content_conflict_ids == (stored.id,)
+    assert plan.accepted == ()
 
 
 # --- database harness -------------------------------------------------------
@@ -526,6 +549,35 @@ def test_repeat_digest_returns_the_existing_proposal_and_keeps_one_row(
 
 
 @db
+def test_same_content_with_a_different_discriminator_is_409_not_an_idempotent_200(
+    api: dict[str, Any],
+) -> None:
+    first = _generate(api, _headers(api, "analyst"), _draft_body())
+    assert first.status_code == 201, first.text
+    first_proposal = first.json()["proposals"][0]
+
+    variant = _generate(
+        api,
+        _headers(api, "analyst"),
+        _draft_body(
+            discriminator="process_name is cmd.exe spawned by an office document"
+        ),
+    )
+    assert variant.status_code == 409, variant.text
+    assert "discriminator" in variant.json()["message"]
+    assert _count(
+        api["migrator"],
+        "SELECT count(*) FROM m6.hypothesis_proposals WHERE customer_id = :c",
+        c=ORG_A,
+    ) == 1
+    assert _count(
+        api["migrator"],
+        "SELECT count(*) FROM m6.hypothesis_proposals WHERE id = :p",
+        p=uuid.UUID(first_proposal["id"]),
+    ) == 1
+
+
+@db
 def test_near_duplicate_is_recorded_in_the_run_reason(api: dict[str, Any]) -> None:
     first = _generate(api, _headers(api, "analyst"), _draft_body())
     assert first.status_code == 201, first.text
@@ -755,18 +807,48 @@ def test_twenty_parallel_generations_have_one_winner_and_no_500(
 ) -> None:
     body = _draft_body()
 
-    def run(_: int) -> int:
-        return _generate(api, _headers(api, "analyst"), body).status_code
+    def run(_: int) -> tuple[int, str | None]:
+        response = _generate(api, _headers(api, "analyst"), body)
+        payload = response.json()
+        proposals = payload.get("proposals") or []
+        return response.status_code, (
+            proposals[0]["id"] if proposals else None
+        )
 
     with ThreadPoolExecutor(max_workers=20) as pool:
-        statuses = list(pool.map(run, range(20)))
+        results = list(pool.map(run, range(20)))
+    statuses = [status for status, _ in results]
     assert statuses.count(201) == 1
     # AC-04 idempotency: identical concurrent repeats return 200 with the
     # stored proposal, so only one row is ever written and nothing is a 500.
     assert statuses.count(200) == 19
     assert statuses.count(500) == 0
+    created_id = next(
+        proposal_id
+        for status, proposal_id in results
+        if status == 201
+    )
+    assert created_id is not None
+    assert all(
+        proposal_id == created_id
+        for status, proposal_id in results
+        if status == 200
+    )
     assert _count(
         api["migrator"],
         "SELECT count(*) FROM m6.hypothesis_proposals WHERE customer_id = :c",
         c=ORG_A,
     ) == 1
+    # Every attempt is journalled: one generated run and 19 idempotent replays.
+    assert _count(
+        api["migrator"],
+        "SELECT count(*) FROM m6.generation_runs WHERE customer_id = :c",
+        c=ORG_A,
+    ) == 20
+    assert _count(
+        api["migrator"],
+        "SELECT count(*) FROM m6.generation_runs "
+        "WHERE customer_id = :c AND status = 'generated' "
+        "AND reason LIKE 'idempotent duplicate of %'",
+        c=ORG_A,
+    ) == 19

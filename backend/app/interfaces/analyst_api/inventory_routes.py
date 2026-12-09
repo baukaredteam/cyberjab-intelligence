@@ -98,7 +98,9 @@ def commit_inventory(
         content=body.content.model_dump(mode="json"),
         expected_revision=body.expected_revision,
     )
-    return revision_out(session, state, "inventory")
+    out = revision_out(session, state, "inventory")
+    session.commit()
+    return out
 
 
 @router.get(

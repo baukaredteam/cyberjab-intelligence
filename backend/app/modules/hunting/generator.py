@@ -3,8 +3,10 @@
 A generation run is built from exactly three inputs: the synthetic technique
 context from the mock intelligence port, the fields available in the current
 declaration revision, and a mandatory discriminator. Code, not the model,
-validates the discriminator and the declared log sources, dedups by content,
-caps a run at three proposals and always records a reason.
+validates the discriminator and the declared log sources, treats an exact
+content+discriminator repeat as idempotent while a content repeat under a
+different discriminator is a conflict, caps a run at three proposals and always
+records a reason.
 
 A proposal is written only as `PROPOSED`. A human decision is an append-only
 `governance.audit_events` row and the effective status is derived from it, so an
@@ -188,6 +190,7 @@ class ExistingProposal:
     log_sources: tuple[str, ...]
     title_words: frozenset[str]
     content_digest: str
+    discriminator_digest: str
 
 
 @dataclass(frozen=True)
@@ -195,6 +198,7 @@ class CandidatePlan:
     accepted: tuple[HypothesisDraftIn, ...]
     duplicate_ids: tuple[uuid.UUID, ...]
     near_duplicate_ids: tuple[uuid.UUID, ...]
+    content_conflict_ids: tuple[uuid.UUID, ...]
     batch_duplicates: int
     cap_truncated: int
 
@@ -264,13 +268,21 @@ def plan_candidates(
     *,
     existing: Sequence[ExistingProposal],
 ) -> CandidatePlan:
-    """Dedup by content, surface near-duplicates and cap a run at three."""
+    """Dedup by content, surface near-duplicates and cap a run at three.
+
+    Only an exact content+discriminator repeat is idempotent. The same content
+    under a different discriminator is a conflict, so a stored discriminator is
+    never returned for a request that asked for another one.
+    """
     accepted: list[HypothesisDraftIn] = []
     duplicate_ids: list[uuid.UUID] = []
     near_duplicate_ids: list[uuid.UUID] = []
+    content_conflict_ids: list[uuid.UUID] = []
     batch_duplicates = 0
     cap_truncated = 0
-    known = {proposal.content_digest: proposal for proposal in existing}
+    known: dict[str, list[ExistingProposal]] = {}
+    for proposal in existing:
+        known.setdefault(proposal.content_digest, []).append(proposal)
     seen_batch: set[str] = set()
 
     for draft in drafts:
@@ -279,9 +291,21 @@ def plan_candidates(
             log_sources=draft.logSources,
             title=draft.title,
         )
-        match = known.get(digest)
-        if match is not None:
-            duplicate_ids.append(match.id)
+        discriminator = discriminator_digest(draft.discriminator)
+        matches = known.get(digest, [])
+        exact = next(
+            (
+                proposal
+                for proposal in matches
+                if proposal.discriminator_digest == discriminator
+            ),
+            None,
+        )
+        if exact is not None:
+            duplicate_ids.append(exact.id)
+            continue
+        if matches:
+            content_conflict_ids.append(matches[0].id)
             continue
         if digest in seen_batch:
             batch_duplicates += 1
@@ -300,6 +324,7 @@ def plan_candidates(
         accepted=tuple(accepted),
         duplicate_ids=tuple(duplicate_ids),
         near_duplicate_ids=tuple(near_duplicate_ids),
+        content_conflict_ids=tuple(content_conflict_ids),
         batch_duplicates=batch_duplicates,
         cap_truncated=cap_truncated,
     )
@@ -358,6 +383,7 @@ def _existing(row: Mapping[str, Any]) -> ExistingProposal:
         log_sources=tuple(sorted(sources)),
         title_words=frozenset(normalized_title_words(title)),
         content_digest=str(row["content_digest"]),
+        discriminator_digest=str(row["discriminator_digest"]),
     )
 
 
@@ -595,6 +621,13 @@ def generate(
             if str(row["declaration_digest"]) == declaration.declarationDigest
         ],
     )
+    if plan.content_conflict_ids:
+        # The content key matches but the discriminator differs. Returning the
+        # stored row would hand the caller someone else's discriminator, so the
+        # request stays a conflict instead of an idempotent replay.
+        raise ConflictError(
+            message="Duplicate proposal content under a different discriminator"
+        )
     if plan.duplicate_ids:
         # AC-04: an identical discriminator/content digest is idempotent; the
         # caller gets the stored proposal back with 200 instead of a conflict.

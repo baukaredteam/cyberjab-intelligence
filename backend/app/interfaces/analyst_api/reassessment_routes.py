@@ -72,11 +72,13 @@ def reassess_match(
         expected_revision=body.expected_revision,
     )
     # The effective revision may still be an earlier human decision.
-    return match_detail(
+    out = match_detail(
         session,
         customer_id=match.customer_id,
         report_id=match.report_id,
     )
+    session.commit()
+    return out
 
 
 @router.get(

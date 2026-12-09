@@ -34,6 +34,14 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     503: {"model": ErrorEnvelope},
 }
 
+# A generation can answer 200 without creating a row: an idempotent repeat
+# returns the stored proposal, and BLOCKED_TELEMETRY/failed returns a journalled
+# run with no proposal. Both are part of the contract, not just runtime.
+GENERATE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RESPONSES,
+    200: {"model": generator.GenerationOut},
+}
+
 
 def get_environment_port(
     request: Request,
@@ -106,7 +114,7 @@ def _record_self_review_denial(
     "/customers/{customer_id}/hypothesis-generations",
     response_model=generator.GenerationOut,
     status_code=201,
-    responses=RESPONSES,
+    responses=GENERATE_RESPONSES,
 )
 def generate_hypothesis(
     customer_id: uuid.UUID,
@@ -123,9 +131,11 @@ def generate_hypothesis(
         draft=body,
         environment=environment,
     )
+    out = generator.GenerationOut(run=outcome.run, proposals=outcome.proposals)
+    session.commit()
     if not outcome.created:
         response.status_code = 200
-    return generator.GenerationOut(run=outcome.run, proposals=outcome.proposals)
+    return out
 
 
 @router.get(
@@ -155,7 +165,7 @@ def decide_hypothesis_proposal(
     session: SessionDep,
 ) -> generator.DecisionOut:
     try:
-        return generator.decide(
+        out = generator.decide(
             session,
             identity,
             customer_id=customer_id,
@@ -170,3 +180,5 @@ def decide_hypothesis_proposal(
             proposal_id=proposal_id,
         )
         raise
+    session.commit()
+    return out

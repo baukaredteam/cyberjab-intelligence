@@ -223,7 +223,11 @@ def approve_revision(
         revision_id=body.revision_id,
         rationale=body.rationale,
     )
-    return revision_out(session, state, entity_type)
+    out = revision_out(session, state, entity_type)
+    # Commit before the response body leaves: the client's immediate refetch
+    # must see the approval, not the pre-commit snapshot (M6-R4 e2e race).
+    session.commit()
+    return out
 
 
 @router.post(
@@ -248,7 +252,9 @@ def reject_revision(
         revision_id=body.revision_id,
         rationale=body.rationale,
     )
-    return revision_out(session, state, entity_type)
+    out = revision_out(session, state, entity_type)
+    session.commit()
+    return out
 
 
 @router.post(

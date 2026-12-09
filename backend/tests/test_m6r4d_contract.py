@@ -74,6 +74,9 @@ def test_hunting_routes_are_registered_exactly_once() -> None:
     ]
     assert set(generation) == {"post"}
     assert "201" in generation["post"]["responses"]
+    # The contract carries the 200 path too: idempotent repeat (or a paused or
+    # failed run) answers 200 with GenerationOut instead of 201.
+    assert "200" in generation["post"]["responses"]
     decisions = paths[
         "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals/"
         "{proposal_id}/decisions"

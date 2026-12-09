@@ -85,7 +85,9 @@ def create_export(
         expected_revision_id=body.expected_revision_id,
         export_format=body.format,
     )
-    return _export_out(row)
+    out = _export_out(row)
+    session.commit()
+    return out
 
 
 @router.get(

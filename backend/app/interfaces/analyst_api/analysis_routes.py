@@ -103,7 +103,9 @@ def start_analysis(
         initial_statement=body.statement,
         initial_rationale=body.rationale,
     )
-    return _detail(session, identity, started.analysis.id)
+    out = _detail(session, identity, started.analysis.id)
+    session.commit()
+    return out
 
 
 @router.get("/analyses/{analysis_id}", response_model=AnalysisResponse, responses=RESPONSES)
@@ -134,7 +136,9 @@ def edit_hypothesis(
         alternatives=body.alternatives,
         criteria=body.criteria,
     )
-    return _detail(session, identity, analysis_id)
+    out = _detail(session, identity, analysis_id)
+    session.commit()
+    return out
 
 
 @router.post(
@@ -151,7 +155,9 @@ def submit_hypothesis(
     service.submit_hypothesis(
         session, identity, analysis_id=analysis_id, expected_revision=body.expected_revision
     )
-    return _detail(session, identity, analysis_id)
+    out = _detail(session, identity, analysis_id)
+    session.commit()
+    return out
 
 
 @router.get(
@@ -193,7 +199,7 @@ def record_observation(
         limitations=body.limitations,
         verifier_id=body.verifier_id,
     )
-    return ObservationOut(
+    out = ObservationOut(
         id=observation.id,
         hypothesis_revision_id=observation.hypothesis_revision_id,
         customer_id=observation.customer_id,
@@ -207,6 +213,8 @@ def record_observation(
         verifier_id=observation.verifier_id,
         created_at=observation.created_at,
     )
+    session.commit()
+    return out
 
 
 @router.post(
@@ -231,7 +239,9 @@ def record_validation_outcome(
         outcome=body.outcome,
         rationale=body.rationale,
     )
-    return _detail(session, identity, analysis_id).hypothesis
+    out = _detail(session, identity, analysis_id).hypothesis
+    session.commit()
+    return out
 
 
 def _customer_of_match(session: SessionDep, match_revision_id: uuid.UUID) -> uuid.UUID:

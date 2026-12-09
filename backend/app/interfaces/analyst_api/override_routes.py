@@ -48,9 +48,11 @@ def override_match(
         outcome=body.outcome,
         rationale=body.rationale,
     )
-    return match_detail(
+    out = match_detail(
         session,
         customer_id=match.customer_id,
         report_id=match.report_id,
         revision_id=outcome.revision_id,
     )
+    session.commit()
+    return out

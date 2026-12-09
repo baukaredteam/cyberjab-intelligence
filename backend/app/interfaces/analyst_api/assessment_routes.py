@@ -86,7 +86,9 @@ def _record_denial(
 def create_claim(
     body: ClaimRequest, identity: IdentityDep, session: SessionDep
 ) -> ClaimOut:
-    return assessment.create_claim(session, identity, body)
+    out = assessment.create_claim(session, identity, body)
+    session.commit()
+    return out
 
 
 @router.post(
@@ -105,7 +107,7 @@ def review_claim(
     if body.revision_id != claim_id:
         raise ConflictError("Stale revision: the body revision does not match")
     try:
-        return review.decide_assessment(
+        out = review.decide_assessment(
             session,
             identity,
             subject_type="CLAIM",
@@ -116,6 +118,8 @@ def review_claim(
     except ForbiddenError:
         _record_denial(request, identity, "CLAIM", claim_id)
         raise
+    session.commit()
+    return out
 
 
 @router.post(
@@ -127,7 +131,9 @@ def review_claim(
 def create_evidence(
     body: EvidenceRequest, identity: IdentityDep, session: SessionDep
 ) -> EvidenceOut:
-    return assessment.create_evidence(session, identity, body)
+    out = assessment.create_evidence(session, identity, body)
+    session.commit()
+    return out
 
 
 @router.post(
@@ -139,7 +145,9 @@ def create_evidence(
 def create_rating(
     body: RatingRequest, identity: IdentityDep, session: SessionDep
 ) -> RatingOut:
-    return assessment.create_rating(session, identity, body)
+    out = assessment.create_rating(session, identity, body)
+    session.commit()
+    return out
 
 
 @router.get(

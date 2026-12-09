@@ -118,6 +118,7 @@ def review_decision(
         decision=body.decision,
         rationale=body.rationale,
     )
+    session.commit()
     return None
 
 
@@ -140,7 +141,7 @@ def review_rating(
     if body.revision_id != rating_id:
         raise ConflictError("Stale revision: the body revision does not match")
     try:
-        return review.decide_assessment(
+        out = review.decide_assessment(
             session,
             identity,
             subject_type="RATING",
@@ -151,6 +152,8 @@ def review_rating(
     except ForbiddenError:
         _record_assessment_denial(request, identity, "RATING", rating_id)
         raise
+    session.commit()
+    return out
 
 
 def _product_out(data: dict[str, Any]) -> ProductOut:
@@ -179,7 +182,9 @@ def create_product(
     revision = products.create_draft(
         session, identity, analysis_id=body.analysis_id, title=body.title, body=body.body
     )
-    return _product_out(products.get_product(session, identity, revision.product_id))
+    out = _product_out(products.get_product(session, identity, revision.product_id))
+    session.commit()
+    return out
 
 
 @router.get("/products", response_model=list[ProductOut], responses=RESPONSES)
