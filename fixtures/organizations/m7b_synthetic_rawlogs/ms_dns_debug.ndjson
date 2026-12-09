@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:06:00Z","ThreadID":1180,"QueryName":"synthetic.internal","QueryType":1,"QueryStatus":0,"ClientIP":"10.80.90.11","ServerIP":"10.80.90.53","Protocol":"UDP"}
+{"timestamp":"2026-12-01T10:07:00Z","ThreadID":1181,"QueryName":"telemetry.synthetic.internal","QueryType":28,"QueryStatus":0,"ClientIP":"10.80.90.12","ServerIP":"10.80.90.53","Protocol":"UDP"}

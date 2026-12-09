@@ -1,0 +1,10 @@
+<189>Dec  9 17:53:59 FortiGate-400F fortilogs: time=17:53:59 devname="FortiGate-400F" devid="F*****G" eventtime=1796820838781364473
+tz="+0500" logid="0000000020" type="traffic" subtype="forward" level="notice"
+vd="Inet_200" srcip=************* srcport=59303 srcintf="LAN" srcintfrole="lan"
+dstip=******* dstport=3128 dstintf="VLAN 142 DMZ" dstintfrole="dmz"
+srccountry="Reserved" dstcountry="Reserved" sessionid=3322067438 proto=6
+action="accept" policyid=15 policytype="policy" poluuid="110c1674-0000-4000-8000-000000000001"
+policyname="LAN_to_DMZ(142)" service="SQUID" trandisp="noop" duration=31574
+sentbyte=15747 rcvdbyte=16995 sentpkt=266 rcvdpkt=262 appcat="unscanned"
+srchwvendor="Huawei" devtype="Router" mastersrcmac="6c:71:d2:11:35:04"
+srcmac="6c:71:d2:11:35:04" srcserver=0

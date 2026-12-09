@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:18:00Z","hostname":"ar-synthetic-01","interface":"GigabitEthernet0/0/1","srcip":"10.140.15.61","dstip":"10.150.16.71","protocol":"tcp","action":"permit","rule":"ACL-100","bytes":2048,"packets":16}
+{"timestamp":"2026-12-01T10:19:00Z","hostname":"ar-synthetic-01","interface":"GigabitEthernet0/0/2","srcip":"10.140.15.62","dstip":"10.150.16.72","protocol":"udp","action":"deny","rule":"ACL-101","bytes":0,"packets":0}

@@ -1,0 +1,2 @@
+# The repository ignores *.log globally; this synthetic fixture is tracked.
+!fortigate_sample.log

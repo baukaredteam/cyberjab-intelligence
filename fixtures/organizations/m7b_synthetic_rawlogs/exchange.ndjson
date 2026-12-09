@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:14:00Z","event_id":"LOGON","user":"svc_synthetic","mailbox":"synthetic.mailbox@example.test","client_ip":"10.120.13.41","server":"exch-synthetic-01","result":"success"}
+{"timestamp":"2026-12-01T10:15:00Z","event_id":"SEND","user":"svc_synthetic","mailbox":"synthetic.mailbox@example.test","recipients":3,"server":"exch-synthetic-01","result":"success"}

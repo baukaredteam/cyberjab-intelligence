@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T10:16:00Z","client_ip":"10.130.14.51","user":"svc_synthetic","method":"GET","url":"http://synthetic.example.test/","status_code":200,"bytes":1024,"elapsed_ms":18,"peer":"proxy-synthetic-01"}
+{"timestamp":"2026-12-01T10:17:00Z","client_ip":"10.130.14.52","user":"svc_synthetic","method":"CONNECT","url":"https://synthetic.example.test:443","status_code":200,"bytes":0,"elapsed_ms":31,"peer":"proxy-synthetic-01"}
