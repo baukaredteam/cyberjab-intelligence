@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import APIRouter
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
+from app.core.errors import ValidationError as AppValidationError
 from app.integrations.mcp_source.config import McpConfigError
 from app.integrations.mcp_source.egress_policy import (
     THREADLINQS_DESTINATION,
@@ -39,7 +41,15 @@ from app.integrations.mcp_source.egress_policy import (
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.main import create_app
 from app.modules.intel import egress_policy
-from app.modules.intel.egress_policy import EgressPolicyIn, QueryPreviewIn
+from app.modules.intel.egress_policy import (
+    MAX_RESPONSE_BYTES,
+    EgressPolicyAdminIn,
+    EgressPolicyIn,
+    QueryPreviewIn,
+    RuntimeLimits,
+    bounded_response_size,
+    retry_delay,
+)
 from tests.conftest import build_settings
 from tests.m8_egress_spy import EgressSpy
 
@@ -121,6 +131,14 @@ def test_sixteen_forbidden_urls_are_refused(url: str) -> None:
 @pytest.mark.parametrize("url", PUBLIC_URLS)
 def test_three_public_urls_are_allowed(url: str) -> None:
     assert pinned_destination(url)
+
+
+@pytest.mark.parametrize(
+    "suffix", ["?redirect=https://evil.example", "#fragment"]
+)
+def test_destination_with_query_or_fragment_is_refused(suffix: str) -> None:
+    with pytest.raises(EgressPolicyError):
+        pinned_destination(f"{SOURCE_URL}{suffix}")
 
 
 def test_destination_allowlist_pins_host_and_path() -> None:
@@ -311,8 +329,6 @@ def test_either_flag_off_disables_authorize() -> None:
 def _policy_in(**overrides: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "sourceId": str(uuid.uuid4()),
-        "enabled": True,
-        "egressEnabled": True,
         "destinationAllowlist": [THREADLINQS_DESTINATION],
         "queryProfileRef": "m8a/synthetic/query-profile",
         "tool": "search_reports",
@@ -327,10 +343,19 @@ def _policy_in(**overrides: Any) -> dict[str, Any]:
     return body
 
 
-def test_policy_dto_accepts_the_closed_configuration() -> None:
+def test_policy_dto_is_client_scoped_and_flag_free() -> None:
     parsed = EgressPolicyIn.model_validate(_policy_in())
-    assert parsed.egressEnabled is True
     assert parsed.destinationAllowlist == [THREADLINQS_DESTINATION]
+    assert "enabled" not in EgressPolicyIn.model_fields
+    assert "egressEnabled" not in EgressPolicyIn.model_fields
+
+
+@pytest.mark.parametrize("flag", ["enabled", "egressEnabled"])
+def test_client_dto_cannot_enable_egress(flag: str) -> None:
+    with pytest.raises(ValidationError):
+        EgressPolicyIn.model_validate({**_policy_in(), flag: True})
+    admin = EgressPolicyAdminIn.model_validate({**_policy_in(), flag: True})
+    assert getattr(admin, flag) is True
 
 
 @pytest.mark.parametrize("auth_mode", ["oauth", "basic", "", "TOKEN_HEADER"])
@@ -367,6 +392,8 @@ def test_dto_and_wire_schemas_carry_no_secret_or_address_field() -> None:
         "queryText",
         "reportBody",
         "customerId",
+        "enabled",
+        "egressEnabled",
     }
     assert policy_fields.isdisjoint(forbidden)
     assert wire_fields.isdisjoint(forbidden)
@@ -411,6 +438,11 @@ def _sqlstate(error: DBAPIError) -> str | None:
     return getattr(error.orig, "sqlstate", None) or getattr(
         error.orig, "pgcode", None
     )
+
+
+def _constraint_name(error: DBAPIError) -> str | None:
+    diag = getattr(error.orig, "diag", None)
+    return cast(str | None, getattr(diag, "constraint_name", None))
 
 
 def _create_user(connection: Any, key: str) -> tuple[uuid.UUID, str]:
@@ -498,6 +530,9 @@ def _seed_source(
     allowlist: Sequence[str] = (THREADLINQS_DESTINATION,),
     tool_allowlist: Sequence[str] = ("search_reports",),
     max_attempts: int = 1,
+    timeout_ms: int = 5000,
+    rate_per_minute: int = 6,
+    max_concurrency: int = 1,
     url: str = SOURCE_URL,
 ) -> uuid.UUID:
     source_id = uuid.uuid4()
@@ -512,7 +547,8 @@ def _seed_source(
                 ":id, :customer, :scope, :url, 'cimd_oauth', "
                 "'vault://m8a/synthetic/egress', :tools, '*/15 * * * *', "
                 ":enabled, 'B', 'ACTIVE', :egress_enabled, :allowlist, "
-                "'m8a/synthetic/query-profile', :max_attempts, 5000, 6, 1)"
+                "'m8a/synthetic/query-profile', :max_attempts, :timeout_ms, "
+                ":rate_per_minute, :max_concurrency)"
             ),
             {
                 "id": source_id,
@@ -524,6 +560,9 @@ def _seed_source(
                 "egress_enabled": egress_enabled,
                 "allowlist": list(allowlist),
                 "max_attempts": max_attempts,
+                "timeout_ms": timeout_ms,
+                "rate_per_minute": rate_per_minute,
+                "max_concurrency": max_concurrency,
             },
         )
     return source_id
@@ -601,6 +640,7 @@ def _run(
     spy: EgressSpy,
     *,
     kill_switch: bool = False,
+    runtime: RuntimeLimits | None = None,
 ) -> Any:
     with Session(harness["runtime"]) as session:
         session.execute(
@@ -615,6 +655,7 @@ def _run(
             terms=terms,
             transport_factory=spy.factory,
             kill_switch=kill_switch,
+            runtime=runtime,
         )
         session.commit()
     return outcome
@@ -732,6 +773,8 @@ def test_enabled_egress_makes_exactly_one_call_and_one_audit(
     assert outcome.destinationHost == "intel.threadlinqs.com"
     assert outcome.queryDigest == canonical_query_digest(["phishing", "ipv4"])
     assert (spy.connects, spy.calls) == (1, 1)
+    assert spy.closes == 1
+    assert outcome.failureReason is None
     assert spy.payloads[0].model_dump() == {
         "name": "search_reports",
         "arguments": {"query": "ipv4 phishing"},
@@ -751,6 +794,171 @@ def test_retry_is_bounded_and_reuses_the_digest(api: dict[str, Any]) -> None:
     assert len({wire.arguments.query for wire in spy.payloads}) == 1
     assert len({canonical_query_digest([wire.arguments.query]) for wire in spy.payloads}) == 1
     assert spy.audit_rows(api["migrator"], ORG_A) == 1
+
+
+@db
+def test_destination_with_query_is_refused_before_any_socket(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(
+        api["migrator"], url=f"{SOURCE_URL}?redirect=https://evil.example"
+    )
+    spy = EgressSpy()
+    with pytest.raises(AppValidationError):
+        _run(api, source_id, ["phishing"], spy)
+    assert (spy.connects, spy.calls) == (0, 0)
+    assert spy.audit_rows(api["migrator"], ORG_A) == 0
+
+
+@db
+def test_destination_with_fragment_is_refused_before_any_socket(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], url=f"{SOURCE_URL}#fragment")
+    spy = EgressSpy()
+    with pytest.raises(AppValidationError):
+        _run(api, source_id, ["phishing"], spy)
+    assert (spy.connects, spy.calls) == (0, 0)
+    assert spy.audit_rows(api["migrator"], ORG_A) == 0
+
+
+@db
+def test_timeout_is_failed_with_reason_and_bounded_attempts(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=2)
+    spy = EgressSpy(timeout_calls=2)
+    outcome = _run(api, source_id, ["phishing"], spy)
+    assert outcome is not None
+    assert outcome.status == "FAILED"
+    assert outcome.failureReason == "timeout"
+    assert outcome.attempts == 2
+    assert (spy.connects, spy.calls, spy.closes) == (2, 2, 1)
+    assert spy.audit_rows(api["migrator"], ORG_A) == 1
+
+
+@db
+def test_transport_error_is_failed_and_the_transport_is_closed(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=2)
+    spy = EgressSpy(fail_calls=99)
+    outcome = _run(api, source_id, ["phishing"], spy)
+    assert outcome is not None
+    assert outcome.status == "FAILED"
+    assert outcome.failureReason == "transport_error"
+    assert outcome.attempts == 2
+    assert (spy.calls, spy.closes) == (2, 1)
+
+
+@db
+def test_rate_limit_writes_a_denied_cycle(api: dict[str, Any]) -> None:
+    source_id = _seed_source(api["migrator"], rate_per_minute=1)
+    runtime = RuntimeLimits()
+    first = _run(api, source_id, ["phishing"], EgressSpy(), runtime=runtime)
+    assert first is not None and first.status == "OK"
+    second_spy = EgressSpy()
+    second = _run(api, source_id, ["phishing"], second_spy, runtime=runtime)
+    assert second is not None
+    assert second.status == "DENIED"
+    assert second.failureReason == "rate_limited"
+    assert second.attempts == 0
+    assert (second_spy.connects, second_spy.calls) == (0, 0)
+    assert second_spy.audit_rows(api["migrator"], ORG_A) == 2
+
+
+@db
+def test_concurrency_is_serialized_to_one(api: dict[str, Any]) -> None:
+    source_id = _seed_source(
+        api["migrator"], rate_per_minute=600, max_concurrency=1
+    )
+    runtime = RuntimeLimits()
+    spy = EgressSpy(call_delay=0.1)
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            barrier.wait(timeout=5)
+            _run(api, source_id, ["phishing"], spy, runtime=runtime)
+        except BaseException as exc:  # pragma: no cover - asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+    assert not errors, errors
+    assert spy.calls == 2
+    assert spy.max_active_calls == 1
+    assert spy.closes == 2
+    assert spy.audit_rows(api["migrator"], ORG_A) == 2
+
+
+@db
+def test_over_limit_response_fails_without_retry(api: dict[str, Any]) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=3)
+    spy = EgressSpy(
+        response={"items": ["x" * (MAX_RESPONSE_BYTES + 1)]}
+    )
+    outcome = _run(api, source_id, ["phishing"], spy)
+    assert outcome is not None
+    assert outcome.status == "FAILED"
+    assert outcome.failureReason == "response_too_large"
+    assert outcome.attempts == 1
+    assert spy.calls == 1
+
+
+@db
+def test_killed_terminal_status_is_supported(api: dict[str, Any]) -> None:
+    source_id = _seed_source(api["migrator"])
+    with api["migrator"].begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO intel.mcp_egress_audit ("
+                "id, customer_id, scope_key, source_id, tool, query_digest, "
+                "destination_host, status, attempts, failure_reason) VALUES ("
+                ":id, :customer, :scope, :source, 'search_reports', "
+                "repeat('c', 64), 'intel.threadlinqs.com', 'KILLED', 1, "
+                "'kill_switch')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": ORG_A,
+                "scope": f"customer:{ORG_A}",
+                "source": source_id,
+            },
+        )
+    response = api["client"].get(
+        f"{BASE}/customers/{ORG_A}/egress/audit",
+        headers=_headers(api),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["status"] == "KILLED"
+    assert response.json()[0]["failureReason"] == "kill_switch"
+
+
+def test_bounded_response_size_refuses_without_serializing() -> None:
+    with pytest.raises(EgressPolicyError):
+        bounded_response_size({"items": ["x" * (MAX_RESPONSE_BYTES + 1)]})
+    assert bounded_response_size({"items": ["ok"]}) > 0
+
+
+def test_retry_delay_is_capped_exponential() -> None:
+    assert retry_delay(1) == 0.02
+    assert retry_delay(2) == 0.04
+    assert retry_delay(100) == 0.5
+
+
+def test_token_bucket_meters_the_rate() -> None:
+    now = [0.0]
+    runtime = RuntimeLimits(clock=lambda: now[0], sleeper=lambda _: None)
+    bucket = runtime.bucket(ORG_A, 60)
+    assert all(bucket.acquire() for _ in range(60))
+    assert bucket.acquire() is False
+    now[0] += 1.0
+    assert bucket.acquire() is True
 
 
 @db
@@ -779,6 +987,7 @@ def test_audit_list_is_scoped_and_has_only_contract_fields(
         "bytesIn",
         "attempts",
         "tlpDecision",
+        "failureReason",
         "createdAt",
     }
 
@@ -817,7 +1026,8 @@ def test_audit_is_immutable(api: dict[str, Any]) -> None:
 
 
 @db
-def test_oversized_audit_payload_is_refused(api: dict[str, Any]) -> None:
+def test_oversized_destination_host_hits_the_host_check(api: dict[str, Any]) -> None:
+    """The audit payload is bounded per column; no unreachable aggregate CHECK."""
     source_id = _seed_source(api["migrator"])
     with api["migrator"].connect() as connection:
         connection.execute(text("SELECT 1"))
@@ -840,8 +1050,25 @@ def test_oversized_audit_payload_is_refused(api: dict[str, Any]) -> None:
                 },
             )
         assert _sqlstate(error.value) == "23514"
+        assert _constraint_name(error.value) == "ck_intel_egress_host"
         assert transaction is not None
         transaction.rollback()
+
+
+@db
+def test_unreachable_aggregate_size_check_is_not_shipped(
+    api: dict[str, Any],
+) -> None:
+    with api["migrator"].connect() as connection:
+        count = int(
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_constraint "
+                    "WHERE conname = 'ck_intel_egress_size'"
+                )
+            ).scalar_one()
+        )
+    assert count == 0
 
 
 @db

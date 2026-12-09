@@ -43,6 +43,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
         )
     else:
         environment["PGOPTIONS"] = "-c app.allow_m6_r4_drop=true"
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

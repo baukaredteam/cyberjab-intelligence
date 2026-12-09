@@ -19,6 +19,7 @@ HEAD_REVISION = "0040"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000008d0a1")
 SOURCE = uuid.UUID("00000000-0000-4000-8000-00000008d1a1")
+SOURCE_LIMITS = uuid.UUID("00000000-0000-4000-8000-00000008d1b1")
 AUDIT = uuid.UUID("00000000-0000-4000-8000-00000008d2a1")
 
 pytestmark = pytest.mark.skipif(
@@ -134,6 +135,38 @@ def _seed(engine: Engine) -> None:
         )
 
 
+def _seed_limits_only(engine: Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO customers.organizations "
+                "(id, name, sector, geo, platforms, siem) VALUES "
+                "(:id, '0040 limits probe', 'aviation', "
+                "ARRAY['Kazakhstan'], ARRAY['synthetic'], 'qradar') "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {"id": CUSTOMER},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO intel.mcp_sources ("
+                "id, customer_id, scope_key, url, auth_mode, auth_secret_ref, "
+                "tool_allowlist, sync_schedule, enabled, source_reliability, "
+                "status, egress_enabled, destination_allowlist, query_profile_ref, "
+                "max_attempts, timeout_ms, rate_per_minute, max_concurrency) VALUES ("
+                ":id, :customer, :scope, 'https://intel.threadlinqs.com/mcp', "
+                "'token_header', 'vault://m8a/downgrade/limits', "
+                "ARRAY['search_reports'], '*/15 * * * *', false, 'B', 'PAUSED', "
+                "false, ARRAY[]::text[], '', 2, 5000, 6, 1)"
+            ),
+            {
+                "id": SOURCE_LIMITS,
+                "customer": CUSTOMER,
+                "scope": f"customer:{CUSTOMER}",
+            },
+        )
+
+
 def _count(engine: Engine) -> int:
     with engine.connect() as connection:
         return int(
@@ -241,5 +274,28 @@ def test_a_repeated_upgrade_does_not_duplicate_audit_or_flags(
         assert _count(migrator_engine) == 1
         assert _egress_enabled(migrator_engine) is True
     finally:
+        _reset(migrator_engine)
+    assert _version(migrator_engine) == HEAD_REVISION
+
+
+def test_non_default_limits_block_the_downgrade(
+    migrator_engine: Engine,
+) -> None:
+    _ensure_head(migrator_engine)
+    _seed_limits_only(migrator_engine)
+    try:
+        refused = _alembic("downgrade", "-1")
+        output = refused.stdout + refused.stderr
+        assert refused.returncode != 0, output
+        assert GUARD_MESSAGE in output
+        assert _version(migrator_engine) == HEAD_REVISION
+
+        waived = _alembic("downgrade", "-1", waiver=True)
+        assert waived.returncode == 0, waived.stdout + waived.stderr
+        assert _version(migrator_engine) == "0039"
+    finally:
+        if _version(migrator_engine) != HEAD_REVISION:
+            upgraded = _alembic("upgrade", "head")
+            assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
         _reset(migrator_engine)
     assert _version(migrator_engine) == HEAD_REVISION

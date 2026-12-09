@@ -2,9 +2,10 @@
 
 `intel.mcp_sources` gains a second, independent `egress_enabled` flag plus a
 destination allowlist, a query-profile reference and conservative rate/retry
-limits. `intel.mcp_egress_audit` records one row per egress attempt and is
-append-only for every role. The runtime role receives INSERT only; every read
-goes through a SECURITY DEFINER projection that intersects the caller ids with
+limits. `intel.mcp_egress_audit` records one row per gated fetch cycle (the
+`attempts` column records how many attempts ran) and is append-only for every
+role. The runtime role receives INSERT only; every read goes through a
+SECURITY DEFINER projection that intersects the caller ids with
 `app.current_customer_ids()`.
 
 The downgrade guard runs before any DDL and requires `app.allow_m8_a_drop=true`
@@ -45,7 +46,15 @@ EGRESS_COLUMNS = {
 
 EGRESS_STATUSES = ("ATTEMPTED", "SENT", "OK", "DENIED", "FAILED", "KILLED")
 TLP_DECISIONS = ("STORED", "REJECTED", "UNKNOWN")
-MAX_AUDIT_PAYLOAD_BYTES = 4096
+FAILURE_REASON_MAX = 200
+# Non-default limits also mean the source was explicitly configured; a waived
+# downgrade must not silently discard them.
+DEFAULT_LIMITS = {
+    "max_attempts": 1,
+    "timeout_ms": 5000,
+    "rate_per_minute": 6,
+    "max_concurrency": 1,
+}
 
 
 def _columns() -> None:
@@ -105,6 +114,7 @@ def _audit_table() -> None:
             nullable=False,
             server_default="UNKNOWN",
         ),
+        sa.Column("failure_reason", sa.Text),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -133,22 +143,16 @@ def _audit_table() -> None:
         sa.CheckConstraint("bytes_out >= 0", name="ck_intel_egress_bytes_out"),
         sa.CheckConstraint("bytes_in >= 0", name="ck_intel_egress_bytes_in"),
         sa.CheckConstraint(
-            "attempts BETWEEN 1 AND 100", name="ck_intel_egress_attempts"
+            "attempts BETWEEN 0 AND 100", name="ck_intel_egress_attempts"
         ),
         sa.CheckConstraint(
-            "octet_length(tool) + octet_length(query_digest) "
-            "+ octet_length(destination_host) + octet_length(status) "
-            "+ octet_length(tlp_decision) <= "
-            f"{MAX_AUDIT_PAYLOAD_BYTES}",
-            name="ck_intel_egress_size",
+            f"char_length(failure_reason) <= {FAILURE_REASON_MAX}",
+            name="ck_intel_egress_reason",
         ),
         sa.ForeignKeyConstraint(
             ["customer_id", "source_id"],
             ["intel.mcp_sources.customer_id", "intel.mcp_sources.id"],
             name="fk_intel_egress_source",
-        ),
-        sa.UniqueConstraint(
-            "customer_id", "id", name="uq_intel_egress_customer_id"
         ),
         schema="intel",
     )
@@ -181,6 +185,7 @@ def _functions() -> None:
           bytes_in bigint,
           attempts smallint,
           tlp_decision text,
+          failure_reason text,
           created_at timestamptz
         )
         LANGUAGE sql STABLE SECURITY DEFINER
@@ -188,7 +193,7 @@ def _functions() -> None:
         AS $$
           SELECT a.id, a.customer_id, a.source_id, a.tool, a.query_digest,
                  a.destination_host, a.status, a.bytes_out, a.bytes_in,
-                 a.attempts, a.tlp_decision, a.created_at
+                 a.attempts, a.tlp_decision, a.failure_reason, a.created_at
           FROM intel.mcp_egress_audit a
           WHERE a.scope_key = p_scope_key
             AND a.customer_id = ANY (p_customer_ids)
@@ -269,7 +274,7 @@ def downgrade() -> None:
     # The guard is the first statement of downgrade and runs before any DDL.
     # Alembic leaves the schema intact when it raises.
     op.execute(
-        """
+        f"""
         DO $$
         BEGIN
           IF coalesce(current_setting('app.allow_m8_a_drop', true), '')
@@ -281,6 +286,10 @@ def downgrade() -> None:
                  WHERE egress_enabled
                     OR cardinality(destination_allowlist) > 0
                     OR query_profile_ref <> ''
+                    OR max_attempts <> {DEFAULT_LIMITS["max_attempts"]}
+                    OR timeout_ms <> {DEFAULT_LIMITS["timeout_ms"]}
+                    OR rate_per_minute <> {DEFAULT_LIMITS["rate_per_minute"]}
+                    OR max_concurrency <> {DEFAULT_LIMITS["max_concurrency"]}
                )
              ) THEN
             RAISE EXCEPTION

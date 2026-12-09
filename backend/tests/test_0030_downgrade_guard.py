@@ -62,6 +62,10 @@ def _alembic(
     if waiver:
         options.insert(0, "-c app.allow_m5_release_drop=true")
     environment["PGOPTIONS"] = " ".join(options)
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

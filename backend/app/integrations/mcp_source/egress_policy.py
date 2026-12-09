@@ -183,6 +183,8 @@ def pinned_destination(url: str) -> str:
     """Return ``host/path`` for a configured destination after SSRF hardening."""
     cleaned = validate_url(url)
     parts = urlsplit(cleaned)
+    if parts.query or parts.fragment:
+        raise EgressPolicyError("destination must not carry a query or fragment")
     if parts.port is not None:
         raise EgressPolicyError("destination must not pin an explicit port")
     host = (parts.hostname or "").lower()
@@ -235,6 +237,12 @@ def canonical_query_digest(terms: Sequence[str]) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
+    """Build the exact wire from a configured tool and allowlisted terms."""
+    query = build_query(query_terms)
+    return EgressQueryWire(name=tool, arguments=EgressQueryArguments(query=query))
+
+
 @dataclass(frozen=True)
 class EgressPolicy:
     """Frozen per-source policy consumed by the live adapter (M8-B)."""
@@ -257,12 +265,9 @@ class EgressPolicy:
             raise EgressPolicyError("destination is outside the allowlist")
         return pinned
 
-    def preview(self, query_terms: Sequence[str]) -> EgressQueryWire:
-        """Build the wire without requiring the live flags (read-only preview)."""
-        query = build_query(query_terms)
-        return EgressQueryWire(
-            name=self.tool, arguments=EgressQueryArguments(query=query)
-        )
+    def _preview(self, query_terms: Sequence[str]) -> EgressQueryWire:
+        """Build the wire without the live flags; never use it as the send path."""
+        return build_wire(self.tool, query_terms)
 
     def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
         """Fail closed, then return the exact wire; nothing else may leave."""
@@ -273,15 +278,11 @@ class EgressPolicy:
         if not self.destination_allowlist:
             raise EgressDisabledError("destination allowlist is empty")
         self.require_destination()
-        return self.preview(query_terms)
+        return self._preview(query_terms)
 
 
-def select_tool(tool_allowlist: Sequence[str], requested: str | None = None) -> str:
+def select_tool(tool_allowlist: Sequence[str]) -> str:
     """Pick a configured tool, preferring a closed ``search_*`` verb."""
-    if requested is not None:
-        if requested not in tool_allowlist:
-            raise EgressPolicyError("tool is outside the source allowlist")
-        return requested
     for tool in tool_allowlist:
         if tool.startswith("search_"):
             return tool
@@ -302,6 +303,7 @@ __all__ = [
     "EgressQueryArguments",
     "EgressQueryWire",
     "build_query",
+    "build_wire",
     "canonical_query_digest",
     "canonical_terms",
     "destination_host",

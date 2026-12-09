@@ -51,6 +51,20 @@ SELECT (
 \endif
 
 SELECT (
+  (SELECT count(*) FROM information_schema.columns
+   WHERE table_schema = 'intel' AND table_name = 'mcp_egress_audit'
+     AND column_name = 'failure_reason') = 1
+  AND (SELECT count(*) FROM pg_constraint
+       WHERE conname = 'ck_intel_egress_size') = 0
+) AS ok \gset
+\if :ok
+  \echo 'PASS audit: failure_reason exists and the dead size CHECK is gone'
+\else
+  \echo 'FAIL audit: failure_reason is missing or the dead size CHECK shipped'
+  \set failed true
+\endif
+
+SELECT (
   has_table_privilege('cyberjab_app', 'intel.mcp_egress_audit', 'INSERT')
   AND NOT has_table_privilege('cyberjab_app', 'intel.mcp_egress_audit', 'SELECT')
   AND NOT has_table_privilege('cyberjab_app', 'intel.mcp_egress_audit', 'UPDATE')
@@ -218,9 +232,30 @@ INSERT INTO intel.mcp_egress_audit (
 ROLLBACK;
 SELECT (:'w3_state' = '23514') AS ok \gset
 \if :ok
-  \echo 'PASS size: an oversized audit payload is refused (23514)'
+  \echo 'PASS host: an oversized destination_host is refused (23514)'
 \else
-  \echo 'FAIL size: an oversized audit payload was accepted (state=' :w3_state ')'
+  \echo 'FAIL host: an oversized destination_host was accepted (state=' :w3_state ')'
+  \set failed true
+\endif
+
+BEGIN;
+SELECT set_config(
+  'app.customer_ids', '00000000-0000-4000-8000-000000040a00', true);
+INSERT INTO intel.mcp_egress_audit (
+  id, customer_id, scope_key, source_id, tool, query_digest, destination_host,
+  status, attempts, failure_reason) VALUES (
+  '00000000-0000-4000-8000-0000000406e1',
+  '00000000-0000-4000-8000-000000040a00',
+  'customer:00000000-0000-4000-8000-000000040a00',
+  '00000000-0000-4000-8000-000000040a01', 'search_reports',
+  repeat('g', 64), 'intel.threadlinqs.com', 'FAILED', 1, repeat('r', 201));
+\set w5_state :SQLSTATE
+ROLLBACK;
+SELECT (:'w5_state' = '23514') AS ok \gset
+\if :ok
+  \echo 'PASS reason: an oversized failure_reason is refused (23514)'
+\else
+  \echo 'FAIL reason: an oversized failure_reason was accepted (state=' :w5_state ')'
   \set failed true
 \endif
 

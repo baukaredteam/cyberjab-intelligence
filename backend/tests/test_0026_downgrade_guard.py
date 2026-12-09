@@ -60,6 +60,10 @@ def _alembic(
         flags.append("-c app.allow_budget_history_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
