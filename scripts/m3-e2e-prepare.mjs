@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0033), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0034), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */

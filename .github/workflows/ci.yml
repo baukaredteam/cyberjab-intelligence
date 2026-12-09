@@ -28,7 +28,7 @@ jobs:
       AUTH_MODE: mock
       PGPASSWORD: postgres
       PGPASSFILE: ${{ github.workspace }}/.pgpass
-      EXPECTED_HEAD: "0033"
+      EXPECTED_HEAD: "0034"
       DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
       DATABASE_URL: postgresql+psycopg://cyberjab_app:ci-app@localhost:5432/cyberjab_ci
       TEST_DATABASE_URL_MIGRATOR: postgresql+psycopg://cyberjab_migrator:ci-migrator@localhost:5432/cyberjab_ci
@@ -69,6 +69,7 @@ jobs:
             -c app.allow_m5_delivery_drop=true
             -c app.allow_m5_fts_drop=true
             -c app.allow_m5_memory_drop=true
+            -c app.allow_m6_r4_drop=true
         run: uv run --directory backend alembic downgrade base
       - run: uv run --directory backend alembic upgrade head
       - name: Relevance pointer/override ties (0018)
