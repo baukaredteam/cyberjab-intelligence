@@ -20,6 +20,24 @@ $ErrorActionPreference = 'Stop'
 if ($DbTests -and -not $env:TEST_DATABASE_URL) { throw 'TEST_DATABASE_URL is not set.' }
 if ($DbTests -and -not $env:TEST_DATABASE_URL_MIGRATOR) { throw 'TEST_DATABASE_URL_MIGRATOR is not set.' }
 
+# Windows PowerShell 5.1 turns a native command's stderr into an error record.
+# With ErrorActionPreference=Stop that ends the gate before $LASTEXITCODE is
+# checked (alembic prints INFO on stderr). Native tools run with Continue; every
+# call site still checks the command's own exit code explicitly.
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)] [string] $Command,
+        [Parameter(ValueFromRemainingArguments)] [string[]] $Arguments
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $Command @Arguments
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 $backendDir = Join-Path $RepoRoot 'backend'
 $frontendDir = Join-Path $RepoRoot 'apps\analyst-web'
 
@@ -31,19 +49,19 @@ try {
         # A previous E2E run leaves edited profiles and analyses behind; the
         # fixture import only accepts the seeded baseline, so rebuild the
         # disposable database (migrate down/up, seed, fixtures, relevance).
-        node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
+        Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
 
-        # The M4/M5 SQL probes are part of the gate, not an optional extra: they
-        # prove the 0027-0033 storage boundaries that pytest exercises through
-        # the service layer. Each probe raises and exits 3 on failure.
+        # The M4/M5/M6 SQL probes are part of the gate, not an optional extra:
+        # they prove the 0027-0034 storage boundaries that pytest exercises
+        # through the service layer. Each probe raises and exits 3 on failure.
         $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
         if (-not $psql) {
             $candidate = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin\psql.exe' -ErrorAction SilentlyContinue |
                 Sort-Object FullName -Descending | Select-Object -First 1
             if ($candidate) { $psql = $candidate.FullName }
         }
-        if (-not $psql) { throw 'psql was not found; the 0027-0033 SQL probes cannot run.' }
+        if (-not $psql) { throw 'psql was not found; the 0027-0034 SQL probes cannot run.' }
 
         $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
         $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
@@ -73,29 +91,32 @@ try {
             @{ Url = $migratorUrl; File = '0032_fts_cleanup.sql' },
             @{ Url = $migratorUrl; File = '0033_memory_seed.sql' },
             @{ Url = $appUrl; File = '0033_memory_probe.sql' },
-            @{ Url = $migratorUrl; File = '0033_memory_cleanup.sql' }
+            @{ Url = $migratorUrl; File = '0033_memory_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0034_environment_seed.sql' },
+            @{ Url = $appUrl; File = '0034_environment_probe.sql' },
+            @{ Url = $migratorUrl; File = '0034_environment_cleanup.sql' }
         )
         foreach ($step in $sqlSteps) {
-            & $psql $step.Url -v ON_ERROR_STOP=1 -f (Join-Path $sqlDir $step.File)
+            Invoke-Native -Command $psql -Arguments @($step.Url, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $sqlDir $step.File))
             if ($LASTEXITCODE -ne 0) {
                 throw "SQL probe $($step.File) failed with exit code $LASTEXITCODE"
             }
         }
     }
-    uv run pytest
+    Invoke-Native -Command uv -Arguments @('run', 'pytest')
     if ($LASTEXITCODE -ne 0) { throw "Backend tests failed with exit code $LASTEXITCODE" }
 } finally { Pop-Location }
 
 Push-Location $frontendDir
 try {
-    pnpm vitest run
+    Invoke-Native -Command pnpm -Arguments @('vitest', 'run')
     if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed with exit code $LASTEXITCODE" }
     if ($E2E) {
         # pytest approves analyses in the shared test database; the runtime gate
         # needs the seeded baseline, so rebuild the disposable database again.
-        node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
+        Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "E2E database preparation failed with exit code $LASTEXITCODE" }
-        pnpm playwright test
+        Invoke-Native -Command pnpm -Arguments @('playwright', 'test')
         if ($LASTEXITCODE -ne 0) { throw "Playwright failed with exit code $LASTEXITCODE" }
     }
 } finally { Pop-Location }

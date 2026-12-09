@@ -15,6 +15,7 @@ from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.export_routes import router as export_router
+from app.interfaces.analyst_api.hunting_routes import router as hunting_router
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
 from app.interfaces.analyst_api.memory_routes import router as memory_router
@@ -43,6 +44,7 @@ router.include_router(override_router)
 router.include_router(assessment_router)
 router.include_router(search_router)
 router.include_router(memory_router)
+router.include_router(hunting_router)
 # Export and delivery modules already carry the absolute `/api/analyst/v1`
 # prefix because their slice tests mount them on the app directly. Extending the
 # route table registers them here without applying this router's prefix twice.

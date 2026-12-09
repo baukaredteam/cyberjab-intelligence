@@ -1,5 +1,6 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
+import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
@@ -118,6 +119,7 @@ export function App() {
           <Route path="/organizations" element={<OrganizationsPage />} />
           <Route path="/work" element={<MemoryPage />} />
           <Route path="/reviews" element={<ReviewsPage />} />
+          <Route path="/hypotheses" element={<HypothesisPanel />} />
           <Route path="/reports" element={<ReportsPage />} />
           <Route
             path="*"

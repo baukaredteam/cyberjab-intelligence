@@ -15,7 +15,8 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "memory history"
-HEAD_REVISION = "0033"
+HEAD_REVISION = "0034"
+GUARD_HEAD_REVISION = "0033"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -36,7 +37,12 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m5_memory_drop=true"
+        environment["PGOPTIONS"] = (
+            "-c app.allow_m5_memory_drop=true "
+            "-c app.allow_m6_r4_drop=true"
+        )
+    else:
+        environment["PGOPTIONS"] = "-c app.allow_m6_r4_drop=true"
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -180,22 +186,30 @@ def _reset(engine: Engine, claim_id: uuid.UUID) -> None:
         )
 
 
+def _ensure_guard_revision(engine: Engine) -> None:
+    """Stand on 0033 so `downgrade -1` exercises the 0033 memory guard."""
+    _ensure_head(engine)
+    stepped = _alembic("downgrade", GUARD_HEAD_REVISION)
+    assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(engine) == GUARD_HEAD_REVISION
+
+
 def test_a_memory_record_blocks_the_downgrade_until_the_owner_waives(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _, claim_id, _, _ = _seed_record(migrator_engine)
     try:
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == HEAD_REVISION
+        assert _version(migrator_engine) == GUARD_HEAD_REVISION
         assert _table_exists(migrator_engine)
 
         waived = _alembic("downgrade", "-1", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
-        assert _version(migrator_engine) != HEAD_REVISION
+        assert _version(migrator_engine) == "0032"
         assert not _table_exists(migrator_engine)
     finally:
         if _version(migrator_engine) != HEAD_REVISION:

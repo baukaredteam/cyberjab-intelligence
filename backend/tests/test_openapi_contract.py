@@ -42,6 +42,13 @@ M5_JOIN_PATHS = {
     "/api/analyst/v1/assessment/admiralty-ratings/{rating_id}:review",
 }
 
+M6_R4_JOIN_PATHS = {
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-generations",
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals",
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals/"
+    "{proposal_id}/decisions",
+}
+
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
@@ -102,6 +109,17 @@ def test_m5_join_paths_are_registered() -> None:
         "/api/analyst/v1/assessment/admiralty-ratings/{rating_id}:review"
     ]["post"]
     assert "201" in review["responses"]
+
+
+def test_m6_r4_join_paths_are_registered_once() -> None:
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert set(expected["paths"]) >= M6_R4_JOIN_PATHS
+    generation = expected["paths"][
+        "/api/analyst/v1/customers/{customer_id}/hypothesis-generations"
+    ]
+    assert set(generation) == {"post"}
+    assert "201" in generation["post"]["responses"]
+    assert not any(path.startswith("/api/operator") for path in expected["paths"])
 
 
 def test_operator_openapi_matches_frozen_snapshot() -> None:

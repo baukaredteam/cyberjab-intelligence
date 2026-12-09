@@ -282,6 +282,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Hypothesis */
+        post: operations["generate_hypothesis_api_analyst_v1_customers__customer_id__hypothesis_generations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Hypothesis Proposals */
+        get: operations["list_hypothesis_proposals_api_analyst_v1_customers__customer_id__hypothesis_proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals/{proposal_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Hypothesis Proposal */
+        post: operations["decide_hypothesis_proposal_api_analyst_v1_customers__customer_id__hypothesis_proposals__proposal_id__decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/inventory": {
         parameters: {
             query?: never;
@@ -1184,6 +1235,64 @@ export interface components {
             /** Sector */
             sector: string | null;
         };
+        /** DecisionOut */
+        DecisionOut: {
+            /**
+             * Auditid
+             * Format: uuid
+             */
+            auditId: string;
+            /**
+             * Decidedat
+             * Format: date-time
+             */
+            decidedAt: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /**
+             * Proposalid
+             * Format: uuid
+             */
+            proposalId: string;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Reviewerid
+             * Format: uuid
+             */
+            reviewerId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "ACCEPTED" | "REJECTED";
+        };
+        /**
+         * DecisionRequest
+         * @description A human decision; the reviewer is the authenticated identity.
+         */
+        DecisionRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /**
+             * Expectedrevisionid
+             * Format: uuid
+             */
+            expectedRevisionId: string;
+            /**
+             * Rationale
+             * @default
+             */
+            rationale: string;
+            /** Reviewerid */
+            reviewerId?: string | null;
+        };
         /** DeliveryOut */
         DeliveryOut: {
             /**
@@ -1582,6 +1691,44 @@ export interface components {
              */
             status_code: "declared" | "source_sampled" | "verified";
         };
+        /** GenerationOut */
+        GenerationOut: {
+            /** Proposals */
+            proposals: components["schemas"]["HypothesisDraftOut"][];
+            run: components["schemas"]["GenerationRunOut"];
+        };
+        /**
+         * GenerationRunOut
+         * @description A run always exposes a non-empty reason, even with zero proposals.
+         */
+        GenerationRunOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Declarationrevisionid
+             * Format: uuid
+             */
+            declarationRevisionId: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Proposalids */
+            proposalIds: string[];
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "generated" | "paused" | "failed";
+            /** Techniqueid */
+            techniqueId: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1623,6 +1770,69 @@ export interface components {
             rationale: string;
             /** Statement */
             statement: string;
+        };
+        /**
+         * HypothesisDraftIn
+         * @description One draft proposed for a declaration; provider-shaped keys are refused.
+         */
+        HypothesisDraftIn: {
+            /** Declarationrevisionid */
+            declarationRevisionId?: string | null;
+            /** Discriminator */
+            discriminator: string;
+            /** Logsources */
+            logSources: string[];
+            /** Rationale */
+            rationale: string;
+            /** Techniqueid */
+            techniqueId: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * HypothesisDraftOut
+         * @description The stored proposal plus its derived human-review status.
+         */
+        HypothesisDraftOut: {
+            /** Contentdigest */
+            contentDigest: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Declarationdigest */
+            declarationDigest: string;
+            /**
+             * Declarationrevisionid
+             * Format: uuid
+             */
+            declarationRevisionId: string;
+            /** Discriminator */
+            discriminator: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Logsources */
+            logSources: string[];
+            /** Rationale */
+            rationale: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "ACCEPTED" | "REJECTED";
+            /** Techniqueid */
+            techniqueId: string;
+            /** Title */
+            title: string;
         };
         /** HypothesisOut */
         HypothesisOut: {
@@ -3961,6 +4171,270 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerHistoryEntry"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generate_hypothesis_api_analyst_v1_customers__customer_id__hypothesis_generations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HypothesisDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerationOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_hypothesis_proposals_api_analyst_v1_customers__customer_id__hypothesis_proposals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HypothesisDraftOut"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_hypothesis_proposal_api_analyst_v1_customers__customer_id__hypothesis_proposals__proposal_id__decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Unauthorized */

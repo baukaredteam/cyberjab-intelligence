@@ -17,7 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
 GUARD_REVISION = "0024"
-HEAD_REVISION = "0033"
+HEAD_REVISION = "0034"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -48,6 +48,7 @@ def _alembic(
         "-c app.allow_m5_delivery_drop=true",
         "-c app.allow_m5_fts_drop=true",
         "-c app.allow_m5_memory_drop=true",
+        "-c app.allow_m6_r4_drop=true",
     ]
     if waiver:
         flags.append("-c app.allow_budget_history_drop=true")

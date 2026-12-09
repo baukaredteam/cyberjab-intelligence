@@ -31,6 +31,13 @@ M5_PATHS = {
     "/api/analyst/v1/assessment/admiralty-ratings/{rating_id}:review",
 }
 
+M6_PATHS = {
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-generations",
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals",
+    "/api/analyst/v1/customers/{customer_id}/hypothesis-proposals/"
+    "{proposal_id}/decisions",
+}
+
 OPERATOR_ONLY_PROPERTIES = {
     "dedupe_key",
     "adapter_key",
@@ -70,6 +77,10 @@ def test_snapshot_is_current() -> None:
 
 def test_m5_routes_are_registered() -> None:
     assert set(_contract()["paths"]) >= M5_PATHS
+
+
+def test_m6_r4_routes_are_registered() -> None:
+    assert set(_contract()["paths"]) >= M6_PATHS
 
 
 def test_rating_review_is_additive_201() -> None:

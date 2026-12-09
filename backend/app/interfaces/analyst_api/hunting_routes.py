@@ -16,10 +16,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ErrorEnvelope, ServiceUnavailableError
+from app.core.errors import ErrorEnvelope
 from app.core.logging import get_correlation_id
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.hunting import generator
+from app.modules.hunting.environment_check import EnvironmentCheck
 
 router = APIRouter(tags=["hunting"])
 
@@ -34,12 +35,30 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def get_environment_port(request: Request) -> generator.EnvironmentResultPort:
-    """The frozen M6-R4-B port, wired by the join; absent means unavailable."""
-    port = getattr(request.app.state, "environment_port", None)
-    if port is None:
-        raise ServiceUnavailableError("Environment check is not configured")
-    return cast(generator.EnvironmentResultPort, port)
+def get_environment_port(
+    request: Request,
+    session: SessionDep,
+    identity: IdentityDep,
+    customer_id: uuid.UUID,
+) -> generator.EnvironmentResultPort:
+    """The frozen M6-R4-B port for this request.
+
+    A configured port (the M6-R4-C slice tests and explicit fixtures) wins.
+    Otherwise the B implementation is built from the request session and the
+    authorized customer, so one globally shared snapshot can never answer for
+    the wrong tenant.
+    """
+    configured = getattr(request.app.state, "environment_port", None)
+    if configured is not None:
+        return cast(generator.EnvironmentResultPort, configured)
+    return cast(
+        generator.EnvironmentResultPort,
+        EnvironmentCheck.from_session(
+            session,
+            customer_id=customer_id,
+            allowed_customer_ids=list(identity.customer_ids),
+        ),
+    )
 
 
 EnvironmentPortDep = Annotated[
