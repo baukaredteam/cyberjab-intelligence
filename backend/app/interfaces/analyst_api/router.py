@@ -12,9 +12,12 @@ from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
 from app.interfaces.analyst_api.assessment_routes import router as assessment_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
+from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
+from app.interfaces.analyst_api.memory_routes import router as memory_router
 from app.interfaces.analyst_api.override_routes import router as override_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
 from app.interfaces.analyst_api.profile_import_routes import router as profile_import_router
@@ -25,6 +28,7 @@ from app.interfaces.analyst_api.schemas import (
     MatchDetail,
     MeResponse,
 )
+from app.interfaces.analyst_api.search_routes import router as search_router
 from app.modules.customers.models import Organization
 
 router = APIRouter(prefix="/api/analyst/v1", tags=["analyst"])
@@ -37,6 +41,13 @@ router.include_router(override_router)
 # The analysis routes stay mounted on their own router in main.py; only the
 # assessment slice joins here, so the frozen contract gains its paths once.
 router.include_router(assessment_router)
+router.include_router(search_router)
+router.include_router(memory_router)
+# Export and delivery modules already carry the absolute `/api/analyst/v1`
+# prefix because their slice tests mount them on the app directly. Extending the
+# route table registers them here without applying this router's prefix twice.
+router.routes.extend(export_router.routes)
+router.routes.extend(delivery_router.routes)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

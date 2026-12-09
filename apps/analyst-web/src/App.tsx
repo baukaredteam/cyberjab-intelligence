@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
 import { IntelligencePage } from "./pages/IntelligencePage";
+import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
@@ -15,7 +16,7 @@ type NavItem = {
 /** Seven navigation items of the approved reference; non-M1 items are visible but disabled. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Разведка", path: "/intelligence", inM1: true },
-  { label: "Гипотезы", path: "/work", inM1: false },
+  { label: "Гипотезы", path: "/work", inM1: true },
   { label: "На ревью", path: "/reviews", inM1: true },
   { label: "Организации", path: "/organizations", inM1: true },
   { label: "Отчёты", path: "/reports", inM1: true },
@@ -115,6 +116,7 @@ export function App() {
           <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/intelligence/:reportId" element={<IntelligencePage />} />
           <Route path="/organizations" element={<OrganizationsPage />} />
+          <Route path="/work" element={<MemoryPage />} />
           <Route path="/reviews" element={<ReviewsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
           <Route

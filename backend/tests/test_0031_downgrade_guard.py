@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 HEAD_REVISION = "0033"
-GUARD_HEAD_REVISION = "0033"
+GUARD_HEAD_REVISION = "0030"
 GUARD_MESSAGE = "app.allow_m5_delivery_drop"
 
 AUTHOR = uuid.UUID("00000000-0000-4000-8000-0000003202a1")
@@ -56,7 +56,11 @@ def _alembic(
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
-    options = ["-c app.allow_m5_release_drop=true"]
+    options = [
+        "-c app.allow_m5_release_drop=true",
+        "-c app.allow_m5_fts_drop=true",
+        "-c app.allow_m5_memory_drop=true",
+    ]
     if waiver:
         options.append("-c app.allow_m5_delivery_drop=true")
     environment["PGOPTIONS"] = " ".join(options)

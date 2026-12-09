@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
-from app.core.errors import ErrorEnvelope
+from app.core.auth import Identity
+from app.core.errors import (
+    ConflictError,
+    ErrorEnvelope,
+    ForbiddenError,
+    NotFoundError,
+)
+from app.core.logging import get_correlation_id
 from app.core.policy import require_role
 from app.interfaces.analyst_api.analysis_schemas import (
     ProductDraftRequest,
@@ -19,6 +28,8 @@ from app.interfaces.analyst_api.analysis_schemas import (
     SourceRefOut,
 )
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.modules.assessment import schemas as assessment_schemas
+from app.modules.assessment import service as assessment_service
 from app.modules.products import service as products
 from app.modules.review import service as review
 
@@ -32,6 +43,38 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     500: {"model": ErrorEnvelope},
     503: {"model": ErrorEnvelope},
 }
+
+
+def _record_assessment_denial(
+    request: Request,
+    identity: Identity,
+    subject_type: str,
+    subject_id: uuid.UUID,
+) -> None:
+    """Persist a review denial on its own connection (survives the rollback)."""
+    engine = request.app.state.denial_engine
+    if engine is None:
+        return
+    with Session(engine) as denial, denial.begin():
+        denial.execute(
+            text(
+                "INSERT INTO governance.audit_events "
+                "(id, actor_id, action, object_type, object_id, customer_id, "
+                "correlation_id, payload) VALUES "
+                "(:id, :actor_id, 'ASSESSMENT_REVIEW_DENIED', :object_type, "
+                ":object_id, NULL, :correlation_id, CAST(:payload AS jsonb))"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "actor_id": identity.user_id,
+                "object_type": subject_type.lower(),
+                "object_id": subject_id,
+                "correlation_id": get_correlation_id() or "-",
+                "payload": json.dumps(
+                    {"subject_type": subject_type, "reason": "denied"}
+                ),
+            },
+        )
 
 
 def _report_title(session: SessionDep, customer_id: uuid.UUID, report_id: uuid.UUID) -> str | None:
@@ -76,6 +119,38 @@ def review_decision(
         rationale=body.rationale,
     )
     return None
+
+
+@router.post(
+    "/assessment/admiralty-ratings/{rating_id}:review",
+    response_model=assessment_schemas.AssessmentReviewOut,
+    status_code=201,
+    responses=RESPONSES,
+)
+def review_rating(
+    rating_id: uuid.UUID,
+    body: assessment_schemas.AssessmentReviewRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> assessment_schemas.AssessmentReviewOut:
+    """Append one independent, CAS-bound review decision on an Admiralty rating."""
+    if not assessment_service.subject_state(session, "RATING", rating_id).exists:
+        raise NotFoundError("Rating not found")
+    if body.revision_id != rating_id:
+        raise ConflictError("Stale revision: the body revision does not match")
+    try:
+        return review.decide_assessment(
+            session,
+            identity,
+            subject_type="RATING",
+            subject_id=rating_id,
+            decision=body.decision,
+            rationale=body.rationale,
+        )
+    except ForbiddenError:
+        _record_assessment_denial(request, identity, "RATING", rating_id)
+        raise
 
 
 def _product_out(data: dict[str, Any]) -> ProductOut:

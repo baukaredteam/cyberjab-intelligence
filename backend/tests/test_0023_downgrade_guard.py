@@ -53,7 +53,12 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    flags = ["-c app.allow_m5_release_drop=true", "-c app.allow_m5_delivery_drop=true", "-c app.allow_m5_fts_drop=true", "-c app.allow_m5_memory_drop=true"]
+    flags = [
+        "-c app.allow_m5_release_drop=true",
+        "-c app.allow_m5_delivery_drop=true",
+        "-c app.allow_m5_fts_drop=true",
+        "-c app.allow_m5_memory_drop=true",
+    ]
     if waiver:
         flags.append("-c app.allow_pending_job_drop=true")
     if budget_waiver:

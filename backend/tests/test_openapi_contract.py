@@ -32,6 +32,16 @@ ANALYST_REJECT_PATH = (
     "/api/analyst/v1/customers/{customer_id}/revisions/{entity_type}:reject"
 )
 
+M5_JOIN_PATHS = {
+    "/api/analyst/v1/products/{product_id}/exports",
+    "/api/analyst/v1/products/{product_id}/export",
+    "/api/analyst/v1/products/{product_id}/deliveries",
+    "/api/analyst/v1/search",
+    "/api/analyst/v1/memory/records",
+    "/api/analyst/v1/memory/history",
+    "/api/analyst/v1/assessment/admiralty-ratings/{rating_id}:review",
+}
+
 OPERATOR_PATHS = {
     "/api/operator/v1/ingestions",
     "/api/operator/v1/ingestions/{job_id}",
@@ -83,6 +93,15 @@ def test_analyst_contract_has_the_reject_path_only() -> None:
     assert not any(path.endswith(":reject") for path in OPERATOR_PATHS)
     leaked = _property_names(expected["paths"][ANALYST_REJECT_PATH]) & OPERATOR_ONLY_PROPERTIES
     assert leaked == set(), f"operator-only properties in reject: {leaked}"
+
+
+def test_m5_join_paths_are_registered() -> None:
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert set(expected["paths"]) >= M5_JOIN_PATHS
+    review = expected["paths"][
+        "/api/analyst/v1/assessment/admiralty-ratings/{rating_id}:review"
+    ]["post"]
+    assert "201" in review["responses"]
 
 
 def test_operator_openapi_matches_frozen_snapshot() -> None:

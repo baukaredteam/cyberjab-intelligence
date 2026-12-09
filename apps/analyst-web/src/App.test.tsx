@@ -26,7 +26,7 @@ describe("App shell", () => {
     for (const item of NAV_ITEMS) {
       expect(html).toContain(item.label);
     }
-    expect(html.match(/nav-badge/g)).toHaveLength(3);
+    expect(html.match(/nav-badge/g)).toHaveLength(2);
   });
 
   it("renders the development identity switcher and the organization selector", () => {

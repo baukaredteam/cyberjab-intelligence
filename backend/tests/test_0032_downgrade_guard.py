@@ -16,6 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "scoped search index"
 HEAD_REVISION = "0033"
+GUARD_HEAD_REVISION = "0031"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -35,8 +36,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    options = ["-c app.allow_m5_memory_drop=true"]
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m5_fts_drop=true"
+        options.append("-c app.allow_m5_fts_drop=true")
+    environment["PGOPTIONS"] = " ".join(options)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -105,16 +108,16 @@ def _assert_guarded(engine: Engine) -> None:
     _ensure_head(engine)
     _seed_document(engine)
     try:
-        refused = _alembic("downgrade", "-1")
+        refused = _alembic("downgrade", GUARD_HEAD_REVISION)
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
         assert _version(engine) == HEAD_REVISION
         assert _table_exists(engine)
 
-        waived = _alembic("downgrade", "-1", waiver=True)
+        waived = _alembic("downgrade", GUARD_HEAD_REVISION, waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
-        assert _version(engine) != HEAD_REVISION
+        assert _version(engine) == GUARD_HEAD_REVISION
         assert not _table_exists(engine)
     finally:
         if _version(engine) != HEAD_REVISION:
@@ -137,9 +140,9 @@ def test_an_empty_index_downgrades_without_a_waiver(
         connection.execute(text("DELETE FROM search.search_documents"))
         connection.execute(text("DELETE FROM search.revocations"))
     try:
-        result = _alembic("downgrade", "-1")
+        result = _alembic("downgrade", GUARD_HEAD_REVISION)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert _version(migrator_engine) != HEAD_REVISION
+        assert _version(migrator_engine) == GUARD_HEAD_REVISION
         assert not _table_exists(migrator_engine)
     finally:
         if _version(migrator_engine) != HEAD_REVISION:

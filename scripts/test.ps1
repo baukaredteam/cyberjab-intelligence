@@ -34,16 +34,16 @@ try {
         node (Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
 
-        # The M4 SQL probes are part of the gate, not an optional extra: they
-        # prove the 0027/0028/0029 storage boundaries that pytest exercises
-        # through the service layer. Each probe raises and exits 3 on failure.
+        # The M4/M5 SQL probes are part of the gate, not an optional extra: they
+        # prove the 0027-0033 storage boundaries that pytest exercises through
+        # the service layer. Each probe raises and exits 3 on failure.
         $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
         if (-not $psql) {
             $candidate = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin\psql.exe' -ErrorAction SilentlyContinue |
                 Sort-Object FullName -Descending | Select-Object -First 1
             if ($candidate) { $psql = $candidate.FullName }
         }
-        if (-not $psql) { throw 'psql was not found; the 0027-0029 SQL probes cannot run.' }
+        if (-not $psql) { throw 'psql was not found; the 0027-0033 SQL probes cannot run.' }
 
         $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
         $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
@@ -67,7 +67,13 @@ try {
             @{ Url = $migratorUrl; File = '0030_approved_export_cleanup.sql' },
             @{ Url = $migratorUrl; File = '0031_delivery_seed.sql' },
             @{ Url = $appUrl; File = '0031_delivery_probe.sql' },
-            @{ Url = $migratorUrl; File = '0031_delivery_cleanup.sql' }
+            @{ Url = $migratorUrl; File = '0031_delivery_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0032_fts_seed.sql' },
+            @{ Url = $appUrl; File = '0032_fts_probe.sql' },
+            @{ Url = $migratorUrl; File = '0032_fts_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0033_memory_seed.sql' },
+            @{ Url = $appUrl; File = '0033_memory_probe.sql' },
+            @{ Url = $migratorUrl; File = '0033_memory_cleanup.sql' }
         )
         foreach ($step in $sqlSteps) {
             & $psql $step.Url -v ON_ERROR_STOP=1 -f (Join-Path $sqlDir $step.File)

@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0029), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0033), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0029).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0029";
+// tracks the current branch head (0033).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0033";
 
 const env = {
   ...process.env,
@@ -32,10 +32,11 @@ const env = {
 };
 
 // 0018-0022 reopen closed security holes on downgrade, 0023 refuses to drop
-// open intake work, 0024 refuses to drop budget history, and 0027-0029 refuse
-// to drop assessment, hypothesis-lifecycle and provider-budget history. This is
-// a disposable database and its data is truncated first, so all owner waivers
-// are explicit here and nowhere else.
+// open intake work, 0024 refuses to drop budget history, 0027-0029 refuse to
+// drop assessment, hypothesis-lifecycle and provider-budget history, and
+// 0030-0033 refuse to drop M5 release, delivery, search and memory history.
+// This is a disposable database and its data is truncated first, so all owner
+// waivers are explicit here and nowhere else.
 const migrationEnv = {
   ...env,
   PGOPTIONS: [
@@ -45,6 +46,10 @@ const migrationEnv = {
     "-c app.allow_budget_history_drop=true",
     "-c app.allow_m4_assessment_drop=true",
     "-c app.allow_m4_status_drop=true",
+    "-c app.allow_m5_release_drop=true",
+    "-c app.allow_m5_delivery_drop=true",
+    "-c app.allow_m5_fts_drop=true",
+    "-c app.allow_m5_memory_drop=true",
   ]
     .filter(Boolean)
     .join(" "),
