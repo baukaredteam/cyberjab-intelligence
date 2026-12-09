@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "scoped search index"
-HEAD_REVISION = "0032"
+HEAD_REVISION = "0033"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
