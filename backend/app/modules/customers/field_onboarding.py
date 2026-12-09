@@ -998,7 +998,11 @@ def analyze_upload(
     """Parse a stored upload; call the port only for an unknown format, post-redaction."""
     _require_customer(identity, customer_id)
     upload = _upload_row(session, identity.customer_ids, upload_id)
-    if upload is None or upload.customer_id != customer_id:
+    if (
+        upload is None
+        or upload.customer_id != customer_id
+        or upload.thread_id != thread_id
+    ):
         raise NotFoundError("Uploaded file not found")
     try:
         raw = upload.payload.decode("utf-8")
@@ -1278,16 +1282,19 @@ def _proposer_identity(
     access = [
         cast(uuid.UUID, item[0])
         for item in session.execute(
-            text("SELECT customer_id FROM identity.customer_access WHERE user_id = :id"),
+            text(
+                "SELECT customer_id FROM identity.authorized_customer_access(:id)"
+            ),
             {"id": author_id},
         ).all()
     ]
-    # The author's access row is invisible under the reviewer's RLS scope. The
-    # author demonstrably proposed in this tenant (the suggestion row exists),
-    # so the internal creator context carries only that customer; the role check
-    # below still requires CUSTOMER_STEWARD.
+    # The author's own access row is invisible under the reviewer's RLS scope.
+    # The definer projection above resolves that row without widening scope;
+    # a revoked author is refused instead of being granted the customer.
     if customer_id not in access:
-        access = [customer_id]
+        raise ForbiddenError(
+            "The proposal author no longer has access to this customer"
+        )
     return Identity(
         user_id=cast(uuid.UUID, row["id"]),
         email=str(row["email"]),

@@ -253,7 +253,11 @@ def propose_ratings(
         ("ai", ai_credibility, ai_rationale),
     )
     existing = {
-        (str(row["proposed_by"]), str(row["content_digest"]))
+        (
+            str(row["proposed_by"]),
+            str(row["credibility"]),
+            str(row["rationale"]),
+        )
         for row in _rows(session, identity, customer_id, item_id)
         if row["record_kind"] == "PROPOSAL"
     }
@@ -266,7 +270,7 @@ def propose_ratings(
                 "rationale": rationale,
             }
         )
-        if (proposed_by, digest) in existing:
+        if (proposed_by, credibility, rationale) in existing:
             continue
         with session.begin_nested():
             session.execute(
