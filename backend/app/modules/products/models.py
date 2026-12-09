@@ -40,6 +40,52 @@ class Product(Base):
     )
 
 
+class ExportArtifact(Base):
+    """Immutable, digest-bound export of one exact product revision."""
+
+    __tablename__ = "export_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_id",
+            "revision_id",
+            "content_digest",
+            "format",
+            name="uq_export_artifacts_revision_digest_format",
+        ),
+        {"schema": "products"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.organizations.id", name="fk_export_artifacts_customer"),
+        nullable=False,
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("products.products.id", name="fk_export_artifacts_product"),
+        nullable=False,
+    )
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "products.product_revisions.id", name="fk_export_artifacts_revision"
+        ),
+        nullable=False,
+    )
+    content_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    format: Mapped[str] = mapped_column(String(8), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("identity.users.id", name="fk_export_artifacts_actor"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
 class ProductRevision(Base):
     __tablename__ = "product_revisions"
     __table_args__ = (

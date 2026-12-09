@@ -16,7 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0030"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -36,8 +36,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    options = ["-c app.allow_m5_release_drop=true"]
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_budget_history_drop=true"
+        options.append("-c app.allow_budget_history_drop=true")
+    environment["PGOPTIONS"] = " ".join(options)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -129,14 +131,14 @@ def _seed_terminal_ledger(engine: Engine) -> None:
 def _assert_guarded(engine: Engine) -> None:
     _ensure_head(engine)
     try:
-        refused = _alembic("downgrade", "-1")
+        refused = _alembic("downgrade", "0028")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
         assert _version(engine) == HEAD_REVISION
         assert _table_exists(engine)
 
-        waived = _alembic("downgrade", "-1", waiver=True)
+        waived = _alembic("downgrade", "0028", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
         assert _version(engine) != HEAD_REVISION
         assert not _table_exists(engine)

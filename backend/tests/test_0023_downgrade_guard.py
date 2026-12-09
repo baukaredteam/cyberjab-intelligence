@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0030"
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +53,7 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    flags = []
+    flags = ["-c app.allow_m5_release_drop=true"]
     if waiver:
         flags.append("-c app.allow_pending_job_drop=true")
     if budget_waiver:

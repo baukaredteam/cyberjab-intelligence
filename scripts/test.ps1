@@ -61,7 +61,10 @@ try {
             @{ Url = $migratorUrl; File = '0028_hypothesis_validation_cleanup.sql' },
             @{ Url = $migratorUrl; File = '0029_budget_reset_seed.sql' },
             @{ Url = $appUrl; File = '0029_budget_reset_probe.sql' },
-            @{ Url = $migratorUrl; File = '0029_budget_reset_cleanup.sql' }
+            @{ Url = $migratorUrl; File = '0029_budget_reset_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0030_approved_export_seed.sql' },
+            @{ Url = $appUrl; File = '0030_approved_export_probe.sql' },
+            @{ Url = $migratorUrl; File = '0030_approved_export_cleanup.sql' }
         )
         foreach ($step in $sqlSteps) {
             & $psql $step.Url -v ON_ERROR_STOP=1 -f (Join-Path $sqlDir $step.File)

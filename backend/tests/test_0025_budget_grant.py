@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0029"
+HEAD_REVISION = "0030"
 BASE_REVISION = "0024"
 
 pytestmark = pytest.mark.skipif(
@@ -40,7 +40,7 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    flags = []
+    flags = ["-c app.allow_m5_release_drop=true"]
     if security_waiver:
         flags.append("-c app.allow_security_regression=true")
     if assessment_waiver:
