@@ -16,7 +16,8 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
-HEAD_REVISION = "0030"
+HEAD_REVISION = "0033"
+GUARD_REVISION = "0029"
 
 pytestmark = pytest.mark.skipif(
     not MIGRATOR_URL, reason="TEST_DATABASE_URL_MIGRATOR is not set"
@@ -36,10 +37,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    options = ["-c app.allow_m5_release_drop=true"]
+    options = ["-c app.allow_m5_release_drop=true", "-c app.allow_m5_delivery_drop=true", "-c app.allow_m5_fts_drop=true", "-c app.allow_m5_memory_drop=true"]
     if waiver:
         options.append("-c app.allow_budget_history_drop=true")
-    environment["PGOPTIONS"] = " ".join(options)
+    environment["PGOPTIONS"] = " .join(options)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -128,17 +129,25 @@ def _seed_terminal_ledger(engine: Engine) -> None:
         )
 
 
+def _step_to_guard_revision(engine: Engine) -> None:
+    """Stand on 0029 so `downgrade -1` exercises the 0029 guard itself."""
+    result = _alembic("downgrade", GUARD_REVISION)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == GUARD_REVISION
+
+
 def _assert_guarded(engine: Engine) -> None:
     _ensure_head(engine)
+    _step_to_guard_revision(engine)
     try:
-        refused = _alembic("downgrade", "0028")
+        refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(engine) == HEAD_REVISION
+        assert _version(engine) == GUARD_REVISION
         assert _table_exists(engine)
 
-        waived = _alembic("downgrade", "0028", waiver=True)
+        waived = _alembic("downgrade", "-1", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
         assert _version(engine) != HEAD_REVISION
         assert not _table_exists(engine)
