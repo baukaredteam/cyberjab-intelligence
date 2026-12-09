@@ -1,0 +1,31 @@
+# Synthetic M8-A fixture. The `profile` mapping keeps the repository fixture
+# importer (which globs *.yaml) working; the `sources` section is the egress
+# policy used by the tests. The address is a placeholder; the token is a Vault
+# reference, never a credential. `egressEnabled` stays false so this fixture can
+# never cause a live call.
+profile:
+  schema: organization-context/v1
+  company: M8-A Synthetic Egress
+  updated: "2026-12-09"
+  sector: aviation
+  geo: [Kazakhstan]
+  platforms: [linux]
+  siem: qradar
+
+sources:
+  - url: "https://intel.threadlinqs.com/mcp"
+    authMode: "cimd_oauth"
+    authSecretRef: "vault://m8a/synthetic/egress"
+    toolAllowlist:
+      - "search_reports"
+    syncSchedule: "*/15 * * * *"
+    enabled: false
+    sourceReliability: "B"
+    egressEnabled: false
+    destinationAllowlist:
+      - "intel.threadlinqs.com/mcp"
+    queryProfileRef: "m8a/synthetic/query-profile"
+    maxAttempts: 2
+    timeoutMs: 5000
+    ratePerMinute: 6
+    maxConcurrency: 1

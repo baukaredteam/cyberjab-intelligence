@@ -1,0 +1,313 @@
+"""M8-A egress policy: destination pinning, a closed query profile and the wire.
+
+This is the control plane only. It reuses `validate_url` from the 0039 hardening
+without editing it, adds a host+path destination allowlist, a query-profile
+builder over a closed taxonomy and a single ``{"query": ...}`` argument shape.
+It never builds a transport or reads a secret; a caller must pass the
+kill-switch/flag gate before anything leaves the contour.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.integrations.mcp_source.config import McpConfigError, validate_url
+
+DESTINATION_ALLOWLIST_DEFAULT: tuple[str, ...] = ()
+# The first (and, until G-3, only) production destination. Pinned host + path.
+THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
+MAX_DESTINATION_ALLOWLIST = 16
+MAX_QUERY_TERMS = 32
+MAX_QUERY_CHARS = 512
+
+_TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+_DOTTED_HOST_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+# Closed taxonomy: category / product / indicator-type. Only these generic words
+# may compose the outbound query; no customer data, free text or identifiers.
+QUERY_TERM_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        # category
+        "phishing",
+        "ransomware",
+        "malware",
+        "credential-theft",
+        "credential-stuffing",
+        "vulnerability",
+        "data-leak",
+        "botnet",
+        "insider-threat",
+        "supply-chain",
+        "supply-chain-compromise",
+        "web-shell",
+        "remote-code-execution",
+        "privilege-escalation",
+        "command-and-control",
+        "command-and-control-server",
+        "data-exfiltration",
+        "denial-of-service",
+        "distributed-denial-of-service",
+        "backdoor",
+        "trojan",
+        "lateral-movement",
+        "session-hijacking",
+        "persistence-mechanism",
+        "defense-evasion",
+        "initial-access",
+        "exfiltration-channel",
+        # product / platform
+        "windows",
+        "linux",
+        "macos",
+        "kubernetes",
+        "m365",
+        "aws",
+        "azure",
+        "gcp",
+        "exchange",
+        "vpn",
+        "firewall",
+        "edr",
+        "web-application-firewall",
+        "identity-provider",
+        "endpoint-detection",
+        "endpoint-detection-response",
+        "extended-detection-response",
+        "network-detection-response",
+        "security-information-event",
+        "identity-and-access-management",
+        "vulnerability-management",
+        "threat-intelligence-platform",
+        "incident-response-playbook",
+        "data-loss-prevention",
+        "zero-trust-network-access",
+        "multi-factor-authentication",
+        "certificate-transparency",
+        "domain-generation-algorithm",
+        # indicator type
+        "ipv4",
+        "domain",
+        "url",
+        "sha256",
+        "md5",
+        "email",
+        "cve",
+        "ja3",
+        "mutex",
+        "user-agent",
+        "registry",
+        "process",
+        "asn",
+        "cidr",
+    }
+)
+
+
+class EgressPolicyError(McpConfigError):
+    """A destination or query that the data policy refuses (422 material)."""
+
+
+class EgressDisabledError(EgressPolicyError):
+    """The kill-switch, the flags or an empty allowlist forbids egress."""
+
+    code = "EGRESS_DISABLED"
+
+
+class EgressQueryArguments(BaseModel):
+    """The only outbound argument shape: exactly one ``query`` key."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
+
+
+class EgressQueryWire(BaseModel):
+    """The exact application payload of one MCP ``tools/call``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    arguments: EgressQueryArguments
+
+
+def _pinned_entry(value: str) -> str:
+    cleaned = value.strip().lower()
+    if not cleaned or len(cleaned) > 300:
+        raise EgressPolicyError("destination allowlist entry is empty or too long")
+    if "://" in cleaned or "@" in cleaned:
+        raise EgressPolicyError(
+            "destination allowlist entries are host/path, not URLs"
+        )
+    parts = urlsplit(f"https://{cleaned}")
+    if parts.query or parts.fragment:
+        raise EgressPolicyError(
+            "destination allowlist entries cannot carry a query or fragment"
+        )
+    if parts.port is not None:
+        raise EgressPolicyError(
+            "destination allowlist entries cannot pin an explicit port"
+        )
+    host = parts.hostname or ""
+    if not _DOTTED_HOST_RE.fullmatch(host):
+        raise EgressPolicyError("destination host must be a dotted public name")
+    if not parts.path or parts.path == "/":
+        raise EgressPolicyError("destination allowlist entries must pin a path")
+    # Reuse the 0039 SSRF hardening unchanged (scheme, credentials, non-global).
+    validate_url(f"https://{host}{parts.path}")
+    return f"{host}{parts.path}"
+
+
+def validate_destination_allowlist(values: Sequence[str]) -> tuple[str, ...]:
+    """Normalize host/path entries; an empty list stays empty (zero egress)."""
+    if len(values) > MAX_DESTINATION_ALLOWLIST:
+        raise EgressPolicyError("destination allowlist is too long")
+    cleaned: list[str] = []
+    for value in values:
+        entry = _pinned_entry(value)
+        if entry in cleaned:
+            raise EgressPolicyError("destination allowlist entries must be unique")
+        cleaned.append(entry)
+    return tuple(cleaned)
+
+
+def pinned_destination(url: str) -> str:
+    """Return ``host/path`` for a configured destination after SSRF hardening."""
+    cleaned = validate_url(url)
+    parts = urlsplit(cleaned)
+    if parts.port is not None:
+        raise EgressPolicyError("destination must not pin an explicit port")
+    host = (parts.hostname or "").lower()
+    if not _DOTTED_HOST_RE.fullmatch(host):
+        raise EgressPolicyError("destination host must be a dotted public name")
+    if not parts.path or parts.path == "/":
+        raise EgressPolicyError("destination must pin a path")
+    return f"{host}{parts.path}"
+
+
+def destination_host(url: str) -> str:
+    """The host part for the audit row; still validated by the SSRF rules."""
+    pinned = pinned_destination(url)
+    return pinned.split("/", 1)[0]
+
+
+def build_query(terms: Sequence[str]) -> str:
+    """Compose the bounded, sorted, deduplicated query from allowlisted terms."""
+    cleaned: list[str] = []
+    for term in terms:
+        value = term.strip().lower()
+        if not _TERM_RE.fullmatch(value) or value not in QUERY_TERM_ALLOWLIST:
+            raise EgressPolicyError(
+                "query term is outside the closed taxonomy allowlist"
+            )
+        if value not in cleaned:
+            cleaned.append(value)
+    if not cleaned:
+        raise EgressPolicyError("query profile produced no terms")
+    unique = sorted(cleaned)
+    if len(unique) > MAX_QUERY_TERMS:
+        raise EgressPolicyError("query profile exceeds 32 terms")
+    query = " ".join(unique)
+    if len(query) > MAX_QUERY_CHARS:
+        raise EgressPolicyError("query profile exceeds 512 characters")
+    return query
+
+
+def canonical_terms(terms: Sequence[str]) -> tuple[str, ...]:
+    """Validate, sort and deduplicate before either the query or the digest."""
+    build_query(terms)  # raises the same 422 material for bad input
+    return tuple(sorted({term.strip().lower() for term in terms}))
+
+
+def canonical_query_digest(terms: Sequence[str]) -> str:
+    """Stable sha256 over the sorted, deduplicated terms; key order never matters."""
+    material = json.dumps(
+        list(canonical_terms(terms)), separators=(",", ":"), ensure_ascii=True
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class EgressPolicy:
+    """Frozen per-source policy consumed by the live adapter (M8-B)."""
+
+    enabled: bool
+    egress_enabled: bool
+    destination_allowlist: tuple[str, ...]
+    query_profile_ref: str
+    tool: str
+    max_attempts: int
+    timeout_ms: int
+    rate_per_minute: int
+    max_concurrency: int
+    destination_url: str = ""
+    kill_switch: bool = False
+
+    def require_destination(self) -> str:
+        pinned = pinned_destination(self.destination_url)
+        if pinned not in self.destination_allowlist:
+            raise EgressPolicyError("destination is outside the allowlist")
+        return pinned
+
+    def preview(self, query_terms: Sequence[str]) -> EgressQueryWire:
+        """Build the wire without requiring the live flags (read-only preview)."""
+        query = build_query(query_terms)
+        return EgressQueryWire(
+            name=self.tool, arguments=EgressQueryArguments(query=query)
+        )
+
+    def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
+        """Fail closed, then return the exact wire; nothing else may leave."""
+        if self.kill_switch:
+            raise EgressDisabledError("egress kill switch is set")
+        if not self.enabled or not self.egress_enabled:
+            raise EgressDisabledError("egress is not enabled for this source")
+        if not self.destination_allowlist:
+            raise EgressDisabledError("destination allowlist is empty")
+        self.require_destination()
+        return self.preview(query_terms)
+
+
+def select_tool(tool_allowlist: Sequence[str], requested: str | None = None) -> str:
+    """Pick a configured tool, preferring a closed ``search_*`` verb."""
+    if requested is not None:
+        if requested not in tool_allowlist:
+            raise EgressPolicyError("tool is outside the source allowlist")
+        return requested
+    for tool in tool_allowlist:
+        if tool.startswith("search_"):
+            return tool
+    for tool in tool_allowlist:
+        return tool
+    raise EgressPolicyError("source has no configured tool")
+
+
+__all__ = [
+    "DESTINATION_ALLOWLIST_DEFAULT",
+    "MAX_DESTINATION_ALLOWLIST",
+    "MAX_QUERY_CHARS",
+    "MAX_QUERY_TERMS",
+    "QUERY_TERM_ALLOWLIST",
+    "THREADLINQS_DESTINATION",
+    "EgressDisabledError",
+    "EgressPolicy",
+    "EgressPolicyError",
+    "EgressQueryArguments",
+    "EgressQueryWire",
+    "build_query",
+    "canonical_query_digest",
+    "canonical_terms",
+    "destination_host",
+    "pinned_destination",
+    "select_tool",
+    "validate_destination_allowlist",
+]
