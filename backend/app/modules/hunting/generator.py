@@ -586,16 +586,41 @@ def generate(
             )
         },
     )
+    rows = _proposal_rows(session, customer_id)
     plan = plan_candidates(
         [draft],
         existing=[
             _existing(row)
-            for row in _proposal_rows(session, customer_id)
+            for row in rows
             if str(row["declaration_digest"]) == declaration.declarationDigest
         ],
     )
     if plan.duplicate_ids:
-        raise ConflictError(message=f"Duplicate proposal {plan.duplicate_ids[0]}")
+        # AC-04: an identical discriminator/content digest is idempotent; the
+        # caller gets the stored proposal back with 200 instead of a conflict.
+        duplicate_id = plan.duplicate_ids[0]
+        duplicate_row = next(
+            row for row in rows if cast(uuid.UUID, row["id"]) == duplicate_id
+        )
+        status = _decision_rows(session, customer_id, [duplicate_id]).get(
+            duplicate_id, ("PROPOSED", None)
+        )[0]
+        run = _insert_run(
+            session,
+            customer_id=customer_id,
+            declaration_revision_id=declaration.id,
+            declaration_digest=declaration.declarationDigest,
+            technique_id=draft.techniqueId,
+            discriminator_digest_value=digest,
+            status="generated",
+            reason=f"idempotent duplicate of {duplicate_id}",
+            proposal_ids=[duplicate_id],
+        )
+        return GenerationOutcome(
+            run=run,
+            proposals=[_proposal_out(duplicate_row, status=status)],
+            created=False,
+        )
 
     near_note = (
         f"; near-duplicate of {plan.near_duplicate_ids[0]}"

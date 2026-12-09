@@ -579,6 +579,10 @@ def test_definer_projection_is_scope_bound(
         migrated, customer_id=tenants["b"], allowed=[tenants["b"]], declaration=_declaration()
     )
     with Session(bind=migrated) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(tenants["a"])},
+        )
         rows = session.execute(
             text(
                 "SELECT customer_id FROM m6.authorized_declarations("
@@ -591,3 +595,142 @@ def test_definer_projection_is_scope_bound(
         ).all()
     assert rows
     assert {row[0] for row in rows} == {tenants["a"]}
+
+
+@db
+def test_definer_projections_intersect_the_server_scope(
+    migrated: Engine, tenants: dict[str, Any]
+) -> None:
+    first_a = _commit(
+        migrated,
+        customer_id=tenants["a"],
+        allowed=[tenants["a"]],
+        declaration=_declaration(),
+    )
+    first_b = _commit(
+        migrated,
+        customer_id=tenants["b"],
+        allowed=[tenants["b"]],
+        declaration=_declaration(),
+    )
+    tenant_seed = (
+        (
+            tenants["a"],
+            "00000000-0000-4000-8000-00000007b0a1",
+            "00000000-0000-4000-8000-00000007c0a1",
+            "a",
+        ),
+        (
+            tenants["b"],
+            "00000000-0000-4000-8000-00000007b0b1",
+            "00000000-0000-4000-8000-00000007c0b1",
+            "b",
+        ),
+    )
+    declarations = {tenants["a"]: first_a, tenants["b"]: first_b}
+    with migrated.begin() as connection:
+        for customer, proposal_id, run_id, suffix in tenant_seed:
+            summary = declarations[customer].summary
+            connection.execute(
+                text(
+                    "INSERT INTO m6.hypothesis_proposals ("
+                    "id, customer_id, declaration_revision_id, "
+                    "declaration_digest, technique_id, discriminator, "
+                    "discriminator_digest, title, log_sources, rationale, "
+                    "content_digest, status) VALUES ("
+                    ":id, :customer, :declaration, :digest, 'T1059', "
+                    ":discriminator, repeat(:suffix, 64), :title, "
+                    "ARRAY['endpoint-telemetry'], 'synthetic', "
+                    "repeat(:suffix, 64), 'PROPOSED')"
+                ),
+                {
+                    "id": proposal_id,
+                    "customer": customer,
+                    "declaration": summary.id,
+                    "digest": summary.declarationDigest,
+                    "discriminator": f"process_name is powershell.exe {suffix}",
+                    "suffix": suffix,
+                    "title": f"0034 scope probe {suffix}",
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO m6.generation_runs ("
+                    "id, customer_id, declaration_revision_id, "
+                    "declaration_digest, technique_id, discriminator_digest, "
+                    "status, reason, proposal_ids) VALUES ("
+                    ":id, :customer, :declaration, :digest, 'T1059', "
+                    "repeat(:suffix, 64), 'generated', 'synthetic scope probe', "
+                    "CAST(:proposal_ids AS uuid[]))"
+                ),
+                {
+                    "id": run_id,
+                    "customer": customer,
+                    "declaration": summary.id,
+                    "digest": summary.declarationDigest,
+                    "suffix": suffix,
+                    "proposal_ids": [proposal_id],
+                },
+            )
+
+    def scoped(projection: str, ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+        with Session(bind=migrated) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(tenants["a"])},
+            )
+            return [
+                row[0]
+                for row in session.execute(
+                    text(
+                        f"SELECT customer_id FROM m6.{projection}("
+                        "CAST(:ids AS uuid[]))"
+                    ),
+                    {"ids": [str(item) for item in ids]},
+                ).all()
+            ]
+
+    # Negative: tenant A's session cannot read tenant B through its own argument.
+    assert scoped("authorized_proposals", [tenants["b"]]) == []
+    assert scoped("authorized_generation_runs", [tenants["b"]]) == []
+    with Session(bind=migrated) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(tenants["a"])},
+        )
+        forged = session.execute(
+            text(
+                "SELECT customer_id FROM m6.authorized_declarations("
+                "  CAST(:scope AS text), CAST(:ids AS uuid[]))"
+            ),
+            {
+                "scope": declaration_scope_key(tenants["b"]),
+                "ids": [str(tenants["b"])],
+            },
+        ).all()
+    assert forged == []
+
+    # Positive: the same projections still return the server-scoped tenant A.
+    assert set(scoped("authorized_proposals", [tenants["a"]])) == {
+        tenants["a"]
+    }
+    assert set(
+        scoped("authorized_generation_runs", [tenants["a"]])
+    ) == {tenants["a"]}
+    with Session(bind=migrated) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(tenants["a"])},
+        )
+        own = session.execute(
+            text(
+                "SELECT customer_id FROM m6.authorized_declarations("
+                "  CAST(:scope AS text), CAST(:ids AS uuid[]))"
+            ),
+            {
+                "scope": declaration_scope_key(tenants["a"]),
+                "ids": [str(tenants["a"])],
+            },
+        ).all()
+    assert own
+    assert {row[0] for row in own} == {tenants["a"]}

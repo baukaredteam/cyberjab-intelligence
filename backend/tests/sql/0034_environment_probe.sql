@@ -151,6 +151,43 @@ SELECT (
   \set failed true
 \endif
 
+-- Negative probe (INV-M6-R4-05): the server scope is tenant A, but the caller
+-- asks for tenant B. The definer must intersect with app.current_customer_ids()
+-- and return nothing instead of leaking tenant B through its own p_customer_ids.
+SELECT (count(*) = 0) AS ok
+FROM m6.authorized_declarations(
+  'customer:00000000-0000-4000-8000-0000000340b1',
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS declarations: a forged tenant-B scope under tenant A returns no row'
+\else
+  \echo 'FAIL declarations: tenant A read tenant B through a forged argument'
+  \set failed true
+\endif
+
+SELECT (count(*) = 0) AS ok
+FROM m6.authorized_proposals(
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS proposals: a forged tenant-B argument under tenant A returns no row'
+\else
+  \echo 'FAIL proposals: tenant A read tenant B through a forged argument'
+  \set failed true
+\endif
+
+SELECT (count(*) = 0) AS ok
+FROM m6.authorized_generation_runs(
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS runs: a forged tenant-B argument under tenant A returns no row'
+\else
+  \echo 'FAIL runs: tenant A read tenant B through a forged argument'
+  \set failed true
+\endif
+
 SELECT (count(*) = 1) AS ok
 FROM m6.authorized_proposals(
   '{00000000-0000-4000-8000-0000000340a1}'::uuid[])
@@ -174,16 +211,28 @@ WHERE status = 'PROPOSED' AND technique_id = 'T1059'
   \set failed true
 \endif
 
-SELECT (
-  (SELECT count(*) FROM m6.authorized_generation_runs(
-     '{00000000-0000-4000-8000-0000000340a1}'::uuid[])) = 1
-  AND (SELECT count(*) FROM m6.authorized_generation_runs(
-     '{00000000-0000-4000-8000-0000000340b1}'::uuid[])) = 1
-) AS ok \gset
+SELECT (count(*) = 1) AS ok
+FROM m6.authorized_generation_runs(
+  '{00000000-0000-4000-8000-0000000340a1}'::uuid[])
+\gset
 \if :ok
-  \echo 'PASS runs: each tenant sees its own generation run'
+  \echo 'PASS runs: tenant A sees its own generation run'
 \else
-  \echo 'FAIL runs: a generation run is missing or mis-scoped'
+  \echo 'FAIL runs: the tenant-A generation run is missing or mis-scoped'
+  \set failed true
+\endif
+
+SELECT set_config(
+  'app.customer_ids', '00000000-0000-4000-8000-0000000340b1', true);
+
+SELECT (count(*) = 1) AS ok
+FROM m6.authorized_generation_runs(
+  '{00000000-0000-4000-8000-0000000340b1}'::uuid[])
+\gset
+\if :ok
+  \echo 'PASS runs: tenant B sees its own generation run under its server scope'
+\else
+  \echo 'FAIL runs: the tenant-B generation run is missing or mis-scoped'
   \set failed true
 \endif
 ROLLBACK;

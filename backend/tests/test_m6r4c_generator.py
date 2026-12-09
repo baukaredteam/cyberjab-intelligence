@@ -507,14 +507,17 @@ def test_generation_returns_201_proposed_with_one_run(api: dict[str, Any]) -> No
 
 
 @db
-def test_repeat_digest_returns_conflict_and_keeps_one_row(api: dict[str, Any]) -> None:
+def test_repeat_digest_returns_the_existing_proposal_and_keeps_one_row(
+    api: dict[str, Any],
+) -> None:
     first = _generate(api, _headers(api, "analyst"), _draft_body())
     assert first.status_code == 201, first.text
     first_id = first.json()["proposals"][0]["id"]
 
     second = _generate(api, _headers(api, "analyst"), _draft_body())
-    assert second.status_code == 409, second.text
-    assert first_id in second.json()["message"]
+    assert second.status_code == 200, second.text
+    assert second.json()["proposals"][0]["id"] == first_id
+    assert f"idempotent duplicate of {first_id}" in second.json()["run"]["reason"]
     assert _count(
         api["migrator"],
         "SELECT count(*) FROM m6.hypothesis_proposals WHERE customer_id = :c",
@@ -758,7 +761,9 @@ def test_twenty_parallel_generations_have_one_winner_and_no_500(
     with ThreadPoolExecutor(max_workers=20) as pool:
         statuses = list(pool.map(run, range(20)))
     assert statuses.count(201) == 1
-    assert statuses.count(409) == 19
+    # AC-04 idempotency: identical concurrent repeats return 200 with the
+    # stored proposal, so only one row is ever written and nothing is a 500.
+    assert statuses.count(200) == 19
     assert statuses.count(500) == 0
     assert _count(
         api["migrator"],

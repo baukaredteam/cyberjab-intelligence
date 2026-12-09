@@ -13,14 +13,18 @@ created only as `PROPOSED`, so human ACCEPT/REJECT can never be written back to
 it (the decision belongs to an append-only audit trail, never to this row).
 
 The runtime role may only INSERT on the three customer-scoped tables; every read
-goes through a SECURITY DEFINER projection with a fixed `search_path`:
+goes through a SECURITY DEFINER projection with a fixed `search_path`. Each
+customer-scoped projection intersects the caller-supplied ids with the
+server-set `app.current_customer_ids()`, so a forged argument can never widen
+the tenant scope past the session the request authenticated:
 
-* `m6.authorized_declarations(scope_key, customer_ids)` returns only the
-  caller's server-derived customer ids and one scope.
+* `m6.authorized_declarations(scope_key, customer_ids)` returns a row only when
+  its customer is in both the argument and `app.current_customer_ids()`, and
+  the scope key matches.
 * `m6.authorized_requirements()` returns the shared synthetic requirement rows.
 * `m6.authorized_proposals(customer_ids)` and
   `m6.authorized_generation_runs(customer_ids)` return the append-only outputs
-  for the caller's server-derived ids.
+  for the intersection of the argument and `app.current_customer_ids()`.
 
 Every table is ENABLE+FORCE RLS and `app.forbid_mutation()` blocks UPDATE/DELETE
 for every role. Composite foreign keys bind a proposal/run to a declaration of
@@ -92,6 +96,7 @@ def _functions() -> None:
           FROM m6.environment_declarations d
           WHERE d.scope_key = p_scope_key
             AND d.customer_id = ANY (p_customer_ids)
+            AND d.customer_id = ANY (app.current_customer_ids())
         $$
         """
     )
@@ -141,6 +146,7 @@ def _functions() -> None:
                  p.rationale, p.content_digest::text, p.status, p.created_at
           FROM m6.hypothesis_proposals p
           WHERE p.customer_id = ANY (p_customer_ids)
+            AND p.customer_id = ANY (app.current_customer_ids())
         $$
         """
     )
@@ -170,6 +176,7 @@ def _functions() -> None:
                  r.proposal_ids, r.created_at
           FROM m6.generation_runs r
           WHERE r.customer_id = ANY (p_customer_ids)
+            AND r.customer_id = ANY (app.current_customer_ids())
         $$
         """
     )

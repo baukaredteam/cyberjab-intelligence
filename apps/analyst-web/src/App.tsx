@@ -17,7 +17,7 @@ type NavItem = {
 /** Seven navigation items of the approved reference; non-M1 items are visible but disabled. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Разведка", path: "/intelligence", inM1: true },
-  { label: "Гипотезы", path: "/work", inM1: true },
+  { label: "Гипотезы", path: "/hypotheses", inM1: true },
   { label: "На ревью", path: "/reviews", inM1: true },
   { label: "Организации", path: "/organizations", inM1: true },
   { label: "Отчёты", path: "/reports", inM1: true },
