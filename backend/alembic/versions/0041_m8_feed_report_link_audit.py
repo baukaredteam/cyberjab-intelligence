@@ -6,8 +6,10 @@ immutable feed row. It adds only:
 
 * `intel.commit_feed_report_revision(...)`, the single SECURITY DEFINER write
   path into `intelligence.*` for feed ingestion. It mirrors
-  `operations.commit_report_revision` but is gated on a customer-scoped session
-  instead of `app.operator`, because a feed fetch is an analyst-scoped action.
+  `operations.commit_report_revision` but is gated on the transaction-local
+  `app.feed_ingest` service flag, a non-empty customer scope, a `feed:`
+  source key and a lowercase sha256 digest; a feed fetch is an analyst-scoped
+  action, not an operator one.
 * `intel.feed_report_link_events`, an append-only journal of each resolution
   (`LINKED` or `NO_MATCH`), with forced row security and an INSERT-only grant.
 * `intel.authorized_feed_report_events(scope_key, customer_ids)`, the read
@@ -128,9 +130,11 @@ def _row_security() -> None:
 
 def _functions() -> None:
     # The only runtime write path into intelligence.* for feed ingestion. It is
-    # gated on a transaction that already carries a customer scope, takes the
-    # same per-source advisory lock as the operator helper, and stores the feed
-    # digest as the immutable revision digest so the link is verifiable.
+    # gated on the transaction-local `app.feed_ingest` service flag (set only
+    # around a feed insert), a non-empty customer scope, a `feed:` source key
+    # and a lowercase sha256 digest. It takes the same per-source advisory lock
+    # as the operator helper and stores the feed digest as the immutable
+    # revision digest so the link is verifiable.
     op.execute(
         """
         CREATE FUNCTION intel.commit_feed_report_revision(
@@ -158,9 +162,28 @@ def _functions() -> None:
           v_revision_id uuid;
           v_revision_no integer;
         BEGIN
+          IF coalesce(current_setting('app.feed_ingest', true), '')
+             <> 'true' THEN
+            RAISE EXCEPTION
+              'feed report link requires the ingestion flag'
+              USING ERRCODE = 'insufficient_privilege';
+          END IF;
+
           IF coalesce(array_length(app.current_customer_ids(), 1), 0) = 0 THEN
             RAISE EXCEPTION
               'feed report link requires a customer scope'
+              USING ERRCODE = 'insufficient_privilege';
+          END IF;
+
+          IF p_source_key NOT LIKE 'feed:%' THEN
+            RAISE EXCEPTION
+              'feed report link requires a feed: source key'
+              USING ERRCODE = 'insufficient_privilege';
+          END IF;
+
+          IF p_content_digest !~ '^[0-9a-f]{64}$' THEN
+            RAISE EXCEPTION
+              'feed report link requires a lowercase sha256 digest'
               USING ERRCODE = 'insufficient_privilege';
           END IF;
 
