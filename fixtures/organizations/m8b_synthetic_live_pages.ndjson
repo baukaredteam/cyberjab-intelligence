@@ -1,0 +1,4 @@
+{"external_id":"m8b-live-1","published_at":"2026-12-05T09:00:00Z","tlp":"CLEAR","payload":{"title":"Synthetic live phishing cluster","summary":"Synthetic only; no customer data.","indicators":["198.51.100.21"],"ttps":["T1566"],"references":["https://example.invalid/reports/m8b-1"]}}
+{"external_id":"m8b-live-2","published_at":"2026-12-05T10:15:00Z","tlp":"GREEN","payload":{"title":"Synthetic live edge scanning","summary":"Synthetic only; no customer data.","indicators":["198.51.100.22"],"ttps":["T1595"]}}
+{"external_id":"m8b-live-3","published_at":"2026-12-05T11:30:00Z","tlp":"AMBER+STRICT","payload":{"title":"Synthetic restricted advisory","summary":"TLP AMBER+STRICT must not be stored.","indicators":["198.51.100.23"]}}
+{"external_id":"m8b-live-4","published_at":"2026-12-05T12:45:00Z","tlp":"RED","payload":{"title":"Synthetic red report","summary":"TLP RED must not be stored.","indicators":["198.51.100.24"]}}
