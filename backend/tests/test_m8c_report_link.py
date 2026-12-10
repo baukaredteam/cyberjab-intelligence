@@ -232,33 +232,12 @@ _GUARDED_TABLES = (
 )
 
 
-def _disable_guards(connection: Any) -> None:
-    connection.execute(
-        text(
-            "ALTER TABLE intel.feed_report_link_events DISABLE TRIGGER "
-            "trg_intel_feed_report_link_events_immutable"
-        )
-    )
-    for table in _GUARDED_TABLES[1:]:
+def _set_guards(connection: Any, *, enable: bool) -> None:
+    action = "ENABLE" if enable else "DISABLE"
+    for table in _GUARDED_TABLES:
         connection.execute(
             text(
-                f"ALTER TABLE {table} DISABLE TRIGGER "
-                f"trg_{table.replace('.', '_')}_immutable"
-            )
-        )
-
-
-def _enable_guards(connection: Any) -> None:
-    connection.execute(
-        text(
-            "ALTER TABLE intel.feed_report_link_events ENABLE TRIGGER "
-            "trg_intel_feed_report_link_events_immutable"
-        )
-    )
-    for table in _GUARDED_TABLES[1:]:
-        connection.execute(
-            text(
-                f"ALTER TABLE {table} ENABLE TRIGGER "
+                f"ALTER TABLE {table} {action} TRIGGER "
                 f"trg_{table.replace('.', '_')}_immutable"
             )
         )
@@ -266,7 +245,7 @@ def _enable_guards(connection: Any) -> None:
 
 def _reset_work(engine: Engine) -> None:
     with engine.begin() as connection:
-        _disable_guards(connection)
+        _set_guards(connection, enable=False)
         params = {"a": ORG_A, "b": ORG_B}
         connection.execute(
             text(
@@ -311,7 +290,7 @@ def _reset_work(engine: Engine) -> None:
         connection.execute(
             text("DELETE FROM intelligence.reports WHERE source_key LIKE 'feed:m8c-%'")
         )
-        _enable_guards(connection)
+        _set_guards(connection, enable=True)
 
 
 def _purge_all(engine: Engine, user_ids: Sequence[uuid.UUID]) -> None:
@@ -687,6 +666,8 @@ def test_feed_and_relevance_digests_are_byte_equal_before_and_after(
     assert len(row) == 1
     platforms, applicability, sectors, geography, stored_digest = row[0]
     assert stored_digest == feed_before
+    # The relevance key is built from the four report fields only; the link id
+    # is never part of it (ADR-008 section 3).
     relevance_after = canonical_digest(
         {
             "platforms": platforms,
@@ -696,14 +677,6 @@ def test_feed_and_relevance_digests_are_byte_equal_before_and_after(
         }
     )
     assert relevance_after == relevance_before
-    # The relevance key is built from the four report fields only; the link id
-    # is never part of it (ADR-008 section 3).
-    assert "report_id" not in {
-        "platforms",
-        "applicability",
-        "sectors",
-        "geography",
-    }
 
 
 def test_fixture_file_is_a_bounded_linked_report_set() -> None:

@@ -7,6 +7,7 @@ import subprocess
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -175,26 +176,24 @@ def _revision_count(engine: Engine) -> int:
         )
 
 
+def _set_guards(connection: Any, *, enable: bool) -> None:
+    action = "ENABLE" if enable else "DISABLE"
+    for table in (
+        "intel.feed_report_link_events",
+        "intelligence.source_refs",
+        "intelligence.report_revisions",
+    ):
+        connection.execute(
+            text(
+                f"ALTER TABLE {table} {action} TRIGGER "
+                f"trg_{table.replace('.', '_')}_immutable"
+            )
+        )
+
+
 def _reset(engine: Engine) -> None:
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "ALTER TABLE intel.feed_report_link_events DISABLE TRIGGER "
-                "trg_intel_feed_report_link_events_immutable"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE intelligence.source_refs DISABLE TRIGGER "
-                "trg_intelligence_source_refs_immutable"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE intelligence.report_revisions DISABLE TRIGGER "
-                "trg_intelligence_report_revisions_immutable"
-            )
-        )
+        _set_guards(connection, enable=False)
         connection.execute(
             text("DELETE FROM intel.feed_report_link_events WHERE customer_id = :c"),
             {"c": CUSTOMER},
@@ -210,24 +209,7 @@ def _reset(engine: Engine) -> None:
         connection.execute(
             text("DELETE FROM intelligence.reports WHERE id = :id"), {"id": REPORT}
         )
-        connection.execute(
-            text(
-                "ALTER TABLE intel.feed_report_link_events ENABLE TRIGGER "
-                "trg_intel_feed_report_link_events_immutable"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE intelligence.source_refs ENABLE TRIGGER "
-                "trg_intelligence_source_refs_immutable"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE intelligence.report_revisions ENABLE TRIGGER "
-                "trg_intelligence_report_revisions_immutable"
-            )
-        )
+        _set_guards(connection, enable=True)
     with engine.begin() as connection:
         connection.execute(
             text("DELETE FROM customers.organizations WHERE id = :id"),
