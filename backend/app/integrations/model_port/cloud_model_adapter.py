@@ -1,4 +1,3 @@
-# G-2 / metadata-only egress. raw_logs, pii, ip_addresses, report_body are NOT sent.
 """Cloud model adapter: metadata-only hypothesis generation (M8-D).
 
 One successful cycle sends exactly one object to a stubbed provider transport:
@@ -80,7 +79,6 @@ OUTBOUND_DENIED_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 MAX_PAYLOAD_BYTES: Final[int] = 2048
-PLACEHOLDER: Final[str] = "<PLACEHOLDER>"
 MAX_COMPLETION_CHARS: Final[int] = 8000
 COST_PER_TOKEN: Final[float] = 0.000002
 
@@ -107,10 +105,6 @@ class CloudModelError(RuntimeError):
 
 class OutboundPayloadDenied(CloudModelError):
     """A value outside the four-field allowlist would have been serialized."""
-
-
-class CloudModelRequestDenied(CloudModelError):
-    """A client request is not a valid metadata-only request."""
 
 
 class CloudModelEgressDisabled(CloudModelError):
@@ -623,7 +617,6 @@ __all__ = [
     "MAX_PAYLOAD_BYTES",
     "OUTBOUND_ALLOWED_KEYS",
     "OUTBOUND_DENIED_KEYS",
-    "PLACEHOLDER",
     "PROMPT_TEMPLATE",
     "AuditSink",
     "AuditStatus",
@@ -634,7 +627,6 @@ __all__ = [
     "CloudModelError",
     "CloudModelFailure",
     "CloudModelKilled",
-    "CloudModelRequestDenied",
     "CloudModelResponseRef",
     "HttpResponse",
     "HttpTransport",
