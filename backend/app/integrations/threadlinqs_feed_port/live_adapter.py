@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from app.integrations.mcp_source.port import McpSourceConfig, McpSourcePort
@@ -23,6 +24,11 @@ from app.integrations.threadlinqs_feed_port.port import (
 )
 
 _ITEM_KEYS = ("items", "reports", "results", "data")
+MAX_EXTERNAL_ID = 300
+
+
+class _InvalidItem(ValueError):
+    """One malformed element; the page skips it instead of failing the batch."""
 
 
 @dataclass(frozen=True)
@@ -41,33 +47,37 @@ class LiveFeedItemRef:
 
 def _as_text(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise FeedAdapterUnavailableError(f"normalized item has no {field_name}")
+        raise _InvalidItem(f"normalized item has no {field_name}")
     return value
 
 
 def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
     payload = item.get("payload")
     if not isinstance(payload, Mapping):
-        raise FeedAdapterUnavailableError("normalized item has no payload object")
+        raise _InvalidItem("normalized item has no payload object")
+    external_id = _as_text(item.get("external_id"), "external_id")
+    if len(external_id) > MAX_EXTERNAL_ID:
+        raise _InvalidItem("external_id exceeds the 300-character column")
+    published_at = _as_text(item.get("published_at"), "published_at")
+    try:
+        datetime.fromisoformat(published_at)
+    except ValueError as exc:
+        raise _InvalidItem("published_at is not ISO-8601") from exc
     tlp = item.get("tlp")
     return FeedItemRaw(
-        external_id=_as_text(item.get("external_id"), "external_id"),
+        external_id=external_id,
         source_id=source_id,
-        published_at=_as_text(item.get("published_at"), "published_at"),
+        published_at=published_at,
         payload=dict(payload),
         tlp=tlp.strip().upper() if isinstance(tlp, str) and tlp.strip() else None,
     )
 
 
-def _item_rows(result: Mapping[str, object]) -> Sequence[Mapping[str, Any]]:
+def _item_rows(result: Mapping[str, object]) -> Sequence[object]:
     for key in _ITEM_KEYS:
         value = result.get(key)
         if isinstance(value, list):
-            return [
-                row
-                for row in value
-                if isinstance(row, Mapping)
-            ]
+            return value
     if "external_id" in result:
         return [result]
     raise FeedAdapterUnavailableError("the tool result has no report array")
@@ -87,6 +97,7 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         self._config = config
         self._tool = tool
         self.calls: list[tuple[str | None, int]] = []
+        self.skipped = 0
 
     def _tool_name(self) -> str:
         tools = self._mcp.list_tools(self._config)
@@ -106,12 +117,20 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         result = self._mcp.call_tool(self._config, self._tool_name(), {})
         rows = _item_rows(result)
         source_id = str(self._config.config_id)
-        items = tuple(
-            _normalize_item(row, source_id) for row in rows[:limit]
-        )
+        items: list[FeedItemRaw] = []
+        for row in rows:
+            if len(items) >= limit:
+                break
+            if not isinstance(row, Mapping):
+                self.skipped += 1
+                continue
+            try:
+                items.append(_normalize_item(row, source_id))
+            except _InvalidItem:
+                self.skipped += 1
         next_cursor = result.get("next_cursor")
         return FeedPage(
-            items=items,
+            items=tuple(items),
             next_cursor=next_cursor if isinstance(next_cursor, str) else None,
         )
 

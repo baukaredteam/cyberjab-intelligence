@@ -1,9 +1,9 @@
 """M8-B: the live Threadlinqs adapter, one gated call and idempotent ingest.
 
 Pure tests need no database. Storage, scope, idempotency, TLP and the egress spy
-run against the real test database at head 0040 and skip when the test database
-URLs are unset. Every cycle uses the read-only ``EgressSpy``: no socket is
-opened and no live call is made.
+run against the real test database at the current Alembic head and skip when the
+test database URLs are unset. Every cycle uses the read-only ``EgressSpy``: no
+socket is opened and no live call is made.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -60,7 +62,19 @@ FIXTURES = REPO_ROOT / "fixtures" / "organizations"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0040"
+
+
+def _head_revision() -> str:
+    """Read the head from Alembic so C/D/E migrations never stale this test."""
+    config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("path_separator", "os")
+    head = ScriptDirectory.from_config(config).get_current_head()
+    if head is None:
+        raise RuntimeError("alembic has no head revision")
+    return str(head)
+
+
+HEAD_REVISION = _head_revision()
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000008b0a1")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-00000008b0b1")
@@ -292,8 +306,43 @@ def test_live_feed_port_normalizes_and_caps_the_page() -> None:
 def test_live_feed_port_refuses_a_payload_without_a_report_object() -> None:
     mcp = _FakeMcp({"items": [{"external_id": "m8b-live-1"}]})
     feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_reports")
+    page = feed.list_since(None, 10)
+    assert page.items == ()
+    assert feed.skipped == 1
+
+
+def test_live_feed_port_skips_malformed_items_with_a_counter() -> None:
+    valid = _pages()[0]
+    too_long = dict(valid, external_id="x" * 301)
+    bad_date = dict(valid, published_at="not-a-date")
+    no_payload = {"external_id": "m8b-live-2", "published_at": "2026-12-05T10:15:00Z"}
+    mcp = _FakeMcp({"items": [valid, too_long, bad_date, no_payload, 42]})
+    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_reports")
+    page = feed.list_since(None, 10)
+    assert len(page.items) == 1
+    assert page.items[0].external_id == "m8b-live-1"
+    assert feed.skipped == 4
+    assert mcp.calls == [("search_reports", {})]
+
+
+def test_live_feed_port_refuses_a_result_without_a_report_array() -> None:
+    mcp = _FakeMcp({"status": "ok"})
+    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_reports")
     with pytest.raises(FeedAdapterUnavailableError):
         feed.list_since(None, 10)
+
+
+def test_live_feed_port_limit_counts_only_valid_items() -> None:
+    rows = _pages()
+    bad = dict(rows[0], published_at="2026-13-40")
+    mcp = _FakeMcp({"items": [bad, rows[0], rows[1]]})
+    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_reports")
+    page = feed.list_since(None, 2)
+    assert [item.external_id for item in page.items] == [
+        "m8b-live-1",
+        "m8b-live-2",
+    ]
+    assert feed.skipped == 1
 
 
 def test_live_feed_item_ref_matches_the_m7_shape() -> None:
@@ -396,6 +445,7 @@ def _create_user(connection: Any, key: str) -> tuple[uuid.UUID, str]:
 _GUARDED = (
     ("intel.mcp_egress_audit", "trg_intel_mcp_egress_audit_immutable"),
     ("intel.mcp_sources", "trg_intel_mcp_sources_immutable"),
+    ("intel.feed_report_link_events", "trg_intel_feed_report_link_events_immutable"),
     ("intel.feed_items", "trg_intel_feed_items_immutable"),
     ("intel.feed_sources", "trg_intel_feed_sources_immutable"),
     ("governance.audit_events", "trg_governance_audit_events_immutable"),
@@ -413,6 +463,13 @@ def _reset_work(engine: Engine) -> None:
         _set_guards(connection, enable=False)
         connection.execute(
             text("DELETE FROM intel.mcp_egress_audit WHERE customer_id IN (:a, :b)"),
+            {"a": ORG_A, "b": ORG_B},
+        )
+        connection.execute(
+            text(
+                "DELETE FROM intel.feed_report_link_events "
+                "WHERE customer_id IN (:a, :b)"
+            ),
             {"a": ORG_A, "b": ORG_B},
         )
         connection.execute(
@@ -627,7 +684,7 @@ def _count(engine: Engine, table: str) -> int:
 
 @db
 def test_migration_head_is_the_current_chain(api: dict[str, Any]) -> None:
-    assert _version(api["migrator"]) == "0040"
+    assert _version(api["migrator"]) == HEAD_REVISION
 
 
 @db
@@ -690,6 +747,37 @@ def test_enabled_cycle_makes_exactly_one_call_with_one_query_key(
     assert len(audit) == 1
     assert audit[0]["status"] == "OK"
     assert audit[0]["attempts"] == 1
+
+
+@db
+def test_malformed_live_items_are_skipped_before_ingest(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"])
+    valid = _pages()[0]
+    response = {
+        "items": [
+            valid,
+            dict(valid, external_id="x" * 301),
+            dict(valid, published_at="not-a-date"),
+        ]
+    }
+    first = _fetch(api, source_id, EgressSpy(response=response))
+    second = _fetch(api, source_id, EgressSpy(response=response))
+    assert first.outcome is not None
+    assert first.outcome.status == "OK"
+    assert (first.stored, first.duplicates) == (1, 0)
+    assert (second.stored, second.duplicates) == (0, 1)
+    assert _count(api["migrator"], "intel.feed_items") == 1
+
+
+@db
+def test_fetch_writes_link_events_that_the_purge_cleans(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"])
+    _fetch(api, source_id, EgressSpy(response={"items": _pages()[:2]}))
+    assert _count(api["migrator"], "intel.feed_report_link_events") == 2
 
 
 @db
