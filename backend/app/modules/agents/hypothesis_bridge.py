@@ -136,6 +136,7 @@ class ReportContext:
     report_id: uuid.UUID
     report_revision_id: uuid.UUID
     customer_id: uuid.UUID
+    content_digest: str = ""
     technique_ids: tuple[str, ...] = ()
     report_body: str = ""
 
@@ -234,12 +235,14 @@ class SqlAuthorizedFeedReader:
 
 
 class SqlTenantReportReader:
-    """Tenant gate before the (tenant-agnostic) report function (P2-3).
+    """Tenant gate before the frozen M8-F 2-argument report function.
 
     A report is readable only when ``intel.authorized_feed_items`` links that
     exact ``report_id`` to the calling customer. A report linked only to another
     tenant is a ``404`` and ``intelligence.authorized_latest_report`` is never
-    called, so a future M8-F signature change is isolated to this adapter.
+    called with that tenant; the M8-F function then applies the caller's own
+    ``p_customer_ids`` filter and returns only a revision whose digest matches
+    the server-authorized link digest.
     """
 
     def __init__(self, session: Session) -> None:
@@ -276,9 +279,9 @@ class SqlTenantReportReader:
                 text(
                     "SELECT report_id, report_revision_id, revision_no, title, "
                     "content_digest FROM intelligence.authorized_latest_report("
-                    "CAST(:report_id AS uuid))"
+                    "CAST(:report_id AS uuid), CAST(:ids AS uuid[]))"
                 ),
-                {"report_id": report_id},
+                {"report_id": report_id, "ids": [str(customer_id)]},
             )
             .mappings()
             .first()
@@ -286,10 +289,16 @@ class SqlTenantReportReader:
         if report is None:
             raise NotFoundError("Report not found")
         revision = cast(Mapping[str, Any], report)
+        # The frozen contract: the revision the function returns must carry the
+        # server-authorized link digest (``FeedReportLinkOut.reportDigest``).
+        # A mismatch is a 404 before any model call, so nothing leaks.
+        if str(revision["content_digest"]) != str(linked["content_digest"]):
+            raise NotFoundError("Report not found")
         return ReportContext(
             report_id=cast(uuid.UUID, revision["report_id"]),
             report_revision_id=cast(uuid.UUID, revision["report_revision_id"]),
             customer_id=customer_id,
+            content_digest=str(revision["content_digest"]),
             technique_ids=extract_technique_ids(linked.get("raw")),
         )
 
@@ -1033,6 +1042,11 @@ class HypothesisBridge:
             scope_key=scope_key,
         )
         if report.customer_id != customer_id:
+            raise NotFoundError("Report not found")
+        # Link digest must equal the revision digest the tenant-scoped function
+        # returned. Checked here, before any metadata or ModelPort call, so a
+        # mismatch is a 404 that reveals nothing about the other report.
+        if report.content_digest != feed_item.content_digest:
             raise NotFoundError("Report not found")
 
         techniques = report.technique_ids or feed_item.technique_ids
