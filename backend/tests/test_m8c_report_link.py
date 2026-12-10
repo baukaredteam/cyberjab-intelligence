@@ -39,7 +39,7 @@ FIXTURES = REPO_ROOT / "fixtures" / "organizations"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0041"
+HEAD_REVISION = "0042"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000008c0a1")
@@ -769,10 +769,9 @@ def test_two_tenants_append_revisions_to_one_shared_report(
         "WHERE report_id = :report ORDER BY revision_no",
         report=report,
     )
-    # OPEN (owner decision, not changed by M8-C): the shared report now carries
-    # two tenant-specific revisions, and the newest is what the tenant-agnostic
-    # definer projection exposes. M8-C records this behaviour; the tenant model
-    # needs an owner GO before it changes.
+    # Both tenant revisions stay in the shared immutable chain (M8-C), but the
+    # M8-F projection (0042) resolves each tenant to its own revision by the
+    # LINKED journal row, never by fetch order.
     assert [row[0] for row in revisions] == [1, 2]
     assert revisions[0][1] != revisions[1][1]
     assert (
@@ -783,6 +782,32 @@ def test_two_tenants_append_revisions_to_one_shared_report(
         )
         == 2
     )
+
+    digest_a = feed_ingestion.feed_content_digest(raw_a)
+    digest_b = feed_ingestion.feed_content_digest(raw_b)
+
+    def _visible(tenant: uuid.UUID, ids: list[uuid.UUID]) -> list[tuple[Any, ...]]:
+        with Session(api["runtime"]) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(tenant)},
+            )
+            seen = session.execute(
+                text(
+                    "SELECT revision_no, content_digest FROM "
+                    "intelligence.authorized_latest_report("
+                    ":report, CAST(:ids AS uuid[]))"
+                ),
+                {"report": report, "ids": ids},
+            ).all()
+            session.rollback()
+        return [tuple(row) for row in seen]
+
+    assert _visible(ORG_A, [ORG_A]) == [(1, digest_a)]
+    assert _visible(ORG_B, [ORG_B]) == [(2, digest_b)]
+    # A caller-supplied foreign tenant id cannot widen the server scope.
+    assert _visible(ORG_A, [ORG_B]) == []
+    assert _visible(ORG_B, [ORG_A]) == []
 
 
 @db
