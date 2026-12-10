@@ -51,6 +51,7 @@ from app.modules.intel import report_link
 
 SCOPE_PREFIX = "customer:"
 RESTRICTED_TLP = frozenset({"RED", "AMBER+STRICT"})
+FEED_ITEM_UNIQUE = "uq_intel_item_exact"
 FETCHED_ACTION = "FEED_FETCHED"
 SOURCE_CREATED_ACTION = "FEED_SOURCE_CREATED"
 SOURCE_STATUS_ACTION = "FEED_SOURCE_STATUS"
@@ -189,6 +190,18 @@ def _ids(identity: Identity, customer_id: uuid.UUID) -> list[uuid.UUID]:
 
 def _row(mapping: Mapping[Any, Any]) -> dict[str, Any]:
     return {str(key): value for key, value in mapping.items()}
+
+
+def _is_expected_duplicate(exc: IntegrityError) -> bool:
+    """Only the item dedupe unique violation counts as a duplicate.
+
+    A foreign-key or grant failure inside the savepoint must surface instead of
+    being counted as a benign repeat.
+    """
+    orig = exc.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    return sqlstate == "23505" and constraint == FEED_ITEM_UNIQUE
 
 
 def _source_row(
@@ -451,11 +464,20 @@ def fetch_source(
             continue
         try:
             with session.begin_nested():
+                # The definer commit path requires the transaction-local
+                # service flag; it is set only around this call, so a rolled
+                # back savepoint restores the previous value.
+                session.execute(
+                    text("SELECT set_config('app.feed_ingest', 'true', true)")
+                )
                 # Resolve before the INSERT so the link lands in the same
                 # immutable row; a malformed payload becomes NO_MATCH, never an
                 # error that would drop the item.
                 link = report_link.resolve_report_id(
                     session, raw, feed_digest=digest
+                )
+                session.execute(
+                    text("SELECT set_config('app.feed_ingest', 'false', true)")
                 )
                 session.execute(
                     text(
@@ -492,9 +514,11 @@ def fetch_source(
                     feed_digest=digest,
                     link=link,
                 )
-        except IntegrityError:
-            duplicates += 1
-            continue
+        except IntegrityError as exc:
+            if _is_expected_duplicate(exc):
+                duplicates += 1
+                continue
+            raise
         stored += 1
 
     record_audit(

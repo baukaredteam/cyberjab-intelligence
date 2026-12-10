@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -66,10 +66,11 @@ def _raw(
     payload: dict[str, Any],
     *,
     published_at: str = "2026-12-07T09:00:00Z",
+    source_id: str = "m8c-synthetic-source",
 ) -> FeedItemRaw:
     return FeedItemRaw(
         external_id=external_id,
-        source_id="m8c-synthetic-source",
+        source_id=source_id,
         published_at=published_at,
         payload=payload,
         tlp="CLEAR",
@@ -387,9 +388,11 @@ def _identity(harness: dict[str, Any], key: str = "analyst") -> Identity:
     )
 
 
-def _create_source(harness: dict[str, Any]) -> uuid.UUID:
+def _create_source(
+    harness: dict[str, Any], *, customer: uuid.UUID = ORG_A, key: str = "analyst"
+) -> uuid.UUID:
     response = harness["client"].post(
-        f"{BASE}/customers/{ORG_A}/feed-sources",
+        f"{BASE}/customers/{customer}/feed-sources",
         json={
             "url": "https://intel.threadlinqs.com/mcp",
             "authMode": "token_header",
@@ -399,24 +402,29 @@ def _create_source(harness: dict[str, Any]) -> uuid.UUID:
             "enabled": True,
             "sourceReliability": "B",
         },
-        headers=_headers(harness),
+        headers=_headers(harness, key),
     )
     assert response.status_code == 201, response.text
     return uuid.UUID(response.json()["id"])
 
 
 def _fetch(
-    harness: dict[str, Any], source_id: uuid.UUID, items: Sequence[FeedItemRaw]
+    harness: dict[str, Any],
+    source_id: uuid.UUID,
+    items: Sequence[FeedItemRaw],
+    *,
+    customer: uuid.UUID = ORG_A,
+    key: str = "analyst",
 ) -> FeedSyncOut:
     with Session(harness["runtime"]) as session:
         session.execute(
             text("SELECT set_config('app.customer_ids', :ids, true)"),
-            {"ids": str(ORG_A)},
+            {"ids": str(customer)},
         )
         outcome = feed_ingestion.fetch_source(
             session,
-            _identity(harness),
-            customer_id=ORG_A,
+            _identity(harness, key),
+            customer_id=customer,
             source_id=source_id,
             feed_port=cast(Any, _StaticFeed(items)),
         )
@@ -453,6 +461,33 @@ def _sqlstate(error: DBAPIError) -> str | None:
     return getattr(error.orig, "sqlstate", None) or getattr(
         error.orig, "pgcode", None
     )
+
+
+_COMMIT_SQL = text(
+    "SELECT linked_revision_no FROM intel.commit_feed_report_revision("
+    ":report_id, :source_key, :title, :summary, CAST(:platforms AS text[]), "
+    ":applicability, CAST(:sectors AS text[]), CAST(:geography AS text[]), "
+    ":digest, :source_kind)"
+)
+
+
+def _commit_params(
+    *,
+    source_key: str = "feed:m8c-helper-probe",
+    digest: str = "d" * 64,
+) -> dict[str, Any]:
+    return {
+        "report_id": uuid.uuid4(),
+        "source_key": source_key,
+        "title": "helper probe",
+        "summary": "A synthetic helper probe.",
+        "platforms": ["synthetic-vpn"],
+        "applicability": "partial",
+        "sectors": ["aviation"],
+        "geography": ["Kazakhstan"],
+        "digest": digest,
+        "source_kind": "threadlinqs-feed",
+    }
 
 
 # --- database: active link, idempotency, revisions, journal -----------------
@@ -635,6 +670,152 @@ def test_foreign_scope_and_direct_read_are_refused(api: dict[str, Any]) -> None:
             session.execute(text("SELECT count(*) FROM intel.feed_report_link_events"))
         assert _sqlstate(denied.value) == "42501"
         session.rollback()
+
+
+@db
+def test_definer_path_requires_the_ingestion_flag(api: dict[str, Any]) -> None:
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        with pytest.raises(DBAPIError) as denied:
+            session.execute(_COMMIT_SQL, _commit_params())
+        assert _sqlstate(denied.value) == "42501"
+        session.rollback()
+
+
+@db
+def test_definer_path_rejects_a_foreign_key_and_digest(api: dict[str, Any]) -> None:
+    for source_key, digest in (
+        ("other:m8c-helper", "d" * 64),
+        ("feed:m8c-helper", "NOT-A-DIGEST"),
+    ):
+        with Session(api["runtime"]) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(ORG_A)},
+            )
+            session.execute(
+                text("SELECT set_config('app.feed_ingest', 'true', true)")
+            )
+            with pytest.raises(DBAPIError) as denied:
+                session.execute(
+                    _COMMIT_SQL,
+                    _commit_params(source_key=source_key, digest=digest),
+                )
+            assert _sqlstate(denied.value) == "42501"
+            session.rollback()
+
+
+@db
+def test_definer_path_accepts_a_flagged_scoped_call(api: dict[str, Any]) -> None:
+    source_key = f"feed:m8c-helper-{uuid.uuid4().hex}"
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        session.execute(text("SELECT set_config('app.feed_ingest', 'true', true)"))
+        revision_no = session.execute(
+            _COMMIT_SQL, _commit_params(source_key=source_key)
+        ).scalar_one()
+        assert int(revision_no) == 1
+        session.rollback()
+
+
+@db
+def test_non_duplicate_integrity_error_is_not_masked(
+    api: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = _create_source(api)
+    bogus = report_link.ReportLink(
+        status=report_link.STATUS_LINKED,
+        report_id=uuid.uuid4(),
+        report_digest="a" * 64,
+        revision_no=1,
+    )
+    monkeypatch.setattr(
+        report_link, "resolve_report_id", lambda *args, **kwargs: bogus
+    )
+    with pytest.raises(IntegrityError):
+        _fetch(api, source_id, [_raw("m8c-report-1", LINKED_PAYLOAD)])
+    assert _items(api) == []
+
+
+@db
+def test_two_tenants_append_revisions_to_one_shared_report(
+    api: dict[str, Any],
+) -> None:
+    source_a = _create_source(api, customer=ORG_A, key="analyst")
+    source_b = _create_source(api, customer=ORG_B, key="foreign")
+    raw_a = _raw(
+        "m8c-shared-report", LINKED_PAYLOAD, source_id="m8c-config-a"
+    )
+    raw_b = _raw(
+        "m8c-shared-report", LINKED_PAYLOAD, source_id="m8c-config-b"
+    )
+    assert feed_ingestion.feed_content_digest(raw_a) != (
+        feed_ingestion.feed_content_digest(raw_b)
+    )
+
+    _fetch(api, source_a, [raw_a], customer=ORG_A, key="analyst")
+    _fetch(api, source_b, [raw_b], customer=ORG_B, key="foreign")
+
+    report = report_link.report_id_for("m8c-shared-report")
+    revisions = _rows(
+        api["migrator"],
+        "SELECT revision_no, content_digest FROM intelligence.report_revisions "
+        "WHERE report_id = :report ORDER BY revision_no",
+        report=report,
+    )
+    # OPEN (owner decision, not changed by M8-C): the shared report now carries
+    # two tenant-specific revisions, and the newest is what the tenant-agnostic
+    # definer projection exposes. M8-C records this behaviour; the tenant model
+    # needs an owner GO before it changes.
+    assert [row[0] for row in revisions] == [1, 2]
+    assert revisions[0][1] != revisions[1][1]
+    assert (
+        _scalar(
+            api["migrator"],
+            "SELECT count(*) FROM intel.feed_items "
+            "WHERE external_id = 'm8c-shared-report'",
+        )
+        == 2
+    )
+
+
+@db
+def test_link_route_is_404_when_the_revision_version_is_missing(
+    api: dict[str, Any],
+) -> None:
+    source_id = _create_source(api)
+    _fetch(api, source_id, [_raw("m8c-report-1", LINKED_PAYLOAD)])
+    item = _item_by_external_id(api, "m8c-report-1")
+    with api["migrator"].begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO intel.feed_report_link_events ("
+                "id, customer_id, scope_key, feed_item_digest, report_id, "
+                "report_digest, status, created_at) VALUES ("
+                ":id, :customer, :scope, :digest, :report, :bogus, 'LINKED', "
+                "now() + interval '1 minute')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": ORG_A,
+                "scope": f"customer:{ORG_A}",
+                "digest": item["contentDigest"],
+                "report": uuid.UUID(item["reportId"]),
+                "bogus": "c" * 64,
+            },
+        )
+
+    response = api["client"].get(
+        f"{BASE}/customers/{ORG_A}/feed-items/{item['id']}/report-link",
+        headers=_headers(api),
+    )
+    assert response.status_code == 404, response.text
 
 
 @db

@@ -214,11 +214,30 @@ WHERE id = '00000000-0000-4000-8000-0000000413b1'
 \endif
 ROLLBACK;
 
-\echo '== 0041 helper: scope is required and revisions stay immutable =='
+\echo '== 0041 helper: service flag, scope, key and digest are required =='
 
 BEGIN;
 SELECT set_config(
   'app.customer_ids', '00000000-0000-4000-8000-000000041a00', true);
+SELECT linked_revision_no FROM intel.commit_feed_report_revision(
+  '00000000-0000-4000-8000-0000000415b1', 'feed:0041-probe-noflag',
+  'no flag', 'This call must be refused without the ingestion flag.',
+  ARRAY[]::text[], 'partial', ARRAY[]::text[], ARRAY[]::text[],
+  repeat('d', 64), 'threadlinqs-feed');
+\set h0_state :SQLSTATE
+ROLLBACK;
+SELECT (:'h0_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS helper: a scoped session without the flag is refused (42501)'
+\else
+  \echo 'FAIL helper: a scoped session without the flag was accepted (state=' :h0_state ')'
+  \set failed true
+\endif
+
+BEGIN;
+SELECT set_config(
+  'app.customer_ids', '00000000-0000-4000-8000-000000041a00', true);
+SELECT set_config('app.feed_ingest', 'true', true);
 SELECT linked_revision_no FROM intel.commit_feed_report_revision(
   '00000000-0000-4000-8000-0000000415a1', 'feed:0041-probe-new',
   '0041 new report', 'A fresh synthetic report for the probe.',
@@ -227,7 +246,7 @@ SELECT linked_revision_no FROM intel.commit_feed_report_revision(
 \gset
 SELECT (:'linked_revision_no' = '1') AS ok \gset
 \if :ok
-  \echo 'PASS helper: a new source commits revision 1'
+  \echo 'PASS helper: a flagged new source commits revision 1'
 \else
   \echo 'FAIL helper: the first revision number is not 1'
   \set failed true
@@ -249,6 +268,45 @@ SELECT (:'linked_revision_no' = '2') AS ok \gset
 ROLLBACK;
 
 BEGIN;
+SELECT set_config(
+  'app.customer_ids', '00000000-0000-4000-8000-000000041a00', true);
+SELECT set_config('app.feed_ingest', 'true', true);
+SELECT linked_revision_no FROM intel.commit_feed_report_revision(
+  '00000000-0000-4000-8000-0000000415c1', 'other:0041-probe-key',
+  'bad key', 'This call must be refused for a non-feed source key.',
+  ARRAY[]::text[], 'partial', ARRAY[]::text[], ARRAY[]::text[],
+  repeat('d', 64), 'threadlinqs-feed');
+\set h2_state :SQLSTATE
+ROLLBACK;
+
+BEGIN;
+SELECT set_config(
+  'app.customer_ids', '00000000-0000-4000-8000-000000041a00', true);
+SELECT set_config('app.feed_ingest', 'true', true);
+SELECT linked_revision_no FROM intel.commit_feed_report_revision(
+  '00000000-0000-4000-8000-0000000415d1', 'feed:0041-probe-digest',
+  'bad digest', 'This call must be refused for a non-sha256 digest.',
+  ARRAY[]::text[], 'partial', ARRAY[]::text[], ARRAY[]::text[],
+  'NOT-A-DIGEST', 'threadlinqs-feed');
+\set h3_state :SQLSTATE
+ROLLBACK;
+SELECT (:'h2_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS helper: a non-feed source key is refused (42501)'
+\else
+  \echo 'FAIL helper: a non-feed source key was accepted (state=' :h2_state ')'
+  \set failed true
+\endif
+SELECT (:'h3_state' = '42501') AS ok \gset
+\if :ok
+  \echo 'PASS helper: a non-sha256 digest is refused (42501)'
+\else
+  \echo 'FAIL helper: a non-sha256 digest was accepted (state=' :h3_state ')'
+  \set failed true
+\endif
+
+BEGIN;
+SELECT set_config('app.feed_ingest', 'true', true);
 SELECT set_config('app.customer_ids', '', true);
 SELECT linked_revision_no FROM intel.commit_feed_report_revision(
   '00000000-0000-4000-8000-0000000416a1', 'feed:0041-probe-noscope',
@@ -259,9 +317,9 @@ SELECT linked_revision_no FROM intel.commit_feed_report_revision(
 ROLLBACK;
 SELECT (:'h1_state' = '42501') AS ok \gset
 \if :ok
-  \echo 'PASS helper: an unscoped commit is refused (42501)'
+  \echo 'PASS helper: a flagged but unscoped commit is refused (42501)'
 \else
-  \echo 'FAIL helper: an unscoped commit was accepted (state=' :h1_state ')'
+  \echo 'FAIL helper: a flagged but unscoped commit was accepted (state=' :h1_state ')'
   \set failed true
 \endif
 

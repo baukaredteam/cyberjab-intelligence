@@ -267,6 +267,8 @@ def get_link(
     ).mappings().one_or_none()
     if event is None or event["report_digest"] is None:
         raise NotFoundError("Feed item has no report link")
+    if event["report_version"] is None:
+        raise NotFoundError("Feed item has no report link")
 
     return FeedReportLinkOut(
         feedItemId=cast(uuid.UUID, item["id"]),
