@@ -2,6 +2,8 @@
 
 Статус: **реализовано в изолированной ветке; проверки выполнены; merge/PR/push не выполнялись.**
 Дата: 2026-12-10, America/Los_Angeles (UTC-08:00). Код и идентификаторы — английские, отчёт — русский.
+Rework перед merge: добавлен индекс `ix_intel_link_report_digest_status` по finding'у Reviewer P2-B1
+(seq-scan в ветке `NOT EXISTS … LINKED`); см. §1.3.
 
 ## 0. Ветка, база, SHA
 
@@ -9,6 +11,7 @@
 - Ветка: `m8-f-tenant-report-revision`
 - База: `m8-integration` @ `594f1601c9a467379a9b8e7f39a4968b3cb3a9ea` (head 0041)
 - Реализация: `40821a3ac41ee84ee877fa93c340fbbf29c8bb89` (`feat(M8-F): tenant-scoped report revision projection (0042)`)
+- Rework P2-B1: `b6731f7249c4d23c0ab129586660c344a6eed310` (`feat(M8-F): index the LINKED lookup on the link journal (P2-B1)`)
 - Migration head: **0042**
 - `main` (remote, `git ls-remote origin refs/heads/main`): `69ac34a2dfce9a3ce6e8ee929985265ea734227f` — **не тронут**
 - Спека: `M8-F-tenant-report-revision-spec.md` (locked, вариант c), решения владельца OQ-1..OQ-4 от 2026-12-10.
@@ -18,7 +21,7 @@
 | Файл | Действие |
 | --- | --- |
 | `backend/alembic/versions/0042_m8_f_tenant_report_revision.py` | new — единственный DDL-юнит |
-| `backend/tests/test_m8f_tenant_report_revision.py` | new — 15 тестов (tenant A/B, аномальный порядок, 404, grants, guard, recovery) |
+| `backend/tests/test_m8f_tenant_report_revision.py` | new — 17 тестов (tenant A/B, аномальный порядок, 404, grants, индекс, guard, recovery) |
 | `backend/tests/test_m8c_report_link.py` | edit — `HEAD_REVISION=0042`; OPEN-тест снят, заменён tenant-scoped проекцией |
 | `backend/tests/sql/0042_tenant_report_{seed,probe,cleanup}.sql` | new — SQL-пробы A/B/404 |
 
@@ -45,9 +48,52 @@
 
 - Guard — **первое выражение** `downgrade()`, до любого DDL:
   `app.allow_m8_f_drop=true` требуется, если в журнале есть строки `LINKED`.
-- Downgrade после waiver: `DROP FUNCTION IF EXISTS ...(uuid, uuid[])` + восстановление тела
-  1-арг функции verbatim из 0017; строки БД не удаляются.
-- Повторный `upgrade head` идемпотентен (`CREATE OR REPLACE` для обеих сигнатур).
+- Downgrade после waiver: `DROP FUNCTION IF EXISTS ...(uuid, uuid[])`, `DROP INDEX IF EXISTS
+  intel.ix_intel_link_report_digest_status` + восстановление тела 1-арг функции verbatim из 0017;
+  строки БД не удаляются.
+- Повторный `upgrade head` идемпотентен (`CREATE OR REPLACE` для обеих сигнатур,
+  `CREATE INDEX IF NOT EXISTS` для индекса).
+
+### 1.3 Индекс журнала (P2-B1, rework перед merge)
+
+Finding Reviewer P2-B1: обе ветки проекции фильтруют журнал по
+`(report_id, report_digest, status)`, а в 0041 индексов на эту тройку нет (там только
+`(customer_id, created_at DESC, id)` и `(customer_id, feed_item_digest)`), поэтому
+`NOT EXISTS … LINKED` шёл seq-scan'ом по всему журналу.
+
+DDL — первое выражение `upgrade()`, до функций:
+
+```sql
+CREATE INDEX IF NOT EXISTS ix_intel_link_report_digest_status
+    ON intel.feed_report_link_events (report_id, report_digest, status);
+```
+
+- Имя детерминированное, в стиле 0041 (`ix_intel_link_*`).
+- `IF NOT EXISTS` → повторное или частичное применение 0042 идемпотентно.
+- Обычный `CREATE INDEX`, не `CONCURRENTLY`: последний не работает внутри транзакции
+  Alembic. Журнал append-only, поэтому DDL — короткий metadata lock (запись стоит на
+  время сборки индекса); для текущего объёма приемлемо. При росте журнала вынести в
+  отдельную миграцию с `CONCURRENTLY` — вне M8-F.
+- `downgrade()`: guard `app.allow_m8_f_drop` остаётся **первым** выражением; после него
+  `DROP INDEX IF EXISTS intel.ix_intel_link_report_digest_status`, затем
+  `DROP FUNCTION ...(uuid, uuid[])` и восстановление тела 0017 дословно. Без waiver
+  downgrade отказывает до любого DDL — индекс, функции и строки не двигаются.
+
+Покрытие: `test_link_lookup_index_is_added_idempotently_and_dropped` (DDL в исходнике,
+порядок guard → DROP INDEX) и `test_link_lookup_index_exists_and_a_waived_downgrade_drops_it`
+(каталог: точный набор колонок; повторный `CREATE INDEX IF NOT EXISTS` → ровно 1 индекс;
+waived downgrade → индекса нет; `upgrade head` → снова есть). Проба S2 проверяет индекс
+через `pg_indexes` от лица `cyberjab_app`.
+
+`EXPLAIN`, честно:
+
+- На пустом/крошечном журнале план остаётся `Seq Scan on feed_report_link_events` —
+  планировщик справедливо игнорирует индекс на пустой таблице; «индекс ускорил пустой
+  журнал» не утверждается.
+- Тот же предикат на scratch-таблице той же формы с тем же составным индексом, 50 000
+  строк: `Index Only Scan using tmp_link_report_id_report_digest_status_idx`,
+  `Index Cond: (report_id = … AND report_digest = … AND status = 'LINKED')`. То есть при
+  реальном объёме журнала ветка `LINKED` идёт по индексу.
 
 ## 2. SQL-пробы (disposable `cyberjab_test`)
 
@@ -56,7 +102,7 @@
 | # | Команда | Exit | Итог |
 | --- | --- | --- | --- |
 | S1 | `psql "$MIGRATOR_URL" -v ON_ERROR_STOP=1 -f backend/tests/sql/0042_tenant_report_seed.sql` | **0** | `0042 seed: rows, functions and head are in place` |
-| S2 | `psql "$APP_URL" -f backend/tests/sql/0042_tenant_report_probe.sql` | **0** | `ALL 0042 TENANT REPORT CHECKS PASSED` (17 PASS, 0 FAIL) |
+| S2 | `psql "$APP_URL" -f backend/tests/sql/0042_tenant_report_probe.sql` | **0** | `ALL 0042 TENANT REPORT CHECKS PASSED` (18 PASS, 0 FAIL) |
 | S3 | `psql "$MIGRATOR_URL" -v ON_ERROR_STOP=1 -f backend/tests/sql/0042_tenant_report_cleanup.sql` | **0** | `0042 cleanup: synthetic fixtures removed` |
 
 Смысл проб (все PASS):
@@ -73,6 +119,8 @@
 - **1-арг форма (M7)**: A получает свой digest на shared report; на чужом report — `0 rows`.
 - **ACL/definer**: обе сигнатуры существуют, `SECURITY DEFINER`, `search_path` содержит `intel`,
   10 OUT-колонок, у `cyberjab_app` есть EXECUTE, у `PUBLIC` — нет.
+- **индекс (rework)**: `ix_intel_link_report_digest_status` есть в `pg_indexes` и покрывает
+  `(report_id, report_digest, status)` — проверено от лица `cyberjab_app`.
 
 ## 3. Pytest (exit codes — реальные)
 
@@ -81,7 +129,7 @@
 | # | Команда | Exit | Итог |
 | --- | --- | --- | --- |
 | P1 | `EXPECTED_HEAD=0042 node scripts\m3-e2e-prepare.mjs` | **0** | `M3 test database prepared at head 0042.`; в логе `0039 -> 0040 -> 0041 -> 0042` |
-| P2 | `uv run --directory backend pytest -q -k "m8f or 0042"` | **0** | `15 passed, 806 deselected, 1 warning` |
+| P2 | `uv run --directory backend pytest -q -k "m8f or 0042"` | **0** | `17 passed, 806 deselected, 1 warning` |
 | P3 | `uv run --directory backend pytest -q tests/test_m8c_report_link.py` | **0** | `21 passed, 1 warning` |
 | P4 | `uv run --directory backend pytest -q tests/test_reassessment.py tests/test_match_override.py` | **0** | `26 passed, 1 warning` (M7 blast radius) |
 | P5 | `uv run --directory backend pytest -q -k "m8c or 0041"` | **1** | `2 failed, 21 passed, 798 deselected` — см. §3.1 |
@@ -118,8 +166,8 @@ head-pin'ов 0041 → 0042 — зона **M8-E** (по спеке §6 и M8-tic
 | # | Действие (при наличии `LINKED`-строк) | Exit | Наблюдение |
 | --- | --- | --- | --- |
 | G1 | `uv run alembic downgrade -1` без waiver | **1** | `0042 downgrade restores the cross-tenant function; set app.allow_m8_f_drop=true with an owner waiver`; `alembic current = 0042` |
-| G2 | `PGOPTIONS=-c app.allow_m8_f_drop=true uv run alembic downgrade -1` | **0** | `downgrade 0042 -> 0041`; `to_regprocedure(...(uuid,uuid[])) IS NULL` → `t`; ревизии на месте (`1`) |
-| G3 | `uv run alembic upgrade head` | **0** | `upgrade 0041 -> 0042`; `0042 (head)` |
+| G2 | `PGOPTIONS=-c app.allow_m8_f_drop=true uv run alembic downgrade -1` | **0** | `downgrade 0042 -> 0041`; `to_regprocedure(...(uuid,uuid[])) IS NULL` → `t`; индекс снят (`pg_indexes` = 0); ревизии на месте (`1`) |
+| G3 | `uv run alembic upgrade head` | **0** | `upgrade 0041 -> 0042`; `0042 (head)`; `ix_intel_link_report_digest_status` снова есть (`pg_indexes` = 1) |
 
 То же покрыто тестом `test_downgrade_guard_refuses_then_waives_and_recovers` (P2).
 
@@ -184,17 +232,19 @@ OQ-4 (RLS на `intelligence.report_revisions`) — **не делалось**, �
 
 ## 8. Diff
 
-`git diff --stat 594f160...40821a3` (код, до evidence-коммита):
+`git diff --stat 594f160...b6731f7 -- backend` (код и тесты, до evidence-коммитов):
 
 ```
- .../versions/0042_m8_f_tenant_report_revision.py   | 187 +++++++
+ .../versions/0042_m8_f_tenant_report_revision.py   | 201 +++++++
  backend/tests/sql/0042_tenant_report_cleanup.sql   |  68 +++
- backend/tests/sql/0042_tenant_report_probe.sql     | 272 ++++++++++
- backend/tests/sql/0042_tenant_report_seed.sql      | 119 +++++
+ backend/tests/sql/0042_tenant_report_probe.sql     | 285 ++++++++++
+ backend/tests/sql/0042_tenant_report_seed.sql      | 119 ++++
  backend/tests/test_m8c_report_link.py              |  35 +-
- backend/tests/test_m8f_tenant_report_revision.py   | 557 +++++++++++++++++++++
- 6 files changed, 1233 insertions(+), 5 deletions(-)
+ backend/tests/test_m8f_tenant_report_revision.py   | 620 +++++++++++++++++++++
+ 6 files changed, 1323 insertions(+), 5 deletions(-)
 ```
+
+Rework-diff `4ce1e43...b6731f7`: 3 файла, `+93 −2` (миграция 19, проба 13, тесты 63).
 
 ## 9. Что не проверялось и что остаётся
 
