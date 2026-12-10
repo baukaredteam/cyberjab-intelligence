@@ -122,8 +122,7 @@ def _scoped() -> None:
 
 
 def _legacy_wrapper() -> None:
-    # Same signature and argument name as 0017; only the body changes. The
-    # argument is referenced as $1 because its name shadows the report_id
+    # The argument is referenced as $1 because its name shadows the report_id
     # output column.
     op.execute(
         f"""
