@@ -47,6 +47,7 @@ from app.integrations.threadlinqs_feed_port.port import (
     ThreadlinqsFeedPort,
 )
 from app.modules.audit.service import record as record_audit
+from app.modules.intel import report_link
 
 SCOPE_PREFIX = "customer:"
 RESTRICTED_TLP = frozenset({"RED", "AMBER+STRICT"})
@@ -450,14 +451,21 @@ def fetch_source(
             continue
         try:
             with session.begin_nested():
+                # Resolve before the INSERT so the link lands in the same
+                # immutable row; a malformed payload becomes NO_MATCH, never an
+                # error that would drop the item.
+                link = report_link.resolve_report_id(
+                    session, raw, feed_digest=digest
+                )
                 session.execute(
                     text(
                         "INSERT INTO intel.feed_items ("
                         "id, customer_id, scope_key, source_id, external_id, "
-                        "content_digest, raw, tlp, published_at, fetched_at) VALUES ("
+                        "content_digest, raw, tlp, published_at, fetched_at, "
+                        "report_id) VALUES ("
                         ":id, :customer_id, :scope_key, :source_id, :external_id, "
                         ":content_digest, CAST(:raw AS jsonb), :tlp, "
-                        "CAST(:published_at AS timestamptz), now())"
+                        "CAST(:published_at AS timestamptz), now(), :report_id)"
                     ),
                     {
                         "id": uuid.uuid4(),
@@ -474,7 +482,15 @@ def fetch_source(
                         ),
                         "tlp": raw.tlp,
                         "published_at": raw.published_at,
+                        "report_id": link.report_id,
                     },
+                )
+                report_link.record_link_event(
+                    session,
+                    customer_id=customer_id,
+                    scope=scope_key(customer_id),
+                    feed_digest=digest,
+                    link=link,
                 )
         except IntegrityError:
             duplicates += 1
