@@ -14,8 +14,11 @@ revisions stay tenant-neutral until M8-G.
 
 The 2-argument form is the frozen M8-D contract; the 1-argument form stays a
 wrapper with the original argument name so `CREATE OR REPLACE` succeeds and M7
-callers do not change. No data table is altered, no row is backfilled, and the
-immutable report tables keep every 0003 invariant.
+callers do not change. Both `LINKED` lookups filter on
+`(report_id, report_digest, status)`, so the upgrade adds a supporting index on
+that tuple and the waived downgrade drops it again. No data table is altered,
+no row is backfilled, and the immutable report tables keep every 0003
+invariant.
 
 Revision ID: 0042
 Revises: 0041
@@ -32,6 +35,10 @@ depends_on = None
 
 SCOPED = "intelligence.authorized_latest_report(uuid, uuid[])"
 LEGACY = "intelligence.authorized_latest_report(uuid)"
+EVENTS = "intel.feed_report_link_events"
+# Supports both `LINKED` lookups of the projection: the tenant-scoped EXISTS and
+# the tenant-neutral NOT EXISTS that picks the operator fallback.
+INDEX = "ix_intel_link_report_digest_status"
 
 # The 0017 body, kept verbatim for a waived downgrade.
 ORIGINAL_BODY = """
@@ -141,6 +148,13 @@ def _legacy_wrapper() -> None:
 
 
 def upgrade() -> None:
+    # Append-only journal, so a plain CREATE INDEX (not CONCURRENTLY, which
+    # cannot run inside Alembic's transaction) is a short metadata lock.
+    # IF NOT EXISTS keeps a partially applied or repeated upgrade idempotent.
+    op.execute(
+        f"CREATE INDEX IF NOT EXISTS {INDEX} "
+        f"ON {EVENTS} (report_id, report_digest, status)"
+    )
     _scoped()
     _legacy_wrapper()
     for function in (SCOPED, LEGACY):
@@ -171,6 +185,7 @@ def downgrade() -> None:
     )
 
     op.execute(f"DROP FUNCTION IF EXISTS {SCOPED}")
+    op.execute(f"DROP INDEX IF EXISTS intel.{INDEX}")
     op.execute(
         f"""
         CREATE OR REPLACE FUNCTION intelligence.authorized_latest_report(

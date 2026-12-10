@@ -29,6 +29,7 @@ RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HEAD_REVISION = "0042"
 GUARD_MESSAGE = "0042 downgrade restores the cross-tenant function"
+LINK_INDEX = "ix_intel_link_report_digest_status"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000008f0a1")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-00000008f0b1")
@@ -95,6 +96,19 @@ def test_downgrade_guard_is_the_first_statement() -> None:
     assert body.index("app.allow_m8_f_drop") < body.index(
         "CREATE OR REPLACE FUNCTION"
     )
+
+
+def test_link_lookup_index_is_added_idempotently_and_dropped() -> None:
+    source = MIGRATION.read_text(encoding="utf-8")
+    upgrade = source[source.index("def upgrade") : source.index("def downgrade")]
+    downgrade = source[source.index("def downgrade") :]
+    assert f'INDEX = "{LINK_INDEX}"' in source
+    assert 'EVENTS = "intel.feed_report_link_events"' in source
+    assert "CREATE INDEX IF NOT EXISTS {INDEX}" in upgrade
+    assert "ON {EVENTS} (report_id, report_digest, status)" in upgrade
+    assert "DROP INDEX IF EXISTS intel.{INDEX}" in downgrade
+    # The waiver guard still precedes the index drop.
+    assert downgrade.index("app.allow_m8_f_drop") < downgrade.index("DROP INDEX")
 
 
 # --- database harness -------------------------------------------------------
@@ -555,3 +569,52 @@ def test_downgrade_guard_refuses_then_waives_and_recovers(
     assert _project(api["runtime"], REPORT_SHARED, [ORG_A], app_ids=[ORG_A]) == [
         (1, DIGEST_A)
     ]
+
+
+def _link_index_definition(engine: Engine) -> str | None:
+    with engine.connect() as connection:
+        return connection.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname = 'intel' AND indexname = :name"
+            ),
+            {"name": LINK_INDEX},
+        ).scalar_one_or_none()
+
+
+@db
+def test_link_lookup_index_exists_and_a_waived_downgrade_drops_it(
+    api: dict[str, Any],
+) -> None:
+    migrator: Engine = api["migrator"]
+    definition = _link_index_definition(migrator)
+    assert definition is not None
+    assert "(report_id, report_digest, status)" in definition
+
+    # A repeat of the exact upgrade DDL leaves one index behind.
+    for _ in range(2):
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    f"CREATE INDEX IF NOT EXISTS {LINK_INDEX} "
+                    "ON intel.feed_report_link_events "
+                    "(report_id, report_digest, status)"
+                )
+            )
+    assert _scalar(
+        migrator,
+        "SELECT count(*) FROM pg_indexes "
+        "WHERE schemaname = 'intel' AND indexname = :name",
+        name=LINK_INDEX,
+    ) == 1
+
+    try:
+        waived = _alembic("downgrade", "-1", waiver=True)
+        assert waived.returncode == 0, waived.stdout + waived.stderr
+        assert _version(migrator) == "0041"
+        assert _link_index_definition(migrator) is None
+    finally:
+        if _version(migrator) != HEAD_REVISION:
+            upgraded = _alembic("upgrade", "head")
+            assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert _link_index_definition(migrator) is not None

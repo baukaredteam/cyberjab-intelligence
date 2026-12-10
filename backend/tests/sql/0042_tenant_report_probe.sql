@@ -87,6 +87,19 @@ SELECT (
   \set failed true
 \endif
 
+SELECT (
+  (SELECT indexdef FROM pg_indexes
+   WHERE schemaname = 'intel'
+     AND indexname = 'ix_intel_link_report_digest_status')
+  LIKE '%(report_id, report_digest, status)%'
+) AS ok \gset
+\if :ok
+  \echo 'PASS index: the LINKED lookup index covers (report_id, report_digest, status)'
+\else
+  \echo 'FAIL index: ix_intel_link_report_digest_status is missing or misplaced'
+  \set failed true
+\endif
+
 \echo '== 0042 projection: each tenant sees only its own revision =='
 
 BEGIN;
