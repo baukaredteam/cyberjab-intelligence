@@ -66,7 +66,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HAS_0036 = any((BACKEND_DIR / "alembic" / "versions").glob("0036_*.py"))
-HEAD_REVISION = "0039"
+HEAD_REVISION = "0042"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000007d0a1")

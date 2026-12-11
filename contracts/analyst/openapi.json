@@ -1274,6 +1274,129 @@
         "title": "ClaimRequest",
         "type": "object"
       },
+      "CloudModelAuditOut": {
+        "additionalProperties": false,
+        "description": "Append-only audit row: counters, alias, neutral model and digest only.",
+        "properties": {
+          "attempts": {
+            "minimum": 0.0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "completionTokens": {
+            "minimum": 0.0,
+            "title": "Completiontokens",
+            "type": "integer"
+          },
+          "costEstimate": {
+            "minimum": 0.0,
+            "title": "Costestimate",
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "modelRef": {
+            "title": "Modelref",
+            "type": "string"
+          },
+          "payloadDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Payloaddigest",
+            "type": "string"
+          },
+          "promptTokens": {
+            "minimum": 0.0,
+            "title": "Prompttokens",
+            "type": "integer"
+          },
+          "providerAlias": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "openrouter"
+            ],
+            "title": "Provideralias",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "SENT",
+              "OK",
+              "DENIED",
+              "FAILED",
+              "KILLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "providerAlias",
+          "modelRef",
+          "status",
+          "promptTokens",
+          "completionTokens",
+          "costEstimate",
+          "payloadDigest",
+          "attempts",
+          "createdAt"
+        ],
+        "title": "CloudModelAuditOut",
+        "type": "object"
+      },
+      "CloudModelProviderConfigOut": {
+        "additionalProperties": false,
+        "description": "A safe, read-only projection for M8-E; no secret or endpoint literal.",
+        "properties": {
+          "alias": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "openrouter"
+            ],
+            "title": "Alias",
+            "type": "string"
+          },
+          "egressEnabled": {
+            "title": "Egressenabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "modelRef": {
+            "title": "Modelref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "modelRef",
+          "enabled",
+          "egressEnabled"
+        ],
+        "title": "CloudModelProviderConfigOut",
+        "type": "object"
+      },
       "CustomerHistoryEntry": {
         "additionalProperties": false,
         "properties": {
@@ -1861,6 +1984,251 @@
         "title": "EditHypothesisRequest",
         "type": "object"
       },
+      "EgressAuditOut": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "bytesIn": {
+            "title": "Bytesin",
+            "type": "integer"
+          },
+          "bytesOut": {
+            "title": "Bytesout",
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "destinationHost": {
+            "title": "Destinationhost",
+            "type": "string"
+          },
+          "failureReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failurereason"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "queryDigest": {
+            "title": "Querydigest",
+            "type": "string"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ATTEMPTED",
+              "SENT",
+              "OK",
+              "DENIED",
+              "FAILED",
+              "KILLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tlpDecision": {
+            "enum": [
+              "STORED",
+              "REJECTED",
+              "UNKNOWN"
+            ],
+            "title": "Tlpdecision",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "sourceId",
+          "tool",
+          "queryDigest",
+          "destinationHost",
+          "status",
+          "bytesOut",
+          "bytesIn",
+          "attempts",
+          "tlpDecision",
+          "createdAt"
+        ],
+        "title": "EgressAuditOut",
+        "type": "object"
+      },
+      "EgressPolicyOut": {
+        "additionalProperties": false,
+        "properties": {
+          "authMode": {
+            "enum": [
+              "cimd_oauth",
+              "token_header"
+            ],
+            "title": "Authmode",
+            "type": "string"
+          },
+          "authSecretRef": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Authsecretref",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "destinationAllowlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Destinationallowlist",
+            "type": "array"
+          },
+          "egressEnabled": {
+            "title": "Egressenabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "maxAttempts": {
+            "default": 1,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Maxattempts",
+            "type": "integer"
+          },
+          "maxConcurrency": {
+            "default": 1,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Maxconcurrency",
+            "type": "integer"
+          },
+          "queryProfileRef": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Queryprofileref",
+            "type": "string"
+          },
+          "ratePerMinute": {
+            "default": 6,
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Rateperminute",
+            "type": "integer"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "default": 5000,
+            "maximum": 30000.0,
+            "minimum": 100.0,
+            "title": "Timeoutms",
+            "type": "integer"
+          },
+          "tool": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "tool",
+          "authMode",
+          "authSecretRef",
+          "id",
+          "customerId",
+          "enabled",
+          "egressEnabled",
+          "status"
+        ],
+        "title": "EgressPolicyOut",
+        "type": "object"
+      },
+      "EgressQueryArguments": {
+        "additionalProperties": false,
+        "description": "The only outbound argument shape: exactly one ``query`` key.",
+        "properties": {
+          "query": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "EgressQueryArguments",
+        "type": "object"
+      },
+      "EgressQueryWire": {
+        "additionalProperties": false,
+        "description": "The exact application payload of one MCP ``tools/call``.",
+        "properties": {
+          "arguments": {
+            "$ref": "#/components/schemas/EgressQueryArguments"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "arguments"
+        ],
+        "title": "EgressQueryWire",
+        "type": "object"
+      },
       "EntityRefIn": {
         "additionalProperties": false,
         "properties": {
@@ -2393,6 +2761,122 @@
           "reportId"
         ],
         "title": "FeedItemOut",
+        "type": "object"
+      },
+      "FeedReportLinkEventOut": {
+        "additionalProperties": false,
+        "description": "One append-only resolution event; not the active link.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "feedItemDigest": {
+            "title": "Feeditemdigest",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reportDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportdigest"
+          },
+          "reportId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportid"
+          },
+          "status": {
+            "enum": [
+              "LINKED",
+              "NO_MATCH"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "feedItemDigest",
+          "reportId",
+          "reportDigest",
+          "status",
+          "createdAt"
+        ],
+        "title": "FeedReportLinkEventOut",
+        "type": "object"
+      },
+      "FeedReportLinkOut": {
+        "additionalProperties": false,
+        "description": "Read model over the active `feed_items.report_id` plus its audit.\"\n\n``reportDigest`` is the immutable revision digest and ``version`` its\nrevision number.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "feedDigest": {
+            "title": "Feeddigest",
+            "type": "string"
+          },
+          "feedItemId": {
+            "format": "uuid",
+            "title": "Feeditemid",
+            "type": "string"
+          },
+          "reportDigest": {
+            "title": "Reportdigest",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feedItemId",
+          "customerId",
+          "reportId",
+          "feedDigest",
+          "reportDigest",
+          "version",
+          "createdAt"
+        ],
+        "title": "FeedReportLinkOut",
         "type": "object"
       },
       "FeedSyncOut": {
@@ -3014,6 +3498,65 @@
           "current_revision"
         ],
         "title": "HypothesisOut",
+        "type": "object"
+      },
+      "HypothesisProposalOut": {
+        "additionalProperties": false,
+        "description": "A proposal is only ever ``PROPOSED`` until a human decides.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "feedItemId": {
+            "format": "uuid",
+            "title": "Feeditemid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "promptVersion": {
+            "minimum": 1.0,
+            "title": "Promptversion",
+            "type": "integer"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "status": {
+            "const": "PROPOSED",
+            "default": "PROPOSED",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "feedItemId",
+          "reportId",
+          "promptVersion",
+          "model",
+          "createdAt"
+        ],
+        "title": "HypothesisProposalOut",
         "type": "object"
       },
       "HypothesisRevisionOut": {
@@ -5074,6 +5617,51 @@
         "title": "ProfileResponse",
         "type": "object"
       },
+      "QueryPreviewIn": {
+        "additionalProperties": false,
+        "properties": {
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "terms"
+        ],
+        "title": "QueryPreviewIn",
+        "type": "object"
+      },
+      "QueryPreviewOut": {
+        "additionalProperties": false,
+        "properties": {
+          "queryDigest": {
+            "title": "Querydigest",
+            "type": "string"
+          },
+          "redactedTerms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Redactedterms",
+            "type": "array"
+          },
+          "wire": {
+            "$ref": "#/components/schemas/EgressQueryWire"
+          }
+        },
+        "required": [
+          "queryDigest",
+          "wire",
+          "redactedTerms"
+        ],
+        "title": "QueryPreviewOut",
+        "type": "object"
+      },
       "RatingDecisionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5368,6 +5956,44 @@
           "expected_revision"
         ],
         "title": "ReassessRequest",
+        "type": "object"
+      },
+      "ReportContextRef": {
+        "additionalProperties": false,
+        "description": "Pointers to the in-contour report; no title, body or digest text.",
+        "properties": {
+          "contentDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Contentdigest",
+            "type": "string"
+          },
+          "feedItemId": {
+            "format": "uuid",
+            "title": "Feeditemid",
+            "type": "string"
+          },
+          "linkDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Linkdigest",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedItemId",
+          "reportId",
+          "contentDigest",
+          "linkDigest"
+        ],
+        "title": "ReportContextRef",
         "type": "object"
       },
       "ReviewDecisionRequest": {
@@ -10016,6 +10642,722 @@
         ]
       }
     },
+    "/api/analyst/v1/customers/{customer_id}/cloud/audit": {
+      "get": {
+        "operationId": "cloud_audit_api_analyst_v1_customers__customer_id__cloud_audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CloudModelAuditOut"
+                  },
+                  "title": "Response Cloud Audit Api Analyst V1 Customers  Customer Id  Cloud Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cloud Audit",
+        "tags": [
+          "analyst",
+          "cloud"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/cloud/hypotheses/{proposal_id}": {
+      "get": {
+        "operationId": "cloud_hypothesis_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HypothesisProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cloud Hypothesis",
+        "tags": [
+          "analyst",
+          "cloud"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/cloud/hypotheses/{proposal_id}/context": {
+      "get": {
+        "operationId": "cloud_hypothesis_context_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportContextRef"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cloud Hypothesis Context",
+        "tags": [
+          "analyst",
+          "cloud"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/cloud/model": {
+      "get": {
+        "operationId": "cloud_model_config_api_analyst_v1_customers__customer_id__cloud_model_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudModelProviderConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cloud Model Config",
+        "tags": [
+          "analyst",
+          "cloud"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/egress/audit": {
+      "get": {
+        "operationId": "list_audit_api_analyst_v1_customers__customer_id__egress_audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EgressAuditOut"
+                  },
+                  "title": "Response List Audit Api Analyst V1 Customers  Customer Id  Egress Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Audit",
+        "tags": [
+          "analyst",
+          "egress"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/egress/sources/{source_id}": {
+      "get": {
+        "operationId": "egress_status_api_analyst_v1_customers__customer_id__egress_sources__source_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Egress Status",
+        "tags": [
+          "analyst",
+          "egress"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/egress/sources/{source_id}/preview": {
+      "post": {
+        "operationId": "preview_query_api_analyst_v1_customers__customer_id__egress_sources__source_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview Query",
+        "tags": [
+          "analyst",
+          "egress"
+        ]
+      }
+    },
     "/api/analyst/v1/customers/{customer_id}/feed-items": {
       "get": {
         "operationId": "list_feed_items_api_analyst_v1_customers__customer_id__feed_items_get",
@@ -10118,6 +11460,110 @@
           }
         },
         "summary": "List Feed Items",
+        "tags": [
+          "analyst",
+          "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/feed-items/{item_id}/report-link": {
+      "get": {
+        "operationId": "get_feed_item_report_link_api_analyst_v1_customers__customer_id__feed_items__item_id__report_link_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedReportLinkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Feed Item Report Link",
         "tags": [
           "analyst",
           "feed"
@@ -10468,6 +11914,114 @@
           }
         },
         "summary": "List Feed Ratings",
+        "tags": [
+          "analyst",
+          "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/feed-report-link-events": {
+      "get": {
+        "operationId": "list_feed_report_link_events_api_analyst_v1_customers__customer_id__feed_report_link_events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FeedReportLinkEventOut"
+                  },
+                  "title": "Response List Feed Report Link Events Api Analyst V1 Customers  Customer Id  Feed Report Link Events Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Feed Report Link Events",
         "tags": [
           "analyst",
           "feed"

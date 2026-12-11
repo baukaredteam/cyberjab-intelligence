@@ -16,7 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "budget history"
 SCOPE = "mock-intelligence"
-HEAD_REVISION = "0039"
+HEAD_REVISION = "0042"
 GUARD_REVISION = "0029"
 
 pytestmark = pytest.mark.skipif(
@@ -47,6 +47,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     if waiver:
         options.append("-c app.allow_budget_history_drop=true")
     environment["PGOPTIONS"] = " ".join(options)
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

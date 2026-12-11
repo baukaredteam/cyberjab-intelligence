@@ -476,6 +476,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/cloud/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cloud Audit */
+        get: operations["cloud_audit_api_analyst_v1_customers__customer_id__cloud_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/cloud/hypotheses/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cloud Hypothesis */
+        get: operations["cloud_hypothesis_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/cloud/hypotheses/{proposal_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cloud Hypothesis Context */
+        get: operations["cloud_hypothesis_context_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/cloud/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cloud Model Config */
+        get: operations["cloud_model_config_api_analyst_v1_customers__customer_id__cloud_model_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/egress/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Audit */
+        get: operations["list_audit_api_analyst_v1_customers__customer_id__egress_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/egress/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Egress Status */
+        get: operations["egress_status_api_analyst_v1_customers__customer_id__egress_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/egress/sources/{source_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Query */
+        post: operations["preview_query_api_analyst_v1_customers__customer_id__egress_sources__source_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/feed-items": {
         parameters: {
             query?: never;
@@ -485,6 +604,23 @@ export interface paths {
         };
         /** List Feed Items */
         get: operations["list_feed_items_api_analyst_v1_customers__customer_id__feed_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/feed-items/{item_id}/report-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Feed Item Report Link */
+        get: operations["get_feed_item_report_link_api_analyst_v1_customers__customer_id__feed_items__item_id__report_link_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -536,6 +672,23 @@ export interface paths {
         };
         /** List Feed Ratings */
         get: operations["list_feed_ratings_api_analyst_v1_customers__customer_id__feed_ratings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/feed-report-link-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Feed Report Link Events */
+        get: operations["list_feed_report_link_events_api_analyst_v1_customers__customer_id__feed_report_link_events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1907,6 +2060,66 @@ export interface components {
              */
             truncated: boolean;
         };
+        /**
+         * CloudModelAuditOut
+         * @description Append-only audit row: counters, alias, neutral model and digest only.
+         */
+        CloudModelAuditOut: {
+            /** Attempts */
+            attempts: number;
+            /** Completiontokens */
+            completionTokens: number;
+            /** Costestimate */
+            costEstimate: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Modelref */
+            modelRef: string;
+            /** Payloaddigest */
+            payloadDigest: string;
+            /** Prompttokens */
+            promptTokens: number;
+            /**
+             * Provideralias
+             * @enum {string}
+             */
+            providerAlias: "openai" | "anthropic" | "openrouter";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "SENT" | "OK" | "DENIED" | "FAILED" | "KILLED";
+        };
+        /**
+         * CloudModelProviderConfigOut
+         * @description A safe, read-only projection for M8-E; no secret or endpoint literal.
+         */
+        CloudModelProviderConfigOut: {
+            /**
+             * Alias
+             * @enum {string}
+             */
+            alias: "openai" | "anthropic" | "openrouter";
+            /** Egressenabled */
+            egressEnabled: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Modelref */
+            modelRef: string;
+        };
         /** CustomerHistoryEntry */
         CustomerHistoryEntry: {
             /** Action */
@@ -2163,6 +2376,133 @@ export interface components {
             /** Statement */
             statement: string;
         };
+        /** EgressAuditOut */
+        EgressAuditOut: {
+            /** Attempts */
+            attempts: number;
+            /** Bytesin */
+            bytesIn: number;
+            /** Bytesout */
+            bytesOut: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Destinationhost */
+            destinationHost: string;
+            /** Failurereason */
+            failureReason?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Querydigest */
+            queryDigest: string;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ATTEMPTED" | "SENT" | "OK" | "DENIED" | "FAILED" | "KILLED";
+            /**
+             * Tlpdecision
+             * @enum {string}
+             */
+            tlpDecision: "STORED" | "REJECTED" | "UNKNOWN";
+            /** Tool */
+            tool: string;
+        };
+        /** EgressPolicyOut */
+        EgressPolicyOut: {
+            /**
+             * Authmode
+             * @enum {string}
+             */
+            authMode: "cimd_oauth" | "token_header";
+            /** Authsecretref */
+            authSecretRef: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Destinationallowlist */
+            destinationAllowlist?: string[];
+            /** Egressenabled */
+            egressEnabled: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Maxattempts
+             * @default 1
+             */
+            maxAttempts: number;
+            /**
+             * Maxconcurrency
+             * @default 1
+             */
+            maxConcurrency: number;
+            /**
+             * Queryprofileref
+             * @default
+             */
+            queryProfileRef: string;
+            /**
+             * Rateperminute
+             * @default 6
+             */
+            ratePerMinute: number;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ACTIVE" | "PAUSED";
+            /**
+             * Timeoutms
+             * @default 5000
+             */
+            timeoutMs: number;
+            /** Tool */
+            tool: string;
+        };
+        /**
+         * EgressQueryArguments
+         * @description The only outbound argument shape: exactly one ``query`` key.
+         */
+        EgressQueryArguments: {
+            /** Query */
+            query: string;
+        };
+        /**
+         * EgressQueryWire
+         * @description The exact application payload of one MCP ``tools/call``.
+         */
+        EgressQueryWire: {
+            arguments: components["schemas"]["EgressQueryArguments"];
+            /** Name */
+            name: string;
+        };
         /** EntityRefIn */
         EntityRefIn: {
             /**
@@ -2402,6 +2742,73 @@ export interface components {
             title: string | null;
             /** Tlp */
             tlp: string | null;
+        };
+        /**
+         * FeedReportLinkEventOut
+         * @description One append-only resolution event; not the active link.
+         */
+        FeedReportLinkEventOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Feeditemdigest */
+            feedItemDigest: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Reportdigest */
+            reportDigest: string | null;
+            /** Reportid */
+            reportId: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "LINKED" | "NO_MATCH";
+        };
+        /**
+         * FeedReportLinkOut
+         * @description Read model over the active `feed_items.report_id` plus its audit."
+         *
+         *     ``reportDigest`` is the immutable revision digest and ``version`` its
+         *     revision number.
+         */
+        FeedReportLinkOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Feeddigest */
+            feedDigest: string;
+            /**
+             * Feeditemid
+             * Format: uuid
+             */
+            feedItemId: string;
+            /** Reportdigest */
+            reportDigest: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /** Version */
+            version: number;
         };
         /** FeedSyncOut */
         FeedSyncOut: {
@@ -2668,6 +3075,47 @@ export interface components {
             status: "DRAFT" | "UNDER_REVIEW" | "APPROVED" | "OBSERVATION_SUPPORTED" | "REJECTED" | "INSUFFICIENT_DATA";
             /** Validation Outcome */
             validation_outcome: ("OBSERVED" | "NOT_OBSERVED" | "INCONCLUSIVE") | null;
+        };
+        /**
+         * HypothesisProposalOut
+         * @description A proposal is only ever ``PROPOSED`` until a human decides.
+         */
+        HypothesisProposalOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /**
+             * Feeditemid
+             * Format: uuid
+             */
+            feedItemId: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model */
+            model: string;
+            /** Promptversion */
+            promptVersion: number;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /**
+             * Status
+             * @default PROPOSED
+             * @constant
+             */
+            status: "PROPOSED";
         };
         /** HypothesisRevisionOut */
         HypothesisRevisionOut: {
@@ -3520,6 +3968,19 @@ export interface components {
              */
             customer_id: string;
         };
+        /** QueryPreviewIn */
+        QueryPreviewIn: {
+            /** Terms */
+            terms: string[];
+        };
+        /** QueryPreviewOut */
+        QueryPreviewOut: {
+            /** Querydigest */
+            queryDigest: string;
+            /** Redactedterms */
+            redactedTerms: string[];
+            wire: components["schemas"]["EgressQueryWire"];
+        };
         /** RatingDecisionRequest */
         RatingDecisionRequest: {
             /**
@@ -3634,6 +4095,26 @@ export interface components {
         ReassessRequest: {
             /** Expected Revision */
             expected_revision: number;
+        };
+        /**
+         * ReportContextRef
+         * @description Pointers to the in-contour report; no title, body or digest text.
+         */
+        ReportContextRef: {
+            /** Contentdigest */
+            contentDigest: string;
+            /**
+             * Feeditemid
+             * Format: uuid
+             */
+            feedItemId: string;
+            /** Linkdigest */
+            linkDigest: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
         };
         /** ReviewDecisionRequest */
         ReviewDecisionRequest: {
@@ -6853,6 +7334,546 @@ export interface operations {
             };
         };
     };
+    cloud_audit_api_analyst_v1_customers__customer_id__cloud_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudModelAuditOut"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cloud_hypothesis_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HypothesisProposalOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cloud_hypothesis_context_api_analyst_v1_customers__customer_id__cloud_hypotheses__proposal_id__context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportContextRef"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cloud_model_config_api_analyst_v1_customers__customer_id__cloud_model_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudModelProviderConfigOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_audit_api_analyst_v1_customers__customer_id__egress_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressAuditOut"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    egress_status_api_analyst_v1_customers__customer_id__egress_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressPolicyOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preview_query_api_analyst_v1_customers__customer_id__egress_sources__source_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryPreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryPreviewOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_feed_items_api_analyst_v1_customers__customer_id__feed_items_get: {
         parameters: {
             query?: never;
@@ -6902,6 +7923,83 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_feed_item_report_link_api_analyst_v1_customers__customer_id__feed_items__item_id__report_link_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedReportLinkOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7166,6 +8264,84 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_feed_report_link_events_api_analyst_v1_customers__customer_id__feed_report_link_events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedReportLinkEventOut"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

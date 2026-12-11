@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "scoped search index"
-HEAD_REVISION = "0039"
+HEAD_REVISION = "0042"
 GUARD_HEAD_REVISION = "0031"
 
 pytestmark = pytest.mark.skipif(
@@ -43,6 +43,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     if waiver:
         options.append("-c app.allow_m5_fts_drop=true")
     environment["PGOPTIONS"] = " ".join(options)
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

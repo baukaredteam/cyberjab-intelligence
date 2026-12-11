@@ -66,7 +66,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HAS_0035 = any((BACKEND_DIR / "alembic" / "versions").glob("0035_*.py"))
-HEAD_REVISION = "0039"
+HEAD_REVISION = "0042"
 
 SOURCE_FILES = (
     "windows_security.ndjson",

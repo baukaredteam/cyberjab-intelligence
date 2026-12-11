@@ -21,7 +21,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 HAS_0036 = any((BACKEND_DIR / "alembic" / "versions").glob("0036_*.py"))
 GUARD_MESSAGE = "agent studio"
-HEAD_REVISION = "0039"
+HEAD_REVISION = "0042"
 GUARD_HEAD_REVISION = "0037"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000007c0a1")
@@ -49,6 +49,10 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     environment.pop("PGOPTIONS", None)
     if waiver:
         environment["PGOPTIONS"] = "-c app.allow_m7_c_drop=true"
+    environment["PGOPTIONS"] = (
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+    ).strip()
+
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
