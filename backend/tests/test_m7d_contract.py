@@ -144,9 +144,11 @@ def test_every_m7_operation_is_registered_with_its_human_gate_verb() -> None:
 def test_m7_paths_are_registered_exactly_once() -> None:
     paths = list(_contract()["paths"])
     assert len(paths) == len(set(paths))
-    assert len([path for path in paths if "/feed-" in path]) == 7
-    assert len([path for path in paths if "/onboarding/" in path]) == 7
-    assert len([path for path in paths if "/agents/" in path]) == 12
+    # M8 adds its own /feed-... and /cloud... paths, so count the frozen M7
+    # operations by name instead of by substring.
+    assert set(paths) >= set(M7_OPERATIONS)
+    for path, operations in M7_OPERATIONS.items():
+        assert set(operations) <= set(_contract()["paths"][path]), path
 
 
 def test_the_join_is_additive_for_pre_m7_schemas() -> None:
