@@ -146,6 +146,14 @@ class AuthorizedFeedReader(Protocol):
         self, *, scope_key: str, customer_id: uuid.UUID
     ) -> Sequence[AuthorizedFeedItem]: ...
 
+    def item_for_customer(
+        self,
+        *,
+        scope_key: str,
+        customer_id: uuid.UUID,
+        feed_item_id: uuid.UUID,
+    ) -> AuthorizedFeedItem | None: ...
+
 
 class TenantReportReader(Protocol):
     def latest_for_customer(
@@ -202,6 +210,15 @@ _FEED_SQL = (
     "ORDER BY fetched_at DESC, id"
 )
 
+_FEED_ITEM_SQL = (
+    "SELECT id, customer_id, report_id, content_digest, raw "
+    "FROM intel.authorized_feed_items("
+    "CAST(:scope_key AS text), CAST(:customer_ids AS uuid[])) "
+    "WHERE id = CAST(:feed_item_id AS uuid) "
+    "AND customer_id = CAST(:customer_id AS uuid) "
+    "LIMIT 1"
+)
+
 
 def _feed_item(row: Mapping[str, Any]) -> AuthorizedFeedItem:
     raw = row.get("raw")
@@ -232,6 +249,31 @@ class SqlAuthorizedFeedReader:
             .all()
         )
         return [_feed_item(cast(Mapping[str, Any], row)) for row in rows]
+
+    def item_for_customer(
+        self,
+        *,
+        scope_key: str,
+        customer_id: uuid.UUID,
+        feed_item_id: uuid.UUID,
+    ) -> AuthorizedFeedItem | None:
+        """One tenant-scoped row; ``raw`` is parsed for that row only."""
+        row = (
+            self.session.execute(
+                text(_FEED_ITEM_SQL),
+                {
+                    "scope_key": scope_key,
+                    "customer_ids": [str(customer_id)],
+                    "feed_item_id": feed_item_id,
+                    "customer_id": customer_id,
+                },
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return None
+        return _feed_item(cast(Mapping[str, Any], row))
 
 
 class SqlTenantReportReader:
@@ -1033,17 +1075,12 @@ class HypothesisBridge:
         self, *, customer_id: uuid.UUID, feed_item_id: uuid.UUID, scope_key: str
     ) -> AuthorizedFeedItem:
         """The ``read_feed_item`` tool: tenant-scoped, zero raw output."""
-        feed_item = next(
-            (
-                item
-                for item in self.feed_reader.items_for_customer(
-                    scope_key=scope_key, customer_id=customer_id
-                )
-                if item.id == feed_item_id and item.customer_id == customer_id
-            ),
-            None,
+        feed_item = self.feed_reader.item_for_customer(
+            scope_key=scope_key,
+            customer_id=customer_id,
+            feed_item_id=feed_item_id,
         )
-        if feed_item is None:
+        if feed_item is None or feed_item.customer_id != customer_id:
             raise NotFoundError("Feed item not found")
         return feed_item
 
