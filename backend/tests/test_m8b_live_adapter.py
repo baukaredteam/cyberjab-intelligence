@@ -16,6 +16,7 @@ import subprocess
 import threading
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ import pytest
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -451,6 +452,8 @@ _GUARDED = (
     ("governance.audit_events", "trg_governance_audit_events_immutable"),
     ("intelligence.source_refs", "trg_intelligence_source_refs_immutable"),
     ("intelligence.report_revisions", "trg_intelligence_report_revisions_immutable"),
+    ("relevance.match_reasons", "trg_relevance_match_reasons_immutable"),
+    ("relevance.match_revisions", "trg_relevance_match_revisions_immutable"),
 )
 
 
@@ -460,9 +463,24 @@ def _set_guards(connection: Any, *, enable: bool) -> None:
         connection.execute(text(f"ALTER TABLE {table} {action} TRIGGER {trigger}"))
 
 
+@contextmanager
+def _guards_disabled(engine: Engine) -> Iterator[Connection]:
+    """Disable write guards for one transaction, then restore them.
+
+    The restore runs in a new transaction: ``ENABLE TRIGGER`` is refused
+    while FK trigger events from the deletes are still pending.
+    """
+    try:
+        with engine.begin() as connection:
+            _set_guards(connection, enable=False)
+            yield connection
+    finally:
+        with engine.begin() as connection:
+            _set_guards(connection, enable=True)
+
+
 def _reset_work(engine: Engine) -> None:
-    with engine.begin() as connection:
-        _set_guards(connection, enable=False)
+    with _guards_disabled(engine) as connection:
         connection.execute(
             text("DELETE FROM intel.mcp_egress_audit WHERE customer_id IN (:a, :b)"),
             {"a": ORG_A, "b": ORG_B},
@@ -497,7 +515,54 @@ def _reset_work(engine: Engine) -> None:
         # The live adapter commits one immutable revision per external_id to
         # intelligence.*. The report key is "feed:<external_id>", so every M8-B
         # test row is in the "feed:m8b-%" namespace; delete it, and nothing else,
-        # in FK order while the immutability triggers are off.
+        # children before parents, while the immutability triggers are off.
+        #
+        # A full suite can recompute relevance after M8-B has run, which leaves
+        # relevance.matches/match_revisions/match_reasons and analysis rows for
+        # those synthetic reports. Those are the blocking FK children of
+        # intelligence.report_revisions; they must go first.
+        connection.execute(
+            text(
+                "DELETE FROM analysis.analyses WHERE report_id IN ("
+                "SELECT id FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%') OR match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM relevance.match_reasons WHERE match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        # relevance.matches points at match_revisions twice; null those pointers
+        # before the revisions go, or the parent delete is refused.
+        connection.execute(
+            text(
+                "UPDATE relevance.matches SET current_revision_id = NULL, "
+                "effective_revision_id = NULL WHERE report_id IN ("
+                "SELECT id FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM relevance.match_revisions WHERE report_id IN ("
+                "SELECT id FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM relevance.matches WHERE report_id IN ("
+                "SELECT id FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%')"
+            )
+        )
         connection.execute(
             text(
                 "DELETE FROM intelligence.source_refs WHERE report_revision_id IN ("
@@ -519,7 +584,6 @@ def _reset_work(engine: Engine) -> None:
                 "WHERE source_key LIKE 'feed:m8b-%'"
             )
         )
-        _set_guards(connection, enable=True)
 
 
 def _purge(engine: Engine, user_ids: Sequence[uuid.UUID]) -> None:
