@@ -16,7 +16,8 @@ from sqlalchemy.engine import Engine
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "feed report link audit"
-HEAD_REVISION = "0041"
+GUARD_REVISION = "0041"
+HEAD_REVISION = "0042"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-000000041d00")
 REPORT = uuid.UUID("00000000-0000-4000-8000-000000041d01")
@@ -38,13 +39,21 @@ def migrator_engine() -> Iterator[Engine]:
     engine.dispose()
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, head_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     assert MIGRATOR_URL
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    flags: list[str] = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m8_c_drop=true"
+        flags.append("-c app.allow_m8_c_drop=true")
+    if head_waiver:
+        # Stepping 0042 -> 0041 passes the 0042 guard.
+        flags.append("-c app.allow_m8_f_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -64,11 +73,15 @@ def _version(engine: Engine) -> str:
         )
 
 
-def _ensure_head(engine: Engine) -> None:
-    if _version(engine) != HEAD_REVISION:
-        result = _alembic("upgrade", "head")
+def _ensure_guard_revision(engine: Engine) -> None:
+    """Stand on 0041 so `downgrade -1` exercises the 0041 guard."""
+    if _version(engine) == HEAD_REVISION:
+        result = _alembic("downgrade", GUARD_REVISION, head_waiver=True)
         assert result.returncode == 0, result.stdout + result.stderr
-    assert _version(engine) == HEAD_REVISION
+    elif _version(engine) != GUARD_REVISION:
+        result = _alembic("upgrade", GUARD_REVISION)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert _version(engine) == GUARD_REVISION
 
 
 def _table_exists(engine: Engine) -> bool:
@@ -220,14 +233,14 @@ def _reset(engine: Engine) -> None:
 def test_journal_history_blocks_the_downgrade_until_the_owner_waives(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _seed(migrator_engine)
     try:
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == HEAD_REVISION
+        assert _version(migrator_engine) == GUARD_REVISION
         assert _table_exists(migrator_engine)
         assert _count(migrator_engine) == 1
 
@@ -249,7 +262,7 @@ def test_journal_history_blocks_the_downgrade_until_the_owner_waives(
 def test_a_repeated_upgrade_does_not_duplicate_the_journal(
     migrator_engine: Engine,
 ) -> None:
-    _ensure_head(migrator_engine)
+    _ensure_guard_revision(migrator_engine)
     _seed(migrator_engine)
     try:
         repeated = _alembic("upgrade", "head")

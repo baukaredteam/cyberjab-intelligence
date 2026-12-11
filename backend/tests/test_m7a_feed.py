@@ -52,7 +52,7 @@ FIXTURES = REPO_ROOT / "fixtures" / "organizations"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0040"
+HEAD_REVISION = "0042"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000007a0a1")
@@ -362,6 +362,7 @@ def _disable_write_guards(connection: Any) -> None:
         "intel.feed_items",
         "intel.feed_sources",
         "intel.mcp_sources",
+        "intel.feed_report_link_events",
         "governance.audit_events",
     ):
         connection.execute(
@@ -378,6 +379,7 @@ def _enable_write_guards(connection: Any) -> None:
         "intel.feed_items",
         "intel.feed_sources",
         "intel.mcp_sources",
+        "intel.feed_report_link_events",
         "governance.audit_events",
     ):
         connection.execute(
@@ -392,6 +394,13 @@ def _reset_work(engine: Engine) -> None:
     with engine.begin() as connection:
         _disable_write_guards(connection)
         params = {"a": ORG_A, "b": ORG_B}
+        connection.execute(
+            text(
+                "DELETE FROM intel.feed_report_link_events "
+                "WHERE customer_id IN (:a, :b)"
+            ),
+            params,
+        )
         connection.execute(
             text(
                 "DELETE FROM governance.audit_events "
@@ -422,6 +431,13 @@ def _reset_work(engine: Engine) -> None:
 def _purge_all(engine: Engine, user_ids: Sequence[uuid.UUID]) -> None:
     with engine.begin() as connection:
         _disable_write_guards(connection)
+        connection.execute(
+            text(
+                "DELETE FROM intel.feed_report_link_events "
+                "WHERE customer_id IN (:a, :b)"
+            ),
+            {"a": ORG_A, "b": ORG_B},
+        )
         connection.execute(
             text("DELETE FROM intel.feed_item_ratings WHERE customer_id IN (:a, :b)"),
             {"a": ORG_A, "b": ORG_B},
@@ -628,7 +644,7 @@ def _count(engine: Engine, table: str) -> int:
 
 @db
 def test_migration_head_is_the_current_chain(harness: dict[str, Any]) -> None:
-    assert _version(harness["migrator"]) == "0040"
+    assert _version(harness["migrator"]) == "0042"
 
 
 @db
