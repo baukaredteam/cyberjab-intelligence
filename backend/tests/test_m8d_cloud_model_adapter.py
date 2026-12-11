@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
@@ -50,6 +52,7 @@ from app.integrations.model_port.cloud_model_config import (
     kill_switch_enabled,
     load_cloud_model_config,
 )
+from app.interfaces.analyst_api.cloud_deps import build_hypothesis_model
 from app.modules.agents.hypothesis_bridge import (
     DENIED_ACTION,
     AuthorizedFeedItem,
@@ -58,6 +61,7 @@ from app.modules.agents.hypothesis_bridge import (
     InMemoryHypothesisStore,
     ReportContext,
     SqlAuthorizedFeedReader,
+    SqlCloudAuditSink,
     SqlHypothesisStore,
     SqlTenantReportReader,
     extract_technique_ids,
@@ -113,6 +117,7 @@ def _config(**overrides: Any) -> CloudModelProviderConfig:
         "modelRef": "neutral-cloud-hypothesis",
         "apiKeyRef": "vault://synthetic/m8d/provider-key",
         "endpointRef": "https://provider.invalid/v1/hypothesis",
+        "allowedHosts": ("provider.invalid",),
         "enabled": True,
         "egressEnabled": True,
         "maxAttempts": 1,
@@ -343,6 +348,7 @@ def test_egress_disabled_returns_the_in_contour_model_with_zero_calls() -> None:
             _config(egressEnabled=False),
             transport=spy,
             secret_resolver=spy,
+            audit_sink=InMemoryAuditSink(),
             env={},
             clock=lambda: NOW,
             sleeper=lambda seconds: None,
@@ -460,6 +466,95 @@ def test_structured_or_tool_output_from_the_model_is_refused() -> None:
     with socket_guard(), pytest.raises(StructuredOutputRefused):
         adapter.complete_hypothesis(_request(), customer_id=CUSTOMER_A, budget=BUDGET)
     assert spy.attempts == 1
+
+
+def test_nested_structured_output_is_refused() -> None:
+    nested = {"result": [{"inner": {"function_call": {"name": "execute_sql"}}}]}
+    spy = provider_stub(response=nested)
+    adapter, sink = _adapter_with_audit(spy)
+    with socket_guard(), pytest.raises(StructuredOutputRefused):
+        adapter.complete_hypothesis(_request(), customer_id=CUSTOMER_A, budget=BUDGET)
+    assert spy.attempts == 1
+    assert [entry.status for entry in sink.entries] == ["FAILED"]
+
+    deep: dict[str, Any] = {"leaf": "text"}
+    for _ in range(12):
+        deep = {"level": deep}
+    deep_spy = provider_stub(response=deep)
+    deep_adapter, deep_sink = _adapter_with_audit(deep_spy)
+    with socket_guard(), pytest.raises(StructuredOutputRefused):
+        deep_adapter.complete_hypothesis(
+            _request(), customer_id=CUSTOMER_A, budget=BUDGET
+        )
+    assert [entry.status for entry in deep_sink.entries] == ["FAILED"]
+
+
+def test_nested_structured_output_writes_no_proposal() -> None:
+    spy = provider_stub(response={"result": {"inner": {"tool_calls": []}}})
+    adapter, sink = _adapter_with_audit(spy)
+    bridge, _, store = _bridge(model=adapter)  # type: ignore[arg-type]
+    with socket_guard(), pytest.raises(StructuredOutputRefused):
+        _propose(bridge)
+    assert spy.attempts == 1
+    assert [entry.status for entry in sink.entries] == ["FAILED"]
+    assert store.proposals == {}
+
+
+def test_transport_retry_sleeps_with_bounded_backoff() -> None:
+    spy = provider_stub(fail_attempts=2)
+    sleeps: list[float] = []
+    adapter = CloudModelAdapter(
+        config=_config(maxAttempts=3),
+        transport=spy,
+        secret_resolver=spy,
+        audit_sink=InMemoryAuditSink(),
+        clock=lambda: NOW,
+        sleeper=sleeps.append,
+        env={},
+    )
+    with socket_guard():
+        response = adapter.complete_hypothesis(
+            _request(), customer_id=CUSTOMER_A, budget=BUDGET
+        )
+    assert response.attempts == 3
+    assert spy.attempts == 3
+    assert sleeps == [0.05, 0.1]
+
+
+def test_selection_requires_an_audit_sink() -> None:
+    spy = provider_stub()
+    with pytest.raises(TypeError):
+        select_hypothesis_model(  # type: ignore[call-arg]
+            _config(), transport=spy, secret_resolver=spy, env={}
+        )
+
+
+def test_endpoint_host_must_be_allow_listed_before_any_call() -> None:
+    for allowed in (("other.invalid",), ()):
+        values = _config().model_dump()
+        values["allowedHosts"] = allowed
+        with pytest.raises(PydanticValidationError):
+            CloudModelProviderConfig.model_validate(values)
+    with pytest.raises(ValidationError):
+        load_cloud_model_config(
+            {
+                "CLOUD_MODEL_ALIAS": "openai",
+                "CLOUD_MODEL_REF": "neutral",
+                "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/key",
+                "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+            }
+        )
+    config = load_cloud_model_config(
+        {
+            "CLOUD_MODEL_ALIAS": "openai",
+            "CLOUD_MODEL_REF": "neutral",
+            "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/key",
+            "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+            "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        }
+    )
+    assert config is not None
+    assert config.allowedHosts == ("provider.invalid",)
 
 
 def test_provider_alias_outside_the_enum_is_422_and_makes_no_call() -> None:
@@ -1536,6 +1631,129 @@ def test_self_review_denial_survives_the_forbidden_rollback() -> None:
             connection.execute(
                 text("DELETE FROM identity.users WHERE id = :id"),
                 {"id": reviewer},
+            )
+        migrator.dispose()
+        runtime.dispose()
+
+
+@db
+def test_production_wiring_audits_with_the_real_actor_including_killed() -> None:
+    assert RUNTIME_URL and MIGRATOR_URL
+    org = uuid.uuid4()
+    user = uuid.uuid4()
+    migrator = create_engine(MIGRATOR_URL)
+    runtime = create_engine(RUNTIME_URL)
+    try:
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO identity.users (id, email, display_name) "
+                    "VALUES (:id, :email, :name)"
+                ),
+                {
+                    "id": user,
+                    "email": f"m8e-cloud-{user}@example.invalid",
+                    "name": "Synthetic cloud user",
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO customers.organizations "
+                    "(id, name, sector, geo, platforms, siem) VALUES "
+                    "(:id, :name, 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['synthetic'], 'qradar')"
+                ),
+                {"id": org, "name": f"M8-E cloud {org}"},
+            )
+        spy = provider_stub()
+        request = SimpleNamespace(
+            app=SimpleNamespace(
+                state=SimpleNamespace(
+                    cloud_transport=spy, cloud_secret_resolver=spy
+                )
+            )
+        )
+        identity = Identity(
+            user_id=user,
+            email=f"m8e-cloud-{user}@example.invalid",
+            display_name="Synthetic cloud user",
+            roles=("ANALYST",),
+            customer_ids=(org,),
+        )
+        base_env = {
+            "CLOUD_MODEL_ALIAS": "openai",
+            "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+            "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m8e/provider-key",
+            "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+            "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+            "CLOUD_MODEL_ENABLED": "true",
+            "CLOUD_MODEL_EGRESS_ENABLED": "true",
+        }
+        with Session(runtime) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(org)},
+            )
+            model = build_hypothesis_model(request, identity, session, env=base_env)
+            assert isinstance(model, CloudModelAdapter)
+            assert isinstance(model.audit_sink, SqlCloudAuditSink)
+            response = model.complete_hypothesis(
+                _request(), customer_id=org, budget=BUDGET
+            )
+            assert response.status == "OK"
+            killed = build_hypothesis_model(
+                request,
+                identity,
+                session,
+                env={**base_env, "MODEL_EGRESS_KILL_SWITCH": "true"},
+            )
+            assert isinstance(killed, KilledHypothesisModel)
+            assert isinstance(killed.audit_sink, SqlCloudAuditSink)
+            with pytest.raises(CloudModelKilled):
+                killed.complete_hypothesis(
+                    _request(), customer_id=org, budget=BUDGET
+                )
+            session.flush()
+            rows = (
+                session.execute(
+                    text(
+                        "SELECT actor_id, payload FROM governance.audit_events "
+                        "WHERE customer_id = :customer AND action = "
+                        "'CLOUD_MODEL_EGRESS_AUDIT' ORDER BY occurred_at, id"
+                    ),
+                    {"customer": org},
+                )
+                .mappings()
+                .all()
+            )
+            statuses = [row["payload"]["status"] for row in rows]
+            assert sorted(statuses) == ["KILLED", "OK"]
+            assert {row["actor_id"] for row in rows} == {user}
+            assert all("text" not in row["payload"] for row in rows)
+        assert spy.attempts == 1
+        assert spy.resolves == 1
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE governance.audit_events DISABLE TRIGGER USER")
+            )
+            connection.execute(
+                text(
+                    "DELETE FROM governance.audit_events "
+                    "WHERE customer_id = :customer"
+                ),
+                {"customer": org},
+            )
+            connection.execute(
+                text("ALTER TABLE governance.audit_events ENABLE TRIGGER USER")
+            )
+            connection.execute(
+                text("DELETE FROM customers.organizations WHERE id = :id"),
+                {"id": org},
+            )
+            connection.execute(
+                text("DELETE FROM identity.users WHERE id = :id"),
+                {"id": user},
             )
         migrator.dispose()
         runtime.dispose()
