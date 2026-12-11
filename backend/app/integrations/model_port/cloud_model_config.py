@@ -29,6 +29,7 @@ CLOUD_PROVIDER_ALIASES: Final[tuple[str, ...]] = (
 CloudProviderAlias = Literal["openai", "anthropic", "openrouter"]
 
 KILL_SWITCH_ENV: Final[str] = "MODEL_EGRESS_KILL_SWITCH"
+ENDPOINT_HOST_ALLOWLIST_ENV: Final[str] = "MODEL_ENDPOINT_HOST_ALLOWLIST"
 _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 
 
@@ -53,6 +54,7 @@ class CloudModelProviderConfig(BaseModel):
     )
     apiKeyRef: str = Field(pattern=r"^vault://[A-Za-z0-9._/-]{1,200}$")
     endpointRef: str = Field(min_length=8, max_length=300)
+    allowedHosts: tuple[str, ...] = ()
     enabled: bool = False
     egressEnabled: bool = False
     maxAttempts: int = Field(default=1, ge=1, le=3)
@@ -69,6 +71,13 @@ class CloudModelProviderConfig(BaseModel):
             raise ValueError("endpointRef must not embed credentials")
         if parts.fragment:
             raise ValueError("endpointRef must not contain a fragment")
+        allowed = {
+            host.strip().lower() for host in self.allowedHosts if host.strip()
+        }
+        if not allowed:
+            raise ValueError("endpoint host allowlist is empty")
+        if parts.hostname.lower() not in allowed:
+            raise ValueError("endpoint host is not allow-listed")
         return self
 
 
@@ -95,6 +104,11 @@ def load_cloud_model_config(
     alias = env.get("CLOUD_MODEL_ALIAS", "").strip()
     if not alias:
         return None
+    allowed_hosts = tuple(
+        host.strip().lower()
+        for host in env.get(ENDPOINT_HOST_ALLOWLIST_ENV, "").split(",")
+        if host.strip()
+    )
     values: dict[str, object] = {
         "alias": alias,
         "modelRef": env.get("CLOUD_MODEL_REF", "neutral-cloud-hypothesis"),
@@ -102,6 +116,7 @@ def load_cloud_model_config(
         "endpointRef": env.get(
             "CLOUD_MODEL_ENDPOINT_REF", "https://provider.invalid/v1/hypothesis"
         ),
+        "allowedHosts": allowed_hosts,
         "enabled": _flag(env, "CLOUD_MODEL_ENABLED"),
         "egressEnabled": _flag(env, "CLOUD_MODEL_EGRESS_ENABLED"),
         "maxAttempts": env.get("CLOUD_MODEL_MAX_ATTEMPTS", "1"),
@@ -128,6 +143,7 @@ class CloudModelProviderConfigOut(BaseModel):
 
 __all__ = [
     "CLOUD_PROVIDER_ALIASES",
+    "ENDPOINT_HOST_ALLOWLIST_ENV",
     "KILL_SWITCH_ENV",
     "CloudModelProviderConfig",
     "CloudModelProviderConfigOut",

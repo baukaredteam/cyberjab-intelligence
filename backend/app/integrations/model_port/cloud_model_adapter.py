@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -381,7 +382,7 @@ class CloudModelAdapter:
         self.secret_resolver = secret_resolver
         self.audit_sink = audit_sink
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._sleeper = sleeper or (lambda seconds: None)
+        self._sleeper = sleeper or time.sleep
         # ``None`` means the process environment is read at call time, so the
         # kill-switch is fail-closed even when a caller forgets to pass it.
         self._env = env
@@ -517,11 +518,43 @@ class CloudModelAdapter:
         )
 
 
+STRUCTURED_OUTPUT_KEYS: Final[frozenset[str]] = frozenset(
+    {"tool_calls", "function_call", "arguments"}
+)
+MAX_STRUCTURED_DEPTH: Final[int] = 8
+MAX_STRUCTURED_NODES: Final[int] = 512
+
+
 def _has_structured_output(payload: Mapping[str, Any]) -> bool:
-    if "tool_calls" in payload or "function_call" in payload or "arguments" in payload:
-        return True
-    structured = payload.get("structured")
-    return isinstance(structured, (Mapping, list))
+    """Bounded recursive scan for tool/structured output anywhere in a reply.
+
+    A payload that nests deeper than ``MAX_STRUCTURED_DEPTH`` or carries more
+    than ``MAX_STRUCTURED_NODES`` containers is refused as structured: the
+    provider answer is untrusted data, so an unbounded shape fails closed.
+    """
+    stack: list[tuple[object, int]] = [(payload, 0)]
+    seen = 0
+    while stack:
+        value, depth = stack.pop()
+        seen += 1
+        if seen > MAX_STRUCTURED_NODES or depth > MAX_STRUCTURED_DEPTH:
+            return True
+        if isinstance(value, Mapping):
+            if STRUCTURED_OUTPUT_KEYS & set(value):
+                return True
+            structured = value.get("structured")
+            if isinstance(structured, (Mapping, list)):
+                return True
+            children: list[object] = [
+                item for item in value.values() if isinstance(item, (Mapping, list))
+            ]
+        elif isinstance(value, list):
+            children = [item for item in value if isinstance(item, (Mapping, list))]
+        else:
+            children = []
+        for child in children:
+            stack.append((child, depth + 1))
+    return False
 
 
 def _usage(payload: Mapping[str, Any]) -> tuple[int, int]:
@@ -597,14 +630,19 @@ class KilledHypothesisModel:
 def select_hypothesis_model(
     config: CloudModelProviderConfig | None,
     *,
+    audit_sink: AuditSink,
     transport: HttpTransport | None = None,
     secret_resolver: SecretResolver | None = None,
-    audit_sink: AuditSink | None = None,
     env: Mapping[str, str] | None = None,
     clock: Callable[[], datetime] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> HypothesisModelPort:
-    """Server-side selection: kill-switch, then flags, then the cloud adapter."""
+    """Server-side selection: kill-switch, then flags, then the cloud adapter.
+
+    ``audit_sink`` is required: production always passes
+    ``SqlCloudAuditSink``, and a selection without a sink must fail loudly
+    instead of silently using the in-memory test double.
+    """
     active_env = os.environ if env is None else env
     if kill_switch_enabled(active_env):
         return KilledHypothesisModel(
@@ -620,7 +658,7 @@ def select_hypothesis_model(
         config=config,
         transport=transport,
         secret_resolver=secret_resolver,
-        audit_sink=audit_sink or InMemoryAuditSink(),
+        audit_sink=audit_sink,
         clock=clock,
         sleeper=sleeper,
         env=active_env,
