@@ -449,6 +449,8 @@ _GUARDED = (
     ("intel.feed_items", "trg_intel_feed_items_immutable"),
     ("intel.feed_sources", "trg_intel_feed_sources_immutable"),
     ("governance.audit_events", "trg_governance_audit_events_immutable"),
+    ("intelligence.source_refs", "trg_intelligence_source_refs_immutable"),
+    ("intelligence.report_revisions", "trg_intelligence_report_revisions_immutable"),
 )
 
 
@@ -491,6 +493,31 @@ def _reset_work(engine: Engine) -> None:
                 "('feed_source', 'feed_item')"
             ),
             {"a": ORG_A, "b": ORG_B},
+        )
+        # The live adapter commits one immutable revision per external_id to
+        # intelligence.*. The report key is "feed:<external_id>", so every M8-B
+        # test row is in the "feed:m8b-%" namespace; delete it, and nothing else,
+        # in FK order while the immutability triggers are off.
+        connection.execute(
+            text(
+                "DELETE FROM intelligence.source_refs WHERE report_revision_id IN ("
+                "SELECT rr.id FROM intelligence.report_revisions rr "
+                "JOIN intelligence.reports r ON r.id = rr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM intelligence.report_revisions WHERE report_id IN ("
+                "SELECT id FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%')"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM intelligence.reports "
+                "WHERE source_key LIKE 'feed:m8b-%'"
+            )
         )
         _set_guards(connection, enable=True)
 
