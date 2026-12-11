@@ -18,10 +18,18 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ErrorEnvelope, ForbiddenError
+from app.core.errors import ErrorEnvelope, ForbiddenError, ServiceUnavailableError
 from app.core.logging import get_correlation_id
+from app.integrations.vault_writer import VaultWriter
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
-from app.modules.agents import definitions, runs, skills, workers
+from app.modules.agents import (
+    analyst_keys,
+    definitions,
+    runs,
+    sessions,
+    skills,
+    workers,
+)
 
 router = APIRouter(tags=["agents"])
 
@@ -44,6 +52,16 @@ def get_executor_factory(request: Request) -> runs.ExecutorFactory | None:
 ExecutorFactoryDep = Annotated[
     runs.ExecutorFactory | None, Depends(get_executor_factory)
 ]
+
+
+def get_vault_writer(request: Request) -> VaultWriter | None:
+    """The deployment writer, or ``None``: never a database fallback."""
+    return cast(
+        VaultWriter | None, getattr(request.app.state, "vault_writer", None)
+    )
+
+
+VaultWriterDep = Annotated[VaultWriter | None, Depends(get_vault_writer)]
 
 
 def _record_self_review_denial(
@@ -415,6 +433,145 @@ def request_run(
     )
     session.commit()
     return out
+
+
+# M9-04 surfaces: a key ingress whose value is a SecretStr and a session launch
+# that fails closed without the analyst's own vault:// reference. Both stay out
+# of the frozen OpenAPI snapshot until M9-06 owns the contract update.
+@router.post(
+    "/customers/{customer_id}/analyst-keys",
+    response_model=analyst_keys.AnalystKeyWriteOut,
+    status_code=201,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def write_analyst_key(
+    customer_id: uuid.UUID,
+    body: analyst_keys.AnalystKeyIn,
+    identity: IdentityDep,
+    session: SessionDep,
+    vault: VaultWriterDep,
+) -> analyst_keys.AnalystKeyWriteOut:
+    if vault is None:
+        raise ServiceUnavailableError("Vault is not configured")
+    out = analyst_keys.write_key(
+        session, identity, customer_id=customer_id, vault=vault, body=body
+    )
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/analyst-keys/rotate",
+    response_model=analyst_keys.AnalystKeyWriteOut,
+    status_code=201,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def rotate_analyst_key(
+    customer_id: uuid.UUID,
+    body: analyst_keys.AnalystKeyIn,
+    identity: IdentityDep,
+    session: SessionDep,
+    vault: VaultWriterDep,
+) -> analyst_keys.AnalystKeyWriteOut:
+    if vault is None:
+        raise ServiceUnavailableError("Vault is not configured")
+    out = analyst_keys.rotate_key(
+        session, identity, customer_id=customer_id, vault=vault, body=body
+    )
+    session.commit()
+    return out
+
+
+@router.get(
+    "/customers/{customer_id}/analyst-keys/me",
+    response_model=analyst_keys.AnalystKeyOut,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def get_analyst_key(
+    customer_id: uuid.UUID, identity: IdentityDep, session: SessionDep
+) -> analyst_keys.AnalystKeyOut:
+    return analyst_keys.get_key(session, identity, customer_id=customer_id)
+
+
+@router.post(
+    "/customers/{customer_id}/agents/sessions",
+    response_model=sessions.AgentSessionOut,
+    status_code=201,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def create_agent_session(
+    customer_id: uuid.UUID,
+    body: runs.RunRequest,
+    identity: IdentityDep,
+    session: SessionDep,
+    executor_factory: ExecutorFactoryDep,
+) -> sessions.AgentSessionOut:
+    """One run and one session in one transaction, on the analyst's own key."""
+    api_key_ref = analyst_keys.key_ref_for_run(
+        session, identity, customer_id=customer_id
+    )
+
+    def _persist(inner: Session, run: runs.AgentRunOut) -> None:
+        sessions.record_run_session(
+            inner, identity, run, api_key_ref=api_key_ref
+        )
+
+    run = runs.request_run(
+        session,
+        identity,
+        customer_id=customer_id,
+        body=body,
+        executor_factory=executor_factory,
+        api_key_ref=api_key_ref,
+        on_persisted=_persist,
+    )
+    out = sessions.session_for_run(
+        session, identity, customer_id=customer_id, run_id=run.id
+    )
+    if out is None:
+        # A replay of a run stored before M9-04 has no session yet; the unique
+        # key still guarantees exactly one.
+        sessions.record_run_session(session, identity, run, api_key_ref=api_key_ref)
+        out = sessions.session_for_run(
+            session, identity, customer_id=customer_id, run_id=run.id
+        )
+    if out is None:
+        raise RuntimeError("the agent session was not readable after insert")
+    session.commit()
+    return out
+
+
+@router.get(
+    "/customers/{customer_id}/agents/sessions",
+    response_model=list[sessions.AgentSessionOut],
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def list_agent_sessions(
+    customer_id: uuid.UUID, identity: IdentityDep, session: SessionDep
+) -> list[sessions.AgentSessionOut]:
+    return sessions.list_sessions(session, identity, customer_id=customer_id)
+
+
+@router.get(
+    "/customers/{customer_id}/agents/sessions/{session_id}",
+    response_model=sessions.AgentSessionOut,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def get_agent_session(
+    customer_id: uuid.UUID,
+    session_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> sessions.AgentSessionOut:
+    return sessions.get_session(
+        session, identity, customer_id=customer_id, session_id=session_id
+    )
 
 
 @router.get(
