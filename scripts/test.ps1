@@ -49,8 +49,6 @@ try {
         # A previous E2E run leaves edited profiles and analyses behind; the
         # fixture import only accepts the seeded baseline, so rebuild the
         # disposable database (migrate down/up, seed, fixtures, relevance).
-        # The final M8 head is 0042; the pin keeps the probe list and the
-        # migration head in step.
         $env:EXPECTED_HEAD = '0042'
         Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
