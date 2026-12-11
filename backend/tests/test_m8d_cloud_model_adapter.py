@@ -51,11 +51,13 @@ from app.integrations.model_port.cloud_model_config import (
     load_cloud_model_config,
 )
 from app.modules.agents.hypothesis_bridge import (
+    DENIED_ACTION,
     AuthorizedFeedItem,
     HypothesisBridge,
     HypothesisDecisionRequest,
     InMemoryHypothesisStore,
     ReportContext,
+    SqlHypothesisStore,
     SqlTenantReportReader,
     extract_technique_ids,
 )
@@ -129,6 +131,7 @@ def _adapter(spy: Any, **overrides: Any) -> CloudModelAdapter:
         audit_sink=InMemoryAuditSink(),
         clock=lambda: NOW,
         sleeper=lambda seconds: None,
+        env={},
     )
 
 
@@ -141,6 +144,7 @@ def _adapter_with_audit(spy: Any) -> tuple[CloudModelAdapter, InMemoryAuditSink]
         audit_sink=sink,
         clock=lambda: NOW,
         sleeper=lambda seconds: None,
+        env={},
     )
     return adapter, sink
 
@@ -357,6 +361,43 @@ def test_egress_disabled_returns_the_in_contour_model_with_zero_calls() -> None:
     assert spy.resolves == 0
 
 
+def test_kill_switch_is_fail_closed_without_an_explicit_env(monkeypatch: Any) -> None:
+    spy = provider_stub()
+    sink = InMemoryAuditSink()
+    monkeypatch.setenv("MODEL_EGRESS_KILL_SWITCH", "true")
+    with socket_guard():
+        model = select_hypothesis_model(
+            _config(),
+            transport=spy,
+            secret_resolver=spy,
+            audit_sink=sink,
+            clock=lambda: NOW,
+            sleeper=lambda seconds: None,
+        )
+        assert isinstance(model, KilledHypothesisModel)
+        with pytest.raises(CloudModelKilled):
+            model.complete_hypothesis(_request(), customer_id=CUSTOMER_A, budget=BUDGET)
+    assert spy.attempts == 0
+    assert spy.resolves == 0
+    assert [entry.status for entry in sink.entries] == ["KILLED"]
+
+    # An adapter selected while the switch was off refuses the later call.
+    monkeypatch.setenv("MODEL_EGRESS_KILL_SWITCH", "0")
+    later_spy = provider_stub()
+    adapter = CloudModelAdapter(
+        config=_config(),
+        transport=later_spy,
+        secret_resolver=later_spy,
+        audit_sink=InMemoryAuditSink(),
+        clock=lambda: NOW,
+    )
+    monkeypatch.setenv("MODEL_EGRESS_KILL_SWITCH", "true")
+    with socket_guard(), pytest.raises(CloudModelKilled):
+        adapter.complete_hypothesis(_request(), customer_id=CUSTOMER_A, budget=BUDGET)
+    assert later_spy.attempts == 0
+    assert later_spy.resolves == 0
+
+
 def test_kill_switch_is_checked_before_transport_and_secret() -> None:
     spy = provider_stub()
     sink = InMemoryAuditSink()
@@ -550,6 +591,41 @@ def test_linked_report_is_read_only_after_the_tenant_gate() -> None:
     assert session.parameters[1]["ids"] == [str(CUSTOMER_A)]
     assert session.parameters[0]["customer_ids"] == [str(CUSTOMER_A)]
     assert session.parameters[0]["report_id"] == REPORT
+
+
+def test_two_linked_revisions_are_order_independent() -> None:
+    """P1: several feed revisions of one report must always read the newest."""
+    first = {
+        "id": FEED_ITEM,
+        "customer_id": CUSTOMER_A,
+        "report_id": REPORT,
+        "content_digest": "1" * 64,
+        "raw": {"payload": {"ttps": ["T1001"]}},
+    }
+    second = {
+        "id": uuid.uuid4(),
+        "customer_id": CUSTOMER_A,
+        "report_id": REPORT,
+        "content_digest": "2" * 64,
+        "raw": {"payload": {"ttps": ["T1059.001"]}},
+    }
+    newest = {
+        "report_id": REPORT,
+        "report_revision_id": REVISION,
+        "revision_no": 2,
+        "title": "Synthetic advisory",
+        "content_digest": "2" * 64,
+    }
+    for links in ([first, second], [second, first]):
+        session = _FakeSession(answers=[links, [newest]])
+        reader = SqlTenantReportReader(session)  # type: ignore[arg-type]
+        context = reader.latest_for_customer(
+            report_id=REPORT, customer_id=CUSTOMER_A, scope_key="scope-a"
+        )
+        assert context.report_revision_id == REVISION
+        assert context.content_digest == "2" * 64
+        # The raw payload of the link that produced the revision is used.
+        assert context.technique_ids == ("T1059.001",)
 
 
 def test_revision_digest_mismatch_is_404_without_a_third_read() -> None:
@@ -827,7 +903,8 @@ def test_foreign_feed_item_is_404_and_never_reads_a_report_or_calls_the_model() 
     assert model.calls == 0
 
 
-def test_link_digest_mismatch_is_404_before_the_model_call() -> None:
+def test_older_link_reads_the_latest_linked_revision() -> None:
+    """P1: an older feed revision must read the newest linked revision, not 404."""
     report_reader = FakeReportReader(
         [
             ReportContext(
@@ -859,10 +936,12 @@ def test_link_digest_mismatch_is_404_before_the_model_call() -> None:
         store=store,
         clock=lambda: NOW,
     )
-    with pytest.raises(NotFoundError), socket_guard():
-        _propose(bridge)
-    assert model.calls == 0
-    assert store.proposals == {}
+    with socket_guard():
+        proposal = _propose(bridge)
+    assert proposal.status == "PROPOSED"
+    assert model.calls == 1
+    assert len(store.proposals) == 1
+    assert next(iter(store.proposals.values())).feed_item_id == FEED_ITEM
 
 
 def test_feed_item_without_a_report_link_is_404() -> None:
@@ -1253,6 +1332,99 @@ def test_real_database_gate_blocks_a_report_the_caller_never_ingested() -> None:
             connection.execute(
                 text("DELETE FROM customers.organizations WHERE id IN (:a, :b)"),
                 {"a": org_a, "b": org_b},
+            )
+        migrator.dispose()
+        runtime.dispose()
+
+
+@db
+def test_self_review_denial_survives_the_forbidden_rollback() -> None:
+    """P2-2: the DENIED audit is committed before the 403 unwinds."""
+    assert RUNTIME_URL and MIGRATOR_URL
+    org = uuid.uuid4()
+    proposal_id = uuid.uuid4()
+    reviewer = uuid.uuid4()
+    event_id: uuid.UUID | None = None
+    migrator = create_engine(MIGRATOR_URL)
+    runtime = create_engine(RUNTIME_URL)
+    try:
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO identity.users (id, email, display_name) "
+                    "VALUES (:id, :email, :name)"
+                ),
+                {
+                    "id": reviewer,
+                    "email": f"m8d-denial-{reviewer}@example.invalid",
+                    "name": "Synthetic reviewer",
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO customers.organizations "
+                    "(id, name, sector, geo, platforms, siem) VALUES "
+                    "(:id, :name, 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['synthetic'], 'qradar')"
+                ),
+                {"id": org, "name": f"M8-D denial {org}"},
+            )
+        with Session(runtime) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(org)},
+            )
+            event_id = SqlHypothesisStore(session).append_review_denied(
+                customer_id=org, proposal_id=proposal_id, reviewer_id=reviewer
+            )
+            # The use case raises ForbiddenError, so the request rolls back.
+            session.rollback()
+        with Session(runtime) as verify:
+            verify.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(org)},
+            )
+            row = (
+                verify.execute(
+                    text(
+                        "SELECT action, customer_id, actor_id, object_id "
+                        "FROM governance.audit_events WHERE id = :id"
+                    ),
+                    {"id": event_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+        assert row is not None
+        assert row["action"] == DENIED_ACTION
+        assert row["customer_id"] == org
+        assert row["actor_id"] == reviewer
+        assert row["object_id"] == proposal_id
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE governance.audit_events "
+                    "DISABLE TRIGGER USER"
+                )
+            )
+            connection.execute(
+                text("DELETE FROM governance.audit_events WHERE id = :id"),
+                {"id": event_id},
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE governance.audit_events "
+                    "ENABLE TRIGGER USER"
+                )
+            )
+            connection.execute(
+                text("DELETE FROM customers.organizations WHERE id = :id"),
+                {"id": org},
+            )
+            connection.execute(
+                text("DELETE FROM identity.users WHERE id = :id"),
+                {"id": reviewer},
             )
         migrator.dispose()
         runtime.dispose()

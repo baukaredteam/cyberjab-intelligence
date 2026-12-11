@@ -29,7 +29,7 @@ from typing import Any, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -241,8 +241,13 @@ class SqlTenantReportReader:
     exact ``report_id`` to the calling customer. A report linked only to another
     tenant is a ``404`` and ``intelligence.authorized_latest_report`` is never
     called with that tenant; the M8-F function then applies the caller's own
-    ``p_customer_ids`` filter and returns only a revision whose digest matches
-    the server-authorized link digest.
+    ``p_customer_ids`` filter and returns the newest revision linked to them.
+
+    One tenant may hold several revisions (feed items) of one ``report_id``, so
+    the link rows are an unordered set. The revision returned by the function is
+    accepted only when its digest is one of that set; the link row that produced
+    it supplies the ATT&CK ids. A single row is therefore never picked by
+    position, and the result does not depend on the scan order.
     """
 
     def __init__(self, session: Session) -> None:
@@ -270,8 +275,12 @@ class SqlTenantReportReader:
         )
         if not rows:
             raise NotFoundError("Report not found")
-        linked = cast(Mapping[str, Any], rows[0])
-        if cast(uuid.UUID, linked["customer_id"]) != customer_id:
+        links = [
+            cast(Mapping[str, Any], row)
+            for row in rows
+            if cast(uuid.UUID, row["customer_id"]) == customer_id
+        ]
+        if not links:
             raise NotFoundError("Report not found")
 
         report = (
@@ -289,16 +298,25 @@ class SqlTenantReportReader:
         if report is None:
             raise NotFoundError("Report not found")
         revision = cast(Mapping[str, Any], report)
-        # The frozen contract: the revision the function returns must carry the
-        # server-authorized link digest (``FeedReportLinkOut.reportDigest``).
-        # A mismatch is a 404 before any model call, so nothing leaks.
-        if str(revision["content_digest"]) != str(linked["content_digest"]):
+        revision_digest = str(revision["content_digest"])
+        # The frozen contract: the returned revision must be one the caller
+        # actually linked, whatever order the link rows came back in. A digest
+        # outside that set is a 404 before any model call, so nothing leaks.
+        linked = next(
+            (
+                link
+                for link in links
+                if str(link["content_digest"]) == revision_digest
+            ),
+            None,
+        )
+        if linked is None:
             raise NotFoundError("Report not found")
         return ReportContext(
             report_id=cast(uuid.UUID, revision["report_id"]),
             report_revision_id=cast(uuid.UUID, revision["report_revision_id"]),
             customer_id=customer_id,
-            content_digest=str(revision["content_digest"]),
+            content_digest=revision_digest,
             technique_ids=extract_technique_ids(linked.get("raw")),
         )
 
@@ -915,6 +933,31 @@ class SqlHypothesisStore:
     def append_review_denied(
         self, *, customer_id: uuid.UUID, proposal_id: uuid.UUID, reviewer_id: uuid.UUID
     ) -> uuid.UUID:
+        """Commit the denial on its own connection; the 403 keeps the row.
+
+        The request session is rolled back when ``ForbiddenError`` leaves the
+        use case, so a row written on it would disappear. The event is therefore
+        committed in a separate transaction (like ``ensure_customer_access``) and
+        only then is the refusal raised by the caller.
+        """
+        bind = self.session.get_bind()
+        if isinstance(bind, Engine):
+            with Session(bind) as denial, denial.begin():
+                denial.execute(
+                    text("SELECT set_config('app.customer_ids', :ids, true)"),
+                    {"ids": str(customer_id)},
+                )
+                event = record_audit(
+                    denial,
+                    actor_id=reviewer_id,
+                    action=DENIED_ACTION,
+                    object_type=OBJECT_TYPE,
+                    object_id=proposal_id,
+                    customer_id=customer_id,
+                    payload={"reason": "author cannot review their own proposal"},
+                )
+                event_id = event.id
+            return event_id
         event = record_audit(
             self.session,
             actor_id=reviewer_id,
@@ -1042,11 +1085,6 @@ class HypothesisBridge:
             scope_key=scope_key,
         )
         if report.customer_id != customer_id:
-            raise NotFoundError("Report not found")
-        # Link digest must equal the revision digest the tenant-scoped function
-        # returned. Checked here, before any metadata or ModelPort call, so a
-        # mismatch is a 404 that reveals nothing about the other report.
-        if report.content_digest != feed_item.content_digest:
             raise NotFoundError("Report not found")
 
         techniques = report.technique_ids or feed_item.technique_ids

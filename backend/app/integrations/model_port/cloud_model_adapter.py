@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -373,6 +374,7 @@ class CloudModelAdapter:
         audit_sink: AuditSink,
         clock: Callable[[], datetime] | None = None,
         sleeper: Callable[[float], None] | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self.config = config
         self.transport = transport
@@ -380,6 +382,12 @@ class CloudModelAdapter:
         self.audit_sink = audit_sink
         self._clock = clock or (lambda: datetime.now(UTC))
         self._sleeper = sleeper or (lambda seconds: None)
+        # ``None`` means the process environment is read at call time, so the
+        # kill-switch is fail-closed even when a caller forgets to pass it.
+        self._env = env
+
+    def _kill_switch_on(self) -> bool:
+        return kill_switch_enabled(os.environ if self._env is None else self._env)
 
     @property
     def model_ref(self) -> str:
@@ -393,6 +401,12 @@ class CloudModelAdapter:
         customer_id: uuid.UUID,
         budget: BudgetLimits,
     ) -> CloudModelResponseRef:
+        # The kill-switch is checked on every call, before the flags, the
+        # payload, the secret and the transport, so a running process turns it
+        # off immediately even if selection happened earlier.
+        if self._kill_switch_on():
+            self._audit(customer_id, status="KILLED", digest="0" * 64, attempts=0)
+            raise CloudModelKilled("MODEL_EGRESS_KILL_SWITCH")
         if not (self.config.enabled and self.config.egressEnabled):
             self._audit(customer_id, status="DENIED", digest="0" * 64, attempts=0)
             raise CloudModelEgressDisabled("metadata-only cloud egress is disabled")
@@ -591,7 +605,8 @@ def select_hypothesis_model(
     sleeper: Callable[[float], None] | None = None,
 ) -> HypothesisModelPort:
     """Server-side selection: kill-switch, then flags, then the cloud adapter."""
-    if kill_switch_enabled(env or {}):
+    active_env = os.environ if env is None else env
+    if kill_switch_enabled(active_env):
         return KilledHypothesisModel(
             config=config, audit_sink=audit_sink, clock=clock
         )
@@ -608,6 +623,7 @@ def select_hypothesis_model(
         audit_sink=audit_sink or InMemoryAuditSink(),
         clock=clock,
         sleeper=sleeper,
+        env=active_env,
     )
 
 
