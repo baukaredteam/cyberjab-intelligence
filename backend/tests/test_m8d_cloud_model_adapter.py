@@ -672,8 +672,6 @@ def test_extract_technique_ids_keeps_only_attack_ids() -> None:
 
 
 class _PointFeedSession:
-    """The point read: 500 rows exist, the SQL filters one by id and customer."""
-
     def __init__(self, rows: Sequence[dict[str, Any]]) -> None:
         self.rows = list(rows)
         self.statements: list[str] = []
