@@ -157,6 +157,95 @@ def get_definition(
     )
 
 
+# The toggle endpoints stay out of the frozen OpenAPI snapshot until M9-06
+# publishes them; the contract file is owned by that ticket.
+@router.get(
+    "/customers/{customer_id}/agents/definitions/{definition_id}/enabled",
+    response_model=definitions.AgentEnabledOut,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def get_definition_enabled(
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> definitions.AgentEnabledOut:
+    return definitions.definition_enabled(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/agents/definitions/{definition_id}/enabled",
+    response_model=definitions.AgentEnabledOut,
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def set_definition_enabled(
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    body: definitions.AgentEnabledIn,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> definitions.AgentEnabledOut:
+    out = definitions.set_definition_enabled(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
+        body=body,
+    )
+    session.commit()
+    return out
+
+
+@router.put(
+    "/customers/{customer_id}/agents/definitions/{definition_id}",
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def replace_definition(
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> None:
+    """A definition version is immutable: a change is a new version."""
+    raise ForbiddenError("Agent definitions are immutable; create a new version")
+
+
+@router.patch(
+    "/customers/{customer_id}/agents/definitions/{definition_id}",
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def update_definition(
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> None:
+    raise ForbiddenError("Agent definitions are immutable; create a new version")
+
+
+@router.delete(
+    "/customers/{customer_id}/agents/definitions/{definition_id}",
+    responses=RESPONSES,
+    include_in_schema=False,
+)
+def delete_definition(
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> None:
+    raise ForbiddenError("Agent definitions are immutable; disable the agent instead")
+
+
 @router.post(
     "/customers/{customer_id}/agents/definitions/{definition_id}/decisions",
     response_model=definitions.AgentDefinitionOut,
