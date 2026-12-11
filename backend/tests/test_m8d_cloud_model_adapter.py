@@ -55,11 +55,13 @@ from app.integrations.model_port.cloud_model_config import (
 from app.interfaces.analyst_api.cloud_deps import build_hypothesis_model
 from app.modules.agents.hypothesis_bridge import (
     DENIED_ACTION,
+    PROPOSED_ACTION,
     AuthorizedFeedItem,
     HypothesisBridge,
     HypothesisDecisionRequest,
     InMemoryHypothesisStore,
     ReportContext,
+    ReportContextRef,
     SqlAuthorizedFeedReader,
     SqlCloudAuditSink,
     SqlHypothesisStore,
@@ -1147,7 +1149,27 @@ def test_older_link_reads_the_latest_linked_revision() -> None:
     assert proposal.status == "PROPOSED"
     assert model.calls == 1
     assert len(store.proposals) == 1
-    assert next(iter(store.proposals.values())).feed_item_id == FEED_ITEM
+    stored = next(iter(store.proposals.values()))
+    assert stored.feed_item_id == FEED_ITEM
+    # The signature covers the revision that was read ("c"), not the older
+    # feed item digest ("b"); the LINKED digest stays separate in the ref.
+    expected = hashlib.sha256(f"{REPORT}:{REVISION}:{'c' * 64}".encode()).hexdigest()
+    old_feed = hashlib.sha256(f"{REPORT}:{REVISION}:{'b' * 64}".encode()).hexdigest()
+    assert stored.report_digest == expected
+    assert stored.report_digest != old_feed
+    proposed = next(
+        entry for entry in store.audit if entry["action"] == PROPOSED_ACTION
+    )
+    assert proposed["reportDigest"] == expected
+    ref = ReportContextRef(
+        feedItemId=FEED_ITEM,
+        reportId=REPORT,
+        contentDigest="c" * 64,
+        linkDigest="b" * 64,
+    )
+    assert ref.contentDigest == "c" * 64
+    assert ref.linkDigest == "b" * 64
+    assert ref.contentDigest != ref.linkDigest
 
 
 def test_feed_item_without_a_report_link_is_404() -> None:
