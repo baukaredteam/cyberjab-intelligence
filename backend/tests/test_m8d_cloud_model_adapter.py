@@ -57,6 +57,7 @@ from app.modules.agents.hypothesis_bridge import (
     HypothesisDecisionRequest,
     InMemoryHypothesisStore,
     ReportContext,
+    SqlAuthorizedFeedReader,
     SqlHypothesisStore,
     SqlTenantReportReader,
     extract_technique_ids,
@@ -670,6 +671,105 @@ def test_extract_technique_ids_keeps_only_attack_ids() -> None:
     assert extract_technique_ids("not json") == ()
 
 
+class _PointFeedSession:
+    """The point read: 500 rows exist, the SQL filters one by id and customer."""
+
+    def __init__(self, rows: Sequence[dict[str, Any]]) -> None:
+        self.rows = list(rows)
+        self.statements: list[str] = []
+        self.parameters: list[dict[str, Any]] = []
+
+    def execute(self, statement: Any, parameters: Any = None) -> _FakeResult:
+        self.statements.append(str(statement))
+        params = dict(parameters or {})
+        self.parameters.append(params)
+        matched = [
+            row
+            for row in self.rows
+            if row["id"] == params.get("feed_item_id")
+            and row["customer_id"] == params.get("customer_id")
+        ][:1]
+        return _FakeResult(matched)
+
+
+def test_read_feed_item_parses_raw_once_for_the_matching_row(
+    monkeypatch: Any,
+) -> None:
+    target = {
+        "id": FEED_ITEM,
+        "customer_id": CUSTOMER_A,
+        "report_id": REPORT,
+        "content_digest": "b" * 64,
+        "raw": {"payload": {"ttps": ["T1059.001", "CANARY-ignore"]}},
+    }
+    foreign = [
+        {
+            "id": uuid.uuid4(),
+            "customer_id": CUSTOMER_A,
+            "report_id": REPORT,
+            "content_digest": "c" * 64,
+            "raw": {"payload": {"ttps": ["T1001"]}},
+        }
+        for _ in range(500)
+    ]
+    session = _PointFeedSession([*foreign, target])
+
+    from app.modules.agents import hypothesis_bridge as bridge_module
+
+    parsed: list[object] = []
+    original = bridge_module.extract_technique_ids
+
+    def spy(value: object, *, depth: int = 0) -> tuple[str, ...]:
+        if depth == 0:
+            parsed.append(value)
+        return original(value, depth=depth)
+
+    monkeypatch.setattr(bridge_module, "extract_technique_ids", spy)
+    bridge = HypothesisBridge(
+        feed_reader=SqlAuthorizedFeedReader(session),  # type: ignore[arg-type]
+        report_reader=FakeReportReader([]),
+        registry=FakeRegistry(),
+        model=CountingModel(),
+        store=InMemoryHypothesisStore(),
+        clock=lambda: NOW,
+    )
+    item = bridge.read_feed_item(
+        customer_id=CUSTOMER_A, feed_item_id=FEED_ITEM, scope_key="scope-a"
+    )
+    assert item.id == FEED_ITEM
+    assert item.technique_ids == ("T1059.001",)
+    assert len(parsed) == 1
+    sql = session.statements[0]
+    assert "WHERE id = CAST(:feed_item_id AS uuid)" in sql
+    assert "customer_id = CAST(:customer_id AS uuid)" in sql
+    assert "LIMIT 1" in sql
+    assert session.parameters[0]["customer_id"] == CUSTOMER_A
+
+
+def test_unknown_feed_item_id_is_404_without_reading_a_report_or_model() -> None:
+    other = AuthorizedFeedItem(
+        id=uuid.uuid4(),
+        customer_id=CUSTOMER_A,
+        report_id=REPORT,
+        content_digest="b" * 64,
+        technique_ids=("T1059.001",),
+    )
+    report_reader = FakeReportReader([])
+    model = CountingModel()
+    bridge = HypothesisBridge(
+        feed_reader=FakeFeedReader([other]),
+        report_reader=report_reader,
+        registry=FakeRegistry(),
+        model=model,
+        store=InMemoryHypothesisStore(),
+        clock=lambda: NOW,
+    )
+    with pytest.raises(NotFoundError), socket_guard():
+        _propose(bridge)
+    assert report_reader.calls == []
+    assert model.calls == 0
+
+
 # --------------------------------------------------------------------------
 # Bridge: report -> metadata-only request -> PROPOSED, idempotent
 # --------------------------------------------------------------------------
@@ -685,6 +785,19 @@ class FakeFeedReader:
     ) -> Sequence[AuthorizedFeedItem]:
         self.calls.append((scope_key, customer_id))
         return [item for item in self.items if item.customer_id == customer_id]
+
+    def item_for_customer(
+        self,
+        *,
+        scope_key: str,
+        customer_id: uuid.UUID,
+        feed_item_id: uuid.UUID,
+    ) -> AuthorizedFeedItem | None:
+        self.calls.append((scope_key, customer_id))
+        for item in self.items:
+            if item.id == feed_item_id and item.customer_id == customer_id:
+                return item
+        return None
 
 
 class FakeReportReader:
