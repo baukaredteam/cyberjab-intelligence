@@ -1154,8 +1154,11 @@ class HypothesisBridge:
             feed_item_id=feed_item_id,
             report_id=report.report_id,
             input_digest=input_digest,
+            # Signature over the revision that was actually read through the
+            # tenant-scoped function, not the processed feed item's digest: an
+            # older link still signs the newest authorized revision.
             report_digest=hashlib.sha256(
-                f"{report.report_id}:{report.report_revision_id}:{feed_item.content_digest}".encode()
+                f"{report.report_id}:{report.report_revision_id}:{report.content_digest}".encode()
             ).hexdigest(),
             prompt_version=expected_definition_version,
             model=_model_ref(self.model),
