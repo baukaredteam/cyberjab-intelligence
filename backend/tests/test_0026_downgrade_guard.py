@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-HEAD_REVISION = "0040"
+HEAD_REVISION = "0042"
 GUARD_REVISION = "0025"
 GUARD_HEAD_REVISION = "0026"
 GUARD_MESSAGE = "reopens self-approval"
