@@ -12,9 +12,11 @@ from app.core.errors import ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
 from app.interfaces.analyst_api.agent_routes import router as agent_router
 from app.interfaces.analyst_api.assessment_routes import router as assessment_router
+from app.interfaces.analyst_api.cloud_routes import router as cloud_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
@@ -26,6 +28,7 @@ from app.interfaces.analyst_api.override_routes import router as override_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
 from app.interfaces.analyst_api.profile_import_routes import router as profile_import_router
 from app.interfaces.analyst_api.reassessment_routes import router as reassessment_router
+from app.interfaces.analyst_api.report_link_routes import router as report_link_router
 from app.interfaces.analyst_api.schemas import (
     CustomerSummary,
     IntelligenceItem,
@@ -54,6 +57,11 @@ router.include_router(hunting_router)
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
+# M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
+# prefix, so the shared router applies `/api/analyst/v1` exactly once.
+router.include_router(egress_router)
+router.include_router(report_link_router)
+router.include_router(cloud_router)
 # Export and delivery modules already carry the absolute `/api/analyst/v1`
 # prefix because their slice tests mount them on the app directly. Extending the
 # route table registers them here without applying this router's prefix twice.

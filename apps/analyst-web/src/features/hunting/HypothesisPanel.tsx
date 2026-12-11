@@ -11,6 +11,7 @@ type HypothesisProposal = components["schemas"]["HypothesisDraftOut"];
 type DecisionRequest = components["schemas"]["DecisionRequest"];
 type DecisionOut = components["schemas"]["DecisionOut"];
 type Decision = DecisionRequest["decision"];
+type CloudModelStatus = components["schemas"]["CloudModelProviderConfigOut"];
 
 function statusLabel(status: HypothesisProposal["status"]): string {
   switch (status) {
@@ -34,6 +35,7 @@ export function HypothesisPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [cloudModel, setCloudModel] = useState<CloudModelStatus | null>(null);
 
   useEffect(() => {
     if (!customerId) {
@@ -54,6 +56,28 @@ export function HypothesisPanel() {
         if (!cancelled) {
           setError(cause instanceof Error ? cause.message : "Ошибка");
         }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerId, devEmail, reloadKey]);
+
+  useEffect(() => {
+    if (!customerId) {
+      setCloudModel(null);
+      return;
+    }
+    let cancelled = false;
+    request<CloudModelStatus>(
+      `${BASE}/customers/${customerId}/cloud/model`,
+      { devEmail },
+    )
+      .then((data) => {
+        if (!cancelled) setCloudModel(data);
+      })
+      .catch(() => {
+        // A tenant without configured cloud egress simply shows no indicator.
+        if (!cancelled) setCloudModel(null);
       });
     return () => {
       cancelled = true;
@@ -101,6 +125,12 @@ export function HypothesisPanel() {
         Модель предлагает только <span className="mono">PROPOSED</span>; решение
         принимает человек. Автоматических действий, уведомлений и рассылок нет.
       </p>
+      {cloudModel && (
+        <p className="muted mono" data-testid="cloud-model-status">
+          cloud model {cloudModel.alias} / {cloudModel.modelRef} | egress{" "}
+          {cloudModel.egressEnabled ? "on" : "off"}
+        </p>
+      )}
       {!customerId && (
         <EmptyState
           title="Организация не выбрана"

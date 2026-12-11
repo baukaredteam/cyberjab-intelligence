@@ -1779,3 +1779,97 @@ def test_production_wiring_audits_with_the_real_actor_including_killed() -> None
             )
         migrator.dispose()
         runtime.dispose()
+
+
+@db
+def test_cloud_audit_survives_the_request_rollback() -> None:
+    """P2-1: a KILLED attempt is durable before the route unwinds."""
+    assert RUNTIME_URL and MIGRATOR_URL
+    org = uuid.uuid4()
+    user = uuid.uuid4()
+    entry = CloudModelAuditOut(
+        id=uuid.uuid4(),
+        customerId=org,
+        providerAlias="openai",
+        modelRef="neutral-cloud-hypothesis",
+        status="KILLED",
+        promptTokens=0,
+        completionTokens=0,
+        costEstimate=0.0,
+        payloadDigest="0" * 64,
+        attempts=0,
+        createdAt=NOW,
+    )
+    migrator = create_engine(MIGRATOR_URL)
+    runtime = create_engine(RUNTIME_URL)
+    try:
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO identity.users (id, email, display_name) "
+                    "VALUES (:id, :email, :name)"
+                ),
+                {
+                    "id": user,
+                    "email": f"m8e-durable-{user}@example.invalid",
+                    "name": "Synthetic audit user",
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO customers.organizations "
+                    "(id, name, sector, geo, platforms, siem) VALUES "
+                    "(:id, :name, 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['synthetic'], 'qradar')"
+                ),
+                {"id": org, "name": f"M8-E durable {org}"},
+            )
+        with Session(runtime) as session:
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(org)},
+            )
+            SqlCloudAuditSink(session, actor_id=user).append(entry)
+            session.rollback()
+        with Session(runtime) as verify:
+            verify.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(org)},
+            )
+            row = (
+                verify.execute(
+                    text(
+                        "SELECT actor_id, payload FROM governance.audit_events "
+                        "WHERE object_id = :id AND action = "
+                        "'CLOUD_MODEL_EGRESS_AUDIT'"
+                    ),
+                    {"id": entry.id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+        assert row is not None
+        assert row["actor_id"] == user
+        assert row["payload"]["status"] == "KILLED"
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE governance.audit_events DISABLE TRIGGER USER")
+            )
+            connection.execute(
+                text("DELETE FROM governance.audit_events WHERE customer_id = :id"),
+                {"id": org},
+            )
+            connection.execute(
+                text("ALTER TABLE governance.audit_events ENABLE TRIGGER USER")
+            )
+            connection.execute(
+                text("DELETE FROM customers.organizations WHERE id = :id"),
+                {"id": org},
+            )
+            connection.execute(
+                text("DELETE FROM identity.users WHERE id = :id"),
+                {"id": user},
+            )
+        migrator.dispose()
+        runtime.dispose()

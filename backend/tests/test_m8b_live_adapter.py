@@ -454,6 +454,11 @@ _GUARDED = (
     ("intelligence.report_revisions", "trg_intelligence_report_revisions_immutable"),
     ("relevance.match_reasons", "trg_relevance_match_reasons_immutable"),
     ("relevance.match_revisions", "trg_relevance_match_revisions_immutable"),
+    ("analysis.hypotheses", "trg_hypotheses_tenant_immutable"),
+    ("analysis.hypothesis_evidence", "trg_analysis_hypothesis_evidence_immutable"),
+    ("analysis.hypothesis_revisions", "trg_analysis_hypothesis_revisions_immutable"),
+    ("analysis.observations", "trg_analysis_observations_immutable"),
+    ("analysis.validation_outcomes", "trg_analysis_validation_outcomes_immutable"),
 )
 
 
@@ -523,12 +528,103 @@ def _reset_work(engine: Engine) -> None:
         # intelligence.report_revisions; they must go first.
         connection.execute(
             text(
-                "DELETE FROM analysis.analyses WHERE report_id IN ("
-                "SELECT id FROM intelligence.reports "
-                "WHERE source_key LIKE 'feed:m8b-%') OR match_revision_id IN ("
+                "DELETE FROM analysis.validation_outcomes "
+                "WHERE hypothesis_revision_id IN ("
+                "SELECT hr.id FROM analysis.hypothesis_revisions hr "
+                "JOIN analysis.hypotheses h ON h.id = hr.hypothesis_id "
+                "WHERE h.analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
                 "SELECT mr.id FROM relevance.match_revisions mr "
                 "JOIN intelligence.reports r ON r.id = mr.report_id "
-                "WHERE r.source_key LIKE 'feed:m8b-%')"
+                "WHERE r.source_key LIKE 'feed:m8b-%')))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.observations WHERE hypothesis_revision_id IN ("
+                "SELECT hr.id FROM analysis.hypothesis_revisions hr "
+                "JOIN analysis.hypotheses h ON h.id = hr.hypothesis_id "
+                "WHERE h.analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.hypothesis_evidence "
+                "WHERE hypothesis_revision_id IN ("
+                "SELECT hr.id FROM analysis.hypothesis_revisions hr "
+                "JOIN analysis.hypotheses h ON h.id = hr.hypothesis_id "
+                "WHERE h.analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')))"
+            )
+        )
+        connection.execute(
+            text(
+                "UPDATE analysis.hypotheses SET current_revision_id = NULL "
+                "WHERE analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%'))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.hypothesis_revisions WHERE hypothesis_id IN ("
+                "SELECT id FROM analysis.hypotheses WHERE analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%')))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.hypotheses WHERE analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%'))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.analysis_steps WHERE analysis_id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%'))"
+            )
+        )
+        connection.execute(
+            text(
+                "DELETE FROM analysis.analyses WHERE id IN ("
+                "SELECT a.id FROM analysis.analyses a WHERE a.report_id IN ("
+                "SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:m8b-%') "
+                "OR a.match_revision_id IN ("
+                "SELECT mr.id FROM relevance.match_revisions mr "
+                "JOIN intelligence.reports r ON r.id = mr.report_id "
+                "WHERE r.source_key LIKE 'feed:m8b-%'))"
             )
         )
         connection.execute(
@@ -1098,3 +1194,171 @@ def test_concurrency_is_serialized_to_one(api: dict[str, Any]) -> None:
     assert spy.max_active_calls == 1
     assert spy.closes == 2
     assert len(_audit(api["migrator"])) == 2
+
+
+@db
+def test_reset_work_deletes_analysis_children_before_the_parent() -> None:
+    """E6 P2: an analysis tree for a feed:m8b report must not block cleanup."""
+    assert MIGRATOR_URL
+    migrator = create_engine(MIGRATOR_URL)
+    ids = {
+        "report": uuid.uuid4(),
+        "revision": uuid.uuid4(),
+        "analysis": uuid.uuid4(),
+        "step": uuid.uuid4(),
+        "hypothesis": uuid.uuid4(),
+        "hypothesis_revision": uuid.uuid4(),
+        "evidence": uuid.uuid4(),
+        "observation": uuid.uuid4(),
+        "outcome": uuid.uuid4(),
+    }
+    try:
+        _reset_work(migrator)
+        with migrator.begin() as connection:
+            refs = connection.execute(
+                text(
+                    "SELECT (SELECT id FROM customers.organizations LIMIT 1), "
+                    "(SELECT id FROM identity.users LIMIT 1), "
+                    "(SELECT id FROM relevance.match_revisions LIMIT 1), "
+                    "(SELECT id FROM customers.profile_revisions LIMIT 1)"
+                )
+            ).one()
+            org, user, match_revision, profile_revision = refs
+            connection.execute(
+                text(
+                    "INSERT INTO intelligence.reports (id, source_key) "
+                    "VALUES (:id, :source_key)"
+                ),
+                {"id": ids["report"], "source_key": f"feed:m8b-analysis-{ids['report']}"},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO intelligence.report_revisions (id, report_id, "
+                    "revision_no, title, summary, affected_platforms, applicability, "
+                    "sectors, geography, content_digest) VALUES "
+                    "(:id, :report, 1, 'Synthetic analysis', 'Synthetic only.', "
+                    "ARRAY['synthetic'], 'exhaustive', ARRAY['aviation'], "
+                    "ARRAY['Kazakhstan'], :digest)"
+                ),
+                {"id": ids["revision"], "report": ids["report"], "digest": "e" * 64},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.analyses (id, customer_id, report_id, "
+                    "match_revision_id, profile_revision_id, title, created_by) "
+                    "VALUES (:id, :customer, :report, :match, :profile, "
+                    "'Synthetic analysis', :author)"
+                ),
+                {
+                    "id": ids["analysis"],
+                    "customer": org,
+                    "report": ids["report"],
+                    "match": match_revision,
+                    "profile": profile_revision,
+                    "author": user,
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.analysis_steps "
+                    "(id, analysis_id, step_no, title) "
+                    "VALUES (:id, :analysis, 1, 'Synthetic step')"
+                ),
+                {"id": ids["step"], "analysis": ids["analysis"]},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.hypotheses "
+                    "(id, analysis_id, customer_id, author_id, status) "
+                    "VALUES (:id, :analysis, :customer, :author, 'DRAFT')"
+                ),
+                {
+                    "id": ids["hypothesis"],
+                    "analysis": ids["analysis"],
+                    "customer": org,
+                    "author": user,
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.hypothesis_revisions (id, hypothesis_id, "
+                    "customer_id, revision_no, statement, rationale, alternatives, "
+                    "criteria, content_digest, author_id) VALUES "
+                    "(:id, :hypothesis, :customer, 1, 'Synthetic statement', "
+                    "'Synthetic rationale', 'none', 'synthetic', :digest, :author)"
+                ),
+                {
+                    "id": ids["hypothesis_revision"],
+                    "hypothesis": ids["hypothesis"],
+                    "customer": org,
+                    "digest": "f" * 64,
+                    "author": user,
+                },
+            )
+            connection.execute(
+                text(
+                    "UPDATE analysis.hypotheses SET current_revision_id = :revision "
+                    "WHERE id = :id"
+                ),
+                {"revision": ids["hypothesis_revision"], "id": ids["hypothesis"]},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.hypothesis_evidence "
+                    "(id, hypothesis_revision_id, kind, value, source_ref) "
+                    "VALUES (:id, :revision, 'synthetic', 'value', 'synthetic')"
+                ),
+                {"id": ids["evidence"], "revision": ids["hypothesis_revision"]},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.observations (id, "
+                    "hypothesis_revision_id, customer_id, scope, period_start, "
+                    "period_end, method, result, verifier_id) VALUES "
+                    "(:id, :revision, :customer, 'synthetic', DATE '2026-01-01', "
+                    "DATE '2026-01-02', 'synthetic', 'OBSERVED', :author)"
+                ),
+                {
+                    "id": ids["observation"],
+                    "revision": ids["hypothesis_revision"],
+                    "customer": org,
+                    "author": user,
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis.validation_outcomes (id, "
+                    "hypothesis_revision_id, customer_id, observation_id, outcome, "
+                    "rationale, recorded_by) VALUES "
+                    "(:id, :revision, :customer, :observation, 'OBSERVED', "
+                    "'Synthetic rationale', :author)"
+                ),
+                {
+                    "id": ids["outcome"],
+                    "revision": ids["hypothesis_revision"],
+                    "customer": org,
+                    "observation": ids["observation"],
+                    "author": user,
+                },
+            )
+        _reset_work(migrator)
+        with migrator.connect() as connection:
+            for table, column, value in (
+                ("analysis.validation_outcomes", "id", ids["outcome"]),
+                ("analysis.observations", "id", ids["observation"]),
+                ("analysis.hypothesis_evidence", "id", ids["evidence"]),
+                ("analysis.hypothesis_revisions", "id", ids["hypothesis_revision"]),
+                ("analysis.hypotheses", "id", ids["hypothesis"]),
+                ("analysis.analysis_steps", "id", ids["step"]),
+                ("analysis.analyses", "id", ids["analysis"]),
+                ("intelligence.report_revisions", "id", ids["revision"]),
+                ("intelligence.reports", "id", ids["report"]),
+            ):
+                count = connection.execute(
+                    text(f"SELECT count(*) FROM {table} WHERE {column} = :value"),
+                    {"value": value},
+                ).scalar_one()
+                assert int(count) == 0, table
+    finally:
+        _reset_work(migrator)
+        migrator.dispose()

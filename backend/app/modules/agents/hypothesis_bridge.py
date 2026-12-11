@@ -537,6 +537,8 @@ class StoredProposal:
     author_id: uuid.UUID
     created_at: datetime
     revision_id: uuid.UUID
+    content_digest: str = ""
+    link_digest: str = ""
     tokens: int = 0
     cost: float = 0.0
 
@@ -584,11 +586,23 @@ def _audit_payload(proposal: StoredProposal) -> dict[str, Any]:
         "feedItemId": str(proposal.feed_item_id),
         "reportId": str(proposal.report_id),
         "reportDigest": proposal.report_digest,
+        "contentDigest": proposal.content_digest,
+        "linkDigest": proposal.link_digest,
         "promptVersion": proposal.prompt_version,
         "model": proposal.model,
         "hypothesisDigest": proposal.hypothesis_digest,
         "authorId": str(proposal.author_id),
     }
+
+
+def proposal_context_ref(proposal: StoredProposal) -> ReportContextRef:
+    """Production pointer set: report digest and LINKED digest stay separate."""
+    return ReportContextRef(
+        feedItemId=proposal.feed_item_id,
+        reportId=proposal.report_id,
+        contentDigest=proposal.content_digest,
+        linkDigest=proposal.link_digest,
+    )
 
 
 class InMemoryHypothesisStore:
@@ -790,6 +804,8 @@ class SqlHypothesisStore:
             report_id=uuid.UUID(str(context["reportId"])),
             input_digest=str(row["input_digest"]),
             report_digest=str(context["reportDigest"]),
+            content_digest=str(context.get("contentDigest", "")),
+            link_digest=str(context.get("linkDigest", "")),
             prompt_version=int(row["prompt_version"]),
             model=str(row["model"]),
             hypothesis_digest=str(row["result_digest"]),
@@ -1033,6 +1049,29 @@ class SqlCloudAuditSink:
         self.actor_id = actor_id
 
     def append(self, entry: CloudModelAuditOut) -> None:
+        """Commit the attempt on its own connection.
+
+        A route that raises or rolls back must not erase a KILLED/FAILED/OK
+        audit row, so the event is written and committed separately when the
+        store session is engine-bound (the production path).
+        """
+        bind = self.session.get_bind()
+        if isinstance(bind, Engine):
+            with Session(bind) as audit, audit.begin():
+                audit.execute(
+                    text("SELECT set_config('app.customer_ids', :ids, true)"),
+                    {"ids": str(entry.customerId)},
+                )
+                record_audit(
+                    audit,
+                    actor_id=self.actor_id,
+                    action="CLOUD_MODEL_EGRESS_AUDIT",
+                    object_type="cloud_model_call",
+                    object_id=entry.id,
+                    customer_id=entry.customerId,
+                    payload=entry.model_dump(mode="json"),
+                )
+            return
         record_audit(
             self.session,
             actor_id=self.actor_id,
@@ -1167,6 +1206,8 @@ class HypothesisBridge:
             author_id=author_id,
             created_at=self._clock(),
             revision_id=proposal_id,
+            content_digest=report.content_digest,
+            link_digest=feed_item.content_digest,
             tokens=response.promptTokens + response.completionTokens,
             cost=response.costEstimate,
         )
@@ -1305,4 +1346,5 @@ __all__ = [
     "StoredProposal",
     "TenantReportReader",
     "extract_technique_ids",
+    "proposal_context_ref",
 ]
