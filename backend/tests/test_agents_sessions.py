@@ -356,6 +356,82 @@ def test_a_replay_returns_exactly_one_session(api: dict[str, Any]) -> None:
 
 
 @db
+def test_a_peer_cannot_duplicate_or_adopt_another_analysts_run(
+    api: dict[str, Any],
+) -> None:
+    worker = _approved_worker(api)
+    _write_key(api, user=ANALYST_A)
+    _write_key(api, user=ANALYST_B)
+
+    created = _start_session(api, worker["worker"]["id"], digest="e" * 64)
+    assert created.status_code == 201, created.text
+    session_id = created.json()["id"]
+    with api["migrator"].connect() as connection:
+        before = connection.execute(
+            text(
+                "SELECT user_id, api_key_ref::text AS ref FROM agents.agent_sessions "
+                "WHERE customer_id = :c"
+            ),
+            {"c": ORG_A},
+        ).one()
+
+    peer = _start_session(
+        api, worker["worker"]["id"], digest="e" * 64, user=ANALYST_B
+    )
+    assert peer.status_code in (403, 409), peer.text
+    assert peer.status_code != 500
+    assert _count(api["migrator"], "agents.agent_runs") == 1
+    assert _count(api["migrator"], "agents.agent_sessions") == 1
+
+    with api["migrator"].connect() as connection:
+        after = connection.execute(
+            text(
+                "SELECT user_id, api_key_ref::text AS ref FROM agents.agent_sessions "
+                "WHERE customer_id = :c"
+            ),
+            {"c": ORG_A},
+        ).one()
+    assert after.user_id == before.user_id == ANALYST_A
+    assert after.ref == before.ref
+
+    replay = _start_session(api, worker["worker"]["id"], digest="e" * 64)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["id"] == session_id
+    assert replay.json()["userId"] == str(ANALYST_A)
+    assert _count(api["migrator"], "agents.agent_sessions") == 1
+
+
+@db
+def test_a_legacy_run_cannot_be_adopted_by_another_analyst(
+    api: dict[str, Any],
+) -> None:
+    worker = _approved_worker(api)
+    _write_key(api, user=ANALYST_A)
+    _write_key(api, user=ANALYST_B)
+
+    legacy = api["client"].post(
+        f"{BASE}/customers/{ORG_A}/agents/runs",
+        json={
+            "workerId": worker["worker"]["id"],
+            "inputDigest": "f" * 64,
+            "expectedDefinitionVersion": 1,
+        },
+        headers=_headers(ANALYST_A),
+    )
+    assert legacy.status_code == 201, legacy.text
+    assert _count(api["migrator"], "agents.agent_runs") == 1
+    assert _count(api["migrator"], "agents.agent_sessions") == 0
+
+    adopted = _start_session(
+        api, worker["worker"]["id"], digest="f" * 64, user=ANALYST_B
+    )
+    assert adopted.status_code in (403, 409), adopted.text
+    assert adopted.status_code != 500
+    assert _count(api["migrator"], "agents.agent_runs") == 1
+    assert _count(api["migrator"], "agents.agent_sessions") == 0
+
+
+@db
 def test_the_session_records_the_calling_analyst(api: dict[str, Any]) -> None:
     worker = _approved_worker(api)
     _write_key(api)

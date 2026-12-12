@@ -18,7 +18,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ErrorEnvelope, ForbiddenError, ServiceUnavailableError
+from app.core.errors import (
+    ConflictError,
+    ErrorEnvelope,
+    ForbiddenError,
+    ServiceUnavailableError,
+)
 from app.core.logging import get_correlation_id
 from app.integrations.vault_writer import VaultWriter
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
@@ -532,14 +537,16 @@ def create_agent_session(
         session, identity, customer_id=customer_id, run_id=run.id
     )
     if out is None:
-        # A replay of a run stored before M9-04 has no session yet; the unique
-        # key still guarantees exactly one.
-        sessions.record_run_session(session, identity, run, api_key_ref=api_key_ref)
-        out = sessions.session_for_run(
-            session, identity, customer_id=customer_id, run_id=run.id
+        # `request_run` is idempotent tenant-wide, so a run may belong to
+        # another analyst, or be a legacy row with no session. Neither may be
+        # adopted under this caller's user id: that would forge attribution and
+        # a second insert would violate uq_agents_sessions_run. Fail closed.
+        raise ConflictError(
+            message=(
+                "Run is already recorded and is not attributable to this "
+                "analyst; it cannot be reused or adopted"
+            )
         )
-    if out is None:
-        raise RuntimeError("the agent session was not readable after insert")
     session.commit()
     return out
 

@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 from urllib.parse import urlsplit
 
 VAULT_ADDR_ENV: Final[str] = "VAULT_ADDR"
@@ -83,8 +83,26 @@ class VaultWriter(Protocol):
     def delete(self, *, ref: str) -> None: ...
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx: the Vault token must stay on the configured host."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
 class _UrllibTransport:
-    """Stdlib HTTPS transport; it never follows a redirect to another host."""
+    """Stdlib HTTPS transport; a redirect is never followed or re-sent."""
+
+    def __init__(self) -> None:
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
     def request(
         self,
@@ -99,7 +117,7 @@ class _UrllibTransport:
             url, data=body, headers=dict(headers), method=method
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            with self._opener.open(request, timeout=timeout_seconds) as response:
                 return VaultHttpResponse(
                     status_code=int(response.status), body=response.read()
                 )

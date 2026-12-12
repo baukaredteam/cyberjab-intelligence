@@ -11,9 +11,11 @@ logs, the database row and the audit payload.
 
 from __future__ import annotations
 
+import http.server
 import json
 import logging
 import os
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -242,6 +244,79 @@ def test_writer_retries_transient_failures_but_not_a_4xx() -> None:
         HttpVaultWriter(_settings(), transport=network).write(ref=ref, value=RAW_KEY)
     assert len(network.calls) == 3
     assert RAW_KEY not in str(network_error.value)
+
+
+def test_writer_refuses_a_redirect_without_confirming_the_write() -> None:
+    ref = key_ref(ORG_A, ANALYST_A)
+    redirected = _VaultSpy(statuses=(302,))
+    with pytest.raises(VaultWriteError) as error:
+        HttpVaultWriter(_settings(), transport=redirected).write(
+            ref=ref, value=RAW_KEY
+        )
+    assert error.value.status == 302
+    assert len(redirected.calls) == 1
+    assert RAW_KEY not in str(error.value)
+
+
+def test_the_stdlib_transport_never_forwards_the_token_across_a_redirect() -> None:
+    from app.integrations.vault_writer import _UrllibTransport
+
+    seen: list[dict[str, str]] = []
+    sink_port: list[int] = []
+
+    class _Sink(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(dict(self.headers))
+            self.send_response(200)
+            self.end_headers()
+
+        do_POST = do_GET
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    class _Origin(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(302)
+            self.send_header(
+                "Location", f"http://127.0.0.1:{sink_port[0]}/steal"
+            )
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    def _serve(
+        handler: type[http.server.BaseHTTPRequestHandler],
+    ) -> tuple[http.server.ThreadingHTTPServer, threading.Thread]:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    sink, sink_thread = _serve(_Sink)
+    sink_port.append(int(sink.server_address[1]))
+    origin, origin_thread = _serve(_Origin)
+    try:
+        response = _UrllibTransport().request(
+            method="POST",
+            url=(
+                f"http://127.0.0.1:{origin.server_address[1]}"
+                "/v1/cyberjab/data/key"
+            ),
+            headers={"X-Vault-Token": TOKEN},
+            body=b'{"data":{"value":"synthetic"}}',
+            timeout_seconds=2.0,
+        )
+    finally:
+        for server in (origin, sink):
+            server.shutdown()
+            server.server_close()
+        origin_thread.join()
+        sink_thread.join()
+
+    assert response.status_code == 302
+    assert seen == []
 
 
 def test_writer_refuses_an_unknown_mount_and_a_short_value() -> None:

@@ -1645,7 +1645,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "intel_ingest_triager" | "field_onboarding" | "hypothesis_generator" | "hunt_planner";
+            role: "intel_ingest_triager" | "field_onboarding" | "hypothesis_generator" | "hunt_planner" | "log_parser" | "field_mapper";
             /** Skills */
             skills?: components["schemas"]["SkillRef"][];
             /** Systemprompt */
@@ -1688,7 +1688,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "intel_ingest_triager" | "field_onboarding" | "hypothesis_generator" | "hunt_planner";
+            role: "intel_ingest_triager" | "field_onboarding" | "hypothesis_generator" | "hunt_planner" | "log_parser" | "field_mapper";
             /** Skills */
             skills?: components["schemas"]["SkillRef"][];
             /**
