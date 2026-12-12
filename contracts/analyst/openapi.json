@@ -10218,7 +10218,7 @@
     },
     "/api/analyst/v1/customers/{customer_id}/agents/runs/pooled": {
       "post": {
-        "description": "Admission-controlled run: one own session in a pool worker thread.\n\nThe synchronous run contract is untouched; only a new additive endpoint\nroutes the same `runs.request_run` through `app.state.agent_pool`.",
+        "description": "Admission-controlled run: its own database session in a pool thread.\n\nThe synchronous run contract is untouched; only a new additive endpoint\nroutes the same `runs.request_run` through `app.state.agent_pool`.",
         "operationId": "request_pooled_run_api_analyst_v1_customers__customer_id__agents_runs_pooled_post",
         "parameters": [
           {

@@ -39,6 +39,7 @@ from app.modules.agents import (
     skills,
     workers,
 )
+from app.modules.identity.scope import apply_identity_scope
 from app.modules.intel.feed_ingestion import scope_key as feed_scope_key
 
 router = APIRouter(tags=["agents"])
@@ -453,7 +454,7 @@ async def request_pooled_run(
     request: Request,
     identity: IdentityDep,
 ) -> runs.AgentRunOut:
-    """Admission-controlled run: one own session in a pool worker thread.
+    """Admission-controlled run: its own database session in a pool thread.
 
     The synchronous run contract is untouched; only a new additive endpoint
     routes the same `runs.request_run` through `app.state.agent_pool`.
@@ -466,6 +467,10 @@ async def request_pooled_run(
 
     def _execute() -> runs.AgentRunOut:
         with session_factory() as worker_session:
+            # A pool thread has no request transaction, so the RLS scope is set
+            # here from the resolved identity. It is transaction-local, so the
+            # commit below drops it and a pooled connection never carries it on.
+            apply_identity_scope(worker_session, identity)
             out = runs.request_run(
                 worker_session,
                 identity,

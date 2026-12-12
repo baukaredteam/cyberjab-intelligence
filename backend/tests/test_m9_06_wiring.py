@@ -64,12 +64,17 @@ def _request(state: Any) -> Request:
 class _Session:
     def __init__(self) -> None:
         self.committed = False
+        self.scope: list[tuple[str, str]] = []
 
     def __enter__(self) -> _Session:
         return self
 
     def __exit__(self, *_: object) -> bool:
         return False
+
+    def execute(self, _: object, params: dict[str, Any] | None = None) -> None:
+        if params is not None:
+            self.scope.append((str(params["key"]), str(params["value"])))
 
     def commit(self) -> None:
         self.committed = True
@@ -136,6 +141,32 @@ def test_pooled_route_runs_on_its_own_session_through_the_pool(
     assert worker_session.committed is True
     assert len(calls) == 1
     assert out.status == "completed"
+
+
+def test_pooled_route_scopes_the_worker_session_to_the_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = _Pool()
+    worker_session = _Session()
+    state = SimpleNamespace(
+        agent_pool=pool,
+        session_factory=lambda: worker_session,
+        agent_executor_factory=None,
+    )
+    monkeypatch.setattr(
+        agent_routes.runs, "request_run", lambda *args, **kwargs: _agent_run()
+    )
+
+    asyncio.run(
+        agent_routes.request_pooled_run(
+            CUSTOMER, _run_body(), _request(state), _identity()
+        )
+    )
+
+    assert worker_session.scope == [
+        ("app.user_id", str(USER)),
+        ("app.customer_ids", str(CUSTOMER)),
+    ]
 
 
 def test_pooled_route_fails_closed_without_a_pool() -> None:

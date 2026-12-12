@@ -405,7 +405,7 @@ export interface paths {
         put?: never;
         /**
          * Request Pooled Run
-         * @description Admission-controlled run: one own session in a pool worker thread.
+         * @description Admission-controlled run: its own database session in a pool thread.
          *
          *     The synchronous run contract is untouched; only a new additive endpoint
          *     routes the same `runs.request_run` through `app.state.agent_pool`.
