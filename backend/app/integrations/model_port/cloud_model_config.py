@@ -12,6 +12,7 @@ non-vault key reference is a ``422`` before any transport exists.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Final, Literal, Protocol
 from urllib.parse import urlsplit
@@ -30,6 +31,9 @@ CloudProviderAlias = Literal["openai", "anthropic", "openrouter"]
 
 KILL_SWITCH_ENV: Final[str] = "MODEL_EGRESS_KILL_SWITCH"
 ENDPOINT_HOST_ALLOWLIST_ENV: Final[str] = "MODEL_ENDPOINT_HOST_ALLOWLIST"
+# One reference shape for the server config and every per-analyst key (M9-04).
+API_KEY_REF_PATTERN: Final[str] = r"^vault://[A-Za-z0-9._/-]{1,200}$"
+_API_KEY_REF = re.compile(API_KEY_REF_PATTERN)
 _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 
 
@@ -43,6 +47,13 @@ class SecretResolver(Protocol):
     def resolve(self, ref: str) -> str: ...
 
 
+def validate_api_key_ref(ref: str) -> str:
+    """One ``vault://`` reference shape, shared by config and per-call keys."""
+    if not isinstance(ref, str) or _API_KEY_REF.fullmatch(ref) is None:
+        raise ValidationError("API key reference must be a vault:// path")
+    return ref
+
+
 class CloudModelProviderConfig(BaseModel):
     """One server-side provider configuration; secrets stay as references."""
 
@@ -52,7 +63,7 @@ class CloudModelProviderConfig(BaseModel):
     modelRef: str = Field(
         min_length=1, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]{0,119}$"
     )
-    apiKeyRef: str = Field(pattern=r"^vault://[A-Za-z0-9._/-]{1,200}$")
+    apiKeyRef: str = Field(pattern=API_KEY_REF_PATTERN)
     endpointRef: str = Field(min_length=8, max_length=300)
     allowedHosts: tuple[str, ...] = ()
     enabled: bool = False
@@ -142,6 +153,7 @@ class CloudModelProviderConfigOut(BaseModel):
 
 
 __all__ = [
+    "API_KEY_REF_PATTERN",
     "CLOUD_PROVIDER_ALIASES",
     "ENDPOINT_HOST_ALLOWLIST_ENV",
     "KILL_SWITCH_ENV",
@@ -152,4 +164,5 @@ __all__ = [
     "SecretUnavailable",
     "kill_switch_enabled",
     "load_cloud_model_config",
+    "validate_api_key_ref",
 ]

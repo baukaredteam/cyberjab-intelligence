@@ -47,6 +47,7 @@ from app.integrations.model_port.cloud_model_adapter import (
     HypothesisModelPort,
     assert_outbound_safe,
 )
+from app.integrations.model_port.cloud_model_config import validate_api_key_ref
 from app.modules.agents.workers import BudgetLimits
 from app.modules.audit.service import record as record_audit
 from app.modules.customers.approval_service import approved_revision_id
@@ -159,6 +160,10 @@ class TenantReportReader(Protocol):
     def latest_for_customer(
         self, *, report_id: uuid.UUID, customer_id: uuid.UUID, scope_key: str
     ) -> ReportContext: ...
+
+
+# M9-05: build one model for one analyst run from the per-call vault reference.
+HypothesisModelFactory = Callable[[str], HypothesisModelPort]
 
 
 class MetadataRegistry(Protocol):
@@ -1097,18 +1102,36 @@ class HypothesisBridge:
         feed_reader: AuthorizedFeedReader,
         report_reader: TenantReportReader,
         registry: MetadataRegistry,
-        model: HypothesisModelPort,
+        model: HypothesisModelPort | None = None,
+        model_factory: HypothesisModelFactory | None = None,
         store: HypothesisStore,
         clock: Callable[[], datetime] | None = None,
         budget: BudgetLimits | None = None,
     ) -> None:
+        if (model is None) == (model_factory is None):
+            raise ValueError("pass exactly one of model or model_factory")
         self.feed_reader = feed_reader
         self.report_reader = report_reader
         self.registry = registry
         self.model = model
+        self.model_factory = model_factory
         self.store = store
         self._clock = clock or (lambda: datetime.now(UTC))
         self.budget = budget or DEFAULT_BUDGET
+
+    def _model_for(self, api_key_ref: str | None) -> HypothesisModelPort:
+        """One model per run; a factory always requires the analyst's own ref."""
+        if self.model_factory is None:
+            if api_key_ref is not None:
+                raise ValidationError(
+                    "a per-call key requires a model factory, not a shared model"
+                )
+            assert self.model is not None
+            return self.model
+        if not api_key_ref:
+            raise ForbiddenError("Analyst API key is not configured")
+        validate_api_key_ref(api_key_ref)
+        return self.model_factory(api_key_ref)
 
     def read_feed_item(
         self, *, customer_id: uuid.UUID, feed_item_id: uuid.UUID, scope_key: str
@@ -1133,6 +1156,7 @@ class HypothesisBridge:
         expected_definition_version: int,
         input_digest: str,
         scope_key: str,
+        api_key_ref: str | None = None,
     ) -> HypothesisProposalOut:
         """Read the linked report and write exactly one ``PROPOSED`` proposal."""
         if not _DIGEST.fullmatch(input_digest):
@@ -1148,6 +1172,10 @@ class HypothesisBridge:
         )
         if existing is not None:
             return _proposal_out(existing)
+
+        # M9-05: the model and its per-call reference exist before the report is
+        # read, so a keyless run never touches the tenant report projection.
+        model = self._model_for(api_key_ref)
 
         feed_item = self.read_feed_item(
             customer_id=customer_id, feed_item_id=feed_item_id, scope_key=scope_key
@@ -1178,7 +1206,7 @@ class HypothesisBridge:
             raise ValidationError("metadata is not safe for outbound egress") from exc
         assert_outbound_safe(request)
 
-        response = self.model.complete_hypothesis(
+        response = model.complete_hypothesis(
             request, customer_id=customer_id, budget=self.budget
         )
         if not isinstance(response, CloudModelResponseRef):
@@ -1200,7 +1228,7 @@ class HypothesisBridge:
                 f"{report.report_id}:{report.report_revision_id}:{report.content_digest}".encode()
             ).hexdigest(),
             prompt_version=expected_definition_version,
-            model=_model_ref(self.model),
+            model=_model_ref(model),
             hypothesis_digest=hashlib.sha256(hypothesis.encode("utf-8")).hexdigest(),
             hypothesis=hypothesis,
             author_id=author_id,
@@ -1235,8 +1263,9 @@ class HypothesisBridge:
         expected_definition_version: int,
         input_digest: str,
         scope_key: str,
+        api_key_ref: str | None = None,
     ) -> HypothesisProposalOut:
-        """The declared ``propose_hypothesis`` tool, wired by M8-E."""
+        """The declared ``propose_hypothesis`` tool, wired by M8-E/M9-05."""
         return self.propose(
             customer_id=customer_id,
             author_id=author_id,
@@ -1245,6 +1274,7 @@ class HypothesisBridge:
             expected_definition_version=expected_definition_version,
             input_digest=input_digest,
             scope_key=scope_key,
+            api_key_ref=api_key_ref,
         )
 
     def decide(
@@ -1331,6 +1361,7 @@ __all__ = [
     "HypothesisBridge",
     "HypothesisDecisionOut",
     "HypothesisDecisionRequest",
+    "HypothesisModelFactory",
     "HypothesisProposalOut",
     "HypothesisProposalRequest",
     "HypothesisStore",
