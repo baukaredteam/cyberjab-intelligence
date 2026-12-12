@@ -1,9 +1,7 @@
-"""M9-06: the agent pool and the hypothesis bridge are live HTTP wiring.
+"""The agent pool and hypothesis bridge are live HTTP wiring.
 
-The two components existed before this ticket but no route used them. These
-tests prove the additive routes exist in the frozen contract and that each one
-delegates to the real component, without changing the M7-C/M9-04 transaction
-or the human gate.
+Both routes are additive to the frozen contract and delegate to the real
+components without changing the existing transaction or the human gate.
 """
 
 from __future__ import annotations

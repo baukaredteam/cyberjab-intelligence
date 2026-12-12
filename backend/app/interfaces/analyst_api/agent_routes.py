@@ -185,7 +185,6 @@ def get_definition(
     )
 
 
-# The toggle endpoints became part of the frozen OpenAPI snapshot in M9-06.
 @router.get(
     "/customers/{customer_id}/agents/definitions/{definition_id}/enabled",
     response_model=definitions.AgentEnabledOut,
@@ -485,7 +484,6 @@ async def request_pooled_run(
         raise ServiceUnavailableError("Agent pool is shutting down") from exc
 
 
-# Analyst-key and session endpoints are published by M9-06.
 @router.post(
     "/customers/{customer_id}/analyst-keys",
     response_model=analyst_keys.AnalystKeyWriteOut,
