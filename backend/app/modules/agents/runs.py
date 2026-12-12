@@ -42,7 +42,7 @@ DIGEST_PATTERN = "^[0-9a-f]{64}$"
 API_KEY_REF_PATTERN = r"^vault://[A-Za-z0-9._/-]{1,200}$"
 
 ExecutorFactory = Callable[[uuid.UUID, "AgentPlan"], "AgentExecutorPort"]
-# M9-04: an additive, keyword-only hook that runs inside the run's savepoint.
+# Runs inside the run's savepoint, so a failure rolls the run back with it.
 PersistHook = Callable[[Session, "AgentRunOut"], None]
 
 
@@ -212,11 +212,9 @@ def request_run(
 ) -> AgentRunOut:
     """Execute one in-process run; a replay returns the first stored row.
 
-    M9-04 adds two keyword-only arguments. With ``on_persisted`` set, a
-    per-analyst ``vault://`` reference is mandatory: a missing key fails closed
-    with ``403`` before any executor or row exists, and the hook runs inside the
-    same savepoint as the run insert so a failed session rolls the run back too.
-    Every legacy call omits both and keeps its old behaviour.
+    With ``on_persisted`` set, a per-analyst ``vault://`` reference is mandatory:
+    a missing key fails closed with ``403`` before any executor or row exists,
+    and the hook runs inside the same savepoint as the run insert.
     """
     _ids(identity, customer_id)
     if on_persisted is not None:

@@ -255,17 +255,12 @@ class HttpVaultWriter:
         mount, path = self._target(ref)
         validate_value(value)
         body = json.dumps({"data": {"value": value}}).encode("utf-8")
-        try:
-            self._send(
-                method="POST",
-                ref=ref,
-                url=self._url(mount, "data", path),
-                body=body,
-            )
-        finally:
-            # Best-effort: the bytes object is immutable, but nothing keeps a
-            # reference to it after this frame returns.
-            body = b""
+        self._send(
+            method="POST",
+            ref=ref,
+            url=self._url(mount, "data", path),
+            body=body,
+        )
 
     def delete(self, *, ref: str) -> None:
         mount, path = self._target(ref)

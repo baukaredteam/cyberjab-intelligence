@@ -2,8 +2,7 @@
 
 No new service: FastAPI's lifespan starts one pool, and a sync `request_run`
 runs in a worker thread via ``asyncio.to_thread``. The queue bounds admission,
-the semaphore bounds how many runs may execute at once, and the stats are what
-the tests and evidence assert.
+the semaphore bounds how many runs may execute at once.
 
 The pool never touches a database session or the network itself; callers hand
 it a zero-argument callable and await the result.

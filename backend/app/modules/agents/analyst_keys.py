@@ -7,8 +7,8 @@ The database row is a reference, never a value: `agents.analyst_keys` has a
 to the injected `VaultWriter`.
 
 Audit records the reference and an opaque mask. A prefix, a suffix, a digest or
-any other derivative of the value is never written; `record_key_event` is the
-only payload builder and it has exactly two fields.
+any other derivative of the value is never written; `audit_payload` is the only
+payload builder and it has exactly two fields.
 
 Runtime reads the key of the calling analyst only. There is no fallback to a
 server-side ``CLOUD_MODEL_API_KEY_REF``: a missing row is a closed ``403``.

@@ -435,9 +435,8 @@ def request_run(
     return out
 
 
-# M9-04 surfaces: a key ingress whose value is a SecretStr and a session launch
-# that fails closed without the analyst's own vault:// reference. Both stay out
-# of the frozen OpenAPI snapshot until M9-06 owns the contract update.
+# Analyst-key and session endpoints stay out of the frozen OpenAPI snapshot
+# until M9-06 owns the contract update.
 @router.post(
     "/customers/{customer_id}/analyst-keys",
     response_model=analyst_keys.AnalystKeyWriteOut,

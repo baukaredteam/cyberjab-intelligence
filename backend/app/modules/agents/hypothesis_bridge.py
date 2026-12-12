@@ -162,7 +162,6 @@ class TenantReportReader(Protocol):
     ) -> ReportContext: ...
 
 
-# M9-05: build one model for one analyst run from the per-call vault reference.
 HypothesisModelFactory = Callable[[str], HypothesisModelPort]
 
 

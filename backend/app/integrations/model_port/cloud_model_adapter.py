@@ -656,12 +656,10 @@ def select_hypothesis_model(
 
     ``audit_sink`` is required: production always passes
     ``SqlCloudAuditSink``, and a selection without a sink must fail loudly
-    instead of silently using the in-memory test double.
-
-    M9-05: the cloud branch requires a per-call analyst ``api_key_ref``. A
-    missing reference is a closed ``403``; the server-side
-    ``CLOUD_MODEL_API_KEY_REF`` in ``config`` is never used as a fallback. The
-    reference is resolved only inside the adapter, on the call it belongs to.
+    instead of silently using the in-memory test double. On the cloud branch
+    ``api_key_ref`` is the per-call analyst reference and must be present: a
+    missing one is a closed ``403``, and the server-side
+    ``CLOUD_MODEL_API_KEY_REF`` in ``config`` is never a fallback.
     """
     active_env = os.environ if env is None else env
     if kill_switch_enabled(active_env):

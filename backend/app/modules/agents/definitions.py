@@ -241,8 +241,8 @@ def _out(
     status, approved_by = decisions.get(version, ("PROPOSED", None))
     role = cast(AgentRole, row["role"])
     tools = list(cast(Sequence[str], row["tool_allowlist"]))
-    # A row written before this ticket, or by any other path, is re-checked
-    # against its role on read: a foreign tool is a 403, never a quiet pass.
+    # A row written by any other path is re-checked against its role on read: a
+    # foreign tool is a 403, never a quiet pass.
     guardrails.validate_tool_allowlist(tools, role)
     return AgentDefinitionOut(
         id=cast(uuid.UUID, row["definition_id"]),

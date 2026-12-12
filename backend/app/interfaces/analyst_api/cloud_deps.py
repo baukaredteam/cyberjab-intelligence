@@ -10,12 +10,10 @@ The provider config is read from the process environment (or an injected
 mapping for tests); the endpoint host must be in
 ``MODEL_ENDPOINT_HOST_ALLOWLIST`` or selection fails closed.
 
-M9-05 adds the analyst path: ``build_analyst_hypothesis_model`` requires the
-per-call ``vault://`` reference resolved from ``agents.analyst_keys``. A missing
-reference is a closed ``403`` before any transport, secret read or model call;
-the server-side ``CLOUD_MODEL_API_KEY_REF`` is never a fallback there.
-``build_hypothesis_model`` remains the M8-E E6 preview wiring and is not used
-for an analyst run.
+The analyst path additionally requires the caller's own per-call ``vault://``
+reference from ``agents.analyst_keys``; a missing one is a closed ``403``
+before any transport, secret read or model call, and the server-side
+``CLOUD_MODEL_API_KEY_REF`` is never a fallback there.
 """
 
 from __future__ import annotations
