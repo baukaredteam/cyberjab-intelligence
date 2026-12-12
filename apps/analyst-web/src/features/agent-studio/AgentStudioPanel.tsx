@@ -26,6 +26,8 @@ const ROLE_LABELS: Record<DefinitionIn["role"], string> = {
   field_onboarding: "Онбординг полей",
   hypothesis_generator: "Генератор гипотез",
   hunt_planner: "Планировщик охоты",
+  log_parser: "Парсер логов",
+  field_mapper: "Сопоставление полей",
 };
 
 /** Counts only: the UI never shows a provider name or model rollout. */
