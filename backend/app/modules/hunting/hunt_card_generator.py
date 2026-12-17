@@ -43,6 +43,10 @@ from app.modules.hunting.evidence_verifier import (
 )
 from app.modules.hunting.log_onboarding import HuntLogStructureOut
 from app.modules.hunting.relevance_gate import RelevanceGateOut
+from app.modules.hunting.sigma_aql import (
+    transpile_sigma_to_aql,
+    transpile_splunk_to_aql,
+)
 from app.modules.intel.admiralty import (
     Credibility,
     Reliability,
@@ -242,6 +246,47 @@ def build_minimal_aql_draft(
     )
 
 
+def build_transpiled_aql_draft(
+    *,
+    log_structure: HuntLogStructureOut,
+    attachments: ReportQueryAttachment | None,
+) -> HuntAqlDraft:
+    """Deterministic Sigma/Splunk-to-AQL draft for the report's attachments.
+
+    The first attachment that passes the inventory static check wins; when none
+    passes, the first honest FAIL draft is kept. No attachment yields an
+    explicit FAIL draft. Ambiguous fields are never sent to a model on this path
+    and no query is ever executed.
+    """
+    candidates: list[tuple[str, str]] = []
+    if attachments is not None:
+        candidates.extend(("sigma", query) for query in attachments.sigma)
+        candidates.extend(("splunk", query) for query in attachments.splunk)
+    if not candidates:
+        return HuntAqlDraft(
+            query="SELECT * FROM events",
+            mapping=[],
+            staticCheck="FAIL",
+            note=(
+                "No Sigma or Splunk query is attached to the authorized report; "
+                "nothing was transpiled. No query was executed."
+            ),
+        )
+    first: HuntAqlDraft | None = None
+    for kind, query in candidates:
+        draft = (
+            transpile_sigma_to_aql(query, structure=log_structure)
+            if kind == "sigma"
+            else transpile_splunk_to_aql(query, structure=log_structure)
+        )
+        if first is None:
+            first = draft
+        if draft.staticCheck == "PASS":
+            return draft
+    assert first is not None
+    return first
+
+
 def _card_content_digest(
     *,
     customer_id: uuid.UUID,
@@ -362,9 +407,8 @@ def generate_hunt_card(
         informationCredibility=weakest.information_credibility,
         confidence=weakest.confidence,
     )
-    aql = build_minimal_aql_draft(
-        technique_id=technique,
-        log_source_type=log_source_type,
+    aql = build_transpiled_aql_draft(
+        log_structure=log_structure,
         attachments=attachments,
     )
     digest = _card_content_digest(
@@ -410,6 +454,7 @@ __all__ = [
     "MetadataSource",
     "build_cloud_request",
     "build_minimal_aql_draft",
+    "build_transpiled_aql_draft",
     "compose_statement",
     "generate_hunt_card",
     "resolve_log_source_type",

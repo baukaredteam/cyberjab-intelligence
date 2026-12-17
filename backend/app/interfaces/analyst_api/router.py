@@ -19,6 +19,9 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
+from app.interfaces.analyst_api.hunt_generation_routes import (
+    router as hunt_generation_router,
+)
 from app.interfaces.analyst_api.hunt_routes import router as hunt_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
@@ -60,6 +63,8 @@ router.include_router(onboarding_router)
 router.include_router(agent_router)
 # M10-06/07 hunt review queue: published additively with the M10-07 UI.
 router.include_router(hunt_router)
+# M10-08 additive generation path; registered before the {hypothesis_id} routes.
+router.include_router(hunt_generation_router)
 # M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
 # prefix, so the shared router applies `/api/analyst/v1` exactly once.
 router.include_router(egress_router)

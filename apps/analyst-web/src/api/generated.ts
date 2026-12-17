@@ -920,6 +920,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Hunt Hypothesis Route */
+        post: operations["generate_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/queue": {
         parameters: {
             query?: never;
@@ -3548,6 +3565,25 @@ export interface components {
              * @enum {string}
              */
             type: "ip" | "int" | "long" | "keyword" | "text" | "boolean" | "timestamp" | "enum";
+        };
+        /**
+         * HuntGenerateRequest
+         * @description Strict input for one card generation; clients cannot inject queries.
+         */
+        HuntGenerateRequest: {
+            /** Agentdefinitionid */
+            agentDefinitionId?: string | null;
+            /** Expectedreportdigest */
+            expectedReportDigest?: string | null;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /** Techniqueid */
+            techniqueId?: string | null;
+            /** Uploadid */
+            uploadId?: string | null;
         };
         /**
          * HuntHypothesisCard
@@ -10535,6 +10571,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerHistoryEntry"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generate_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntHypothesisView"];
                 };
             };
             /** @description Unauthorized */
