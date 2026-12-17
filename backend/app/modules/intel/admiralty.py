@@ -14,6 +14,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -101,6 +102,71 @@ class AdmiraltyRatingOut(BaseModel):
     decidedBy: uuid.UUID
     rationale: str
     createdAt: datetime
+
+
+ConfidenceLabel = Literal["LOW", "MODERATE", "HIGH"]
+
+_RELIABILITY_CONFIDENCE: dict[str, ConfidenceLabel] = {
+    "A": "HIGH",
+    "B": "HIGH",
+    "C": "MODERATE",
+    "D": "LOW",
+    "E": "LOW",
+    "F": "LOW",
+}
+_CREDIBILITY_CONFIDENCE: dict[str, ConfidenceLabel] = {
+    "1": "HIGH",
+    "2": "HIGH",
+    "3": "MODERATE",
+    "4": "LOW",
+    "5": "LOW",
+    "6": "LOW",
+}
+_CONFIDENCE_ORDER: dict[ConfidenceLabel, int] = {
+    "LOW": 0,
+    "MODERATE": 1,
+    "HIGH": 2,
+}
+
+
+@dataclass(frozen=True)
+class AdmiraltyWeakest:
+    """The two independent Admiralty codes and their weakest-confidence label."""
+
+    source_reliability: Reliability
+    information_credibility: Credibility
+    confidence: ConfidenceLabel
+
+
+def weakest_confidence(
+    source_reliability: Reliability, information_credibility: Credibility
+) -> ConfidenceLabel:
+    """Weakest evidence: the lower of the two independent code tiers.
+
+    ADR-009 forbids arithmetic on the codes, so no average or numeric score is
+    computed; the result is the weaker of the two discrete labels.
+    """
+    if source_reliability not in _RELIABILITY_CONFIDENCE:
+        raise ValueError("source reliability must be one of A-F")
+    if information_credibility not in _CREDIBILITY_CONFIDENCE:
+        raise ValueError("information credibility must be one of 1-6")
+    reliability_label = _RELIABILITY_CONFIDENCE[source_reliability]
+    credibility_label = _CREDIBILITY_CONFIDENCE[information_credibility]
+    return min(
+        (reliability_label, credibility_label),
+        key=lambda label: _CONFIDENCE_ORDER[label],
+    )
+
+
+def weakest_admiralty(
+    source_reliability: Reliability, information_credibility: Credibility
+) -> AdmiraltyWeakest:
+    """The validated pair plus its weakest-evidence confidence label."""
+    return AdmiraltyWeakest(
+        source_reliability=source_reliability,
+        information_credibility=information_credibility,
+        confidence=weakest_confidence(source_reliability, information_credibility),
+    )
 
 
 def deterministic_credibility(payload: Mapping[str, Any]) -> tuple[int, str]:
@@ -525,6 +591,8 @@ __all__ = [
     "AdmiraltyProposalIn",
     "AdmiraltyProposalOut",
     "AdmiraltyRatingOut",
+    "AdmiraltyWeakest",
+    "ConfidenceLabel",
     "RatingDecisionRequest",
     "SelfReviewDenied",
     "decide",
@@ -532,4 +600,6 @@ __all__ = [
     "list_ratings",
     "propose_ratings",
     "redacted_excerpt",
+    "weakest_admiralty",
+    "weakest_confidence",
 ]
