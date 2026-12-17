@@ -26,7 +26,8 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0043_m9_agent_control.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0043"
+HEAD_REVISION = "0044"
+GUARD_REVISION = "0043"
 GUARD_MESSAGE = "0043 downgrade drops the M9 agent control objects"
 TABLES = ("agents.agent_sessions", "agents.analyst_keys", "agents.agent_enabled")
 FUNCTIONS = (
@@ -212,7 +213,7 @@ def _table_exists(engine: Engine, name: str) -> bool:
 
 
 @db
-def test_head_is_0043_and_rls_is_enabled_and_forced(migrator_engine: Engine) -> None:
+def test_head_is_0044_and_rls_is_enabled_and_forced(migrator_engine: Engine) -> None:
     _ensure_head(migrator_engine)
     with migrator_engine.connect() as connection:
         rows = connection.execute(
@@ -312,6 +313,11 @@ def test_the_owner_waiver_is_required_to_drop_the_m9_objects(
     migrator_engine: Engine,
 ) -> None:
     _ensure_head(migrator_engine)
+    # Stand on 0043 so `downgrade -1` exercises the 0043 guard, not 0044.
+    if _version(migrator_engine) == HEAD_REVISION:
+        stepped = _alembic("downgrade", GUARD_REVISION)
+        assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(migrator_engine) == GUARD_REVISION
     _seed_identity(migrator_engine)
     with migrator_engine.begin() as connection:
         connection.execute(
@@ -327,29 +333,29 @@ def test_the_owner_waiver_is_required_to_drop_the_m9_objects(
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator_engine) == HEAD_REVISION
+        assert _version(migrator_engine) == GUARD_REVISION
         assert _table_exists(migrator_engine, "agents.analyst_keys")
+
+        waived = _alembic("downgrade", "-1", waiver=True)
+        assert waived.returncode == 0, waived.stdout + waived.stderr
+        assert _version(migrator_engine) == "0042"
+        for table in TABLES:
+            assert not _table_exists(migrator_engine, table)
+        # The 0037 role CHECK is restored without rewriting a definition version.
+        with migrator_engine.connect() as connection:
+            definition = connection.execute(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_agents_definitions_role'"
+                )
+            ).scalar_one()
+        assert "log_parser" not in definition
+
+        restored = _alembic("upgrade", "head")
+        assert restored.returncode == 0, restored.stdout + restored.stderr
+        assert _version(migrator_engine) == HEAD_REVISION
     finally:
-        if _version(migrator_engine) != HEAD_REVISION:
+        if _version(migrator_engine) in ("0042", "0043"):
             upgraded = _alembic("upgrade", "head")
             assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
         _reset_identity(migrator_engine)
-
-    waived = _alembic("downgrade", "-1", waiver=True)
-    assert waived.returncode == 0, waived.stdout + waived.stderr
-    assert _version(migrator_engine) == "0042"
-    for table in TABLES:
-        assert not _table_exists(migrator_engine, table)
-    # The 0037 role CHECK is restored without rewriting a definition version.
-    with migrator_engine.connect() as connection:
-        definition = connection.execute(
-            text(
-                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-                "WHERE conname = 'ck_agents_definitions_role'"
-            )
-        ).scalar_one()
-    assert "log_parser" not in definition
-
-    restored = _alembic("upgrade", "head")
-    assert restored.returncode == 0, restored.stdout + restored.stderr
-    assert _version(migrator_engine) == HEAD_REVISION
