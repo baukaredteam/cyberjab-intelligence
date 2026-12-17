@@ -26,6 +26,7 @@ from app.integrations.field_suggestion_port.mock_adapter import (
 from app.integrations.field_suggestion_port.port import FieldSuggestionPort
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.customers import field_onboarding
+from app.modules.hunting import log_onboarding as hunt_log_onboarding
 
 router = APIRouter(tags=["onboarding"])
 
@@ -276,6 +277,156 @@ def decide_suggestion(
         )
         raise
     except ForbiddenError:
+        _record_self_review_denial(
+            request,
+            identity,
+            customer_id=customer_id,
+            suggestion_id=suggestion_id,
+        )
+        raise
+    session.commit()
+    return out
+
+
+# --- M10-02: hunt log onboarding (additive; reuses M7-B storage and gate) ----
+
+
+@router.post(
+    "/customers/{customer_id}/hunting/log-onboarding/uploads",
+    response_model=hunt_log_onboarding.HuntLogStructureOut,
+    status_code=201,
+    responses=RESPONSES,
+)
+def upload_hunt_log(
+    customer_id: uuid.UUID,
+    body: hunt_log_onboarding.HuntLogUploadIn,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> hunt_log_onboarding.HuntLogStructureOut:
+    out = hunt_log_onboarding.upload_hunt_log(
+        session, identity, customer_id=customer_id, body=body
+    )
+    session.commit()
+    return out
+
+
+@router.get(
+    "/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/structure",
+    response_model=hunt_log_onboarding.HuntLogStructureOut,
+    responses=RESPONSES,
+)
+def get_hunt_structure(
+    customer_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> hunt_log_onboarding.HuntLogStructureOut:
+    return hunt_log_onboarding.get_hunt_structure(
+        session, identity, customer_id=customer_id, upload_id=upload_id
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/redaction-confirmations",
+    response_model=hunt_log_onboarding.HuntLogStructureOut,
+    responses=RESPONSES,
+)
+def confirm_hunt_redaction(
+    customer_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    body: hunt_log_onboarding.RedactionConfirmIn,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> hunt_log_onboarding.HuntLogStructureOut:
+    out = hunt_log_onboarding.confirm_redaction(
+        session,
+        identity,
+        customer_id=customer_id,
+        upload_id=upload_id,
+        request=body,
+    )
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/proposals",
+    response_model=hunt_log_onboarding.HuntSuggestionOut,
+    status_code=201,
+    responses=RESPONSES,
+)
+def propose_hunt_fields(
+    customer_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+    port: FieldSuggestionDep,
+) -> hunt_log_onboarding.HuntSuggestionOut:
+    out = hunt_log_onboarding.propose_hunt_fields(
+        session,
+        identity,
+        customer_id=customer_id,
+        upload_id=upload_id,
+        port=port,
+    )
+    session.commit()
+    return out
+
+
+@router.get(
+    "/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}",
+    response_model=hunt_log_onboarding.HuntSuggestionOut,
+    responses=RESPONSES,
+)
+def get_hunt_suggestion(
+    customer_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> hunt_log_onboarding.HuntSuggestionOut:
+    return hunt_log_onboarding.get_hunt_suggestion(
+        session, identity, customer_id=customer_id, suggestion_id=suggestion_id
+    )
+
+
+@router.get(
+    "/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/preview",
+    response_model=hunt_log_onboarding.HuntSuggestionPreviewOut,
+    responses=RESPONSES,
+)
+def preview_hunt_suggestion(
+    customer_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> hunt_log_onboarding.HuntSuggestionPreviewOut:
+    return hunt_log_onboarding.preview_hunt_suggestion(
+        session, identity, customer_id=customer_id, suggestion_id=suggestion_id
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/decisions",
+    response_model=field_onboarding.OnboardingDecisionOut,
+    responses=RESPONSES,
+)
+def decide_hunt_suggestion(
+    customer_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    body: field_onboarding.RevisionProposalRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> field_onboarding.OnboardingDecisionOut:
+    try:
+        out = hunt_log_onboarding.decide_hunt_suggestion(
+            session,
+            identity,
+            customer_id=customer_id,
+            suggestion_id=suggestion_id,
+            request=body,
+        )
+    except (field_onboarding.SelfReviewDenied, ForbiddenError):
         _record_self_review_denial(
             request,
             identity,
