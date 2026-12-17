@@ -19,6 +19,7 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
+from app.interfaces.analyst_api.hunt_routes import router as hunt_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
@@ -57,6 +58,8 @@ router.include_router(hunting_router)
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
+# M10-06 review queue: hidden from OpenAPI until M10-07 publishes the contract.
+router.include_router(hunt_router)
 # M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
 # prefix, so the shared router applies `/api/analyst/v1` exactly once.
 router.include_router(egress_router)
