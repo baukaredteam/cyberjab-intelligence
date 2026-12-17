@@ -3826,16 +3826,9 @@
         "description": "Strict input for one card generation; clients cannot inject queries.",
         "properties": {
           "agentDefinitionId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agentdefinitionid"
+            "format": "uuid",
+            "title": "Agentdefinitionid",
+            "type": "string"
           },
           "expectedReportDigest": {
             "anyOf": [
@@ -3880,7 +3873,8 @@
           }
         },
         "required": [
-          "reportId"
+          "reportId",
+          "agentDefinitionId"
         ],
         "title": "HuntGenerateRequest",
         "type": "object"

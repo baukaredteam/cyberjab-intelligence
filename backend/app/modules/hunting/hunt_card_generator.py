@@ -47,11 +47,7 @@ from app.modules.hunting.sigma_aql import (
     transpile_sigma_to_aql,
     transpile_splunk_to_aql,
 )
-from app.modules.intel.admiralty import (
-    Credibility,
-    Reliability,
-    weakest_admiralty,
-)
+from app.modules.intel.admiralty import weakest_admiralty
 from app.modules.intel.report_link import ReportQueryAttachment
 
 TECHNIQUE_PATTERN = re.compile(r"^T[0-9]{4}([.][0-9]{3})?$")
@@ -60,7 +56,6 @@ _DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IN_CONTOUR_MARKER = "in-contour-metadata-only:"
 MAX_STATEMENT = 2000
 MAX_PRECEDENT = 600
-DEFAULT_SOURCE_RELIABILITY: Reliability = "B"
 DEFAULT_BUDGET = BudgetLimits(
     maxTokens=2000, maxCost=1.0, maxToolCalls=2, maxDurationSeconds=60
 )
@@ -287,6 +282,28 @@ def build_transpiled_aql_draft(
     return first
 
 
+def _resolve_admiralty(
+    admiralty_codes: tuple[AdmiraltyRel, AdmiraltyCred] | None,
+) -> HuntAdmiralty:
+    """Weakest evidence from canonical codes; absent codes stay unknown."""
+    if admiralty_codes is None:
+        return HuntAdmiralty(
+            sourceReliability=None,
+            informationCredibility=None,
+            confidence="LOW",
+        )
+    reliability, information = admiralty_codes
+    try:
+        weakest = weakest_admiralty(reliability, information)
+    except ValueError as exc:
+        raise CardRefused("admiralty codes are not valid") from exc
+    return HuntAdmiralty(
+        sourceReliability=weakest.source_reliability,
+        informationCredibility=weakest.information_credibility,
+        confidence=weakest.confidence,
+    )
+
+
 def _card_content_digest(
     *,
     customer_id: uuid.UUID,
@@ -396,17 +413,7 @@ def generate_hunt_card(
         few_shot=selected,
     )
 
-    if admiralty_codes is None:
-        reliability: Reliability = DEFAULT_SOURCE_RELIABILITY
-        information: Credibility = "2" if len(evidence) >= 2 else "3"
-    else:
-        reliability, information = admiralty_codes
-    weakest = weakest_admiralty(reliability, information)
-    admiralty = HuntAdmiralty(
-        sourceReliability=weakest.source_reliability,
-        informationCredibility=weakest.information_credibility,
-        confidence=weakest.confidence,
-    )
+    admiralty = _resolve_admiralty(admiralty_codes)
     aql = build_transpiled_aql_draft(
         log_structure=log_structure,
         attachments=attachments,
@@ -444,7 +451,6 @@ def generate_hunt_card(
 
 __all__ = [
     "DEFAULT_BUDGET",
-    "DEFAULT_SOURCE_RELIABILITY",
     "IN_CONTOUR_MARKER",
     "MAX_STATEMENT",
     "TECHNIQUE_PATTERN",

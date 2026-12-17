@@ -51,6 +51,7 @@ from app.modules.hunting.review_service import (
     SqlHuntReviewStore,
     record_generated_hypothesis_author,
 )
+from app.modules.intel.admiralty import accepted_report_admiralty
 from app.modules.intel.report_link import (
     ReportLinkError,
     ReportQueryAttachment,
@@ -72,7 +73,7 @@ class HuntGenerateRequest(BaseModel):
     )
     techniqueId: str | None = Field(default=None, pattern=TECHNIQUE_ID_PATTERN)
     uploadId: uuid.UUID | None = None
-    agentDefinitionId: uuid.UUID | None = None
+    agentDefinitionId: uuid.UUID
 
 
 class RelevanceGateNotApproved(ConflictError):
@@ -96,10 +97,25 @@ def _latest_report_digest(
     return str(digest)
 
 
-def _definition_enabled(
+def _require_definition_enabled(
     session: Session, *, customer_id: uuid.UUID, definition_id: uuid.UUID
-) -> bool:
-    row = (
+) -> None:
+    """Fail closed unless the definition belongs to the tenant and is enabled."""
+    definition = (
+        session.execute(
+            text(
+                "SELECT definition_id FROM agents.authorized_definitions("
+                "CAST(:ids AS uuid[])) "
+                "WHERE definition_id = CAST(:definition_id AS uuid) LIMIT 1"
+            ),
+            {"ids": [str(customer_id)], "definition_id": definition_id},
+        )
+        .mappings()
+        .first()
+    )
+    if definition is None:
+        raise NotFoundError("Agent definition not found")
+    toggle = (
         session.execute(
             text(
                 "SELECT enabled FROM agents.authorized_agent_enabled("
@@ -111,7 +127,8 @@ def _definition_enabled(
         .mappings()
         .first()
     )
-    return bool(row["enabled"]) if row is not None else True
+    if toggle is None or not bool(toggle["enabled"]):
+        raise ForbiddenError("Agent is disabled")
 
 
 def _latest_confirmed_structure(
@@ -223,27 +240,29 @@ def generate_hunt_hypothesis(
     request: HuntGenerateRequest,
     model: HypothesisModelPort,
     agent_role: str = HUNT_CARD_AGENT_ROLE,
-    agent_enabled: bool = True,
     tool_allowlist: Sequence[str] = (HUNT_CARD_TOOL,),
     clock: Callable[[], datetime] | None = None,
 ) -> tuple[HuntHypothesisView, bool]:
     """Generate (or idempotently return) one card and record its author.
 
-    Returns ``(view, created)``. Denials happen before any session read; a
-    non-GENERATE gate raises ``RelevanceGateNotApproved`` after the caller has
-    had the chance to commit the gate's append-only SKIP audit row.
+    Returns ``(view, created)``. Static denials happen before any session
+    read; the definition ownership and enabled toggle are then required
+    fail-closed before any report, profile or model work. A non-GENERATE gate
+    raises ``RelevanceGateNotApproved`` after the caller has had the chance to
+    commit the gate's append-only SKIP audit row.
     """
+    # Static layers only; the enabled gate is resolved from the tenant-owned
+    # definition row below and never defaults to open.
     authorize_hunt_card_generation(
         identity,
         customer_id,
         agent_role=agent_role,
-        agent_enabled=agent_enabled,
+        agent_enabled=True,
         tool_allowlist=tool_allowlist,
     )
-    if request.agentDefinitionId is not None and not _definition_enabled(
+    _require_definition_enabled(
         session, customer_id=customer_id, definition_id=request.agentDefinitionId
-    ):
-        raise ForbiddenError("Agent is disabled")
+    )
 
     review_store = SqlHuntReviewStore(session)
     sector = review_store.customer_sector(customer_id)
@@ -302,6 +321,9 @@ def generate_hunt_hypothesis(
     examples = SqlHuntFewShotReader(session).for_sector_and_technique(
         customer_id=customer_id, sector=sector, technique_id=technique_id
     )
+    admiralty_codes = accepted_report_admiralty(
+        session, identity, customer_id=customer_id, report_id=request.reportId
+    )
     try:
         card = generate_hunt_card(
             report,
@@ -313,6 +335,7 @@ def generate_hunt_hypothesis(
             sector=sector,
             technique_id=technique_id,
             few_shot=examples,
+            admiralty_codes=admiralty_codes,
             attachments=attachments,
             clock=clock,
         )

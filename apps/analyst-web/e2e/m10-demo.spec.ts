@@ -74,6 +74,14 @@ const FEED_ITEM_A = randomUUID();
 const FEED_ITEM_B = randomUUID();
 const DIGEST_A = createHash("sha256").update(BODY_A, "utf8").digest("hex");
 const DIGEST_B = createHash("sha256").update(BODY_B, "utf8").digest("hex");
+const RATING_PROPOSAL_A = randomUUID();
+const RATING_DECISION_A = randomUUID();
+const RATING_PROPOSAL_DIGEST_A = createHash("sha256")
+  .update(`m10-08-rating-proposal-${run}`)
+  .digest("hex");
+const RATING_DECISION_DIGEST_A = createHash("sha256")
+  .update(`m10-08-rating-decision-${run}`)
+  .digest("hex");
 
 type Customer = { id: string; name: string };
 type FeedItem = { report_id: string; title: string; summary: string; outcome: string };
@@ -119,6 +127,8 @@ let stewardCtx: APIRequestContext;
 let customerId = "";
 let orgName = "";
 let analystId = "";
+let reviewerId = "";
+let definitionId = "";
 let uploadId = "";
 let cardA: Card;
 let cardB: Card;
@@ -151,7 +161,7 @@ async function generateViaHttp(
     label,
     "POST",
     `${API}/customers/${customerId}/hunting/hypotheses/generate`,
-    { reportId, uploadId },
+    { reportId, uploadId, agentDefinitionId: definitionId },
   );
   return { status: result.status, card: result.body as Card };
 }
@@ -241,6 +251,41 @@ BEGIN
      ${sqlString(`m10-08-demo-b-${run}`)}, ${sqlString(DIGEST_B)},
      CAST(${sqlString(JSON.stringify(rawB))} AS jsonb), 'CLEAR',
      CAST(${sqlString(REPORT_B)} AS uuid));
+
+  INSERT INTO agents.analyst_keys (customer_id, user_id, api_key_ref)
+  VALUES (
+    CAST(${sqlString(customerId)} AS uuid),
+    CAST(${sqlString(analystId)} AS uuid),
+    ${sqlString(`vault://cyberjab/customers/${customerId}/analysts/${analystId}/cloud-model-key`)})
+  ON CONFLICT (customer_id, user_id)
+  DO UPDATE SET api_key_ref = EXCLUDED.api_key_ref;
+
+  INSERT INTO intel.feed_item_ratings (
+    id, customer_id, scope_key, item_id, record_kind, source_reliability,
+    credibility, proposed_by, author_id, rationale, content_digest)
+  VALUES (
+    CAST(${sqlString(RATING_PROPOSAL_A)} AS uuid),
+    CAST(${sqlString(customerId)} AS uuid),
+    ${sqlString(`customer:${customerId}`)},
+    CAST(${sqlString(FEED_ITEM_A)} AS uuid), 'PROPOSAL', 'A', '2', 'rule',
+    CAST(${sqlString(analystId)} AS uuid),
+    'M10-08 synthetic canonical proposal',
+    ${sqlString(RATING_PROPOSAL_DIGEST_A)});
+
+  INSERT INTO intel.feed_item_ratings (
+    id, customer_id, scope_key, item_id, record_kind, proposal_id,
+    source_reliability, credibility, proposed_by, author_id, decided_by,
+    decision, rationale, content_digest)
+  VALUES (
+    CAST(${sqlString(RATING_DECISION_A)} AS uuid),
+    CAST(${sqlString(customerId)} AS uuid),
+    ${sqlString(`customer:${customerId}`)},
+    CAST(${sqlString(FEED_ITEM_A)} AS uuid), 'DECISION',
+    CAST(${sqlString(RATING_PROPOSAL_A)} AS uuid), 'A', '2', 'rule',
+    CAST(${sqlString(analystId)} AS uuid),
+    CAST(${sqlString(reviewerId)} AS uuid), 'ACCEPTED',
+    'M10-08 synthetic canonical decision',
+    ${sqlString(RATING_DECISION_DIGEST_A)});
 END $$;
 `;
   executeSql(sql);
@@ -259,13 +304,48 @@ test.beforeAll(async () => {
   const reviewerMe = (await apiCall(reviewerCtx, "m10-08-me-reviewer", "GET", `${API}/me`))
     .body as { id: string };
   analystId = analystMe.id;
-  expect(analystId).not.toBe(reviewerMe.id);
+  reviewerId = reviewerMe.id;
+  expect(analystId).not.toBe(reviewerId);
   const customers = (await apiCall(analystCtx, "m10-08-customers", "GET", `${API}/customers`))
     .body as Customer[];
   const chosen = customers.find((row) => row.name === ORG_NAME) ?? customers[0];
   expect(chosen, "seeded synthetic organization").toBeTruthy();
   customerId = chosen!.id;
   orgName = chosen!.name;
+  const definition = await apiCall(
+    analystCtx,
+    "m10-08-definition",
+    "POST",
+    `${API}/customers/${customerId}/agents/definitions`,
+    {
+      name: "M10-08 hypothesis generator",
+      role: "hypothesis_generator",
+      systemPrompt: "Generate one hunt hypothesis from authorized report metadata only.",
+      model: "neutral-cloud-hypothesis",
+      toolAllowlist: ["authorized_latest_report"],
+      customerScope: customerId,
+      guardrails: {},
+      outputSchema: { type: "object", additionalProperties: false, properties: {} },
+    },
+  );
+  expect(definition.status, JSON.stringify(definition.body)).toBe(201);
+  definitionId = (definition.body as { id: string }).id;
+  const approvedDefinition = await apiCall(
+    reviewerCtx,
+    "m10-08-definition-approve",
+    "POST",
+    `${API}/customers/${customerId}/agents/definitions/${definitionId}/decisions`,
+    { expectedVersion: 1, decision: "ACCEPT", rationale: "M10-08 synthetic definition approved." },
+  );
+  expect(approvedDefinition.status, JSON.stringify(approvedDefinition.body)).toBe(200);
+  const enabledDefinition = await apiCall(
+    reviewerCtx,
+    "m10-08-definition-enabled",
+    "POST",
+    `${API}/customers/${customerId}/agents/definitions/${definitionId}/enabled`,
+    { enabled: true },
+  );
+  expect(enabledDefinition.status, JSON.stringify(enabledDefinition.body)).toBe(200);
   seedSyntheticDemoReport();
 });
 
@@ -425,11 +505,11 @@ test("M10-08: authorized report generates a verified card with AQL; reviewer acc
       expect(quote.reportDigest).toBe(DIGEST_A);
     }
     expect(cardA.evidence.map((quote) => quote.quote)).toEqual([QUOTE_A]);
-    expect(["A", "B", "C", "D", "E", "F"]).toContain(cardA.admiralty.sourceReliability);
-    expect(["1", "2", "3", "4", "5", "6"]).toContain(
-      cardA.admiralty.informationCredibility,
-    );
-    expect(["LOW", "MODERATE", "HIGH"]).toContain(cardA.admiralty.confidence);
+    expect(cardA.admiralty).toEqual({
+      sourceReliability: "A",
+      informationCredibility: "2",
+      confidence: "HIGH",
+    });
     expect(cardA.aqlDraft.staticCheck).toBe("PASS");
     expect(cardA.aqlDraft.query).toContain("LIKE");
     expect(cardA.aqlDraft.note).toContain("No query was executed");
@@ -546,6 +626,11 @@ test("M10-08: next generation reuses accepted few-shot; reviewer rejects with a 
     cardB = second.card;
     expect(cardB.id).not.toBe(cardA.id);
     expect(cardB.status).toBe("PROPOSED");
+    expect(cardB.admiralty).toEqual({
+      sourceReliability: null,
+      informationCredibility: null,
+      confidence: "LOW",
+    });
     expect(cardB.statement).toContain(`Precedent: ${cardA.statement}`);
     expect(cardB.statement).toContain(QUOTE_B);
     expect(cardB.evidence.map((quote) => quote.quote)).toEqual([QUOTE_B]);

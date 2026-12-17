@@ -13,8 +13,9 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 
 from app.core.errors import ErrorEnvelope
-from app.interfaces.analyst_api.cloud_deps import build_hypothesis_model
+from app.interfaces.analyst_api.cloud_deps import build_analyst_hypothesis_model
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.modules.agents import analyst_keys
 from app.modules.hunting.generation_service import (
     HuntGenerateRequest,
     RelevanceGateNotApproved,
@@ -49,7 +50,12 @@ def generate_hunt_hypothesis_route(
     identity: IdentityDep,
     session: SessionDep,
 ) -> HuntHypothesisView:
-    model = build_hypothesis_model(request, identity, session)
+    api_key_ref = analyst_keys.key_ref_for_run(
+        session, identity, customer_id=customer_id
+    )
+    model = build_analyst_hypothesis_model(
+        request, identity, session, api_key_ref=api_key_ref
+    )
     try:
         view, created = generate_hunt_hypothesis(
             session,

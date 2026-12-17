@@ -3571,8 +3571,11 @@ export interface components {
          * @description Strict input for one card generation; clients cannot inject queries.
          */
         HuntGenerateRequest: {
-            /** Agentdefinitionid */
-            agentDefinitionId?: string | null;
+            /**
+             * Agentdefinitionid
+             * Format: uuid
+             */
+            agentDefinitionId: string;
             /** Expectedreportdigest */
             expectedReportDigest?: string | null;
             /**

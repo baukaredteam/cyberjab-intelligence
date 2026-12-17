@@ -367,13 +367,23 @@ def test_admiralty_never_exposes_a_numeric_score_or_average() -> None:
         "confidence",
     }
     assert admiralty.confidence in {"LOW", "MODERATE", "HIGH"}
-    # Default conservative codes: B + 3 -> weakest MODERATE (no arithmetic).
-    assert admiralty.sourceReliability == "B"
-    assert admiralty.informationCredibility == "3"
-    assert admiralty.confidence == "MODERATE"
+    # No canonical rating means honest nulls, never fabricated B/2|3 codes.
+    assert admiralty.sourceReliability is None
+    assert admiralty.informationCredibility is None
+    assert admiralty.confidence == "LOW"
 
     explicit = _generate(admiralty_codes=("A", "4"))
+    assert explicit.admiralty.sourceReliability == "A"
+    assert explicit.admiralty.informationCredibility == "4"
     assert explicit.admiralty.confidence == "LOW"
+
+    with pytest.raises(CardRefused):
+        _generate(admiralty_codes=(cast(Any, "Z"), "1"))
+
+    generator_source = (
+        BACKEND_DIR / "app" / "modules" / "hunting" / "hunt_card_generator.py"
+    ).read_text(encoding="utf-8")
+    assert "DEFAULT_SOURCE_RELIABILITY" not in generator_source
 
 
 def test_cloud_payload_has_only_four_allowlisted_fields() -> None:
@@ -886,7 +896,9 @@ def test_usecase_reads_definer_report_verifies_digest_persists_and_dedupes(
         assert first.evidence
         assert all(q.verified is True and q.quote in REPORT_BODY for q in first.evidence)
         assert all(q.reportRevisionId == REVISION_ID for q in first.evidence)
-        assert first.admiralty.confidence == weakest_confidence("B", "3")
+        assert first.admiralty.sourceReliability is None
+        assert first.admiralty.informationCredibility is None
+        assert first.admiralty.confidence == "LOW"
         assert spy.attempts == 1
         assert set(spy.captured[0].body) == set(CLOUD_REQUEST_KEYS)
         assert detect_forbidden(spy.sent_text()) == {}

@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -30,6 +31,7 @@ from app.integrations.model_port.cloud_model_adapter import (
     CloudModelProviderConfig,
     InMemoryAuditSink,
 )
+from app.interfaces.analyst_api.cloud_deps import build_analyst_hypothesis_model
 from app.main import create_app
 from app.modules.agents.hypothesis_bridge import (
     ROLE_TOOLS,
@@ -72,6 +74,17 @@ MATCH_REV_A = uuid.UUID("00000000-0000-4000-8000-0000000f8a01")
 MCP_SOURCE = uuid.UUID("00000000-0000-4000-8000-0000000f9a01")
 FEED_SOURCE = uuid.UUID("00000000-0000-4000-8000-0000000f9a02")
 FEED_ITEM = uuid.UUID("00000000-0000-4000-8000-0000000f9a03")
+FEED_ITEM_B = uuid.UUID("00000000-0000-4000-8000-0000000f9a04")
+DEF_A = uuid.UUID("00000000-0000-4000-8000-0000000fca01")
+DEF_A_DISABLED = uuid.UUID("00000000-0000-4000-8000-0000000fca02")
+DEF_A_UNTOGGLED = uuid.UUID("00000000-0000-4000-8000-0000000fca03")
+DEF_B = uuid.UUID("00000000-0000-4000-8000-0000000fcb01")
+ANALYST_KEY_REF_A = (
+    f"vault://cyberjab/customers/{CUSTOMER_A}/analysts/{ANALYST_A}/cloud-model-key"
+)
+STEWARD_KEY_REF_A = (
+    f"vault://cyberjab/customers/{CUSTOMER_A}/analysts/{STEWARD_A}/cloud-model-key"
+)
 
 TECHNIQUE = "T1059.001"
 LOG_SOURCE_TYPE = "Windows Sysmon"
@@ -218,6 +231,16 @@ def _spy(text: str = "Synthetic hunt hypothesis paragraph.") -> LLMSpy:
     )
 
 
+class _RefSpy(LLMSpy):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.refs: list[str] = []
+
+    def resolve(self, ref: str) -> str:
+        self.refs.append(ref)
+        return super().resolve(ref)
+
+
 def test_attached_sigma_transpiles_to_passing_aql_with_mapping() -> None:
     attachments = ReportQueryAttachment(sigma=(SIGMA_RULE,))
     draft = build_transpiled_aql_draft(
@@ -278,7 +301,9 @@ def test_generate_hunt_card_uses_transpiled_aql_and_keeps_four_field_egress() ->
     assert card.status == "PROPOSED"
     assert [quote.quote for quote in card.evidence] == [QUOTE_A]
     assert all(quote.verified is True for quote in card.evidence)
-    assert card.admiralty.confidence == "MODERATE"
+    assert card.admiralty.sourceReliability is None
+    assert card.admiralty.informationCredibility is None
+    assert card.admiralty.confidence == "LOW"
     assert spy.attempts == 1
     captured = spy.captured[0]
     assert set(captured.body) == set(CLOUD_REQUEST_KEYS)
@@ -288,7 +313,7 @@ def test_generate_hunt_card_uses_transpiled_aql_and_keeps_four_field_egress() ->
 
 
 def test_generate_request_is_strict_about_unknown_keys() -> None:
-    request = HuntGenerateRequest(reportId=REPORT_A)
+    request = HuntGenerateRequest(reportId=REPORT_A, agentDefinitionId=DEF_A)
     assert request.expectedReportDigest is None
     with pytest.raises(PydanticValidationError):
         HuntGenerateRequest.model_validate(
@@ -296,8 +321,33 @@ def test_generate_request_is_strict_about_unknown_keys() -> None:
         )
     with pytest.raises(PydanticValidationError):
         HuntGenerateRequest.model_validate(
-            {"reportId": str(REPORT_A), "techniqueId": "T123"}
+            {"reportId": str(REPORT_A), "agentDefinitionId": str(DEF_A), "techniqueId": "T123"}
         )
+    with pytest.raises(PydanticValidationError):
+        HuntGenerateRequest.model_validate({"reportId": str(REPORT_A)})
+
+    spy = _spy()
+    with pytest.raises(ValidationError):
+        build_analyst_hypothesis_model(
+            cast(
+                Any,
+                SimpleNamespace(
+                    app=SimpleNamespace(
+                        state=SimpleNamespace(
+                            cloud_transport=spy, cloud_secret_resolver=spy
+                        )
+                    )
+                ),
+            ),
+            _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
+            cast(Any, _BoomSession()),
+            api_key_ref="https://provider.invalid/key",
+            env={},
+            transport=spy,
+            secret_resolver=spy,
+        )
+    assert spy.attempts == 0
+    assert spy.resolves == 0
 
 
 class _BoomSession:
@@ -320,7 +370,7 @@ def _identity(
 def test_generation_service_refuses_before_any_database_read() -> None:
     spy = _spy()
     model = _cloud_model(spy)
-    request = HuntGenerateRequest(reportId=REPORT_A)
+    request = HuntGenerateRequest(reportId=REPORT_A, agentDefinitionId=DEF_A)
     with pytest.raises(NotFoundError):
         generate_hunt_hypothesis(
             cast(Any, _BoomSession()),
@@ -345,15 +395,6 @@ def test_generation_service_refuses_before_any_database_read() -> None:
             request=request,
             model=model,
             agent_role="log_parser",
-        )
-    with pytest.raises(ForbiddenError):
-        generate_hunt_hypothesis(
-            cast(Any, _BoomSession()),
-            _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
-            customer_id=CUSTOMER_A,
-            request=request,
-            model=model,
-            agent_enabled=False,
         )
     with pytest.raises(ForbiddenError):
         generate_hunt_hypothesis(
@@ -410,6 +451,7 @@ MUTABLE_TABLES = (
     "relevance.match_reasons",
     "relevance.match_revisions",
     "relevance.matches",
+    "intel.feed_item_ratings",
     "intel.feed_items",
     "intel.feed_sources",
     "intel.mcp_sources",
@@ -482,6 +524,21 @@ def _purge(engine: Engine) -> None:
         _enable_triggers(connection, IMMUTABLE_TABLES)
     with engine.begin() as connection:
         connection.execute(
+            text("ALTER TABLE agents.agent_definitions DISABLE TRIGGER USER")
+        )
+        for agent_table in (
+            "agents.analyst_keys",
+            "agents.agent_enabled",
+            "agents.agent_definitions",
+        ):
+            connection.execute(
+                text(f"DELETE FROM {agent_table} WHERE customer_id IN (:a, :b)"),
+                {"a": CUSTOMER_A, "b": CUSTOMER_B},
+            )
+        connection.execute(
+            text("ALTER TABLE agents.agent_definitions ENABLE TRIGGER USER")
+        )
+        connection.execute(
             text(
                 "DELETE FROM identity.customer_access WHERE customer_id IN (:a, :b)"
             ),
@@ -543,6 +600,144 @@ def _create_user(
     )
 
 
+def _insert_feed_rating(
+    connection: Any,
+    customer_id: uuid.UUID,
+    item_id: uuid.UUID,
+    author_id: uuid.UUID,
+    reviewer_id: uuid.UUID,
+    *,
+    reliability: str,
+    credibility: str,
+    decision: str,
+) -> None:
+    proposal_id = uuid.uuid4()
+    scope = f"customer:{customer_id}"
+    connection.execute(
+        text(
+            "INSERT INTO intel.feed_item_ratings ("
+            "id, customer_id, scope_key, item_id, record_kind, source_reliability, "
+            "credibility, proposed_by, author_id, rationale, content_digest) VALUES ("
+            ":id, :customer, :scope, :item, 'PROPOSAL', :reliability, :credibility, "
+            "'rule', :author, 'M10-08 synthetic proposal', :digest)"
+        ),
+        {
+            "id": proposal_id,
+            "customer": customer_id,
+            "scope": scope,
+            "item": item_id,
+            "reliability": reliability,
+            "credibility": credibility,
+            "author": author_id,
+            "digest": (proposal_id.hex * 2)[:64],
+        },
+    )
+    decision_id = uuid.uuid4()
+    connection.execute(
+        text(
+            "INSERT INTO intel.feed_item_ratings ("
+            "id, customer_id, scope_key, item_id, record_kind, proposal_id, "
+            "source_reliability, credibility, proposed_by, author_id, decided_by, "
+            "decision, rationale, content_digest) VALUES ("
+            ":id, :customer, :scope, :item, 'DECISION', :proposal, :reliability, "
+            ":credibility, 'rule', :author, :reviewer, :decision, "
+            "'M10-08 synthetic decision', :digest)"
+        ),
+        {
+            "id": decision_id,
+            "customer": customer_id,
+            "scope": scope,
+            "item": item_id,
+            "proposal": proposal_id,
+            "reliability": reliability,
+            "credibility": credibility,
+            "author": author_id,
+            "reviewer": reviewer_id,
+            "decision": decision,
+            "digest": (decision_id.hex * 2)[:64],
+        },
+    )
+
+
+def _approve_profile_and_log(
+    client: TestClient,
+    path: str,
+    analyst: dict[str, str],
+    reviewer: dict[str, str],
+    steward: dict[str, str],
+) -> str:
+    content = {
+        "schema": "organization-context/v1",
+        "company": "M10-08 synthetic org A",
+        "sector": "aviation",
+        "geo": ["Kazakhstan"],
+        "platforms": ["windows"],
+        "technologies": ["windows", "exchange"],
+        "website": "https://m10-08.example",
+        "siem": "qradar",
+    }
+    patched = client.patch(
+        f"{path}/profile",
+        json={"content": content, "expected_revision": 0},
+        headers=steward,
+    )
+    assert patched.status_code == 200, patched.text
+    profile_revision_id = patched.json()["id"]
+    approved = client.post(
+        f"{path}/revisions/profile:approve",
+        json={"revision_id": profile_revision_id, "rationale": "demo profile"},
+        headers=reviewer,
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approval"]["active"] is True
+
+    upload = client.post(
+        f"{path}/hunting/log-onboarding/uploads",
+        json={
+            "filename": "m10-08-sysmon.log",
+            "contentType": "text/plain",
+            "contentBase64": base64.b64encode(RAW_LOG.encode("utf-8")).decode("ascii"),
+            "logSourceType": LOG_SOURCE_TYPE,
+        },
+        headers=analyst,
+    )
+    assert upload.status_code == 201, upload.text
+    structure = upload.json()
+    assert structure["eventNames"] == ["Process Creation"]
+    assert all(field["examples"] == ["***"] for field in structure["fields"])
+    assert "CommandLine" in {field["name"] for field in structure["fields"]}
+    upload_id = structure["uploadId"]
+    confirmed = client.post(
+        f"{path}/hunting/log-onboarding/uploads/{upload_id}/redaction-confirmations",
+        json={
+            "reviewerId": str(REVIEWER_A),
+            "expectedSourceDigest": structure["sourceDigest"],
+            "rationale": "redaction checked",
+        },
+        headers=reviewer,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    proposed = client.post(
+        f"{path}/hunting/log-onboarding/uploads/{upload_id}/proposals",
+        headers=steward,
+    )
+    assert proposed.status_code == 201, proposed.text
+    suggestion_id = proposed.json()["id"]
+    decided = client.post(
+        f"{path}/hunting/log-onboarding/suggestions/{suggestion_id}/decisions",
+        json={
+            "suggestionId": suggestion_id,
+            "expectedRevisionId": suggestion_id,
+            "decision": "ACCEPT",
+            "reviewerId": str(REVIEWER_A),
+            "rationale": "fields accepted",
+        },
+        headers=reviewer,
+    )
+    assert decided.status_code == 200, decided.text
+    return str(upload_id)
+
+
 def _seed(engine: Engine) -> None:
     _purge(engine)
     raw_payload_a = {
@@ -572,6 +767,53 @@ def _seed(engine: Engine) -> None:
         _create_user(connection, REVIEWER_A, ("REVIEWER",), CUSTOMER_A)
         _create_user(connection, STEWARD_A, ("CUSTOMER_STEWARD",), CUSTOMER_A)
         _create_user(connection, REVIEWER_B, ("REVIEWER",), CUSTOMER_B)
+        connection.execute(
+            text(
+                "INSERT INTO agents.analyst_keys "
+                "(customer_id, user_id, api_key_ref) VALUES (:c, :u, :r)"
+            ),
+            {"c": CUSTOMER_A, "u": ANALYST_A, "r": ANALYST_KEY_REF_A},
+        )
+        for definition_id, customer_id, creator in (
+            (DEF_A, CUSTOMER_A, ANALYST_A),
+            (DEF_A_DISABLED, CUSTOMER_A, ANALYST_A),
+            (DEF_A_UNTOGGLED, CUSTOMER_A, ANALYST_A),
+            (DEF_B, CUSTOMER_B, REVIEWER_B),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO agents.agent_definitions ("
+                    "customer_id, definition_id, version, name, role, "
+                    "system_prompt, skills, model, tool_allowlist, customer_scope, "
+                    "guardrails, output_schema, created_by) VALUES ("
+                    ":customer, :definition, 1, :name, 'hypothesis_generator', "
+                    "'M10-08 synthetic definition', '[]'::jsonb, "
+                    "'neutral-cloud-hypothesis', ARRAY['authorized_latest_report'], "
+                    ":customer, '{}'::jsonb, CAST(:output_schema AS jsonb), :creator)"
+                ),
+                {
+                    "customer": customer_id,
+                    "definition": definition_id,
+                    "name": f"M10-08 synthetic {definition_id.hex[-4:]}",
+                    "creator": creator,
+                    "output_schema": (
+                        '{"type":"object","additionalProperties":false,'
+                        '"properties":{}}'
+                    ),
+                },
+            )
+        for definition_id, customer_id, enabled in (
+            (DEF_A, CUSTOMER_A, True),
+            (DEF_A_DISABLED, CUSTOMER_A, False),
+            (DEF_B, CUSTOMER_B, True),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO agents.agent_enabled "
+                    "(customer_id, definition_id, enabled) VALUES (:c, :d, :enabled)"
+                ),
+                {"c": customer_id, "d": definition_id, "enabled": enabled},
+            )
         for report_id, revision_id, body, digest, title in (
             (REPORT_A, REVISION_A, REPORT_BODY_A, DIGEST_A, "Synthetic M10-08 demo report A"),
             (REPORT_B, REVISION_B, REPORT_BODY_B, DIGEST_B, "Synthetic M10-08 demo report B"),
@@ -690,7 +932,7 @@ def _seed(engine: Engine) -> None:
                 "CAST(:raw AS jsonb), 'CLEAR', :report)"
             ),
             {
-                "id": uuid.uuid4(),
+                "id": FEED_ITEM_B,
                 "customer": CUSTOMER_A,
                 "scope": f"customer:{CUSTOMER_A}",
                 "source": FEED_SOURCE,
@@ -698,6 +940,16 @@ def _seed(engine: Engine) -> None:
                 "raw": json.dumps(raw_payload_b),
                 "report": REPORT_B,
             },
+        )
+        _insert_feed_rating(
+            connection,
+            CUSTOMER_A,
+            FEED_ITEM,
+            ANALYST_A,
+            REVIEWER_A,
+            reliability="C",
+            credibility="5",
+            decision="REJECTED",
         )
 
 
@@ -741,75 +993,7 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
     steward = {"X-Dev-User": _user_email(STEWARD_A)}
 
     with TestClient(app) as client:
-        content = {
-            "schema": "organization-context/v1",
-            "company": "M10-08 synthetic org A",
-            "sector": "aviation",
-            "geo": ["Kazakhstan"],
-            "platforms": ["windows"],
-            "technologies": ["windows", "exchange"],
-            "website": "https://m10-08.example",
-            "siem": "qradar",
-        }
-        patched = client.patch(
-            f"{path}/profile",
-            json={"content": content, "expected_revision": 0},
-            headers=steward,
-        )
-        assert patched.status_code == 200, patched.text
-        profile_revision_id = patched.json()["id"]
-        approved = client.post(
-            f"{path}/revisions/profile:approve",
-            json={"revision_id": profile_revision_id, "rationale": "demo profile"},
-            headers=reviewer,
-        )
-        assert approved.status_code == 200, approved.text
-        assert approved.json()["approval"]["active"] is True
-
-        upload = client.post(
-            f"{path}/hunting/log-onboarding/uploads",
-            json={
-                "filename": "m10-08-sysmon.log",
-                "contentType": "text/plain",
-                "contentBase64": base64.b64encode(RAW_LOG.encode("utf-8")).decode("ascii"),
-                "logSourceType": LOG_SOURCE_TYPE,
-            },
-            headers=analyst,
-        )
-        assert upload.status_code == 201, upload.text
-        structure = upload.json()
-        assert structure["eventNames"] == ["Process Creation"]
-        assert all(field["examples"] == ["***"] for field in structure["fields"])
-        assert "CommandLine" in {field["name"] for field in structure["fields"]}
-        upload_id = structure["uploadId"]
-        confirmed = client.post(
-            f"{path}/hunting/log-onboarding/uploads/{upload_id}/redaction-confirmations",
-            json={
-                "reviewerId": str(REVIEWER_A),
-                "expectedSourceDigest": structure["sourceDigest"],
-                "rationale": "redaction checked",
-            },
-            headers=reviewer,
-        )
-        assert confirmed.status_code == 200, confirmed.text
-        proposed = client.post(
-            f"{path}/hunting/log-onboarding/uploads/{upload_id}/proposals",
-            headers=steward,
-        )
-        assert proposed.status_code == 201, proposed.text
-        suggestion_id = proposed.json()["id"]
-        decided = client.post(
-            f"{path}/hunting/log-onboarding/suggestions/{suggestion_id}/decisions",
-            json={
-                "suggestionId": suggestion_id,
-                "expectedRevisionId": suggestion_id,
-                "decision": "ACCEPT",
-                "reviewerId": str(REVIEWER_A),
-                "rationale": "fields accepted",
-            },
-            headers=reviewer,
-        )
-        assert decided.status_code == 200, decided.text
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
 
         feed = client.get(
             f"{base}/intelligence?customer_id={CUSTOMER_A}", headers=analyst
@@ -820,10 +1004,35 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert rows[0]["summary"] == REPORT_BODY_A
 
         gen_url = f"{path}/hunting/hypotheses/generate"
+        base_body = {"reportId": str(REPORT_A), "uploadId": upload_id}
+        assert client.post(gen_url, json=base_body, headers=analyst).status_code == 422
+        for unknown_or_foreign in (uuid.uuid4(), DEF_B):
+            refused_def = client.post(
+                gen_url,
+                json={**base_body, "agentDefinitionId": str(unknown_or_foreign)},
+                headers=analyst,
+            )
+            assert refused_def.status_code == 404, refused_def.text
+        for disabled_def in (DEF_A_DISABLED, DEF_A_UNTOGGLED):
+            refused_enabled = client.post(
+                gen_url,
+                json={**base_body, "agentDefinitionId": str(disabled_def)},
+                headers=analyst,
+            )
+            assert refused_enabled.status_code == 403, refused_enabled.text
+        with seeded.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM hunting.hunt_hypotheses "
+                    "WHERE customer_id = :c"
+                ),
+                {"c": CUSTOMER_A},
+            ).scalar_one() == 0
+
         with socket_guard():
             generated = client.post(
                 gen_url,
-                json={"reportId": str(REPORT_A), "uploadId": upload_id},
+                json={**base_body, "agentDefinitionId": str(DEF_A)},
                 headers=analyst,
             )
         assert generated.status_code == 201, generated.text
@@ -834,7 +1043,12 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert card["evidence"] and all(q["verified"] for q in card["evidence"])
         assert all(q["quote"] in REPORT_BODY_A for q in card["evidence"])
         assert [q["quote"] for q in card["evidence"]] == [QUOTE_A]
-        assert card["admiralty"]["confidence"] in {"LOW", "MODERATE", "HIGH"}
+        # Only a REJECTED canonical rating exists for report A: honest nulls.
+        assert card["admiralty"] == {
+            "sourceReliability": None,
+            "informationCredibility": None,
+            "confidence": "LOW",
+        }
         assert card["aqlDraft"]["staticCheck"] == "PASS"
         assert {
             (row["sigmaField"], row["qradarField"], row["source"])
@@ -849,7 +1063,7 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         with socket_guard():
             repeated = client.post(
                 gen_url,
-                json={"reportId": str(REPORT_A), "uploadId": upload_id},
+                json={**base_body, "agentDefinitionId": str(DEF_A)},
                 headers=analyst,
             )
         assert repeated.status_code == 200, repeated.text
@@ -907,10 +1121,26 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         }
         assert accepted_body["fewShotExample"]["statement"] == card["statement"]
 
+        with seeded.begin() as connection:
+            _insert_feed_rating(
+                connection,
+                CUSTOMER_A,
+                FEED_ITEM_B,
+                ANALYST_A,
+                REVIEWER_A,
+                reliability="A",
+                credibility="2",
+                decision="ACCEPTED",
+            )
+
         with socket_guard():
             generated_b = client.post(
                 gen_url,
-                json={"reportId": str(REPORT_B), "uploadId": upload_id},
+                json={
+                    "reportId": str(REPORT_B),
+                    "uploadId": upload_id,
+                    "agentDefinitionId": str(DEF_A),
+                },
                 headers=analyst,
             )
         assert generated_b.status_code == 201, generated_b.text
@@ -919,6 +1149,11 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert f"Precedent: {card['statement']}" in card_b["statement"]
         assert [q["quote"] for q in card_b["evidence"]] == [QUOTE_B]
         assert all(q["quote"] in REPORT_BODY_B for q in card_b["evidence"])
+        assert card_b["admiralty"] == {
+            "sourceReliability": "A",
+            "informationCredibility": "2",
+            "confidence": "HIGH",
+        }
         assert card_b["aqlDraft"]["staticCheck"] == "PASS"
 
         queue_b = client.get(f"{path}/hunting/hypotheses/queue", headers=reviewer)
@@ -977,22 +1212,39 @@ def test_http_route_reports_gate_refusal_and_denies_foreign_customer(
     with TestClient(app) as client:
         refused = client.post(
             base,
-            json={"reportId": str(REPORT_A), "expectedReportDigest": DIGEST_A},
+            json={
+                "reportId": str(REPORT_A),
+                "expectedReportDigest": DIGEST_A,
+                "agentDefinitionId": str(DEF_A),
+            },
             headers=analyst,
         )
         assert refused.status_code == 409, refused.text
         foreign_response = client.post(
-            base, json={"reportId": str(REPORT_A)}, headers=foreign
+            base,
+            json={
+                "reportId": str(REPORT_A),
+                "agentDefinitionId": str(DEF_A),
+            },
+            headers=foreign,
         )
         assert foreign_response.status_code == 404
         assert client.post(
             base,
-            json={"reportId": str(REPORT_A), "techniqueId": "T123"},
+            json={
+                "reportId": str(REPORT_A),
+                "agentDefinitionId": str(DEF_A),
+                "techniqueId": "T123",
+            },
             headers=analyst,
         ).status_code == 422
         assert client.post(
             base,
-            json={"reportId": str(REPORT_A), "sigma": SIGMA_RULE},
+            json={
+                "reportId": str(REPORT_A),
+                "agentDefinitionId": str(DEF_A),
+                "sigma": SIGMA_RULE,
+            },
             headers=analyst,
         ).status_code == 422
     with seeded.connect() as connection:
@@ -1002,6 +1254,101 @@ def test_http_route_reports_gate_refusal_and_denies_foreign_customer(
             ),
             {"c": CUSTOMER_A},
         ).scalar_one() == 0
+
+
+@db
+def test_http_generation_uses_each_analysts_own_key_and_fails_closed_without_one(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server_ref = "vault://synthetic/m10-08/server-provider-key"
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": server_ref,
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _RefSpy(
+        response={
+            "text": "Synthetic cloud hunt hypothesis paragraph.",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    base = "/api/analyst/v1"
+    path = f"{base}/customers/{CUSTOMER_A}"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    gen_url = f"{path}/hunting/hypotheses/generate"
+
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+        missing_key = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_A),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A),
+            },
+            headers=steward,
+        )
+        assert missing_key.status_code == 403, missing_key.text
+        assert spy.attempts == 0
+        assert spy.resolves == 0
+        assert spy.refs == []
+
+        first = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_A),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A),
+            },
+            headers=analyst,
+        )
+        assert first.status_code == 201, first.text
+
+        with seeded.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO agents.analyst_keys "
+                    "(customer_id, user_id, api_key_ref) VALUES (:c, :u, :r)"
+                ),
+                {"c": CUSTOMER_A, "u": STEWARD_A, "r": STEWARD_KEY_REF_A},
+            )
+        second = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_B),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A),
+            },
+            headers=steward,
+        )
+        assert second.status_code == 201, second.text
+
+    assert spy.attempts == 2
+    assert spy.resolves == 2
+    assert spy.refs == [ANALYST_KEY_REF_A, STEWARD_KEY_REF_A]
+    assert ANALYST_KEY_REF_A != STEWARD_KEY_REF_A
+    assert server_ref not in spy.refs
+    assert all(set(call.body) == set(CLOUD_REQUEST_KEYS) for call in spy.captured)
+    assert detect_forbidden(spy.sent_text()) == {}
 
 
 @db

@@ -583,6 +583,52 @@ def list_ratings(
     ]
 
 
+def accepted_report_admiralty(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+) -> tuple[Reliability, Credibility] | None:
+    """Canonical ACCEPTED rating linked to an authorized report, else None.
+
+    Only a human ACCEPTED DECISION on this customer's feed item for the report
+    counts. Missing, proposed or rejected ratings return None so callers never
+    fabricate source reliability or information credibility.
+    """
+    require_customer_access(identity, customer_id)
+    row = (
+        session.execute(
+            text(
+                "SELECT r.source_reliability, r.credibility "
+                "FROM intel.authorized_feed_ratings("
+                ":scope_key, CAST(:ids AS uuid[])) r "
+                "JOIN intel.authorized_feed_items("
+                ":scope_key, CAST(:ids AS uuid[])) i ON i.id = r.item_id "
+                "WHERE i.report_id = CAST(:report_id AS uuid) "
+                "AND r.record_kind = 'DECISION' AND r.decision = 'ACCEPTED' "
+                "ORDER BY r.created_at DESC, r.id DESC LIMIT 1"
+            ),
+            {
+                "scope_key": scope_key(customer_id),
+                "ids": [str(customer_id)],
+                "report_id": report_id,
+            },
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    reliability = str(row["source_reliability"])
+    credibility = str(row["credibility"])
+    if reliability not in _RELIABILITY_CONFIDENCE:
+        return None
+    if credibility not in _CREDIBILITY_CONFIDENCE:
+        return None
+    return cast(Reliability, reliability), cast(Credibility, credibility)
+
+
 __all__ = [
     "ACCEPTED_ACTION",
     "DENIED_ACTION",
@@ -595,6 +641,7 @@ __all__ = [
     "ConfidenceLabel",
     "RatingDecisionRequest",
     "SelfReviewDenied",
+    "accepted_report_admiralty",
     "decide",
     "deterministic_credibility",
     "list_ratings",
