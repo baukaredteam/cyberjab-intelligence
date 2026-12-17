@@ -534,7 +534,7 @@ def test_few_shot_builder_bounds_and_normalizes_statement() -> None:
         )
 
 
-def test_routes_are_hidden_from_openapi_and_never_use_from_feed() -> None:
+def test_routes_are_published_additively_and_never_use_from_feed() -> None:
     from app.interfaces.analyst_api.hunt_routes import router as hunt_router
     from app.interfaces.analyst_api.router import router as analyst_router
 
@@ -551,8 +551,14 @@ def test_routes_are_hidden_from_openapi_and_never_use_from_feed() -> None:
 
     app = create_app(build_settings())
     contract = app.openapi()
-    assert not any("hunting/hypotheses" in path for path in contract["paths"])
-    assert all(route.include_in_schema is False for route in hunt_router.routes)
+    prefix = "/api/analyst/v1"
+    assert {
+        f"{prefix}/customers/{{customer_id}}/hunting/hypotheses/queue",
+        f"{prefix}/customers/{{customer_id}}/hunting/hypotheses/{{hypothesis_id}}",
+        f"{prefix}/customers/{{customer_id}}/hunting/hypotheses/"
+        "{hypothesis_id}/decisions",
+    } <= set(contract["paths"])
+    assert all(route.include_in_schema is not False for route in hunt_router.routes)
     assert {route.path for route in hunt_router.routes} == {
         "/customers/{customer_id}/hunting/hypotheses/queue",
         "/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}",

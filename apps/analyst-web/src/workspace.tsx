@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useCustomers, useMe } from "./api/hooks";
 import type { Customer } from "./api/client";
 
-export type IdentityKey = "analyst" | "reviewer" | "limited";
+export type IdentityKey = "analyst" | "reviewer" | "limited" | "steward";
 
 export const IDENTITIES: Record<IdentityKey, { label: string; email: string }> =
   import.meta.env.DEV
@@ -11,6 +11,7 @@ export const IDENTITIES: Record<IdentityKey, { label: string; email: string }> =
         analyst: { label: "Аналитик", email: "analyst@cyberjab.local" },
         reviewer: { label: "Ревьюер", email: "reviewer@cyberjab.local" },
         limited: { label: "Аналитик (только A)", email: "limited@cyberjab.local" },
+        steward: { label: "Стюард", email: "steward@cyberjab.local" },
       }
     : ({} as Record<IdentityKey, { label: string; email: string }>);
 

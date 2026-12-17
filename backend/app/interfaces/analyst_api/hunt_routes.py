@@ -1,7 +1,7 @@
-"""Hidden analyst routes for the M10-06 hunt-hypothesis review queue.
+"""Analyst routes for the M10 hunt-hypothesis review queue (published in M10-07).
 
-Every route is registered with ``include_in_schema=False`` so the frozen
-OpenAPI snapshot and ``generated.ts`` stay unchanged until M10-07. The
+The queue/detail responses return ``HuntHypothesisView`` — the frozen
+``HuntHypothesisCard`` plus its current ``revisionId`` CAS token. The
 ``/hypotheses/from-feed`` route is never called: the internal review service
 checks customer access and the REVIEWER role itself.
 """
@@ -15,9 +15,9 @@ from fastapi import APIRouter
 
 from app.core.errors import ErrorEnvelope
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
-from app.modules.hunting.contracts import HuntHypothesisCard
 from app.modules.hunting.review_service import (
     HuntDecisionRequest,
+    HuntHypothesisView,
     HuntReviewOut,
     SqlHuntReviewStore,
     decide_hunt_hypothesis,
@@ -40,15 +40,14 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
 
 @router.get(
     "/customers/{customer_id}/hunting/hypotheses/queue",
-    response_model=list[HuntHypothesisCard],
-    include_in_schema=False,
+    response_model=list[HuntHypothesisView],
     responses=RESPONSES,
 )
 def list_hunt_queue(
     customer_id: uuid.UUID,
     identity: IdentityDep,
     session: SessionDep,
-) -> list[HuntHypothesisCard]:
+) -> list[HuntHypothesisView]:
     return queue_hypotheses(
         identity, customer_id=customer_id, store=SqlHuntReviewStore(session)
     )
@@ -56,8 +55,7 @@ def list_hunt_queue(
 
 @router.get(
     "/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}",
-    response_model=HuntHypothesisCard,
-    include_in_schema=False,
+    response_model=HuntHypothesisView,
     responses=RESPONSES,
 )
 def read_hunt_hypothesis(
@@ -65,7 +63,7 @@ def read_hunt_hypothesis(
     hypothesis_id: uuid.UUID,
     identity: IdentityDep,
     session: SessionDep,
-) -> HuntHypothesisCard:
+) -> HuntHypothesisView:
     return get_hunt_hypothesis(
         identity,
         customer_id=customer_id,
@@ -77,7 +75,6 @@ def read_hunt_hypothesis(
 @router.post(
     "/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}/decisions",
     response_model=HuntReviewOut,
-    include_in_schema=False,
     responses=RESPONSES,
 )
 def decide_hunt_hypothesis_route(

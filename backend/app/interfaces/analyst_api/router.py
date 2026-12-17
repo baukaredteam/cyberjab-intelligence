@@ -58,7 +58,7 @@ router.include_router(hunting_router)
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
-# M10-06 review queue: hidden from OpenAPI until M10-07 publishes the contract.
+# M10-06/07 hunt review queue: published additively with the M10-07 UI.
 router.include_router(hunt_router)
 # M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
 # prefix, so the shared router applies `/api/analyst/v1` exactly once.

@@ -107,11 +107,30 @@ class HuntReviewOut(BaseModel):
     decidedAt: datetime
 
 
+class HuntHypothesisView(HuntHypothesisCard):
+    """Queue/detail projection: the frozen card plus its CAS revision token.
+
+    ``HuntHypothesisCard`` itself stays unchanged (no extra keys); the UI needs
+    the current ``revision_id`` to echo it as ``expectedRevisionId`` on a
+    decision, so the published queue/detail endpoints return this superset.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    revisionId: uuid.UUID
+
+
 @dataclass(frozen=True)
 class StoredHuntHypothesis:
     card: HuntHypothesisCard
     revision_id: uuid.UUID
     feedback_ref: uuid.UUID | None = None
+
+
+def _hypothesis_view(stored: StoredHuntHypothesis) -> HuntHypothesisView:
+    payload = stored.card.model_dump(mode="json")
+    payload["revisionId"] = str(stored.revision_id)
+    return HuntHypothesisView.model_validate(payload)
 
 
 @dataclass(frozen=True)
@@ -641,14 +660,46 @@ def record_hypothesis_author(
     return event.id
 
 
+def record_generated_hypothesis_author(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    hypothesis_id: uuid.UUID,
+    author_id: uuid.UUID,
+    store: HuntReviewStore | None = None,
+) -> uuid.UUID:
+    """Post-generation provenance hook: record the card author once.
+
+    Call immediately after the M10-04 generation use case persists a card so
+    the human review gate can verify ``author != reviewer`` instead of failing
+    closed with 403. Repeated calls for the same card return the first author.
+    """
+    review_store = store or SqlHuntReviewStore(session)
+    existing = review_store.author_id(
+        customer_id=customer_id, hypothesis_id=hypothesis_id
+    )
+    if existing is not None:
+        return existing
+    return record_hypothesis_author(
+        session,
+        customer_id=customer_id,
+        hypothesis_id=hypothesis_id,
+        author_id=author_id,
+    )
+
+
 def queue_hypotheses(
     identity: Identity, *, customer_id: uuid.UUID, store: HuntReviewStore
-) -> list[HuntHypothesisCard]:
+) -> list[HuntHypothesisView]:
     """Only PROPOSED / IN_REVIEW cards are shown to the reviewer scope."""
     require_customer_access(identity, customer_id)
     require_role(identity, *VIEW_ROLES)
     rows = store.list_queue(customer_id=customer_id)
-    return [row.card for row in rows if row.card.status in QUEUE_STATUSES]
+    return [
+        _hypothesis_view(row)
+        for row in rows
+        if row.card.status in QUEUE_STATUSES
+    ]
 
 
 def get_hunt_hypothesis(
@@ -657,13 +708,13 @@ def get_hunt_hypothesis(
     customer_id: uuid.UUID,
     hypothesis_id: uuid.UUID,
     store: HuntReviewStore,
-) -> HuntHypothesisCard:
+) -> HuntHypothesisView:
     require_customer_access(identity, customer_id)
     require_role(identity, *VIEW_ROLES)
     stored = store.get(customer_id=customer_id, hypothesis_id=hypothesis_id)
     if stored is None:
         raise NotFoundError("Hunt hypothesis not found")
-    return stored.card
+    return _hypothesis_view(stored)
 
 
 def decide_hunt_hypothesis(
@@ -811,6 +862,7 @@ __all__ = [
     "VIEW_ROLES",
     "HuntDecisionRequest",
     "HuntFeedbackRecord",
+    "HuntHypothesisView",
     "HuntReviewOut",
     "HuntReviewStore",
     "InMemoryHuntReviewStore",
@@ -821,5 +873,6 @@ __all__ = [
     "decide_hunt_hypothesis",
     "get_hunt_hypothesis",
     "queue_hypotheses",
+    "record_generated_hypothesis_author",
     "record_hypothesis_author",
 ]

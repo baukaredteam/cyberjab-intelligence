@@ -120,6 +120,8 @@ describe("ImportDialog", () => {
     expect(html).toContain('value="Northwind Aviation"');
     expect(html).toContain('value="aviation"');
     expect(html).toContain('value="Kazakhstan"');
+    expect(html).toContain("Технологии / вендоры");
+    expect(html).toContain("Сайт");
     expect(html).toContain("Сохранить ревизию");
   });
 });
@@ -133,13 +135,30 @@ describe("import form projections", () => {
       updated: "",
       geo: "Kazakhstan, Uzbekistan",
       platforms: "windows",
+      technologies: " exchange, exim ",
+      website: " https://northwind.example ",
     });
     expect(content.sector).toBe("finance");
     expect(content.siem).toBe("splunk");
     expect(content.geo).toEqual(["Kazakhstan", "Uzbekistan"]);
     expect(content.platforms).toEqual(["windows"]);
+    expect(content.technologies).toEqual(["exchange", "exim"]);
+    expect(content.website).toBe("https://northwind.example");
     expect(content.custom_extension).toEqual({ retention_days: 30 });
     expect(content.schema).toBe("organization-context/v1");
+  });
+
+  it("round-trips website and technologies between content and form values", () => {
+    const values = formValuesFromContent({
+      ...CURRENT.content,
+      website: "https://northwind.example",
+      technologies: ["exchange", "exim"],
+    });
+    expect(values.website).toBe("https://northwind.example");
+    expect(values.technologies).toBe("exchange, exim");
+    const content = contentFromFormValues(CURRENT.content, values);
+    expect(content.website).toBe("https://northwind.example");
+    expect(content.technologies).toEqual(["exchange", "exim"]);
   });
 
   it("drafts YAML from the full content, unknown keys included", () => {
