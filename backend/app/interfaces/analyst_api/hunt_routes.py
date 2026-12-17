@@ -1,4 +1,4 @@
-"""Analyst routes for the M10 hunt-hypothesis review queue (published in M10-07).
+"""Analyst routes for the hunt-hypothesis review queue.
 
 The queue/detail responses return ``HuntHypothesisView`` — the frozen
 ``HuntHypothesisCard`` plus its current ``revisionId`` CAS token. The

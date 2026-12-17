@@ -1,4 +1,4 @@
-"""Deterministic Sigma/Splunk-to-AQL draft transpiler for M10-05.
+"""Deterministic Sigma/Splunk-to-AQL draft transpiler.
 
 Known Sigma constructs and known field aliases are translated by code; the
 ambiguous field names are the only case where an injected metadata-only model
@@ -385,9 +385,6 @@ def _render_node(
     return " OR ".join(parts)
 
 
-# --- Sigma parsing -----------------------------------------------------------
-
-
 def _scalar_text(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -611,9 +608,6 @@ def _referenced_blocks(node: _Node, found: set[str]) -> None:
             _referenced_blocks(child, found)
 
 
-# --- Splunk subset -----------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class _SplToken:
     kind: Literal["lp", "rp", "kw", "term"]
@@ -779,9 +773,6 @@ def _collect_terms(node: _Node, found: list[_FieldTerm]) -> None:
     elif isinstance(node, (_AndNode, _OrNode)):
         for child in node.children:
             _collect_terms(child, found)
-
-
-# --- notes and draft assembly ------------------------------------------------
 
 
 def _compose_note(

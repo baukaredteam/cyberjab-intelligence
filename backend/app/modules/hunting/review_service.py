@@ -1,4 +1,4 @@
-"""Human review gate for M10 hunt hypotheses (M10-06).
+"""Human review gate for hunt hypotheses.
 
 The queue lists only ``PROPOSED``/``IN_REVIEW`` cards. A ``REVIEWER`` other
 than the recorded author decides ``ACCEPT``/``REJECT`` under a CAS on
@@ -670,7 +670,7 @@ def record_generated_hypothesis_author(
 ) -> uuid.UUID:
     """Post-generation provenance hook: record the card author once.
 
-    Call immediately after the M10-04 generation use case persists a card so
+    Call immediately after the generation use case persists a card so
     the human review gate can verify ``author != reviewer`` instead of failing
     closed with 403. Repeated calls for the same card return the first author.
     """

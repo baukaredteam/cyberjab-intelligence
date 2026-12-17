@@ -1,11 +1,11 @@
-"""Hunt hypothesis card generation from an authorized report revision (M10-04).
+"""Hunt hypothesis card generation from an authorized report revision.
 
 The card is built in-contour from a relevance-approved report revision and the
 customer's approved log structure. The model only ever sees the frozen
 four-field ``CloudHypothesisRequest`` (no report text, no few-shot); evidence
 quotes are located and verified by code against the report body. A card is
 only produced when at least one verbatim quote verifies, and its status is
-always ``PROPOSED`` for the human review queue (M10-06).
+always ``PROPOSED`` for the human review queue.
 """
 
 from __future__ import annotations
@@ -225,7 +225,7 @@ def build_minimal_aql_draft(
     log_source_type: str,
     attachments: ReportQueryAttachment | None = None,
 ) -> HuntAqlDraft:
-    """Placeholder draft for M10-04; the Sigma translator is M10-05."""
+    """Minimal placeholder draft; the Sigma/Splunk translator is not applied here."""
     source = re.sub(r"[^A-Za-z0-9_ ./()+-]", "", log_source_type)[:200]
     query = (
         "SELECT * FROM events WHERE technique = "

@@ -1,8 +1,4 @@
-"""M10-03: customer profile + deterministic relevance gate.
-
-Pure cases need no database and open no socket. Database cases run against the
-real test database at head 0044 and are skipped when the URLs are unset.
-"""
+"""Customer profile and deterministic relevance gate."""
 
 from __future__ import annotations
 
@@ -92,9 +88,6 @@ def _profile(**overrides: Any) -> dict[str, Any]:
     }
     base.update(overrides)
     return base
-
-
-# --- pure gate: mapping, three-valued decisions, invariant ------------------
 
 
 def test_technologies_change_decision_to_match() -> None:
@@ -235,9 +228,6 @@ def test_incomplete_context_never_calls_engine_evaluate(
     assert service_out.factors == []
 
 
-# --- website validation and isolation from the decision ---------------------
-
-
 @pytest.mark.parametrize(
     "website",
     [
@@ -351,9 +341,6 @@ def test_relevance_module_never_mentions_website() -> None:
     assert "sector agreement alone is not proof" in engine_source
 
 
-# --- database: gate_report for every client + SKIP audit --------------------
-
-
 def _disable_triggers(connection: Any, tables: tuple[str, ...]) -> None:
     for table in tables:
         connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
@@ -461,8 +448,6 @@ def test_gate_report_covers_all_clients_and_audits_skip() -> None:
         assert payload["ruleVersion"] == "relevance-v1"
         assert len(payload["gateDigest"]) == 64
 
-        # The same client/report/profile digest is idempotent and UNKNOWN never
-        # adds a SKIP audit row.
         with Session(engine) as session, session.begin():
             gate_report(
                 session,

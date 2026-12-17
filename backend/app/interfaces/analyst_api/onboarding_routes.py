@@ -288,9 +288,6 @@ def decide_suggestion(
     return out
 
 
-# --- M10-02: hunt log onboarding (additive; reuses M7-B storage and gate) ----
-
-
 @router.post(
     "/customers/{customer_id}/hunting/log-onboarding/uploads",
     response_model=hunt_log_onboarding.HuntLogStructureOut,

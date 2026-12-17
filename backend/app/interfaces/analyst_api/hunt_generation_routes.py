@@ -1,8 +1,8 @@
-"""Additive analyst route for M10 hunt-hypothesis generation (M10-08).
+"""Additive analyst route for hunt-hypothesis generation.
 
 The handler only translates HTTP to ``generate_hunt_hypothesis``. Policy,
-the relevance gate, redaction confirmation and the five existing M10 building
-blocks live in the service; ``/hypotheses/from-feed`` is never used.
+the relevance gate, redaction confirmation and generation live in the service;
+``/hypotheses/from-feed`` is never used.
 """
 
 from __future__ import annotations

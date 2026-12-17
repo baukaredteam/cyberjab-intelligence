@@ -1,8 +1,4 @@
-"""M10-02: hunt log onboarding — EVENT NAME groups, hard redaction, structure-only AI.
-
-Pure tests need no database and open no socket. Database cases run against the
-real test database at head 0044 and are skipped when the URLs are unset.
-"""
+"""Hunt log onboarding: EVENT NAME groups, hard redaction, structure-only AI."""
 
 from __future__ import annotations
 
@@ -172,9 +168,6 @@ class SpyPort:
 def _assert_port_is_protocol(port: SpyPort) -> FieldSuggestionPort:
     assert isinstance(port, FieldSuggestionPort)
     return port
-
-
-# --- pure contract: profile, DTOs, grouper, port payload --------------------
 
 
 def test_hunt_profile_is_strict_and_m7b_defaults_are_unchanged() -> None:
@@ -413,14 +406,10 @@ def test_migration_head_is_0044_and_m10_module_registers_additive_routes() -> No
         assert set(contract["paths"][route]) == verbs, route
     paths = list(contract["paths"])
     assert len(paths) == len(set(paths))
-    # M7-B onboarding paths stay untouched.
     assert (
         "/api/analyst/v1/customers/{customer_id}/onboarding/suggestions/"
         "{suggestion_id}/decisions" in contract["paths"]
     )
-
-
-# --- database harness -------------------------------------------------------
 
 
 def _alembic(*arguments: str) -> None:
@@ -613,9 +602,6 @@ def _assert_no_canaries(rendered: str, canaries: Sequence[str] = CANARY_VALUES) 
         assert canary not in rendered, f"raw canary leaked: {canary}"
 
 
-# --- database: upload, redaction at rest, EVENT NAME grouping ---------------
-
-
 @db
 def test_upload_masks_identifiers_at_rest_and_returns_masked_structure(
     clean: dict[str, Any],
@@ -708,9 +694,6 @@ def test_foreign_upload_is_not_found_for_another_tenant(clean: dict[str, Any]) -
             )
 
 
-# --- database: confirmation is a human gate before any port call ------------
-
-
 @db
 def test_confirmation_without_reviewer_is_denied_and_blocks_the_port(
     clean: dict[str, Any],
@@ -725,7 +708,6 @@ def test_confirmation_without_reviewer_is_denied_and_blocks_the_port(
     port = SpyPort()
     _assert_port_is_protocol(port)
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
-        # No human confirmation yet: the port must never be reached.
         with pytest.raises(hunt.RedactionNotConfirmed):
             hunt.propose_hunt_fields(
                 session,
@@ -735,7 +717,6 @@ def test_confirmation_without_reviewer_is_denied_and_blocks_the_port(
                 port=port,
             )
         assert port.calls == []
-        # A steward without REVIEWER cannot confirm the redaction.
         with pytest.raises(ForbiddenError):
             hunt.confirm_redaction(
                 session,
@@ -799,9 +780,6 @@ def test_confirmation_without_reviewer_is_denied_and_blocks_the_port(
         )
 
 
-# --- database: structure-only port, masked suggestion, no raw in DTO/audit/DB
-
-
 @db
 def test_propose_sends_structure_only_and_scrubs_port_examples(
     clean: dict[str, Any],
@@ -857,7 +835,6 @@ def test_propose_sends_structure_only_and_scrubs_port_examples(
         assert field.examples == ["***"]
     _assert_no_canaries(suggestion.model_dump_json())
 
-    # The M7-B view of the same stored suggestion has no raw example either.
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
         m7b_view: FieldSuggestionOut = get_suggestion(
             session, proposer, customer_id=CUSTOMER_A, suggestion_id=suggestion.id
@@ -866,7 +843,6 @@ def test_propose_sends_structure_only_and_scrubs_port_examples(
         assert field.examples == ["***"]
     _assert_no_canaries(m7b_view.model_dump_json())
 
-    # Idempotent repeat returns the stored suggestion and does not call the port.
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
         again = hunt.propose_hunt_fields(
             session,
@@ -926,9 +902,6 @@ def test_non_steward_cannot_request_a_hunt_proposal(clean: dict[str, Any]) -> No
     assert port.calls == []
 
 
-# --- database: preview -> approve -> immutable inventory revision ----------
-
-
 @db
 def test_preview_compares_all_attributes_and_approval_is_immutable(
     clean: dict[str, Any],
@@ -981,7 +954,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
         reviewerId=REVIEWER_A,
         rationale="hunt onboarding accepted",
     )
-    # The proposer is not a reviewer.
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
         with pytest.raises(ForbiddenError):
             hunt.decide_hunt_suggestion(
@@ -992,7 +964,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
                 request=decision,
             )
         session.rollback()
-    # A reviewer cannot approve on behalf of another reviewer id.
     with _session(clean["runtime"], CUSTOMER_A, reviewer.user_id) as session:
         with pytest.raises(ForbiddenError):
             hunt.decide_hunt_suggestion(
@@ -1017,7 +988,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
     assert outcome.declarationRevisionId is not None
     assert outcome.inventoryDigest and len(outcome.inventoryDigest) == 64
 
-    # Status is derived from the decision, never frozen at PROPOSED.
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
         accepted = hunt.get_hunt_suggestion(
             session, proposer, customer_id=CUSTOMER_A, suggestion_id=suggestion.id
@@ -1030,7 +1000,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
     assert accepted_structure.status == "ACCEPTED"
     assert accepted_structure.redactionConfirmed is True
 
-    # Inventory revisions are append-only in the database.
     with clean["migrator"].connect() as connection:
         inventory_id = str(outcome.inventoryRevisionId)
         before_row = connection.execute(
@@ -1057,7 +1026,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
         ).one()
     assert tuple(before_row) == tuple(after_row)
 
-    # A second decision on the same suggestion is a conflict.
     with (
         _session(clean["runtime"], CUSTOMER_A, reviewer.user_id) as session,
         pytest.raises(ConflictError),
@@ -1075,7 +1043,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
             ),
         )
 
-    # Second upload of the same log source proposes changed attributes.
     with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
         second = hunt.upload_hunt_log(
             session, proposer, customer_id=CUSTOMER_A, body=_upload_body()
@@ -1128,9 +1095,6 @@ def test_preview_compares_all_attributes_and_approval_is_immutable(
     _assert_no_canaries(_audit_payloads(clean["migrator"]))
 
 
-# --- HTTP: additive endpoints, 422/403 human gate, status not frozen -------
-
-
 @db
 def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
     clean: dict[str, Any],
@@ -1164,7 +1128,6 @@ def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
         upload_id = upload_json["uploadId"]
         digest = upload_json["sourceDigest"]
 
-        # Confirm without reviewerId: 422 from the DTO.
         missing = client.post(
             f"{prefix}/uploads/{upload_id}/redaction-confirmations",
             json={"expectedSourceDigest": digest},
@@ -1172,7 +1135,6 @@ def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
         )
         assert missing.status_code == 422, missing.text
 
-        # A steward without REVIEWER: 403.
         not_reviewer = client.post(
             f"{prefix}/uploads/{upload_id}/redaction-confirmations",
             json={"reviewerId": str(PROPOSER_A), "expectedSourceDigest": digest},
@@ -1180,7 +1142,6 @@ def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
         )
         assert not_reviewer.status_code == 403, not_reviewer.text
 
-        # Proposal before confirmation: 403 and the port is untouched.
         blocked = client.post(
             f"{prefix}/uploads/{upload_id}/proposals", headers=proposer_headers
         )

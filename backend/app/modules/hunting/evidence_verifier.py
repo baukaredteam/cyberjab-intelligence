@@ -1,4 +1,4 @@
-"""Code-only evidence quotes for hunt hypothesis cards (M10-04, A-3).
+"""Code-only evidence quotes for hunt hypothesis cards (A-3).
 
 The model never writes a quote. A deterministic locator picks verbatim
 sentences from the authorized report revision text and every candidate is

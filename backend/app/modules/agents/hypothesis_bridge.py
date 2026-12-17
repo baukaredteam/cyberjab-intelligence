@@ -1360,10 +1360,6 @@ def _model_ref(model: HypothesisModelPort) -> str:
     return str(ref)[:120] if ref else DEFAULT_MODEL_REF
 
 
-# ---------------------------------------------------------------------------
-# M10-04: internal hunt-card usecase (no route, no /hypotheses/from-feed)
-# ---------------------------------------------------------------------------
-
 HUNT_CARD_TOOL = "authorized_latest_report"
 HUNT_CARD_AGENT_ROLE = "hypothesis_generator"
 HUNT_CARD_ROLES = ("ANALYST", "REVIEWER", "CUSTOMER_STEWARD", "SECURITY_ADMIN")
@@ -1730,7 +1726,7 @@ def generate_hunt_card_for_report(
     budget: BudgetLimits | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> HuntHypothesisCard:
-    """Internal M10-04 usecase; no HTTP route and no ``from-feed`` shortcut."""
+    """Internal hunt-card usecase; no HTTP route and no ``from-feed`` shortcut."""
     effective_enabled = agent_enabled
     if definition_id is not None:
         enabled_row = (

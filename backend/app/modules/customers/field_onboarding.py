@@ -532,7 +532,7 @@ class RedactionProfile:
     mask_uuids: bool = False
 
 
-# M7-B keeps its original defaults; the M10 hunt profile is the strict one.
+# The legacy onboarding path keeps its historical defaults; hunt uploads mask identifiers.
 LEGACY_ONBOARDING_PROFILE = RedactionProfile()
 HUNT_ONBOARDING_PROFILE = RedactionProfile(
     mask_ips=True,

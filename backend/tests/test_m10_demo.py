@@ -1,11 +1,6 @@
-"""M10-08: end-to-end demo path from an authorized report to a reviewed card.
+"""End-to-end demo path from an authorized report to a reviewed card.
 
-Pure tests need no database and open no socket. The integration test runs the
-whole HTTP flow against the real test database at head 0044: profile edit and
-approval, hunt log onboarding with redaction confirmation, generation over the
-additive HTTP route with in-contour model, code-verified quotes, Sigma-to-AQL
-static check, review decisions and few-shot reuse. All data here is synthetic
-test data, never a real customer log or report.
+All data here is synthetic, never a real customer log or report.
 """
 
 from __future__ import annotations
@@ -223,9 +218,6 @@ def _spy(text: str = "Synthetic hunt hypothesis paragraph.") -> LLMSpy:
     )
 
 
-# --- pure: Sigma/Splunk attachments become a checked AQL draft -------------
-
-
 def test_attached_sigma_transpiles_to_passing_aql_with_mapping() -> None:
     attachments = ReportQueryAttachment(sigma=(SIGMA_RULE,))
     draft = build_transpiled_aql_draft(
@@ -306,9 +298,6 @@ def test_generate_request_is_strict_about_unknown_keys() -> None:
         HuntGenerateRequest.model_validate(
             {"reportId": str(REPORT_A), "techniqueId": "T123"}
         )
-
-
-# --- pure: authorization happens before any session read -------------------
 
 
 class _BoomSession:
@@ -403,8 +392,6 @@ def test_few_shot_and_missing_evidence_behaviour_are_unchanged() -> None:
     )
     assert "Precedent: Accepted precedent statement." in card.statement
 
-
-# --- database: full HTTP demo flow on head 0044 ----------------------------
 
 MUTABLE_TABLES = (
     "hunting.hunt_hypothesis_feedback",
@@ -754,7 +741,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
     steward = {"X-Dev-User": _user_email(STEWARD_A)}
 
     with TestClient(app) as client:
-        # 1. Client profile: steward proposes, reviewer approves.
         content = {
             "schema": "organization-context/v1",
             "company": "M10-08 synthetic org A",
@@ -780,8 +766,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert approved.status_code == 200, approved.text
         assert approved.json()["approval"]["active"] is True
 
-        # 2. Hunt log onboarding: analyst uploads, reviewer confirms redaction,
-        #    steward proposes fields, reviewer accepts into the inventory.
         upload = client.post(
             f"{path}/hunting/log-onboarding/uploads",
             json={
@@ -827,7 +811,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         )
         assert decided.status_code == 200, decided.text
 
-        # 3. The authorized report is visible in the feed with its attachment.
         feed = client.get(
             f"{base}/intelligence?customer_id={CUSTOMER_A}", headers=analyst
         )
@@ -836,8 +819,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert len(rows) == 1
         assert rows[0]["summary"] == REPORT_BODY_A
 
-        # 4. Generation: only a + no cloud config -> deterministic in-contour model,
-        #    zero sockets, four-field contract, verified quotes, AQL static PASS.
         gen_url = f"{path}/hunting/hypotheses/generate"
         with socket_guard():
             generated = client.post(
@@ -865,7 +846,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert "No query was executed" in card["aqlDraft"]["note"]
         hypothesis_a = card["id"]
 
-        # Idempotent repeat: same row, 200, author recorded once.
         with socket_guard():
             repeated = client.post(
                 gen_url,
@@ -894,7 +874,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
                 (str(ANALYST_A), 1)
             ]
 
-        # Unauthorized: reviewer-only? analyst cannot decide (403); reviewer can.
         queue = client.get(f"{path}/hunting/hypotheses/queue", headers=analyst)
         assert queue.status_code == 200, queue.text
         queued = queue.json()
@@ -907,7 +886,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         )
         assert denied.status_code == 403, denied.text
 
-        # 5. Reviewer accepts with note, linked customer and asset.
         accepted = client.post(
             f"{path}/hunting/hypotheses/{hypothesis_a}/decisions",
             json={
@@ -929,7 +907,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         }
         assert accepted_body["fewShotExample"]["statement"] == card["statement"]
 
-        # 6. Few-shot: a second report with the same sector/technique reuses it.
         with socket_guard():
             generated_b = client.post(
                 gen_url,
@@ -961,7 +938,6 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
         assert rejected_body["fewShotExample"] is None
         assert rejected_body["card"]["note"] == "Duplicate of the accepted hypothesis."
 
-        # 7. Feedback rows: ACCEPT keeps the statement, REJECT does not.
         with seeded.connect() as connection:
             feedback = connection.execute(
                 text(
@@ -999,7 +975,6 @@ def test_http_route_reports_gate_refusal_and_denies_foreign_customer(
     analyst = {"X-Dev-User": _user_email(ANALYST_A)}
     foreign = {"X-Dev-User": _user_email(REVIEWER_B)}
     with TestClient(app) as client:
-        # No approved profile yet: UNKNOWN -> NEEDS_CONTEXT -> 409, no model.
         refused = client.post(
             base,
             json={"reportId": str(REPORT_A), "expectedReportDigest": DIGEST_A},

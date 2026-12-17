@@ -1,8 +1,7 @@
-"""M10-07 contract: M10 hunt routes are published additively for the UI.
+"""Hunt routes are published additively for the UI.
 
-The hidden M10-06 hunt routes and the M10-02 log-onboarding routes are part of
-the analyst contract; the queue projection carries the CAS token the reviewer
-UI must echo back on a decision, while the frozen card DTO stays unchanged.
+The queue projection carries the CAS token the reviewer UI must echo back on a
+decision, while the frozen card DTO stays unchanged.
 """
 
 from __future__ import annotations

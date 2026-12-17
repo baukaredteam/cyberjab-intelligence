@@ -1,14 +1,9 @@
-"""Additive HTTP generation path for M10 hunt-hypothesis cards (M10-08).
+"""Additive HTTP generation path for hunt-hypothesis cards.
 
 One request turns an authorized report revision into a ``PROPOSED`` card and
-records its author for the human review gate. It composes only existing M10
-pieces: the relevance gate (M10-03), the in-contour card generator and its
-code-only quote verifier (M10-04), the deterministic Sigma/Splunk-to-AQL
-transpiler with inventory static check (M10-05), in-contour few-shot feedback
-(M10-06) and the author provenance hook (M10-06/07). Authorization mirrors the
-M10-04 usecase: customer access, role, tool allowlist and agent enabled are
-checked before any report, profile or model work. No query is executed and no
-SIEM API is called.
+records its author for the human review gate. Authorization (customer access,
+role, tool allowlist and agent enabled) is checked before any report, profile
+or model work. No query is executed and no SIEM API is called.
 """
 
 from __future__ import annotations

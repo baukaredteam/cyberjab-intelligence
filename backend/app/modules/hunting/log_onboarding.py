@@ -1,4 +1,4 @@
-"""Hunt log onboarding (M10-02): EVENT NAME groups, hard redaction, structure-only AI.
+"""Hunt log onboarding: EVENT NAME groups, hard redaction, structure-only AI.
 
 Thin wrapper over M7-B raw-log onboarding (`customers.field_onboarding`) with
 one stricter contract:
@@ -405,9 +405,6 @@ def compare_hunt_fields(
     return [attr for attr in _FIELD_ATTRIBUTES if before.get(attr) != after.get(attr)]
 
 
-# --- persistence helpers ----------------------------------------------------
-
-
 def _decision_status(
     session: Session, customer_id: uuid.UUID, suggestion_id: uuid.UUID
 ) -> tuple[HuntDecisionStatus, uuid.UUID | None, str | None]:
@@ -572,9 +569,6 @@ def _hunt_suggestion_row(
         session, identity, cast(uuid.UUID, row["thread_id"])
     )
     return row, title
-
-
-# --- service API ------------------------------------------------------------
 
 
 def upload_hunt_log(

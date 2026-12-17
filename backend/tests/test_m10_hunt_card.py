@@ -1,8 +1,4 @@
-"""M10-04: hunt hypothesis card — code-verified quotes, Admiralty, ATT&CK, dedupe.
-
-Pure cases need no database and open no socket. Database cases run against the
-real test database at head 0044 and are skipped when the URLs are unset.
-"""
+"""Hunt hypothesis card: code-verified quotes, Admiralty, ATT&CK, dedupe."""
 
 from __future__ import annotations
 
@@ -244,9 +240,6 @@ def _generate(**overrides: Any) -> HuntHypothesisCard:
     return generate_hunt_card(**values)
 
 
-# --- evidence verifier: exact substring only, never the search index --------
-
-
 def test_evidence_quote_must_be_verbatim_in_the_report() -> None:
     sentences = split_sentences(REPORT_BODY)
     assert EVIDENCE_SENTENCE in sentences
@@ -328,9 +321,6 @@ def test_evidence_is_verified_without_the_search_index(
         assert "search_documents" not in source
 
 
-# --- Admiralty: weakest of two independent codes, never an average ----------
-
-
 @pytest.mark.parametrize(
     ("reliability", "credibility", "expected"),
     [
@@ -386,9 +376,6 @@ def test_admiralty_never_exposes_a_numeric_score_or_average() -> None:
     assert explicit.admiralty.confidence == "LOW"
 
 
-# --- cloud payload: exactly four allowlisted fields, no report text ---------
-
-
 def test_cloud_payload_has_only_four_allowlisted_fields() -> None:
     spy = _spy()
     model = _cloud_model(spy)
@@ -430,9 +417,6 @@ def test_frozen_cloud_contract_is_not_extended() -> None:
     )
     assert set(canonical_body(request)) == set(CLOUD_REQUEST_KEYS)
     assert assert_outbound_safe(request) == canonical_body(request)
-
-
-# --- authorization: 3 layers of 403 before any report or model call ---------
 
 
 def test_authorization_refuses_foreign_customer_role_tool_and_disabled() -> None:
@@ -514,9 +498,6 @@ def test_log_parser_never_reaches_the_report_reader_or_the_model() -> None:
     assert spy.attempts == 0
 
 
-# --- gate, proposed-only gate and resolution rules -------------------------
-
-
 def test_gate_must_be_generate_and_card_is_proposed_only() -> None:
     spy = _spy()
     for decision, outcome in (("SKIP", "NO_MATCH"), ("NEEDS_CONTEXT", "UNKNOWN")):
@@ -565,9 +546,6 @@ def test_technique_and_log_source_are_checked_against_report_and_customer() -> N
         )
         == "windows_sysmon"
     )
-
-
-# --- dedupe: same content digest = one row ----------------------------------
 
 
 def test_in_memory_store_is_idempotent_by_content_key() -> None:
@@ -631,9 +609,6 @@ def test_few_shot_is_in_contour_and_selected_by_sector_and_technique() -> None:
     )
     assert statement.startswith("Base statement.")
     assert matched.statement in statement
-
-
-# --- report_link: read-only Sigma/Splunk attachment adapter -----------------
 
 
 def test_sigma_splunk_adapter_is_read_only_and_bounded() -> None:
@@ -701,8 +676,6 @@ def test_internal_usecase_is_not_mounted_as_an_http_route() -> None:
     for forbidden in ("ACCEPTED", "REJECTED", "IN_REVIEW"):
         assert f'status="{forbidden}"' not in generator_source
 
-
-# --- database: definer reader + digest check + store idempotency ------------
 
 db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
@@ -936,7 +909,6 @@ def test_usecase_reads_definer_report_verifies_digest_persists_and_dedupes(
         )
         assert evidence_count == len(first.evidence)
 
-        # The second call with identical content is idempotent: same row/id.
         session = _runtime_session(runtime, CUSTOMER_A, USER_A)
         try:
             second = generate_hunt_card_for_report(

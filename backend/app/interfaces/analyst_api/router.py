@@ -61,9 +61,8 @@ router.include_router(hunting_router)
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
-# M10-06/07 hunt review queue: published additively with the M10-07 UI.
 router.include_router(hunt_router)
-# M10-08 additive generation path; registered before the {hypothesis_id} routes.
+# Registered before the {hypothesis_id} routes so "generate" is not read as an id.
 router.include_router(hunt_generation_router)
 # M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
 # prefix, so the shared router applies `/api/analyst/v1` exactly once.

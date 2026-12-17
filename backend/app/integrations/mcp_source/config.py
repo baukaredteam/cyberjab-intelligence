@@ -134,9 +134,9 @@ def validate_source_reliability(value: str) -> str:
     return value
 
 
-# Read-only Sigma/Splunk field vocabulary shared with the M10-05 AQL draft
-# transpiler. Keys are compared case-insensitively; values are the canonical
-# QRadar field names checked against the approved customer inventory.
+# Read-only Sigma/Splunk field vocabulary shared with the AQL draft transpiler.
+# Keys are compared case-insensitively; values are the canonical QRadar field
+# names checked against the approved customer inventory.
 KNOWN_SIGMA_TO_QRADAR_MAPPINGS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "CommandLine": "CommandLine",

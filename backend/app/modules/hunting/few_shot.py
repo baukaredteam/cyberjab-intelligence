@@ -1,4 +1,4 @@
-"""In-contour few-shot examples from accepted hunt-hypothesis feedback (M10-06).
+"""In-contour few-shot examples from accepted hunt-hypothesis feedback.
 
 A-4: few-shot stays inside the contour. Accepted feedback rows are read through
 the tenant-scoped 0044 projections and converted into the generator's existing
@@ -195,7 +195,7 @@ class SqlFewShotFeedback:
 
 
 class _GeneratorFewShotReader:
-    """Adapter matching ``HuntFewShotReader`` expected by the M10-04 usecase."""
+    """Adapter matching ``HuntFewShotReader`` expected by the generation usecase."""
 
     def __init__(self, source: FewShotSource) -> None:
         self._source = source

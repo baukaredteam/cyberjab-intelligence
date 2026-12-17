@@ -1,10 +1,8 @@
-"""M10-01: the 0044 hunt-hypotheses schema, its guard, the contract and head pins.
+"""The 0044 hunt-hypotheses schema, its guard, the contract and head pins.
 
-The pure tests pin the migration contract, the repository-wide head pins and
-the Pydantic card contract. The database tests run against the disposable test
-database and skip when its URLs are unset; they prove RLS/definer isolation,
-idempotency, append-only enforcement, the CAS status path and the owner-waived
-downgrade.
+Pure tests pin the migration contract, head pins and Pydantic card contract;
+database tests prove RLS/definer isolation, idempotency, append-only
+enforcement, the CAS status path and the owner-waived downgrade.
 """
 
 from __future__ import annotations
@@ -89,9 +87,6 @@ db = pytest.mark.skipif(
 )
 
 
-# --- pure: migration contract and head pins ---------------------------------
-
-
 def test_migration_chain_is_additive() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
     assert 'revision = "0044"' in source
@@ -112,7 +107,6 @@ def test_rls_definer_append_only_and_cas_are_declared() -> None:
     assert "SET search_path = pg_catalog" in source
     assert "app.forbid_mutation()" in source
     assert "app.allow_m10_drop" in source
-    # Contract invariants from section 2 of M10-tickets.
     assert "uq_hunting_hypotheses_content" in source
     assert "^T[0-9]{4}([.][0-9]{3})?$" in source
     assert "char_length(quote) BETWEEN 1 AND 2000" in source
@@ -166,9 +160,6 @@ def test_sql_seed_head_pins_accept_0044_and_gate_lists_the_new_probes() -> None:
         "0044_hunt_cleanup.sql",
     ):
         assert probe in gate
-
-
-# --- pure: Pydantic card contract ------------------------------------------
 
 
 def _quote(**overrides: object) -> HuntEvidenceQuote:
@@ -270,9 +261,6 @@ def test_contract_rejects_unknown_aql_mapping_source() -> None:
             staticCheck="PASS",
             note="n",
         )
-
-
-# --- database harness -------------------------------------------------------
 
 
 def _alembic_environment() -> dict[str, str]:
@@ -557,9 +545,6 @@ def _insert_feedback(
     return uuid.UUID(str(value))
 
 
-# --- database: schema surface ----------------------------------------------
-
-
 @db
 def test_head_is_0044_and_rls_is_enabled_and_forced(
     engines: tuple[Engine, Engine],
@@ -615,7 +600,6 @@ def test_tenant_isolation_idempotency_append_only_and_cas(
     _reset(migrator)
     _seed_reference_rows(migrator)
     try:
-        # Idempotent insert: a duplicate content returns the existing id.
         second_id = uuid.uuid4()
         created = _insert_hypothesis(runtime)
         duplicate = _insert_hypothesis(runtime, second_id)
@@ -633,7 +617,6 @@ def test_tenant_isolation_idempotency_append_only_and_cas(
                 == 1
             )
 
-        # Evidence: verified=true is projected; verified=false is not.
         with runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(
@@ -681,7 +664,6 @@ def test_tenant_isolation_idempotency_append_only_and_cas(
                 == 1
             )
 
-        # Feedback projection is tenant-scoped; other tenant sees zero rows.
         _insert_feedback(runtime)
         with runtime.begin() as connection:
             _scope(connection, CUSTOMER_B, USER_B)

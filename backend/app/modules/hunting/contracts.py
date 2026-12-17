@@ -1,9 +1,9 @@
 """Frozen Pydantic contracts for M10 hunt hypothesis cards.
 
-Mirrors the TypeScript card contract in M10-tickets section 2.3. Every model
-forbids extra keys, bounds the free-text and digest lengths, requires
-``verified: Literal[True]`` on evidence quotes, and normalizes its lists:
-mapping rows and card evidence are sorted and deduplicated before use.
+Mirrors the TypeScript card contract. Every model forbids extra keys, bounds
+the free-text and digest lengths, requires ``verified: Literal[True]`` on
+evidence quotes, and normalizes its lists: mapping rows and card evidence are
+sorted and deduplicated before use.
 """
 
 from __future__ import annotations

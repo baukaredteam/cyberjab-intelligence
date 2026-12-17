@@ -1,4 +1,4 @@
-"""Static AQL check against the approved customer field inventory (M10-05).
+"""Static AQL check against the approved customer field inventory.
 
 This module is a pure parser over one draft query string. It never opens a
 connection and never runs the query. ``static_check_aql`` returns ``PASS`` only

@@ -1,7 +1,6 @@
 import { postJson, request, type RequestContext } from "../../api/client";
 import type { components } from "../../api/generated";
 
-/** Shared M10 DTO aliases from the generated analyst contract. */
 export type HuntHypothesisCard = components["schemas"]["HuntHypothesisCard"];
 export type HuntHypothesisView = components["schemas"]["HuntHypothesisView"];
 export type HuntDecisionRequest = components["schemas"]["HuntDecisionRequest"];

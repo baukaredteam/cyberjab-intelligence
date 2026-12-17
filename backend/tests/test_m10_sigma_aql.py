@@ -1,8 +1,7 @@
-"""M10-05: deterministic Sigma->AQL transpiler and inventory static-check.
+"""Deterministic Sigma->AQL transpiler and inventory static-check.
 
-Pure tests: no database, no real socket, no QRadar call, no query execution.
-The cloud path is exercised through the existing four-field
-``CloudHypothesisRequest`` and the in-memory LLM spy.
+No database, socket, QRadar call or query execution; the cloud path stays on
+the four-field ``CloudHypothesisRequest`` with an in-memory LLM spy.
 """
 
 from __future__ import annotations
@@ -149,9 +148,6 @@ SIGMA_POWERSHELL = (
 )
 
 
-# --- fixture: structure only -------------------------------------------------
-
-
 def test_fixture_samples_are_structure_only() -> None:
     raw = FIXTURES.read_text(encoding="utf-8")
     payload: dict[str, Any] = json.loads(raw)
@@ -185,9 +181,6 @@ def test_fixture_samples_transpile_to_passing_reproducible_drafts() -> None:
             )
         assert draft.staticCheck == "PASS", (sample["id"], draft.note)
         assert aql_draft_digest(draft) == aql_draft_digest(again)
-
-
-# --- static check: PASS only when every AQL field is in the inventory --------
 
 
 def test_static_check_passes_only_when_all_query_fields_are_in_inventory() -> None:
@@ -279,9 +272,6 @@ def test_closed_schema_is_frozen_and_rejects_bad_or_duplicate_names() -> None:
         ClosedFieldSchema(fields=())
     with pytest.raises(ValidationError):
         schema.fields = ()  # type: ignore[misc]
-
-
-# --- deterministic transpiler -------------------------------------------------
 
 
 def test_known_sigma_fields_transpile_deterministically_to_aql() -> None:
@@ -537,9 +527,6 @@ def test_parse_error_is_bounded_and_does_not_raise_from_transpiler() -> None:
     assert len(broken.note) <= 4000
 
 
-# --- no execution, no network ------------------------------------------------
-
-
 def test_transpiler_modules_have_no_network_or_query_execution_paths() -> None:
     forbidden_imports = {
         "socket",
@@ -606,9 +593,6 @@ def test_sigma_query_values_never_reach_cloud_and_socket_stays_closed() -> None:
     assert "NewProcessName" not in sent
     assert "Ambiguous field" not in sent
     assert detect_forbidden(sent) == {}
-
-
-# --- LLM only for ambiguous mappings, only four allowlisted fields ------------
 
 
 def test_ambiguous_mapping_uses_llm_with_only_four_allowlisted_fields() -> None:
@@ -797,9 +781,6 @@ def test_known_mappings_are_read_only() -> None:
     assert KNOWN_SIGMA_TO_QRADAR_MAPPINGS["EventCode"] == "EventID"
     with pytest.raises(TypeError):
         KNOWN_SIGMA_TO_QRADAR_MAPPINGS["EventCode"] = "Tampered"  # type: ignore[index]
-
-
-# --- Splunk fragment subset --------------------------------------------------
 
 
 def test_splunk_fragment_translates_known_constructs_deterministically() -> None:

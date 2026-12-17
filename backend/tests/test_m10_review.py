@@ -1,8 +1,4 @@
-"""M10-06: hunt-hypothesis review queue, human gate and in-contour few-shot.
-
-Pure cases need no database and open no socket. Database cases run against the
-real test database at head 0044 and are skipped when the URLs are unset.
-"""
+"""Hunt-hypothesis review queue, human gate and in-contour few-shot."""
 
 from __future__ import annotations
 
@@ -288,9 +284,6 @@ def _decide(
     )
 
 
-# --- pure: human gate, self-review, CAS, audit, feedback, few-shot ---------
-
-
 def test_author_cannot_review_own_hypothesis_and_denial_is_audited() -> None:
     store, revision = _store_with_card()
     author = _identity(AUTHOR_A, ("REVIEWER",))
@@ -492,7 +485,6 @@ def test_accepted_few_shot_applies_to_next_generation_of_same_sector_and_techniq
     assert STATEMENT not in spy.sent_text()
     assert detect_forbidden(spy.sent_text()) == {}
 
-    # A different sector never inherits the precedent for the same technique.
     other = generate_hunt_card(
         _report(),
         customer_id=CUSTOMER_A,
@@ -509,7 +501,6 @@ def test_accepted_few_shot_applies_to_next_generation_of_same_sector_and_techniq
     )
     assert "Precedent:" not in other.statement
 
-    # The module contract converts cleanly to the existing generator dataclass.
     converted = as_generator_examples((out.fewShotExample,))
     assert converted == (
         GeneratorFewShotExample(
@@ -605,8 +596,6 @@ def test_routes_are_published_additively_and_never_use_from_feed() -> None:
     assert "HypothesisBridge" not in review_source
     assert "generate_hunt_card" not in review_source
 
-
-# --- database: real 0044 definer functions, CAS, audit, few-shot ------------
 
 db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
@@ -932,7 +921,6 @@ def test_db_accept_persists_card_feedback_audit_and_few_shot(
         assert "vault://" not in payload
         assert "sk-" not in payload
 
-        # Queue is empty after the decision; decision cannot be replayed.
         session = _runtime_session(runtime, CUSTOMER_A, REVIEWER_A)
         try:
             store = SqlHuntReviewStore(session)
@@ -952,8 +940,6 @@ def test_db_accept_persists_card_feedback_audit_and_few_shot(
         finally:
             session.close()
 
-        # Accepted feedback reads back through the 0044 definer projection and
-        # feeds the next in-contour generation for the same (sector, technique).
         session = _runtime_session(runtime, CUSTOMER_A, REVIEWER_A)
         try:
             few_shot = SqlFewShotFeedback(session)
@@ -986,7 +972,6 @@ def test_db_accept_persists_card_feedback_audit_and_few_shot(
             assert STATEMENT not in spy.sent_text()
             assert detect_forbidden(spy.sent_text()) == {}
 
-            # The same reader plugs into the in-contour usecase as a few-shot port.
             spy_reader = _spy()
             usecase_card = generate_hunt_card_for_report_for_test(
                 session,
@@ -1183,7 +1168,6 @@ def test_db_stale_revision_and_foreign_reviewer_are_refused(
         finally:
             session.close()
 
-        # Reviewer with a stale token after a valid decision is a conflict.
         session = _runtime_session(runtime, CUSTOMER_A, REVIEWER_A)
         try:
             store = SqlHuntReviewStore(session)

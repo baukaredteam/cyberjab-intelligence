@@ -1,4 +1,4 @@
-"""Deterministic hunt relevance gate (M10-03).
+"""Deterministic hunt relevance gate.
 
 Pure policy layer over the M1 relevance engine. For one customer and report it
 returns a gate decision without any model or network call:
@@ -53,7 +53,7 @@ class GateFactor(BaseModel):
 
 
 class RelevanceGateOut(BaseModel):
-    """The frozen relevance-gate contract (M10-03)."""
+    """The frozen relevance-gate contract."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -62,11 +62,6 @@ class RelevanceGateOut(BaseModel):
     factors: list[GateFactor] = Field(default_factory=list)
     ruleVersion: str = RULE_VERSION
     decision: GateDecision
-
-
-def decision_for(outcome: GateOutcome) -> GateDecision:
-    """The single deterministic outcome -> decision mapping."""
-    return _DECISION_BY_OUTCOME[outcome]
 
 
 def profile_platforms(content: Mapping[str, Any]) -> tuple[str, ...]:
@@ -131,7 +126,6 @@ __all__ = [
     "GateFactorState",
     "GateOutcome",
     "RelevanceGateOut",
-    "decision_for",
     "gate_evaluate",
     "gate_relevance",
     "profile_platforms",
