@@ -1,6 +1,6 @@
 """M9-06: the pooled run route works on a real database, tenant-tied.
 
-Database cases run against the shared test database at head 0044 and are
+Database cases run against the shared test database at head 0045 and are
 skipped when its URLs are unset; a skip is a truthful PARTIAL, never a pass.
 
 The pooled handler runs `runs.request_run` in a pool thread with a session of
@@ -28,7 +28,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0045"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-0000000f0a01")
@@ -179,7 +179,7 @@ def _reset_work(engine: Engine) -> None:
 def harness() -> Iterator[dict[str, Any]]:
     assert RUNTIME_URL and MIGRATOR_URL
     migrator = create_engine(MIGRATOR_URL)
-    assert _version(migrator) == HEAD_REVISION, "0044 must be the head"
+    assert _version(migrator) == HEAD_REVISION, "0045 must be the head"
     _purge(migrator)
     with migrator.begin() as connection:
         connection.execute(

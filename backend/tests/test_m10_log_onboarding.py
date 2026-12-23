@@ -48,7 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0045"
 
 CANARY_IP = "10.20.30.40"
 CANARY_IP_2 = "10.20.30.41"
@@ -381,14 +381,14 @@ def test_compare_hunt_fields_covers_type_examples_aliases_and_pii() -> None:
     ) == ["type", "examples", "aliases", "pii"]
 
 
-def test_migration_head_is_0044_and_m10_module_registers_additive_routes() -> None:
-    path = BACKEND_DIR / "alembic" / "versions" / "0044_m10_hunt_hypotheses.py"
-    specification = importlib.util.spec_from_file_location("m10_0044_head", path)
+def test_migration_head_is_0045_and_m10_module_registers_additive_routes() -> None:
+    path = BACKEND_DIR / "alembic" / "versions" / "0045_harness_schema.py"
+    specification = importlib.util.spec_from_file_location("m11_0045_head", path)
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
-    assert module.revision == "0044"
-    assert module.down_revision == "0043"
+    assert module.revision == "0045"
+    assert module.down_revision == "0044"
 
     contract = create_app(build_settings()).openapi()
     prefix = "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding"
