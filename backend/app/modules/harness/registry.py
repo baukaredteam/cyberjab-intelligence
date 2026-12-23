@@ -116,7 +116,6 @@ def _transition(
         transitions = {
             ("H3", "ACCEPT"): ("COMPLETED", "DONE"),
             ("H3", "REJECT"): ("COMPLETED", "DONE"),
-            ("H3", "REQUEST_CHANGES"): ("RUNNING", "S7"),
         }
         target = transitions.get(key)
         return RunTransition(*target) if target is not None else None

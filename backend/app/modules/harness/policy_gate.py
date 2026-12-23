@@ -1,18 +1,22 @@
-"""Policy gate for harness tools: default-deny, kill-switch, no external execute.
+"""Policy gate for harness tools: fail-closed, default-deny, kill-switch.
 
-`ROLE_TOOLS_V1` is a harness-only layer on top of `guardrails.require_tool`;
-it does not widen `guardrails.ALLOWED_TOOLS`/`ROLE_TOOLS`. Every decision is
-recorded as a `TOOL_DECISION` run event (when the run can accept events) and
-mirrored into `governance.audit_events` with `correlation_id = run_id`.
-Payloads carry ids, digests and codes only, never raw arguments.
+`authorize` derives run status, budget and spend from the tenant-scoped
+projections and never trusts caller-supplied state. Every decision is recorded
+as a `TOOL_DECISION` run event when the run is active and mirrored into
+`governance.audit_events` with `correlation_id = run_id`. Payloads carry only
+allowlisted metadata and a validated `argDigest` (64 hex SHA-256), never raw
+arguments or secrets.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlalchemy import text
@@ -26,16 +30,19 @@ from app.modules.harness.contracts import (
     BudgetSpec,
     BudgetSpent,
     assert_safe_value,
+    sqlstate,
 )
+from app.modules.harness.run_service import compute_budget_spent, fetch_events
 
 ToolClass = Literal["READ", "GENERATE", "PROPOSE", "HUMAN_ONLY", "EXTERNAL_EXECUTE"]
 Verdict = Literal["ALLOW", "DENY", "STOP"]
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _TERMINAL = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
+_ACTIVE = frozenset({"RUNNING", "WAITING_HUMAN"})
 _ACTOR_KINDS = frozenset({"USER", "AGENT", "SYSTEM"})
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
-# Harness agents and their typed tools.
 ROLE_TOOLS_V1: dict[str, frozenset[str]] = {
     "ORCHESTRATOR": frozenset({"read_artifact"}),
     "INTEL": frozenset(
@@ -89,7 +96,6 @@ TOOL_CLASSES_V1: dict[str, ToolClass] = {
     "read_sigma_attachments": "READ",
     "read_technique_requirements": "READ",
     "read_accepted_artifacts": "READ",
-    # GENERATE (allowlisted adapter only; no model call exists yet)
     "complete_hypothesis": "GENERATE",
     "propose_field_mapping": "GENERATE",
     "propose_admiralty": "PROPOSE",
@@ -101,7 +107,6 @@ TOOL_CLASSES_V1: dict[str, ToolClass] = {
     "record_outcome_draft": "PROPOSE",
     "propose_report_draft": "PROPOSE",
     "propose_memory_record": "PROPOSE",
-    # HUMAN_ONLY: a human decides through the API; never bindable to an agent
     "accept_hypothesis": "HUMAN_ONLY",
     "reject_hypothesis": "HUMAN_ONLY",
     "request_changes": "HUMAN_ONLY",
@@ -110,7 +115,6 @@ TOOL_CLASSES_V1: dict[str, ToolClass] = {
     "deliver_report": "HUMAN_ONLY",
     "approve": "HUMAN_ONLY",
     "reject": "HUMAN_ONLY",
-    # EXTERNAL_EXECUTE: reserved for a future ADR; always DENY in MVP
     "siem.execute_query": "EXTERNAL_EXECUTE",
 }
 
@@ -142,6 +146,21 @@ def kill_switch_active(env: Mapping[str, str] | None = None) -> bool:
     return kill_switch_enabled(source)
 
 
+def digest_tool_arguments(arguments: object) -> str:
+    """SHA-256 over canonical JSON; the only form accepted in audit payloads."""
+    try:
+        canonical = json.dumps(
+            arguments,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("tool arguments must be canonical JSON values") from exc
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True)
 class ToolRequest:
     customer_id: uuid.UUID
@@ -167,8 +186,30 @@ class PolicyDecision:
     audit_id: uuid.UUID | None = None
 
 
+def _safe_payload(
+    request: ToolRequest, *, verdict: str, reason: str, class_name: str
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "verdict": verdict,
+        "reasonCode": reason,
+        "toolClass": class_name,
+    }
+    if request.tool in TOOL_CLASSES_V1:
+        payload["tool"] = request.tool
+    if request.role in ROLE_TOOLS_V1:
+        payload["role"] = request.role
+    if request.client in ALLOWED_CLIENTS_V1:
+        payload["client"] = request.client
+    if request.actor_kind in _ACTOR_KINDS:
+        payload["actorKind"] = request.actor_kind
+    if request.arg_digest is not None and _HEX64.fullmatch(request.arg_digest):
+        payload["argDigest"] = request.arg_digest
+    assert_safe_value(payload)
+    return payload
+
+
 class PolicyGate:
-    """Deterministic tool authorization with an optional audit-writing session."""
+    """Deterministic tool authorization; `authorize` requires a session."""
 
     def __init__(
         self, session: Session | None = None, *, env: Mapping[str, str] | None = None
@@ -183,23 +224,35 @@ class PolicyGate:
         self,
         request: ToolRequest,
         *,
-        allowed_customer_ids: Sequence[uuid.UUID],
+        allowed_customer_ids: Sequence[uuid.UUID] | None,
         budget: BudgetSpec | None,
         spent: BudgetSpent | None,
         run_customer_id: uuid.UUID | None,
         run_status: str | None,
     ) -> tuple[Verdict, str, str, bool]:
         """Return (verdict, reason_code, tool_class, tenant_ok)."""
-        allowed = frozenset(allowed_customer_ids)
-        tenant_ok = request.customer_id in allowed and (
-            run_customer_id is None or run_customer_id == request.customer_id
-        )
         tool_class: ToolClass | None = TOOL_CLASSES_V1.get(request.tool)
         class_name: str = tool_class if tool_class is not None else "UNKNOWN"
+        allowed = frozenset(allowed_customer_ids or ())
+        tenant_ok = (
+            bool(allowed)
+            and request.customer_id in allowed
+            and run_customer_id == request.customer_id
+        )
+        if (
+            not allowed
+            or budget is None
+            or spent is None
+            or run_customer_id is None
+            or run_status is None
+        ):
+            return "DENY", "INCOMPLETE_CONTEXT", class_name, tenant_ok
         if kill_switch_active(self._env_source()):
             return "DENY", "KILL_SWITCH", class_name, tenant_ok
         if run_status in _TERMINAL:
             return "DENY", "RUN_TERMINAL", class_name, tenant_ok
+        if run_status not in _ACTIVE:
+            return "DENY", "RUN_STATE_INVALID", class_name, tenant_ok
         if request.actor_kind not in _ACTOR_KINDS:
             return "DENY", "UNKNOWN_ACTOR_KIND", class_name, tenant_ok
         if tool_class is None:
@@ -218,14 +271,15 @@ class PolicyGate:
             require_tool(tuple(ROLE_TOOLS_V1[request.role]), request.tool)
         except ForbiddenError:
             return "DENY", "TOOL_OUTSIDE_ROLE", class_name, tenant_ok
-        if budget is not None and spent is not None:
-            if spent.maxToolCalls >= budget.maxToolCalls:
-                return "STOP", "budget_stopped", class_name, tenant_ok
-            if tool_class == "GENERATE" and (
-                spent.maxTokens >= budget.maxTokens
-                or spent.maxCost >= budget.maxCost
-            ):
-                return "STOP", "budget_stopped", class_name, tenant_ok
+        if request.arg_digest is not None and not _HEX64.fullmatch(request.arg_digest):
+            return "DENY", "INVALID_ARG_DIGEST", class_name, tenant_ok
+        if spent.maxToolCalls >= budget.maxToolCalls:
+            return "STOP", "budget_stopped", class_name, tenant_ok
+        if tool_class == "GENERATE" and (
+            spent.maxTokens >= budget.maxTokens
+            or spent.maxCost >= budget.maxCost
+        ):
+            return "STOP", "budget_stopped", class_name, tenant_ok
         return "ALLOW", "ALLOWED", class_name, tenant_ok
 
     def evaluate(
@@ -233,10 +287,10 @@ class PolicyGate:
         request: ToolRequest,
         *,
         allowed_customer_ids: Sequence[uuid.UUID],
-        budget: BudgetSpec | None = None,
-        spent: BudgetSpent | None = None,
-        run_customer_id: uuid.UUID | None = None,
-        run_status: str | None = None,
+        budget: BudgetSpec | None,
+        spent: BudgetSpent | None,
+        run_customer_id: uuid.UUID | None,
+        run_status: str | None,
     ) -> PolicyDecision:
         verdict, reason, class_name, _ = self._decide(
             request,
@@ -255,66 +309,44 @@ class PolicyGate:
             customer_id=request.customer_id,
         )
 
-    def authorize(
+    def _record(
         self,
         request: ToolRequest,
         *,
-        allowed_customer_ids: Sequence[uuid.UUID],
-        budget: BudgetSpec | None = None,
-        spent: BudgetSpent | None = None,
-        run_customer_id: uuid.UUID | None = None,
-        run_status: str | None = None,
+        verdict: Verdict,
+        reason: str,
+        class_name: str,
+        tenant_ok: bool,
+        run_exists: bool,
+        run_status: str | None,
     ) -> PolicyDecision:
-        verdict, reason, class_name, tenant_ok = self._decide(
-            request,
-            allowed_customer_ids=allowed_customer_ids,
-            budget=budget,
-            spent=spent,
-            run_customer_id=run_customer_id,
-            run_status=run_status,
+        session = self.session
+        if session is None:
+            raise RuntimeError("PolicyGate.authorize requires a database session")
+        can_emit_event = (
+            run_exists and tenant_ok and run_status in _ACTIVE
         )
-        decision = PolicyDecision(
-            verdict=verdict,
-            reason_code=reason,
-            tool=request.tool,
-            tool_class=class_name,
-            run_id=request.run_id,
-            customer_id=request.customer_id,
-        )
-        if self.session is None:
-            return decision
-
-        payload: dict[str, Any] = {
-            "tool": request.tool,
-            "toolClass": class_name,
-            "verdict": verdict,
-            "reasonCode": reason,
-            "role": request.role,
-            "client": request.client,
-        }
-        if request.arg_digest is not None:
-            payload["argDigest"] = request.arg_digest
-        assert_safe_value(payload)
-
         event_id: uuid.UUID | None = None
-        if tenant_ok and run_status not in _TERMINAL:
+        if can_emit_event:
+            payload = _safe_payload(
+                request, verdict=verdict, reason=reason, class_name=class_name
+            )
             try:
-                with self.session.begin_nested():
+                with session.begin_nested():
                     seq = int(
-                        self.session.execute(
+                        session.execute(
                             text("SELECT harness.next_run_event_seq(:c, :r)"),
                             {"c": request.customer_id, "r": request.run_id},
                         ).scalar_one()
                     )
-                    candidate = uuid.uuid4()
-                    returned = self.session.execute(
+                    returned = session.execute(
                         text(
                             "SELECT harness.append_run_event("
                             ":id, :c, :r, :seq, 'POLICY', 'TOOL_DECISION', "
                             "NULL, :actor, :actor_kind, CAST(:payload AS jsonb))"
                         ),
                         {
-                            "id": candidate,
+                            "id": uuid.uuid4(),
                             "c": request.customer_id,
                             "r": request.run_id,
                             "seq": seq,
@@ -324,13 +356,19 @@ class PolicyGate:
                         },
                     ).scalar_one()
                     event_id = uuid.UUID(str(returned))
-            except DBAPIError:
-                # A terminal or foreign run cannot take a run event; the
-                # governance audit row below is still appended.
-                event_id = None
-
+            except DBAPIError as exc:
+                state = sqlstate(exc)
+                if state == "23514":
+                    verdict, reason = "DENY", "RUN_TERMINAL"
+                elif state == "42501":
+                    verdict, reason, tenant_ok = "DENY", "TENANT_SCOPE", False
+                else:
+                    raise
+        payload = _safe_payload(
+            request, verdict=verdict, reason=reason, class_name=class_name
+        )
         audit_id = uuid.uuid4()
-        self.session.execute(
+        session.execute(
             text(
                 "INSERT INTO governance.audit_events "
                 "(id, actor_id, action, object_type, object_id, customer_id, "
@@ -348,12 +386,91 @@ class PolicyGate:
                 "payload": _json(payload),
             },
         )
-        return replace(decision, event_id=event_id, audit_id=audit_id)
+        return PolicyDecision(
+            verdict=verdict,
+            reason_code=reason,
+            tool=request.tool,
+            tool_class=class_name,
+            run_id=request.run_id,
+            customer_id=request.customer_id,
+            event_id=event_id,
+            audit_id=audit_id,
+        )
+
+    def authorize(
+        self,
+        request: ToolRequest,
+        *,
+        allowed_customer_ids: Sequence[uuid.UUID],
+    ) -> PolicyDecision:
+        if self.session is None:
+            raise RuntimeError("PolicyGate.authorize requires a database session")
+        tool_class = TOOL_CLASSES_V1.get(request.tool)
+        class_name: str = tool_class if tool_class is not None else "UNKNOWN"
+        allowed = frozenset(allowed_customer_ids)
+        in_scope = False
+        if allowed and request.customer_id in allowed:
+            in_scope = bool(
+                self.session.execute(
+                    text("SELECT :cid = ANY(app.current_customer_ids())"),
+                    {"cid": request.customer_id},
+                ).scalar_one()
+            )
+        if not in_scope:
+            return self._record(
+                request,
+                verdict="DENY",
+                reason="TENANT_SCOPE",
+                class_name=class_name,
+                tenant_ok=False,
+                run_exists=False,
+                run_status=None,
+            )
+        row = self.session.execute(
+            text(
+                "SELECT id, customer_id, status, revision_id, budget, budget_spent "
+                "FROM harness.authorized_run(:run_id, :customer_ids)"
+            ),
+            {"run_id": request.run_id, "customer_ids": [request.customer_id]},
+        ).mappings().first()
+        if row is None:
+            return self._record(
+                request,
+                verdict="DENY",
+                reason="RUN_NOT_FOUND",
+                class_name=class_name,
+                tenant_ok=True,
+                run_exists=False,
+                run_status=None,
+            )
+        run_row = dict(row)
+        run_customer_id = run_row["customer_id"]
+        run_status = str(run_row["status"])
+        events = fetch_events(self.session, request.customer_id, request.run_id)
+        budget = BudgetSpec.model_validate(run_row["budget"])
+        spent = compute_budget_spent(run_row, events)
+        verdict, reason, class_name, tenant_ok = self._decide(
+            request,
+            allowed_customer_ids=allowed_customer_ids,
+            budget=budget,
+            spent=spent,
+            run_customer_id=run_customer_id,
+            run_status=run_status,
+        )
+        if run_customer_id != request.customer_id:
+            tenant_ok = False
+        return self._record(
+            request,
+            verdict=verdict,
+            reason=reason,
+            class_name=class_name,
+            tenant_ok=tenant_ok,
+            run_exists=True,
+            run_status=run_status,
+        )
 
 
 def _json(payload: Mapping[str, Any]) -> str:
-    import json
-
     return json.dumps(dict(payload), sort_keys=True, separators=(",", ":"))
 
 
@@ -367,5 +484,6 @@ __all__ = [
     "PolicyGate",
     "ToolClass",
     "ToolRequest",
+    "digest_tool_arguments",
     "kill_switch_active",
 ]

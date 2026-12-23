@@ -1,7 +1,8 @@
 """Quality gates: deterministic code over immutable artifacts pinned by
-`artifact_id + digest`. G0 checks the S0 RunContext against the run it is
-attached to and maps relevance to PASS / NEEDS_CONTEXT / SKIP; G1-G5 are
-typed skeletons for later stages.
+`artifact_id + digest`. G0 checks the S0 RunContext against the run and maps
+the server-computed relevance outcome to PASS / NEEDS_CONTEXT / SKIP; client
+relevance and digest claims are only checked for consistency, never trusted.
+G1-G5 are typed skeletons for later stages.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ class GateEvaluation:
     details: dict[str, Any]
 
 
-def _parse_run_context(artifact: Mapping[str, Any]) -> RunContext:
+def parse_run_context(artifact: Mapping[str, Any]) -> RunContext:
     body = artifact.get("body")
     if not isinstance(body, Mapping):
         raise StageArtifactInvalid("artifact body must be an object")
@@ -71,17 +72,23 @@ def _parse_run_context(artifact: Mapping[str, Any]) -> RunContext:
         raise StageArtifactInvalid("artifact digest does not match its canonical body")
     try:
         return RunContext.model_validate(body)
-    except Exception as exc:  # pydantic.ValidationError, kept as a safe refusal
+    except Exception as exc:
         raise StageArtifactInvalid("artifact body failed the RunContext contract") from exc
 
 
-def evaluate_g0(run: Mapping[str, Any], artifact: Mapping[str, Any]) -> GateEvaluation:
-    """Scope gate over the S0 RUN_CONTEXT artifact."""
+def evaluate_g0(
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    *,
+    authoritative_outcome: str,
+    authoritative_rule_version: str,
+) -> GateEvaluation:
+    """Scope gate over the S0 RUN_CONTEXT artifact and server relevance."""
     if artifact.get("artifact_type") != GATE_ARTIFACT_TYPE["G0"]:
         raise StageArtifactInvalid("G0 requires a RUN_CONTEXT artifact")
     if artifact.get("stage") != "S0":
         raise StageArtifactInvalid("G0 requires the S0 stage")
-    context = _parse_run_context(artifact)
+    context = parse_run_context(artifact)
 
     if context.customerId != run.get("customer_id"):
         raise StageArtifactInvalid("RunContext customer does not match the run")
@@ -111,12 +118,21 @@ def evaluate_g0(run: Mapping[str, Any], artifact: Mapping[str, Any]) -> GateEval
     if artifact.get("inventory_revision_id") != context.inventoryRevisionId:
         raise StageArtifactInvalid("artifact inventory pin does not match the body")
 
-    outcome, reason_code = _RELEVANCE_TO_GATE[context.relevance.outcome]
+    if authoritative_outcome not in _RELEVANCE_TO_GATE:
+        raise StageArtifactInvalid("authoritative relevance outcome is malformed")
+    if (
+        context.relevance.outcome != authoritative_outcome
+        or context.relevance.ruleVersion != authoritative_rule_version
+    ):
+        raise StageArtifactInvalid(
+            "RunContext relevance does not match the server evaluation"
+        )
+    outcome, reason_code = _RELEVANCE_TO_GATE[authoritative_outcome]
     details: dict[str, Any] = {
         "artifactId": str(artifact.get("id")),
         "artifactDigest": str(artifact.get("digest")),
-        "relevanceOutcome": context.relevance.outcome,
-        "ruleVersion": context.relevance.ruleVersion,
+        "relevanceOutcome": authoritative_outcome,
+        "ruleVersion": authoritative_rule_version,
     }
     return GateEvaluation(
         gate="G0", outcome=outcome, reason_code=reason_code, details=details
@@ -124,11 +140,23 @@ def evaluate_g0(run: Mapping[str, Any], artifact: Mapping[str, Any]) -> GateEval
 
 
 def evaluate_gate(
-    gate: str, run: Mapping[str, Any], artifact: Mapping[str, Any]
+    gate: str,
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    *,
+    authoritative_outcome: str | None = None,
+    authoritative_rule_version: str | None = None,
 ) -> GateEvaluation:
     """Dispatch a quality gate; only G0 is implemented."""
     if gate == "G0":
-        return evaluate_g0(run, artifact)
+        if authoritative_outcome is None or authoritative_rule_version is None:
+            raise StageArtifactInvalid("G0 requires a server relevance evaluation")
+        return evaluate_g0(
+            run,
+            artifact,
+            authoritative_outcome=authoritative_outcome,
+            authoritative_rule_version=authoritative_rule_version,
+        )
     if gate in GATE_OUTCOMES:
         raise GateNotImplementedError(f"{gate} evaluator lands with its stage ticket")
     raise GateNotImplementedError(f"unknown gate {gate!r}")
@@ -141,4 +169,5 @@ __all__ = [
     "GateNotImplementedError",
     "evaluate_g0",
     "evaluate_gate",
+    "parse_run_context",
 ]

@@ -13,13 +13,16 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal, cast
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
+from app.core.errors import NotFoundError
+from app.modules.customers.approval_service import revision_state
 from app.modules.harness.artifact_store import (
     ArtifactStore,
     ValidatedArtifact,
@@ -30,13 +33,15 @@ from app.modules.harness.contracts import (
     AdvanceRequest,
     BudgetSpec,
     HarnessAdvanceBlocked,
+    HarnessArtifactForbidden,
     HarnessRunNotFound,
     HarnessTenantDenied,
+    RunContext,
     StageArtifactInvalid,
     assert_safe_value,
     sqlstate,
 )
-from app.modules.harness.gates import evaluate_g0
+from app.modules.harness.gates import evaluate_g0, parse_run_context
 from app.modules.harness.policy_gate import kill_switch_active
 from app.modules.harness.registry import (
     GateResult,
@@ -57,12 +62,21 @@ from app.modules.harness.run_service import (
     require_tenant,
     run_view_from,
 )
+from app.modules.hunting.relevance_gate import gate_relevance
 from app.modules.identity.scope import apply_identity_scope
+from app.modules.relevance.engine import RULE_VERSION
+from app.modules.relevance.service import Applicability, relevance_input_for_profile
 
 _TERMINAL_STATUSES = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
 _EVENT_STAGES = frozenset(
     {"S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "H1", "H2", "H3", "POLICY", "ORCH"}
 )
+
+
+@dataclass(frozen=True)
+class G0Authority:
+    relevance_outcome: str
+    relevance_rule_version: str
 
 
 def _json(payload: Mapping[str, Any]) -> str:
@@ -288,7 +302,10 @@ class Orchestrator:
 
         budget = BudgetSpec.model_validate(run_row["budget"])
         spent = compute_budget_spent(run_row, events)
-        if spent.maxStages >= budget.maxStages:
+        if (
+            spent.maxStages >= budget.maxStages
+            or spent.maxToolCalls > budget.maxToolCalls
+        ):
             return self._fail_run(
                 identity=identity,
                 customer_id=customer_id,
@@ -314,6 +331,165 @@ class Orchestrator:
             validated=validated,
             advance_key=advance_key,
         )
+
+    def stop_for_budget(
+        self,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        expected_revision_id: uuid.UUID,
+        reason: str = "budget_stopped",
+    ) -> AdvanceOut:
+        """Stop an active run when PolicyGate returns STOP (budget exhausted)."""
+        apply_identity_scope(self.session, identity)
+        require_tenant(identity, customer_id)
+        require_role(identity, START_ROLES, customer_id=customer_id, run_id=run_id)
+        run_row = fetch_run_row(self.session, customer_id, run_id)
+        if run_row is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        status = str(run_row["status"])
+        if status in _TERMINAL_STATUSES:
+            raise HarnessAdvanceBlocked(
+                "RUN_TERMINAL", customer_id=customer_id, run_id=run_id
+            )
+        if status != "RUNNING":
+            raise HarnessAdvanceBlocked(
+                "RUN_STATE_INVALID", customer_id=customer_id, run_id=run_id
+            )
+        if str(run_row["revision_id"]) != str(expected_revision_id):
+            raise HarnessAdvanceBlocked(
+                "STALE_RUN_REVISION", customer_id=customer_id, run_id=run_id
+            )
+        advance_key = self._advance_key(
+            run_id=run_id,
+            expected_revision=expected_revision_id,
+            idempotency_key=f"budget:{reason}",
+            incoming_digest=None,
+        )
+        return self._fail_run(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            event_type="STAGE_FAILED",
+            reason=reason,
+            audit_action="HARNESS_RUN_BUDGET_STOPPED",
+            advance_key=advance_key,
+            requested_digest=None,
+        )
+
+    def _verify_g0_authority(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        context: RunContext,
+    ) -> G0Authority:
+        if (
+            context.reportId is None
+            or context.reportRevisionId is None
+            or context.reportDigest is None
+        ):
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
+            )
+        report_row = self.session.execute(
+            text(
+                "SELECT report_id, report_revision_id, affected_platforms, "
+                "applicability, sectors, geography, content_digest "
+                "FROM intelligence.authorized_latest_report(:report_id, :customer_ids) "
+                "WHERE report_id = :report_id"
+            ),
+            {"report_id": context.reportId, "customer_ids": [customer_id]},
+        ).mappings().first()
+        if report_row is None:
+            raise HarnessArtifactForbidden(customer_id=customer_id, run_id=run_id)
+        if (
+            _as_uuid(report_row["report_revision_id"]) != context.reportRevisionId
+            or str(report_row["content_digest"]) != context.reportDigest
+        ):
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+            )
+        _, profile_content = self._approved_revision_pin(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            entity_type="profile",
+            revision_id=context.profileRevisionId,
+            claimed_digest=context.profileDigest,
+        )
+        self._approved_revision_pin(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            entity_type="inventory",
+            revision_id=context.inventoryRevisionId,
+            claimed_digest=context.inventoryDigest,
+        )
+        try:
+            relevance_input = relevance_input_for_profile(
+                profile_content,
+                platforms=tuple(str(v) for v in report_row["affected_platforms"] or ()),
+                applicability=cast(Applicability, str(report_row["applicability"])),
+                sectors=tuple(str(v) for v in report_row["sectors"] or ()),
+                geography=tuple(str(v) for v in report_row["geography"] or ()),
+                context_complete=True,
+                inventory_approved=True,
+                rule_version=RULE_VERSION,
+            )
+            gate_out = gate_relevance(customer_id, relevance_input)
+        except Exception as exc:
+            raise HarnessAdvanceBlocked(
+                "RELEVANCE_UNAVAILABLE", customer_id=customer_id, run_id=run_id
+            ) from exc
+        if (
+            context.relevance.outcome != gate_out.outcome
+            or context.relevance.ruleVersion != gate_out.ruleVersion
+        ):
+            raise HarnessAdvanceBlocked(
+                "RELEVANCE_MISMATCH", customer_id=customer_id, run_id=run_id
+            )
+        return G0Authority(
+            relevance_outcome=gate_out.outcome,
+            relevance_rule_version=gate_out.ruleVersion,
+        )
+
+    def _approved_revision_pin(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        entity_type: Literal["profile", "inventory"],
+        revision_id: uuid.UUID,
+        claimed_digest: str,
+    ) -> tuple[str, Mapping[str, Any]]:
+        try:
+            state = revision_state(
+                self.session, identity, customer_id, entity_type, revision_id
+            )
+        except NotFoundError as exc:
+            raise HarnessArtifactForbidden(
+                customer_id=customer_id, run_id=run_id
+            ) from exc
+        actual_digest = str(getattr(state.revision, "content_digest", ""))
+        prefix = "PROFILE" if entity_type == "profile" else "INVENTORY"
+        if actual_digest != claimed_digest:
+            raise HarnessAdvanceBlocked(
+                f"{prefix}_DIGEST_MISMATCH", customer_id=customer_id, run_id=run_id
+            )
+        if not state.active:
+            raise HarnessAdvanceBlocked(
+                f"{prefix}_NOT_APPROVED", customer_id=customer_id, run_id=run_id
+            )
+        raw_content = getattr(state.revision, "content", {})
+        content: Mapping[str, Any] = (
+            raw_content if isinstance(raw_content, Mapping) else {}
+        )
+        return actual_digest, content
 
     def _advance_key(
         self,
@@ -474,7 +650,16 @@ class Orchestrator:
         store = ArtifactStore(self.session)
         events = fetch_events(self.session, customer_id, run_id)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        context: RunContext | None = None
+        authority: G0Authority | None = None
         if validated is not None:
+            context = RunContext.model_validate(validated.body)
+            authority = self._verify_g0_authority(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                context=context,
+            )
             artifact_id, _ = store.append(
                 customer_id=customer_id,
                 run_id=run_id,
@@ -525,7 +710,29 @@ class Orchestrator:
                 "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
             )
         try:
-            gate_eval = evaluate_g0(run_row, artifact_row)
+            if context is None:
+                context = parse_run_context(artifact_row)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=str(exc.detail) if exc.detail else None,
+            ) from exc
+        if authority is None:
+            authority = self._verify_g0_authority(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                context=context,
+            )
+        try:
+            gate_eval = evaluate_g0(
+                run_row,
+                artifact_row,
+                authoritative_outcome=authority.relevance_outcome,
+                authoritative_rule_version=authority.relevance_rule_version,
+            )
         except StageArtifactInvalid as exc:
             raise HarnessAdvanceBlocked(
                 "INVALID_STAGE_ARTIFACT",

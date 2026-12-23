@@ -50,6 +50,9 @@ _RUN_COLUMNS = (
     "current_stage, revision_id, idempotency_key, budget, budget_spent, "
     "created_at, updated_at"
 )
+_RUN_SELECT_PREFIXED = ", ".join(
+    f"r.{name.strip()}" for name in _RUN_COLUMNS.split(",")
+)
 _EVENT_COLUMNS = (
     "id, customer_id, run_id, seq, stage, event_type, artifact_id, actor_id, "
     "actor_kind, payload, occurred_at"
@@ -121,9 +124,20 @@ def fetch_run_rows(
 ) -> list[dict[str, Any]]:
     rows = session.execute(
         text(
-            f"SELECT {_RUN_COLUMNS} FROM harness.authorized_runs(:customer_ids) "
-            "WHERE customer_id = :customer_id "
-            "ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"
+            f"SELECT {_RUN_SELECT_PREFIXED}, "
+            "coalesce(ev.counted_stages, 0) AS counted_stages, "
+            "coalesce(ev.counted_tool_calls, 0) AS counted_tool_calls "
+            "FROM harness.authorized_runs(:customer_ids) r "
+            "LEFT JOIN LATERAL ("
+            " SELECT "
+            " count(*) FILTER (WHERE e.event_type = 'GATE_RESULT')::int "
+            "   AS counted_stages, "
+            " count(*) FILTER (WHERE e.event_type = 'TOOL_DECISION' "
+            "   AND e.payload->>'verdict' = 'ALLOW')::int AS counted_tool_calls "
+            " FROM harness.authorized_run_events(r.id, :customer_ids) e"
+            ") ev ON TRUE "
+            "WHERE r.customer_id = :customer_id "
+            "ORDER BY r.created_at DESC, r.id LIMIT :limit OFFSET :offset"
         ),
         {
             "customer_ids": [customer_id],
@@ -174,15 +188,9 @@ def fetch_gate_results(
     return [dict(row) for row in rows]
 
 
-def compute_budget_spent(
-    row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]
+def _budget_spent_with_counts(
+    row: Mapping[str, Any], counted_stages: int, counted_tool_calls: int
 ) -> BudgetSpent:
-    counted_tool_calls = sum(
-        1 for event in events if event.get("event_type") == "TOOL_DECISION"
-    )
-    counted_stages = sum(
-        1 for event in events if event.get("event_type") == "GATE_RESULT"
-    )
     stored = row.get("budget_spent") or {}
     if not isinstance(stored, Mapping):
         stored = {}
@@ -194,7 +202,25 @@ def compute_budget_spent(
     )
 
 
-def run_view_from(row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]) -> RunView:
+def compute_budget_spent(
+    row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]
+) -> BudgetSpent:
+    counted_tool_calls = sum(
+        1
+        for event in events
+        if event.get("event_type") == "TOOL_DECISION"
+        and isinstance(event.get("payload"), Mapping)
+        and event["payload"].get("verdict") == "ALLOW"
+    )
+    counted_stages = sum(
+        1 for event in events if event.get("event_type") == "GATE_RESULT"
+    )
+    return _budget_spent_with_counts(row, counted_stages, counted_tool_calls)
+
+
+def _run_view(
+    row: Mapping[str, Any], spent: BudgetSpent
+) -> RunView:
     return RunView(
         id=row["id"],
         customerId=row["customer_id"],
@@ -206,9 +232,24 @@ def run_view_from(row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]) -
         revisionId=row["revision_id"],
         idempotencyKey=str(row["idempotency_key"]),
         budgetLimits=BudgetSpec.model_validate(row["budget"]),
-        budgetSpent=compute_budget_spent(row, events),
+        budgetSpent=spent,
         createdAt=row["created_at"],
         updatedAt=row["updated_at"],
+    )
+
+
+def run_view_from(row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]) -> RunView:
+    return _run_view(row, compute_budget_spent(row, events))
+
+
+def run_view_from_list_row(row: Mapping[str, Any]) -> RunView:
+    return _run_view(
+        row,
+        _budget_spent_with_counts(
+            row,
+            int(row.get("counted_stages", 0)),
+            int(row.get("counted_tool_calls", 0)),
+        ),
     )
 
 
@@ -348,11 +389,7 @@ def list_runs(
     require_tenant(identity, customer_id)
     require_role(identity, READ_ROLES, customer_id=customer_id)
     rows = fetch_run_rows(session, customer_id, limit=limit, offset=offset)
-    views: list[RunView] = []
-    for row in rows:
-        events = fetch_events(session, customer_id, row["id"])
-        views.append(run_view_from(row, events))
-    return views
+    return [run_view_from_list_row(row) for row in rows]
 
 
 def cancel_run(
@@ -456,5 +493,6 @@ __all__ = [
     "require_role",
     "require_tenant",
     "run_view_from",
+    "run_view_from_list_row",
     "timeline_for_run",
 ]

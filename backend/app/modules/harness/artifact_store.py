@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, ValidationError
 from app.modules.harness.contracts import (
     AdvanceArtifact,
+    HarnessAdvanceBlocked,
     HarnessArtifactForbidden,
     RunContext,
     assert_safe_value,
@@ -133,6 +134,12 @@ class ArtifactStore:
             if state == "42501":
                 raise HarnessArtifactForbidden(
                     customer_id=customer_id, run_id=run_id
+                ) from exc
+            if state == "23503":
+                raise HarnessAdvanceBlocked(
+                    "ARTIFACT_PIN_NOT_FOUND",
+                    customer_id=customer_id,
+                    run_id=run_id,
                 ) from exc
             if state == "23505":
                 raise ConflictError("Active artifact already exists for this stage") from exc
