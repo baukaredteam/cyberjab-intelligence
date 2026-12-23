@@ -1,7 +1,7 @@
-"""Human gate H1: REVIEWER-only decision bound to artifact digest and M10 card.
+"""Human gate H1: REVIEWER-only decision bound to artifact digest and hypothesis card.
 
-ACCEPT/REJECT delegate to the existing M10 ``decide_hunt_hypothesis`` service
-and its 0044 definers (CAS, feedback, audit, few-shot example); the harness
+ACCEPT/REJECT delegate to the existing ``decide_hunt_hypothesis`` service
+and its append-only CAS, feedback, audit and few-shot definers; the harness
 then mirrors the decision as an append-only H1 gate result, run events and the
 run-state CAS. REQUEST_CHANGES never touches ``hunting.*``: the hunting
 hypothesis stays PROPOSED with its revision unchanged, the reviewed card
@@ -323,7 +323,7 @@ def decide_h1(
             "HYPOTHESIS_MISMATCH", customer_id=customer_id, run_id=run_id
         )
 
-    # P2-2 (H-04): self-review helper runs before any write on the HTTP path.
+    # Self-review helper runs before any write on the HTTP path.
     author_id = cast(uuid.UUID | None, artifact.get("created_by"))
     if author_id is None:
         raise ForbiddenError("The card author is unknown; review is denied")

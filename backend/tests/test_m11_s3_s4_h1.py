@@ -1,11 +1,11 @@
-﻿"""M11 H-05: S3 HuntPlan, S4 QueryDraft, G3/G4 and the H1 human gate.
+﻿"""S3 HuntPlan, S4 QueryDraft, G3/G4 and the H1 human gate.
 
 Feasibility is computed only from the pinned approved inventory, and every AQL
 draft is statically checked only against the closed schema built from that
 same pinned inventory revision. A FAIL draft never enters a card; G4 allows a
 single rework and then parks the run as NO_GO. H1 is a REVIEWER-only decision
-(never the artifact author) wired to the existing M10 review service and its
-0044 definers for ACCEPT/REJECT, and to a bounded revision chain for
+(never the artifact author) wired to the review service and its append-only
+definers for ACCEPT/REJECT, and to a bounded revision chain for
 REQUEST_CHANGES. No code in this path calls a network provider or executes AQL.
 """
 
@@ -408,11 +408,6 @@ def _reject(cls: type[BaseException], **kwargs: Any) -> BaseException:
     except cls as exc:
         return exc
     raise AssertionError(f"{cls.__name__} did not fail")
-
-
-# ---------------------------------------------------------------------------
-# Pure planner, query builder, gates and H1 helpers
-# ---------------------------------------------------------------------------
 
 
 def test_planner_uses_pinned_inventory_for_go_conditional_and_no_go() -> None:
@@ -972,11 +967,6 @@ def test_s3_s4_modules_have_no_network_or_aql_execution_imports() -> None:
         lowered = source.lower()
         assert "requests.post" not in lowered and "requests.get" not in lowered
         assert "run_query(" not in lowered
-
-
-# ---------------------------------------------------------------------------
-# Database / HTTP vertical slice
-# ---------------------------------------------------------------------------
 
 
 def _alembic_upgrade() -> None:
@@ -2191,7 +2181,6 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
         }
         assert old_status[first_card["id"]] == "SUPERSEDED"
 
-        # Round 2: S2 -> S3 -> S4 create revised artifacts with parent links.
         s2 = _advance(client, analyst, body["run"], key="rework1-s2")
         assert s2.status_code == 200, s2.text
         s2_body = s2.json()
@@ -2274,7 +2263,6 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
         assert second_body["run"]["currentStage"] == "S2"
         assert second_body["hypothesisStatus"] == "PROPOSED"
 
-        # Round 3: advancing again reaches H1, but a third REQUEST_CHANGES is refused.
         r2 = _advance(client, analyst, second_body["run"], key="rework2-s2").json()
         assert r2["gateResult"]["outcome"] == "PASS"
         r3 = _advance(client, analyst, r2["run"], key="rework2-s3").json()

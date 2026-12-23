@@ -80,7 +80,7 @@ def h1_gate_details(
     review_audit_id: uuid.UUID | None = None,
     note: str | None = None,
 ) -> dict[str, Any]:
-    """Bounded gate details accepted by the 0045 append_gate_result definer."""
+    """Bounded gate details accepted by the append_gate_result definer."""
     return {
         "expectedArtifactDigest": artifact_digest,
         "expectedArtifactId": str(artifact_id),

@@ -5,7 +5,9 @@ relevance and digest claims are only checked for consistency, never trusted.
 G1 verifies every IntelBrief quote against the pinned report text and refuses
 integrity defects; G2 enforces the hypothesis rubric, alternatives, benign and
 disproof, verified evidence, Admiralty ceiling, dedup and the three-proposal
-limit. G3-G5 are typed skeletons; their evaluators are not implemented.
+limit. G3 checks HuntPlan feasibility against the pinned approved inventory;
+G4 statically checks QueryDraft safety against the closed field schema; G5 is
+a typed skeleton.
 """
 
 from __future__ import annotations
@@ -90,7 +92,7 @@ _MAX_PROPOSALS = 3
 
 
 class GateNotImplementedError(NotImplementedError):
-    """G3-G5 are typed skeletons; their evaluators are not implemented."""
+    """Typed gate whose evaluator is not implemented."""
 
 
 @dataclass(frozen=True)
@@ -716,7 +718,7 @@ def evaluate_gate(
     field_schema: ClosedFieldSchema | None = None,
     expected_story_ids: Sequence[str] | None = None,
 ) -> GateEvaluation:
-    """Dispatch a quality gate; G0-G4 are implemented, G5 lands with H-06."""
+    """Dispatch a quality gate; G0-G4 are implemented."""
     if gate == "G0":
         if (
             authoritative_outcome is None
