@@ -24,7 +24,11 @@ from app.core.errors import ConflictError
 from app.core.parsing import BoundedParseError, check_depth, load_bounded_yaml
 from app.modules.audit.service import record
 from app.modules.customers.approval_service import lock_revision_writes
-from app.modules.customers.models import Organization, ProfileRevision
+from app.modules.customers.models import (
+    Organization,
+    ProfileRevision,
+    validate_website,
+)
 
 NAMESPACE = uuid.UUID("6f1c6f8e-2d5a-4f5e-9c1e-1d2a3b4c5d6e")
 
@@ -179,7 +183,7 @@ def validate_profile(
 ) -> list[ProfileIssue]:
     """Blocking semantic issues; unknown keys are preserved and never block."""
     issues: list[ProfileIssue] = []
-    for field in ("company", "schema", "sector", "siem", "updated"):
+    for field in ("company", "schema", "sector", "siem", "website", "updated"):
         if field in timestamp_fields:
             issues.append(
                 ProfileIssue(
@@ -199,7 +203,7 @@ def validate_profile(
             )
         )
 
-    for field in ("schema", "sector", "siem", "updated"):
+    for field in ("schema", "sector", "siem", "website", "updated"):
         value = profile.get(field)
         if value is not None and not isinstance(value, str):
             issues.append(
@@ -210,7 +214,20 @@ def validate_profile(
                 )
             )
 
-    for field in ("geo", "platforms"):
+    website = profile.get("website")
+    if isinstance(website, str):
+        try:
+            validate_website(website)
+        except ValueError as exc:
+            issues.append(
+                ProfileIssue(
+                    field="website",
+                    code="PROFILE_WEBSITE_INVALID",
+                    message=f"profile.website is invalid: {exc}",
+                )
+            )
+
+    for field in ("geo", "platforms", "technologies"):
         value = profile.get(field)
         if value is None:
             continue

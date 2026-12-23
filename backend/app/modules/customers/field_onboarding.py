@@ -225,6 +225,15 @@ _USER_KV = re.compile(
 )
 _USER_JSON = re.compile(r'(?i)("(?:' + _USER_NAMES + r')"\s*:\s*)"[^"]*"')
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_DOMAIN_NAMES = r"domain|fqdn|hostname|host|computer|url|uri|dns|query"
+_DOMAIN_KV = re.compile(
+    r"(?i)\b(" + _DOMAIN_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
+)
+_DOMAIN_JSON = re.compile(r'(?i)("(?:' + _DOMAIN_NAMES + r')"\s*:\s*)"[^"]*"')
+_UUID = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
 
 _ADEF_TYPES: dict[FieldType, Literal["text", "number", "boolean", "timestamp", "enum"]] = {
     "ip": "text",
@@ -260,7 +269,9 @@ __all__ = [
     "DENIED_ACTION",
     "FIELD_TYPES",
     "HUMAN_ONLY_TOOLS",
+    "HUNT_ONBOARDING_PROFILE",
     "KNOWN_FORMATS",
+    "LEGACY_ONBOARDING_PROFILE",
     "MAX_UPLOAD_BYTES",
     "PROPOSED_ACTION",
     "REJECTED_ACTION",
@@ -272,6 +283,7 @@ __all__ = [
     "OnboardingDecisionOut",
     "OnboardingParseError",
     "OnboardingProposalRef",
+    "RedactionProfile",
     "RevisionProposalRequest",
     "SuggestedField",
     "SuggestionPreviewOut",
@@ -510,13 +522,39 @@ class UploadRow:
     payload: bytes
 
 
-def redact_text(
-    text: str, *, mask_ips: bool = False, mask_usernames: bool = False
-) -> str:
-    """Mask secrets always; IPs and usernames only when configured.
+@dataclass(frozen=True)
+class RedactionProfile:
+    """Identifier families one redaction pass masks; secrets are always masked."""
 
-    Secrets are removed before storage and before any port call. IP/username
-    masking is deliberately configurable because a hunt needs those values.
+    mask_ips: bool = False
+    mask_usernames: bool = False
+    mask_domains: bool = False
+    mask_uuids: bool = False
+
+
+# The legacy onboarding path keeps its historical defaults; hunt uploads mask identifiers.
+LEGACY_ONBOARDING_PROFILE = RedactionProfile()
+HUNT_ONBOARDING_PROFILE = RedactionProfile(
+    mask_ips=True,
+    mask_usernames=True,
+    mask_domains=True,
+    mask_uuids=True,
+)
+
+
+def redact_text(
+    text: str,
+    *,
+    mask_ips: bool = False,
+    mask_usernames: bool = False,
+    mask_domains: bool = False,
+    mask_uuids: bool = False,
+) -> str:
+    """Mask secrets always; identifiers only when configured.
+
+    Secrets are removed before storage and before any port call. Identifier
+    masking stays configurable so M7-B keeps its defaults while the M10 hunt
+    profile can mask IPs, usernames, domains and UUIDs before storage.
     """
     value = _SECRET_JSON.sub(r'\1"***"', text)
     value = _SECRET_KV.sub(r"\1=***", value)
@@ -526,6 +564,11 @@ def redact_text(
     if mask_usernames:
         value = _USER_JSON.sub(r'\1"***"', value)
         value = _USER_KV.sub(r"\1=***", value)
+    if mask_domains:
+        value = _DOMAIN_JSON.sub(r'\1"***"', value)
+        value = _DOMAIN_KV.sub(r"\1=***", value)
+    if mask_uuids:
+        value = _UUID.sub("***", value)
     return value
 
 
@@ -912,6 +955,7 @@ def store_upload(
     thread_id: uuid.UUID,
     message_id: uuid.UUID,
     body: UploadIn,
+    profile: RedactionProfile = LEGACY_ONBOARDING_PROFILE,
 ) -> UploadedFileOut:
     """Store one redacted, bounded file; one file per chat message."""
     _require_customer(identity, customer_id)
@@ -933,8 +977,14 @@ def store_upload(
         raise OnboardingParseError(
             "ENCODING", "the uploaded log must be UTF-8 text"
         ) from exc
-    # Secrets are masked before storage; IP/username masking is configurable.
-    redacted = redact_text(raw)
+    # Secrets are masked before storage; identifier masking follows the profile.
+    redacted = redact_text(
+        raw,
+        mask_ips=profile.mask_ips,
+        mask_usernames=profile.mask_usernames,
+        mask_domains=profile.mask_domains,
+        mask_uuids=profile.mask_uuids,
+    )
     try:
         assert_safe_content({"payload": redacted})
     except BoundedParseError as exc:

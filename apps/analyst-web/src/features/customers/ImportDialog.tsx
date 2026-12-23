@@ -12,6 +12,8 @@ export type ProfileFormValues = {
   readonly updated: string;
   readonly geo: string;
   readonly platforms: string;
+  readonly technologies: string;
+  readonly website: string;
 };
 
 export const EMPTY_FORM_VALUES: ProfileFormValues = {
@@ -21,6 +23,8 @@ export const EMPTY_FORM_VALUES: ProfileFormValues = {
   updated: "",
   geo: "",
   platforms: "",
+  technologies: "",
+  website: "",
 };
 
 function asText(value: unknown): string {
@@ -39,6 +43,8 @@ export function formValuesFromContent(content: Record<string, unknown> | undefin
     updated: asText(source.updated),
     geo: asText(source.geo),
     platforms: asText(source.platforms),
+    technologies: asText(source.technologies),
+    website: asText(source.website),
   };
 }
 
@@ -64,6 +70,8 @@ export function contentFromFormValues(
   content.updated = values.updated.trim() || null;
   content.geo = splitList(values.geo);
   content.platforms = splitList(values.platforms);
+  content.technologies = splitList(values.technologies);
+  content.website = values.website.trim() || null;
   if (content.schema === undefined || content.schema === null) {
     content.schema = "organization-context/v1";
   }
@@ -116,6 +124,8 @@ const FORM_FIELDS: readonly {
   { key: "updated", label: "Обновлено" },
   { key: "geo", label: "География", hint: "через запятую" },
   { key: "platforms", label: "Платформы", hint: "через запятую" },
+  { key: "technologies", label: "Технологии / вендоры", hint: "через запятую" },
+  { key: "website", label: "Сайт", hint: "https://…" },
 ];
 
 function commitLabel(mode: ImportMode): string {

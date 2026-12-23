@@ -33,6 +33,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.core.errors import (
     ConflictError,
     ForbiddenError,
@@ -40,6 +41,7 @@ from app.core.errors import (
     ValidationError,
 )
 from app.core.locking import lock_decision
+from app.core.policy import require_customer_access, require_role
 from app.integrations.model_port.cloud_model_adapter import (
     CloudHypothesisRequest,
     CloudModelAuditOut,
@@ -48,9 +50,21 @@ from app.integrations.model_port.cloud_model_adapter import (
     assert_outbound_safe,
 )
 from app.integrations.model_port.cloud_model_config import validate_api_key_ref
+from app.modules.agents.guardrails import ROLE_TOOLS, require_tool, validate_tool_allowlist
 from app.modules.agents.workers import BudgetLimits
 from app.modules.audit.service import record as record_audit
 from app.modules.customers.approval_service import approved_revision_id
+from app.modules.hunting.contracts import HuntHypothesisCard
+from app.modules.hunting.hunt_card_generator import (
+    CardRefused,
+    FewShotExample,
+    HuntReportRevision,
+    MetadataSource,
+    generate_hunt_card,
+    resolve_technique_id,
+)
+from app.modules.hunting.log_onboarding import HuntLogStructureOut
+from app.modules.hunting.relevance_gate import RelevanceGateOut
 
 PROPOSED_STATUS: Literal["PROPOSED"] = "PROPOSED"
 PROPOSED_ACTION = "AGENT_HYPOTHESIS_PROPOSED"
@@ -1346,17 +1360,448 @@ def _model_ref(model: HypothesisModelPort) -> str:
     return str(ref)[:120] if ref else DEFAULT_MODEL_REF
 
 
+HUNT_CARD_TOOL = "authorized_latest_report"
+HUNT_CARD_AGENT_ROLE = "hypothesis_generator"
+HUNT_CARD_ROLES = ("ANALYST", "REVIEWER", "CUSTOMER_STEWARD", "SECURITY_ADMIN")
+
+
+def authorize_hunt_card_generation(
+    identity: Identity,
+    customer_id: uuid.UUID,
+    *,
+    agent_role: str = HUNT_CARD_AGENT_ROLE,
+    agent_enabled: bool = True,
+    tool_allowlist: Sequence[str] = (HUNT_CARD_TOOL,),
+) -> None:
+    """Three layers of refusal before any report or model call (A-8)."""
+    require_customer_access(identity, customer_id)
+    require_role(identity, *HUNT_CARD_ROLES)
+    validate_tool_allowlist(tuple(tool_allowlist), agent_role)
+    require_tool(tool_allowlist, HUNT_CARD_TOOL)
+    role_tools = ROLE_TOOLS.get(agent_role)
+    if role_tools is None:
+        raise ForbiddenError("The role is not a known agent role")
+    require_tool(tuple(role_tools), HUNT_CARD_TOOL)
+    if not agent_enabled:
+        raise ForbiddenError("Agent is disabled")
+
+
+class SqlAuthorizedReportRevisionReader:
+    """Reads the latest authorized revision through the tenant-scoped definer."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def read_authorized_report(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        report_id: uuid.UUID,
+        expected_digest: str,
+    ) -> HuntReportRevision:
+        row = (
+            self.session.execute(
+                text(
+                    "SELECT report_id, report_revision_id, revision_no, title, "
+                    "summary, affected_platforms, applicability, sectors, "
+                    "geography, content_digest "
+                    "FROM intelligence.authorized_latest_report("
+                    "CAST(:report_id AS uuid), CAST(:ids AS uuid[]))"
+                ),
+                {"report_id": report_id, "ids": [str(customer_id)]},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise NotFoundError("Report not found")
+        digest = str(row["content_digest"])
+        if digest != expected_digest:
+            raise ConflictError("Stale report revision digest")
+        return HuntReportRevision(
+            report_id=cast(uuid.UUID, row["report_id"]),
+            report_revision_id=cast(uuid.UUID, row["report_revision_id"]),
+            revision_no=int(row["revision_no"]),
+            report_digest=digest,
+            title=str(row["title"]),
+            body=str(row["summary"]),
+            affected_platforms=tuple(
+                str(item)
+                for item in cast(Sequence[str], row["affected_platforms"] or ())
+            ),
+            applicability=str(row["applicability"]),
+            sectors=tuple(
+                str(item) for item in cast(Sequence[str], row["sectors"] or ())
+            ),
+            geography=tuple(
+                str(item) for item in cast(Sequence[str], row["geography"] or ())
+            ),
+        )
+
+
+class HuntFewShotReader(Protocol):
+    def for_sector_and_technique(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        sector: str,
+        technique_id: str,
+        limit: int = 3,
+    ) -> tuple[FewShotExample, ...]: ...
+
+
+class SqlHuntFewShotReader:
+    """Reads accepted feedback through the tenant-scoped 0044 projections."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def for_sector_and_technique(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        sector: str,
+        technique_id: str,
+        limit: int = 3,
+    ) -> tuple[FewShotExample, ...]:
+        wanted = sector.strip().casefold()
+        if not wanted or limit < 1:
+            return ()
+        hypotheses = (
+            self.session.execute(
+                text(
+                    "SELECT id FROM hunting.authorized_hunt_hypotheses("
+                    "CAST(:ids AS uuid[])) "
+                    "WHERE technique_id = :technique "
+                    "ORDER BY created_at DESC, id DESC"
+                ),
+                {"ids": [str(customer_id)], "technique": technique_id},
+            )
+            .mappings()
+            .all()
+        )
+        collected: list[tuple[datetime, str, FewShotExample]] = []
+        for hypothesis in hypotheses:
+            feedback_rows = (
+                self.session.execute(
+                    text(
+                        "SELECT kind, sector, technique_id, accepted_statement, "
+                        "created_at FROM hunting.authorized_hunt_hypothesis_feedback("
+                        "CAST(:ids AS uuid[]), CAST(:hypothesis AS uuid)) "
+                        "ORDER BY created_at DESC, id DESC"
+                    ),
+                    {
+                        "ids": [str(customer_id)],
+                        "hypothesis": hypothesis["id"],
+                    },
+                )
+                .mappings()
+                .all()
+            )
+            for feedback in feedback_rows:
+                if str(feedback["kind"]) not in ("ACCEPT", "EDIT"):
+                    continue
+                statement = feedback["accepted_statement"]
+                if not isinstance(statement, str) or not statement.strip():
+                    continue
+                if str(feedback["technique_id"]) != technique_id:
+                    continue
+                fb_sector = feedback["sector"]
+                if (
+                    not isinstance(fb_sector, str)
+                    or fb_sector.strip().casefold() != wanted
+                ):
+                    continue
+                collected.append(
+                    (
+                        cast(datetime, feedback["created_at"]),
+                        str(hypothesis["id"]),
+                        FewShotExample(
+                            sector=fb_sector,
+                            technique_id=technique_id,
+                            statement=" ".join(statement.split()),
+                        ),
+                    )
+                )
+        collected.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        selected: list[FewShotExample] = []
+        seen: set[str] = set()
+        for _, _, example in collected:
+            if example.statement in seen:
+                continue
+            seen.add(example.statement)
+            selected.append(example)
+            if len(selected) >= limit:
+                break
+        return tuple(selected)
+
+
+class HuntCardStore(Protocol):
+    def save(self, card: HuntHypothesisCard) -> HuntHypothesisCard: ...
+
+
+class InMemoryHuntCardStore:
+    """Test store with the same ``(customer, report, technique, digest)`` key."""
+
+    def __init__(self) -> None:
+        self.rows: dict[
+            tuple[uuid.UUID, uuid.UUID, str, str], HuntHypothesisCard
+        ] = {}
+
+    def save(self, card: HuntHypothesisCard) -> HuntHypothesisCard:
+        key = (
+            card.customerId,
+            card.reportId,
+            card.techniqueId,
+            card.contentDigest,
+        )
+        existing = self.rows.get(key)
+        if existing is not None:
+            return existing
+        self.rows[key] = card
+        return card
+
+
+def _json_object(value: object) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+class SqlHuntCardStore:
+    """Persists cards and evidence only through the 0044 definer functions."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def save(self, card: HuntHypothesisCard) -> HuntHypothesisCard:
+        returned = self.session.execute(
+            text(
+                "SELECT hunting.insert_hunt_hypothesis("
+                "CAST(:id AS uuid), CAST(:customer AS uuid), CAST(:report AS uuid), "
+                ":report_digest, :technique, :log_source, :statement, "
+                "CAST(:admiralty AS jsonb), CAST(:aql AS jsonb), :content_digest)"
+            ),
+            {
+                "id": card.id,
+                "customer": card.customerId,
+                "report": card.reportId,
+                "report_digest": card.reportDigest,
+                "technique": card.techniqueId,
+                "log_source": card.logSourceType,
+                "statement": card.statement,
+                "admiralty": json.dumps(card.admiralty.model_dump(mode="json")),
+                "aql": json.dumps(card.aqlDraft.model_dump(mode="json")),
+                "content_digest": card.contentDigest,
+            },
+        ).scalar_one()
+        hypothesis_id = (
+            returned
+            if isinstance(returned, uuid.UUID)
+            else uuid.UUID(str(returned))
+        )
+        existing_rows = (
+            self.session.execute(
+                text(
+                    "SELECT ordinal FROM "
+                    "hunting.authorized_hunt_hypothesis_evidence("
+                    "CAST(:ids AS uuid[]), CAST(:hypothesis AS uuid))"
+                ),
+                {"ids": [str(card.customerId)], "hypothesis": hypothesis_id},
+            )
+            .mappings()
+            .all()
+        )
+        existing_ordinals = {int(row["ordinal"]) for row in existing_rows}
+        for ordinal, quote in enumerate(card.evidence):
+            if ordinal in existing_ordinals:
+                continue
+            try:
+                with self.session.begin_nested():
+                    self.session.execute(
+                        text(
+                            "SELECT hunting.insert_hunt_hypothesis_evidence("
+                            "CAST(:id AS uuid), CAST(:customer AS uuid), "
+                            "CAST(:hypothesis AS uuid), :quote, "
+                            "CAST(:revision AS uuid), :ordinal, true)"
+                        ),
+                        {
+                            "id": uuid.uuid4(),
+                            "customer": card.customerId,
+                            "hypothesis": hypothesis_id,
+                            "quote": quote.quote,
+                            "revision": quote.reportRevisionId,
+                            "ordinal": ordinal,
+                        },
+                    )
+            except IntegrityError:
+                continue
+        return self.get(
+            customer_id=card.customerId, hypothesis_id=hypothesis_id
+        )
+
+    def get(
+        self, *, customer_id: uuid.UUID, hypothesis_id: uuid.UUID
+    ) -> HuntHypothesisCard:
+        row = (
+            self.session.execute(
+                text(
+                    "SELECT id, customer_id, report_id, report_digest, "
+                    "technique_id, log_source_type, statement, admiralty, aql, "
+                    "status, note, linked_customer_id, linked_asset, "
+                    "content_digest, created_at "
+                    "FROM hunting.authorized_hunt_hypothesis("
+                    "CAST(:hypothesis AS uuid), CAST(:ids AS uuid[]))"
+                ),
+                {"hypothesis": hypothesis_id, "ids": [str(customer_id)]},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise NotFoundError("Hunt hypothesis not found")
+        evidence_rows = (
+            self.session.execute(
+                text(
+                    "SELECT quote, report_revision_id, ordinal "
+                    "FROM hunting.authorized_hunt_hypothesis_evidence("
+                    "CAST(:ids AS uuid[]), CAST(:hypothesis AS uuid)) "
+                    "ORDER BY ordinal"
+                ),
+                {"ids": [str(customer_id)], "hypothesis": hypothesis_id},
+            )
+            .mappings()
+            .all()
+        )
+        report_digest = str(row["report_digest"])
+        return HuntHypothesisCard.model_validate(
+            {
+                "id": row["id"],
+                "customerId": row["customer_id"],
+                "reportId": row["report_id"],
+                "reportDigest": report_digest,
+                "techniqueId": str(row["technique_id"]),
+                "logSourceType": str(row["log_source_type"]),
+                "statement": str(row["statement"]),
+                "evidence": [
+                    {
+                        "quote": str(item["quote"]),
+                        "reportRevisionId": item["report_revision_id"],
+                        "reportDigest": report_digest,
+                        "verified": True,
+                    }
+                    for item in evidence_rows
+                ],
+                "admiralty": _json_object(row["admiralty"]),
+                "aqlDraft": _json_object(row["aql"]),
+                "status": str(row["status"]),
+                "note": row["note"],
+                "linkedCustomerId": row["linked_customer_id"],
+                "linkedAsset": _json_object(row["linked_asset"]),
+                "contentDigest": str(row["content_digest"]),
+                "createdAt": row["created_at"],
+            }
+        )
+
+
+def generate_hunt_card_for_report(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+    expected_report_digest: str,
+    gate: RelevanceGateOut,
+    log_structure: HuntLogStructureOut,
+    model: HypothesisModelPort,
+    sector: str,
+    technique_id: str | None = None,
+    agent_role: str = HUNT_CARD_AGENT_ROLE,
+    agent_enabled: bool = True,
+    definition_id: uuid.UUID | None = None,
+    tool_allowlist: Sequence[str] = (HUNT_CARD_TOOL,),
+    registry: MetadataSource | None = None,
+    store: HuntCardStore | None = None,
+    few_shot_reader: HuntFewShotReader | None = None,
+    budget: BudgetLimits | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> HuntHypothesisCard:
+    """Internal hunt-card usecase; no HTTP route and no ``from-feed`` shortcut."""
+    effective_enabled = agent_enabled
+    if definition_id is not None:
+        enabled_row = (
+            session.execute(
+                text(
+                    "SELECT enabled FROM agents.authorized_agent_enabled("
+                    "CAST(:ids AS uuid[])) "
+                    "WHERE definition_id = CAST(:definition_id AS uuid)"
+                ),
+                {"ids": [str(customer_id)], "definition_id": definition_id},
+            )
+            .mappings()
+            .first()
+        )
+        if enabled_row is not None:
+            effective_enabled = bool(enabled_row["enabled"])
+    authorize_hunt_card_generation(
+        identity,
+        customer_id,
+        agent_role=agent_role,
+        agent_enabled=effective_enabled,
+        tool_allowlist=tool_allowlist,
+    )
+    if gate.customerId != customer_id or gate.decision != "GENERATE":
+        raise CardRefused("the relevance gate did not approve generation")
+    if log_structure.customerId != customer_id:
+        raise CardRefused("the hunt log structure belongs to another customer")
+    if not log_structure.redactionConfirmed:
+        raise CardRefused("the hunt log redaction is not confirmed")
+
+    report = SqlAuthorizedReportRevisionReader(session).read_authorized_report(
+        customer_id=customer_id,
+        report_id=report_id,
+        expected_digest=expected_report_digest,
+    )
+    resolved_technique = resolve_technique_id(report, technique_id)
+    examples = (
+        few_shot_reader or SqlHuntFewShotReader(session)
+    ).for_sector_and_technique(
+        customer_id=customer_id,
+        sector=sector,
+        technique_id=resolved_technique,
+    )
+    card = generate_hunt_card(
+        report,
+        customer_id=customer_id,
+        gate=gate,
+        log_structure=log_structure,
+        registry=registry or SqlMetadataRegistry(session),
+        model=model,
+        sector=sector,
+        technique_id=resolved_technique,
+        few_shot=examples,
+        budget=budget,
+        clock=clock,
+    )
+    return (store or SqlHuntCardStore(session)).save(card)
+
+
 __all__ = [
     "ACCEPTED_ACTION",
     "DEFAULT_BUDGET",
     "DEFAULT_MODEL_REF",
     "DENIED_ACTION",
+    "HUNT_CARD_AGENT_ROLE",
+    "HUNT_CARD_ROLES",
+    "HUNT_CARD_TOOL",
     "LOG_SOURCE_TYPES",
     "OBJECT_TYPE",
     "PROPOSED_ACTION",
     "AuthorizedFeedItem",
     "AuthorizedFeedReader",
     "DecisionRecord",
+    "HuntCardStore",
+    "HuntFewShotReader",
     "HypothesisBridge",
     "HypothesisDecisionOut",
     "HypothesisDecisionRequest",
@@ -1364,17 +1809,23 @@ __all__ = [
     "HypothesisProposalOut",
     "HypothesisProposalRequest",
     "HypothesisStore",
+    "InMemoryHuntCardStore",
     "InMemoryHypothesisStore",
     "MetadataRegistry",
     "ReportContext",
     "ReportContextRef",
     "SqlAuthorizedFeedReader",
+    "SqlAuthorizedReportRevisionReader",
     "SqlCloudAuditSink",
+    "SqlHuntCardStore",
+    "SqlHuntFewShotReader",
     "SqlHypothesisStore",
     "SqlMetadataRegistry",
     "SqlTenantReportReader",
     "StoredProposal",
     "TenantReportReader",
+    "authorize_hunt_card_generation",
     "extract_technique_ids",
+    "generate_hunt_card_for_report",
     "proposal_context_ref",
 ]

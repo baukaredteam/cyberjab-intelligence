@@ -22,7 +22,7 @@ function renderShell(entry = "/intelligence"): string {
 describe("App shell", () => {
   it("shows the reference navigation and marks the single non-M7 item", () => {
     const html = renderShell();
-    expect(NAV_ITEMS).toHaveLength(11);
+    expect(NAV_ITEMS).toHaveLength(13);
     for (const item of NAV_ITEMS) {
       expect(html).toContain(item.label);
     }
@@ -34,16 +34,20 @@ describe("App shell", () => {
     expect(html).toContain('data-testid="auth-switch-analyst"');
     expect(html).toContain('data-testid="auth-switch-reviewer"');
     expect(html).toContain('data-testid="auth-switch-limited"');
+    expect(html).toContain('data-testid="auth-switch-steward"');
     expect(html).toContain('data-testid="org-selector"');
   });
 
   it.each([
     ["/feed", "feed-triage-panel"],
     ["/onboarding", "field-onboarding-panel"],
+    ["/onboarding", "hunt-log-onboarding"],
     ["/agents", "agent-studio-panel"],
     ["/agents-registry", "agents-page"],
     ["/sessions", "sessions-page"],
-  ])("mounts the M7 route %s", (entry, testId) => {
+    ["/hunt-hypotheses", "hunt-hypothesis-page"],
+    ["/hunt-reviews", "hunt-review-queue-page"],
+  ])("mounts the route %s", (entry, testId) => {
     expect(renderShell(entry)).toContain(`data-testid="${testId}"`);
   });
 });

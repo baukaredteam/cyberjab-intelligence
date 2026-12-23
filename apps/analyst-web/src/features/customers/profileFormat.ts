@@ -5,6 +5,8 @@ export const KNOWN_PROFILE_KEYS: ReadonlySet<string> = new Set([
   "sector",
   "geo",
   "platforms",
+  "technologies",
+  "website",
   "siem",
 ]);
 

@@ -3204,6 +3204,36 @@
         "title": "FeedbackOut",
         "type": "object"
       },
+      "FewShotExample": {
+        "additionalProperties": false,
+        "description": "Public feedback contract: one accepted precedent per (sector, technique).",
+        "properties": {
+          "sector": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Sector",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "techniqueId": {
+            "pattern": "^T[0-9]{4}([.][0-9]{3})?$",
+            "title": "Techniqueid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sector",
+          "techniqueId",
+          "statement"
+        ],
+        "title": "FewShotExample",
+        "type": "object"
+      },
       "FieldCatalogEntryOut": {
         "additionalProperties": false,
         "properties": {
@@ -3514,6 +3544,1060 @@
           "actor_email"
         ],
         "title": "HistoryEntry",
+        "type": "object"
+      },
+      "HuntAdmiralty": {
+        "additionalProperties": false,
+        "description": "Two independent Admiralty codes plus a bounded confidence label.",
+        "properties": {
+          "confidence": {
+            "enum": [
+              "LOW",
+              "MODERATE",
+              "HIGH"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "informationCredibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Informationcredibility"
+          },
+          "sourceReliability": {
+            "anyOf": [
+              {
+                "enum": [
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "E",
+                  "F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcereliability"
+          }
+        },
+        "required": [
+          "sourceReliability",
+          "informationCredibility",
+          "confidence"
+        ],
+        "title": "HuntAdmiralty",
+        "type": "object"
+      },
+      "HuntAqlDraft": {
+        "additionalProperties": false,
+        "description": "Draft AQL query, sorted mapping rows and static-check result.",
+        "properties": {
+          "mapping": {
+            "items": {
+              "$ref": "#/components/schemas/HuntFieldMapping"
+            },
+            "maxItems": 200,
+            "title": "Mapping",
+            "type": "array"
+          },
+          "note": {
+            "maxLength": 4000,
+            "title": "Note",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "staticCheck": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ],
+            "title": "Staticcheck",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "staticCheck",
+          "note"
+        ],
+        "title": "HuntAqlDraft",
+        "type": "object"
+      },
+      "HuntDecisionRequest": {
+        "additionalProperties": false,
+        "description": "Strict human decision; only the four contract keys are accepted.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expectedRevisionId": {
+            "format": "uuid",
+            "title": "Expectedrevisionid",
+            "type": "string"
+          },
+          "linkedAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HuntLinkedAsset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkedCustomerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedcustomerid"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "expectedRevisionId",
+          "decision"
+        ],
+        "title": "HuntDecisionRequest",
+        "type": "object"
+      },
+      "HuntEvidenceQuote": {
+        "additionalProperties": false,
+        "description": "One verbatim report quote; unverified quotes are unrepresentable.",
+        "properties": {
+          "quote": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Quote",
+            "type": "string"
+          },
+          "reportDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reportdigest",
+            "type": "string"
+          },
+          "reportRevisionId": {
+            "format": "uuid",
+            "title": "Reportrevisionid",
+            "type": "string"
+          },
+          "verified": {
+            "const": true,
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "quote",
+          "reportRevisionId",
+          "reportDigest",
+          "verified"
+        ],
+        "title": "HuntEvidenceQuote",
+        "type": "object"
+      },
+      "HuntFieldMapping": {
+        "additionalProperties": false,
+        "description": "One Sigma-to-QRadar field mapping with its provenance.",
+        "properties": {
+          "qradarField": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Qradarfield",
+            "type": "string"
+          },
+          "sigmaField": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Sigmafield",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "DETERMINISTIC",
+              "LLM_PROPOSED"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sigmaField",
+          "qradarField",
+          "source"
+        ],
+        "title": "HuntFieldMapping",
+        "type": "object"
+      },
+      "HuntFieldOut": {
+        "additionalProperties": false,
+        "description": "One hunt-visible field: only the name, type, masked example and PII mark.",
+        "properties": {
+          "examples": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Examples",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,119}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "pii": {
+            "default": false,
+            "title": "Pii",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "ip",
+              "int",
+              "long",
+              "keyword",
+              "text",
+              "boolean",
+              "timestamp",
+              "enum"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "HuntFieldOut",
+        "type": "object"
+      },
+      "HuntGenerateRequest": {
+        "additionalProperties": false,
+        "description": "Strict input for one card generation; clients cannot inject queries.",
+        "properties": {
+          "agentDefinitionId": {
+            "format": "uuid",
+            "title": "Agentdefinitionid",
+            "type": "string"
+          },
+          "expectedReportDigest": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedreportdigest"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "techniqueId": {
+            "anyOf": [
+              {
+                "pattern": "^T[0-9]{4}([.][0-9]{3})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Techniqueid"
+          },
+          "uploadId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploadid"
+          }
+        },
+        "required": [
+          "reportId",
+          "agentDefinitionId"
+        ],
+        "title": "HuntGenerateRequest",
+        "type": "object"
+      },
+      "HuntHypothesisCard": {
+        "additionalProperties": false,
+        "description": "The full review card returned for one hunt hypothesis.",
+        "properties": {
+          "admiralty": {
+            "$ref": "#/components/schemas/HuntAdmiralty"
+          },
+          "aqlDraft": {
+            "$ref": "#/components/schemas/HuntAqlDraft"
+          },
+          "contentDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Contentdigest",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/HuntEvidenceQuote"
+            },
+            "minItems": 1,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "linkedAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HuntLinkedAsset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkedCustomerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedcustomerid"
+          },
+          "logSourceType": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Logsourcetype",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reportDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reportdigest",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "IN_REVIEW",
+              "ACCEPTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "techniqueId": {
+            "pattern": "^T[0-9]{4}([.][0-9]{3})?$",
+            "title": "Techniqueid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "reportId",
+          "reportDigest",
+          "techniqueId",
+          "logSourceType",
+          "statement",
+          "evidence",
+          "admiralty",
+          "aqlDraft",
+          "status",
+          "contentDigest",
+          "createdAt"
+        ],
+        "title": "HuntHypothesisCard",
+        "type": "object"
+      },
+      "HuntHypothesisView": {
+        "additionalProperties": false,
+        "description": "Queue/detail projection: the frozen card plus its CAS revision token.\n\n``HuntHypothesisCard`` itself stays unchanged (no extra keys); the UI needs\nthe current ``revision_id`` to echo it as ``expectedRevisionId`` on a\ndecision, so the published queue/detail endpoints return this superset.",
+        "properties": {
+          "admiralty": {
+            "$ref": "#/components/schemas/HuntAdmiralty"
+          },
+          "aqlDraft": {
+            "$ref": "#/components/schemas/HuntAqlDraft"
+          },
+          "contentDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Contentdigest",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/HuntEvidenceQuote"
+            },
+            "minItems": 1,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "linkedAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HuntLinkedAsset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkedCustomerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedcustomerid"
+          },
+          "logSourceType": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Logsourcetype",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reportDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reportdigest",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "revisionId": {
+            "format": "uuid",
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "IN_REVIEW",
+              "ACCEPTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "techniqueId": {
+            "pattern": "^T[0-9]{4}([.][0-9]{3})?$",
+            "title": "Techniqueid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "reportId",
+          "reportDigest",
+          "techniqueId",
+          "logSourceType",
+          "statement",
+          "evidence",
+          "admiralty",
+          "aqlDraft",
+          "status",
+          "contentDigest",
+          "createdAt",
+          "revisionId"
+        ],
+        "title": "HuntHypothesisView",
+        "type": "object"
+      },
+      "HuntLinkedAsset": {
+        "additionalProperties": false,
+        "description": "Inventory asset an analyst attached to an accepted hypothesis.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "scope"
+        ],
+        "title": "HuntLinkedAsset",
+        "type": "object"
+      },
+      "HuntLogStructureOut": {
+        "additionalProperties": false,
+        "description": "The only AI-visible / client-visible view of a hunt log upload.",
+        "properties": {
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "detectedFormat": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Detectedformat",
+            "type": "string"
+          },
+          "eventNames": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Eventnames",
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/HuntFieldOut"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "logSourceType": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Logsourcetype",
+            "type": "string"
+          },
+          "product": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Product",
+            "type": "string"
+          },
+          "redactionConfirmed": {
+            "title": "Redactionconfirmed",
+            "type": "boolean"
+          },
+          "sourceCategory": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Sourcecategory",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Sourcedigest",
+            "type": "string"
+          },
+          "status": {
+            "default": "PROPOSED",
+            "enum": [
+              "PROPOSED",
+              "ACCEPTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "title": "Threadid",
+            "type": "string"
+          },
+          "uploadId": {
+            "format": "uuid",
+            "title": "Uploadid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId",
+          "threadId",
+          "customerId",
+          "logSourceType",
+          "sourceCategory",
+          "product",
+          "detectedFormat",
+          "fields",
+          "sourceDigest",
+          "redactionConfirmed"
+        ],
+        "title": "HuntLogStructureOut",
+        "type": "object"
+      },
+      "HuntLogUploadIn": {
+        "additionalProperties": false,
+        "description": "M7-B UploadIn plus the log source type the analyst selected.",
+        "properties": {
+          "contentBase64": {
+            "maxLength": 2000000,
+            "minLength": 1,
+            "title": "Contentbase64",
+            "type": "string"
+          },
+          "contentType": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Contenttype",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "logSourceType": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Logsourcetype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "contentType",
+          "contentBase64",
+          "logSourceType"
+        ],
+        "title": "HuntLogUploadIn",
+        "type": "object"
+      },
+      "HuntPreviewEntry": {
+        "additionalProperties": false,
+        "description": "One field diff: all four attributes are compared explicitly.",
+        "properties": {
+          "after": {
+            "additionalProperties": true,
+            "title": "After",
+            "type": "object"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "changes": {
+            "items": {
+              "enum": [
+                "type",
+                "examples",
+                "aliases",
+                "pii"
+              ],
+              "type": "string"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "added",
+              "changed",
+              "unchanged"
+            ],
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "op",
+          "before",
+          "after"
+        ],
+        "title": "HuntPreviewEntry",
+        "type": "object"
+      },
+      "HuntReviewOut": {
+        "additionalProperties": false,
+        "description": "Decision result: updated card, audit/feedback ids and few-shot example.",
+        "properties": {
+          "auditId": {
+            "format": "uuid",
+            "title": "Auditid",
+            "type": "string"
+          },
+          "card": {
+            "$ref": "#/components/schemas/HuntHypothesisCard"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "title": "Decidedat",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "feedbackId": {
+            "format": "uuid",
+            "title": "Feedbackid",
+            "type": "string"
+          },
+          "fewShotExample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FewShotExample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hypothesisId": {
+            "format": "uuid",
+            "title": "Hypothesisid",
+            "type": "string"
+          },
+          "reviewerId": {
+            "format": "uuid",
+            "title": "Reviewerid",
+            "type": "string"
+          },
+          "revisionId": {
+            "format": "uuid",
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ACCEPTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesisId",
+          "status",
+          "decision",
+          "reviewerId",
+          "auditId",
+          "feedbackId",
+          "revisionId",
+          "card",
+          "decidedAt"
+        ],
+        "title": "HuntReviewOut",
+        "type": "object"
+      },
+      "HuntSuggestionOut": {
+        "additionalProperties": false,
+        "description": "A field suggestion whose status follows the human decision.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedField"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "logSourceType": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Logsourcetype",
+            "type": "string"
+          },
+          "product": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Product",
+            "type": "string"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "reviewerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewerid"
+          },
+          "sourceCategory": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Sourcecategory",
+            "type": "string"
+          },
+          "sourceDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Sourcedigest",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "ACCEPTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uploadId": {
+            "format": "uuid",
+            "title": "Uploadid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "uploadId",
+          "logSourceType",
+          "sourceCategory",
+          "product",
+          "fields",
+          "status",
+          "sourceDigest",
+          "createdAt"
+        ],
+        "title": "HuntSuggestionOut",
+        "type": "object"
+      },
+      "HuntSuggestionPreviewOut": {
+        "additionalProperties": false,
+        "description": "Preview a reviewer reads before accepting a hunt field suggestion.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/HuntPreviewEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "inventoryRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventoryrevisionid"
+          },
+          "inventoryRevisionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventoryrevisionno"
+          },
+          "sourceDigest": {
+            "title": "Sourcedigest",
+            "type": "string"
+          },
+          "suggestionId": {
+            "format": "uuid",
+            "title": "Suggestionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "suggestionId",
+          "sourceDigest",
+          "entries"
+        ],
+        "title": "HuntSuggestionPreviewOut",
         "type": "object"
       },
       "HypothesisBrief": {
@@ -6226,6 +7310,36 @@
           "expected_revision"
         ],
         "title": "ReassessRequest",
+        "type": "object"
+      },
+      "RedactionConfirmIn": {
+        "additionalProperties": false,
+        "description": "A reviewer's confirmation bound to the exact redacted source digest.",
+        "properties": {
+          "expectedSourceDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expectedsourcedigest",
+            "type": "string"
+          },
+          "rationale": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "reviewerId": {
+            "format": "uuid",
+            "title": "Reviewerid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewerId",
+          "expectedSourceDigest"
+        ],
+        "title": "RedactionConfirmIn",
         "type": "object"
       },
       "ReportContextRef": {
@@ -14006,6 +15120,1284 @@
         "tags": [
           "analyst",
           "customers"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/generate": {
+      "post": {
+        "operationId": "generate_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HuntGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntHypothesisView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Generate Hunt Hypothesis Route",
+        "tags": [
+          "analyst",
+          "hunt-generation"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/queue": {
+      "get": {
+        "operationId": "list_hunt_queue_api_analyst_v1_customers__customer_id__hunting_hypotheses_queue_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HuntHypothesisView"
+                  },
+                  "title": "Response List Hunt Queue Api Analyst V1 Customers  Customer Id  Hunting Hypotheses Queue Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Hunt Queue",
+        "tags": [
+          "analyst",
+          "hunt-review"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}": {
+      "get": {
+        "operationId": "read_hunt_hypothesis_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "hypothesis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hypothesis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntHypothesisView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read Hunt Hypothesis",
+        "tags": [
+          "analyst",
+          "hunt-review"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}/decisions": {
+      "post": {
+        "operationId": "decide_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "hypothesis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hypothesis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HuntDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide Hunt Hypothesis Route",
+        "tags": [
+          "analyst",
+          "hunt-review"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}": {
+      "get": {
+        "operationId": "get_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntSuggestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Hunt Suggestion",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/decisions": {
+      "post": {
+        "operationId": "decide_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide Hunt Suggestion",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/preview": {
+      "get": {
+        "operationId": "preview_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntSuggestionPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview Hunt Suggestion",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads": {
+      "post": {
+        "operationId": "upload_hunt_log_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HuntLogUploadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntLogStructureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Upload Hunt Log",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/proposals": {
+      "post": {
+        "operationId": "propose_hunt_fields_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__proposals_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntSuggestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Propose Hunt Fields",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/redaction-confirmations": {
+      "post": {
+        "operationId": "confirm_hunt_redaction_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__redaction_confirmations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactionConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntLogStructureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Confirm Hunt Redaction",
+        "tags": [
+          "analyst",
+          "onboarding"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/structure": {
+      "get": {
+        "operationId": "get_hunt_structure_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__structure_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HuntLogStructureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Hunt Structure",
+        "tags": [
+          "analyst",
+          "onboarding"
         ]
       }
     },

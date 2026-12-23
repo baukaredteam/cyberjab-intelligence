@@ -25,6 +25,8 @@ const KNOWN_FIELDS: readonly { readonly key: string; readonly label: string }[] 
   { key: "sector", label: "Отрасль" },
   { key: "geo", label: "География" },
   { key: "platforms", label: "Платформы" },
+  { key: "technologies", label: "Технологии / вендоры" },
+  { key: "website", label: "Сайт" },
   { key: "siem", label: "SIEM" },
   { key: "updated", label: "Обновлено" },
 ];

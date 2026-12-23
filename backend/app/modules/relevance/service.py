@@ -3,16 +3,188 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal, cast
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_correlation_id
+from app.modules.audit.models import AuditEvent
 from app.modules.customers.importing import canonical_digest
 from app.modules.customers.models import Organization, ProfileRevision
+from app.modules.hunting.relevance_gate import (
+    RelevanceGateOut,
+    gate_evaluate,
+    profile_platforms,
+)
 from app.modules.intelligence.models import Report, ReportRevision
-from app.modules.relevance.engine import RelevanceInput, evaluate
+from app.modules.relevance.engine import (
+    RULE_VERSION,
+    RelevanceInput,
+    RelevanceResult,
+)
 from app.modules.relevance.models import Match, MatchReason, MatchRevision
+
+GATE_SKIP_ACTION = "RELEVANCE_GATE_SKIP"
+GATE_OBJECT_TYPE = "relevance_gate"
+Applicability = Literal["partial", "exhaustive"]
+
+
+def relevance_input_for_profile(
+    profile_content: Mapping[str, Any],
+    *,
+    platforms: Sequence[str],
+    applicability: Applicability,
+    sectors: Sequence[str] = (),
+    geography: Sequence[str] = (),
+    context_complete: bool = True,
+    inventory_approved: bool = False,
+    rule_version: str = RULE_VERSION,
+) -> RelevanceInput:
+    """Map declared profile content onto the deterministic engine input."""
+    raw_geo = profile_content.get("geo")
+    org_geo: tuple[str, ...] = ()
+    if isinstance(raw_geo, Sequence) and not isinstance(raw_geo, (str, bytes)):
+        org_geo = tuple(item for item in raw_geo if isinstance(item, str))
+    raw_sector = profile_content.get("sector")
+    org_sector = raw_sector if isinstance(raw_sector, str) else None
+    return RelevanceInput(
+        platforms=tuple(platforms),
+        applicability=applicability,
+        sectors=tuple(sectors),
+        geography=tuple(geography),
+        org_platforms=profile_platforms(profile_content),
+        org_sector=org_sector,
+        org_geo=org_geo,
+        context_complete=context_complete,
+        inventory_approved=inventory_approved,
+        rule_version=rule_version,
+    )
+
+
+def _normalized_terms(values: Sequence[str]) -> list[str]:
+    return sorted({value.strip().lower() for value in values if value.strip()})
+
+
+def _gate_digest(
+    out: RelevanceGateOut,
+    *,
+    customer_id: uuid.UUID,
+    report_revision_id: uuid.UUID,
+    data: RelevanceInput,
+) -> str:
+    return canonical_digest(
+        {
+            "customer_id": str(customer_id),
+            "report_revision_id": str(report_revision_id),
+            "platforms": _normalized_terms(data.platforms),
+            "applicability": data.applicability,
+            "sectors": _normalized_terms(data.sectors),
+            "geography": _normalized_terms(data.geography),
+            "org_platforms": _normalized_terms(data.org_platforms),
+            "org_sector": (data.org_sector or "").strip().lower(),
+            "org_geo": _normalized_terms(data.org_geo),
+            "rule_version": out.ruleVersion,
+            "outcome": out.outcome,
+            "factors": [factor.model_dump() for factor in out.factors],
+        },
+        allow_nan=False,
+    )
+
+
+def _audit_skip(
+    session: Session,
+    *,
+    out: RelevanceGateOut,
+    customer_id: uuid.UUID,
+    report_revision_id: uuid.UUID,
+    data: RelevanceInput,
+    actor_id: uuid.UUID | None,
+) -> None:
+    """Append one idempotent SKIP audit event for a NO_MATCH decision."""
+    digest = _gate_digest(
+        out,
+        customer_id=customer_id,
+        report_revision_id=report_revision_id,
+        data=data,
+    )
+    exists = session.execute(
+        text(
+            "SELECT 1 FROM governance.audit_events "
+            "WHERE customer_id = :customer AND action = :action "
+            "AND object_id = :object_id "
+            "AND payload ->> 'gateDigest' = :digest LIMIT 1"
+        ),
+        {
+            "customer": customer_id,
+            "action": GATE_SKIP_ACTION,
+            "object_id": report_revision_id,
+            "digest": digest,
+        },
+    ).scalar_one_or_none()
+    if exists is not None:
+        return
+    session.add(
+        AuditEvent(
+            id=uuid.uuid4(),
+            actor_id=actor_id,
+            action=GATE_SKIP_ACTION,
+            object_type=GATE_OBJECT_TYPE,
+            object_id=report_revision_id,
+            customer_id=customer_id,
+            correlation_id=get_correlation_id() or "-",
+            payload={
+                "outcome": out.outcome,
+                "decision": out.decision,
+                "ruleVersion": out.ruleVersion,
+                "reportRevisionId": str(report_revision_id),
+                "gateDigest": digest,
+                "factors": [factor.model_dump() for factor in out.factors],
+            },
+        )
+    )
+    session.flush()
+
+
+def gate_report(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    profile_content: Mapping[str, Any],
+    report_revision_id: uuid.UUID,
+    platforms: Sequence[str],
+    applicability: Applicability,
+    sectors: Sequence[str] = (),
+    geography: Sequence[str] = (),
+    context_complete: bool = True,
+    inventory_approved: bool = False,
+    rule_version: str = RULE_VERSION,
+    actor_id: uuid.UUID | None = None,
+    audit_skip: bool = True,
+) -> RelevanceGateOut:
+    """Gate one report for one customer; a NO_MATCH decision writes an audit row."""
+    data = relevance_input_for_profile(
+        profile_content,
+        platforms=platforms,
+        applicability=applicability,
+        sectors=sectors,
+        geography=geography,
+        context_complete=context_complete,
+        inventory_approved=inventory_approved,
+        rule_version=rule_version,
+    )
+    out, _ = gate_evaluate(customer_id, data)
+    if audit_skip and out.decision == "SKIP":
+        _audit_skip(
+            session,
+            out=out,
+            customer_id=customer_id,
+            report_revision_id=report_revision_id,
+            data=data,
+            actor_id=actor_id,
+        )
+    return out
 
 
 def _latest_profile(session: Session, customer_id: uuid.UUID) -> ProfileRevision:
@@ -62,16 +234,25 @@ def recompute_all(session: Session) -> int:
         declared = profile.content
         for report in reports:
             revision = _latest_report(session, report.id)
-            data = RelevanceInput(
+            data = relevance_input_for_profile(
+                declared,
                 platforms=tuple(revision.affected_platforms),
-                applicability=revision.applicability,  # type: ignore[arg-type]
+                applicability=cast(Applicability, revision.applicability),
                 sectors=tuple(revision.sectors),
                 geography=tuple(revision.geography),
-                org_platforms=tuple(declared.get("platforms") or []),
-                org_sector=declared.get("sector"),
-                org_geo=tuple(declared.get("geo") or []),
+                rule_version="relevance-v1",
             )
-            result = evaluate(data)
+            gate_out, result = gate_evaluate(organization.id, data)
+            if result is None:
+                result = RelevanceResult(
+                    outcome="UNKNOWN",
+                    factors=(),
+                    rationale=(
+                        "Approved profile, PIR and inventory revisions are required; "
+                        "missing context stays UNKNOWN rather than NO_MATCH."
+                    ),
+                    rule_version=gate_out.ruleVersion,
+                )
             digest = canonical_digest(
                 {**_revision_payload(revision, profile), "outcome": result.outcome,
                  "factors": [f.__dict__ for f in result.factors]}
