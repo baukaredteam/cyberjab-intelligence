@@ -36,6 +36,7 @@ from app.modules.hunting.contracts import HuntAqlDraft, HuntFieldMapping
 from app.modules.hunting.hunt_card_generator import (
     CardRefused,
     HuntReportRevision,
+    build_transpiled_aql_draft,
     generate_hunt_card,
 )
 from app.modules.hunting.log_onboarding import HuntFieldOut, HuntLogStructureOut
@@ -987,3 +988,99 @@ def test_http_card_generation_refuses_failing_aql_before_any_model_call() -> Non
         )
     assert legacy_card.aqlDraft.staticCheck == "FAIL"
     assert spy.attempts == 1
+
+
+AMBIGUOUS_SIGMA = (
+    "title: Ambiguous field\n"
+    "detection:\n"
+    "  selection:\n"
+    "    NewProcessName|contains: powershell\n"
+    "  condition: selection\n"
+)
+
+
+def test_http_mapping_path_is_explicitly_deterministic_only() -> None:
+    structure = _structure(("ProcessName", "Image"))
+    with socket_guard():
+        draft = build_transpiled_aql_draft(
+            log_structure=structure,
+            attachments=ReportQueryAttachment(sigma=(AMBIGUOUS_SIGMA,)),
+        )
+    assert draft.staticCheck == "FAIL"
+    assert draft.mapping == [
+        HuntFieldMapping(
+            sigmaField="NewProcessName",
+            qradarField="NewProcessName",
+            source="DETERMINISTIC",
+        )
+    ]
+    assert "deterministic fallback" in draft.note
+    assert "LLM_PROPOSED" not in draft.note
+    assert "No query was executed" in draft.note
+    with socket_guard(), pytest.raises(CardRefused):
+        build_transpiled_aql_draft(
+            log_structure=structure,
+            attachments=ReportQueryAttachment(sigma=(AMBIGUOUS_SIGMA,)),
+            allow_llm_mapping=True,
+        )
+
+
+def test_http_card_generation_never_asks_a_model_to_map_ambiguous_fields() -> None:
+    body = "The loader executes PowerShell via technique T1059.001 on Windows hosts."
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    report = HuntReportRevision(
+        report_id=uuid.uuid4(),
+        report_revision_id=uuid.uuid4(),
+        revision_no=1,
+        report_digest=digest,
+        title="Synthetic ambiguous-mapping report",
+        body=body,
+        affected_platforms=("windows",),
+        applicability="exhaustive",
+        sectors=("aviation",),
+        geography=("Kazakhstan",),
+    )
+    gate = RelevanceGateOut(
+        customerId=CUSTOMER_A,
+        outcome="MATCH",
+        factors=[],
+        ruleVersion="relevance-v1",
+        decision="GENERATE",
+    )
+    structure = _structure(("ProcessName", "Image"))
+    attachments = ReportQueryAttachment(sigma=(AMBIGUOUS_SIGMA,))
+    spy = _spy("ProcessName")
+    with socket_guard(), pytest.raises(CardRefused):
+        generate_hunt_card(
+            report,
+            customer_id=CUSTOMER_A,
+            gate=gate,
+            log_structure=structure,
+            registry=_HttpRegistry(),
+            model=_cloud_model(spy),
+            sector="aviation",
+            attachments=attachments,
+            require_passing_aql=True,
+        )
+    assert spy.attempts == 0
+    assert spy.resolves == 0
+
+    with socket_guard():
+        card = generate_hunt_card(
+            report,
+            customer_id=CUSTOMER_A,
+            gate=gate,
+            log_structure=structure,
+            registry=_HttpRegistry(),
+            model=_cloud_model(spy),
+            sector="aviation",
+            attachments=attachments,
+        )
+    assert card.aqlDraft.staticCheck == "FAIL"
+    assert [row.source for row in card.aqlDraft.mapping] == ["DETERMINISTIC"]
+    assert "LLM_PROPOSED" not in card.aqlDraft.note
+    assert spy.attempts == 1
+    assert set(spy.captured[0].body) == set(CLOUD_REQUEST_KEYS)
+    assert "NewProcessName" not in spy.sent_text()
+    assert "ProcessName" not in spy.captured[0].body["fieldNames"]
+    assert detect_forbidden(spy.sent_text()) == {}

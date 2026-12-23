@@ -308,6 +308,10 @@ def generate_hunt_hypothesis(
     if not log_structure.redactionConfirmed:
         raise CardRefused("the hunt log redaction is not confirmed")
 
+    # P3-04 (M-5, decision b): attachments are mapped deterministically only.
+    # No MappingContext or mapping model is built here; ambiguous fields fall
+    # back to the deterministic name and fail the static check (422 via
+    # require_passing_aql), with zero extra outbound fields or sockets.
     attachments = read_report_attachments(
         session, customer_id=customer_id, report_id=request.reportId
     )

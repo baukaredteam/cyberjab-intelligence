@@ -1352,6 +1352,99 @@ def test_http_generation_uses_each_analysts_own_key_and_fails_closed_without_one
 
 
 @db
+def test_http_ambiguous_mapping_uses_no_llm_and_returns_422(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _RefSpy(
+        response={
+            "text": "ProcessName",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    ambiguous_sigma = (
+        "title: Ambiguous mapping\n"
+        "detection:\n"
+        "  selection:\n"
+        "    NewProcessName|contains: powershell\n"
+        "  condition: selection\n"
+    )
+    with seeded.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO intel.feed_items "
+                "(id, customer_id, scope_key, source_id, external_id, content_digest, "
+                "raw, tlp, report_id) VALUES "
+                "(:id, :customer, :scope, :source, 'm10-08-demo-ambiguous', :digest, "
+                "CAST(:raw AS jsonb), 'CLEAR', :report)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": CUSTOMER_A,
+                "scope": f"customer:{CUSTOMER_A}",
+                "source": FEED_SOURCE,
+                "digest": DIGEST_B,
+                "raw": json.dumps(
+                    {
+                        "title": "Synthetic ambiguous-mapping report B",
+                        "summary": REPORT_BODY_B,
+                        "sigma": [ambiguous_sigma],
+                    }
+                ),
+                "report": REPORT_B,
+            },
+        )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+        with socket_guard():
+            response = client.post(
+                f"{path}/hunting/hypotheses/generate",
+                json={
+                    "reportId": str(REPORT_B),
+                    "uploadId": upload_id,
+                    "agentDefinitionId": str(DEF_A),
+                },
+                headers=analyst,
+            )
+    assert response.status_code == 422, response.text
+    assert spy.attempts == 0
+    assert spy.resolves == 0
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_B},
+        ).scalar_one() == 0
+
+
+@db
 def test_aql_never_executes_and_no_qradar_client_is_imported() -> None:
     hunting_dir = Path(__file__).resolve().parents[1] / "app" / "modules" / "hunting"
     for path in sorted(hunting_dir.glob("*.py")):
