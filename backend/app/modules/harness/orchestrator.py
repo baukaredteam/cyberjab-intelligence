@@ -22,10 +22,16 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import NotFoundError
+from app.integrations.model_port.cloud_model_adapter import (
+    HypothesisModelPort,
+    InContourHypothesisModel,
+)
+from app.modules.agents.hypothesis_bridge import SqlMetadataRegistry
 from app.modules.customers.approval_service import revision_state
 from app.modules.harness.artifact_store import (
     ArtifactStore,
     ValidatedArtifact,
+    seal_stage_artifact,
     validate_artifact_input,
 )
 from app.modules.harness.contracts import (
@@ -41,8 +47,20 @@ from app.modules.harness.contracts import (
     assert_safe_value,
     sqlstate,
 )
-from app.modules.harness.gates import evaluate_g0, parse_run_context
-from app.modules.harness.policy_gate import kill_switch_active
+from app.modules.harness.gates import (
+    GateEvaluation,
+    evaluate_g0,
+    evaluate_g1,
+    evaluate_g2,
+    parse_hypothesis_batch,
+    parse_run_context,
+)
+from app.modules.harness.policy_gate import (
+    PolicyGate,
+    ToolRequest,
+    digest_tool_arguments,
+    kill_switch_active,
+)
 from app.modules.harness.registry import (
     GateResult,
     InvalidTransition,
@@ -51,6 +69,7 @@ from app.modules.harness.registry import (
 )
 from app.modules.harness.run_service import (
     START_ROLES,
+    acquire_run_advisory_lock,
     artifact_view,
     compute_budget_spent,
     fetch_artifacts,
@@ -62,8 +81,23 @@ from app.modules.harness.run_service import (
     require_tenant,
     run_view_from,
 )
+from app.modules.harness.stages.common import StageBudgetStopped
+from app.modules.harness.stages.hypothesis import ModelUsage, build_hypothesis_batch
+from app.modules.harness.stages.intake import (
+    load_intel_brief_artifact,
+    load_pinned_report,
+    load_run_context_artifact,
+    resolve_sector,
+)
+from app.modules.harness.stages.intel import (
+    admiralty_from_codes,
+    build_intel_brief,
+)
+from app.modules.hunting.few_shot import SqlFewShotFeedback
+from app.modules.hunting.hunt_card_generator import MetadataSource
 from app.modules.hunting.relevance_gate import RelevanceGateOut, gate_relevance
 from app.modules.identity.scope import apply_identity_scope
+from app.modules.intel.admiralty import accepted_report_admiralty
 from app.modules.relevance.engine import RULE_VERSION
 from app.modules.relevance.service import Applicability, relevance_input_for_profile
 
@@ -211,10 +245,17 @@ class Orchestrator:
     """Stateless per-call orchestrator bound to one request session."""
 
     def __init__(
-        self, session: Session, *, env: Mapping[str, str] | None = None
+        self,
+        session: Session,
+        *,
+        env: Mapping[str, str] | None = None,
+        model: HypothesisModelPort | None = None,
+        metadata_registry: MetadataSource | None = None,
     ) -> None:
         self.session = session
         self.env = env
+        self._model = model
+        self._metadata_registry = metadata_registry
 
     def advance(
         self,
@@ -237,6 +278,10 @@ class Orchestrator:
         run_row = fetch_run_row(self.session, customer_id, run_id)
         if run_row is None:
             raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        # Unified lock order: advisory(run) first, then the run row FOR UPDATE.
+        acquire_run_advisory_lock(
+            self.session, customer_id=customer_id, run_id=run_id
+        )
         self._lock_run(customer_id=customer_id, run_id=run_id)
         run_row = fetch_run_row(self.session, customer_id, run_id)
         if run_row is None:
@@ -256,22 +301,23 @@ class Orchestrator:
             and event["payload"].get("advanceKey") == advance_key
         ]
         if prior:
-            for event in prior:
-                recorded = _prior_artifact_digest(event)
-                if recorded is not None and recorded != incoming_digest:
+            if incoming_digest is not None:
+                for event in prior:
+                    recorded = _prior_artifact_digest(event)
+                    if recorded is not None and recorded != incoming_digest:
+                        raise HarnessAdvanceBlocked(
+                            "IDEMPOTENCY_KEY_REUSED",
+                            customer_id=customer_id,
+                            run_id=run_id,
+                        )
+                if not any(
+                    _prior_artifact_digest(event) == incoming_digest for event in prior
+                ):
                     raise HarnessAdvanceBlocked(
                         "IDEMPOTENCY_KEY_REUSED",
                         customer_id=customer_id,
                         run_id=run_id,
                     )
-            if incoming_digest is not None and not any(
-                _prior_artifact_digest(event) == incoming_digest for event in prior
-            ):
-                raise HarnessAdvanceBlocked(
-                    "IDEMPOTENCY_KEY_REUSED",
-                    customer_id=customer_id,
-                    run_id=run_id,
-                )
             return self._replay(
                 customer_id=customer_id,
                 run_id=run_id,
@@ -329,18 +375,39 @@ class Orchestrator:
                 requested_digest=incoming_digest,
             )
 
-        if current_stage != "S0":
-            raise HarnessAdvanceBlocked(
-                "STAGE_NOT_IMPLEMENTED", customer_id=customer_id, run_id=run_id
+        if current_stage == "S0":
+            return self._advance_s0(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                validated=validated,
+                advance_key=advance_key,
             )
-
-        return self._advance_s0(
-            identity=identity,
-            customer_id=customer_id,
-            run_id=run_id,
-            run_row=run_row,
-            validated=validated,
-            advance_key=advance_key,
+        if validated is not None:
+            raise HarnessAdvanceBlocked(
+                "UNEXPECTED_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        if current_stage == "S1":
+            return self._advance_s1(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                events=events,
+                advance_key=advance_key,
+            )
+        if current_stage == "S2":
+            return self._advance_s2(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                events=events,
+                advance_key=advance_key,
+            )
+        raise HarnessAdvanceBlocked(
+            "STAGE_NOT_IMPLEMENTED", customer_id=customer_id, run_id=run_id
         )
 
     def stop_for_budget(
@@ -359,6 +426,9 @@ class Orchestrator:
         run_row = fetch_run_row(self.session, customer_id, run_id)
         if run_row is None:
             raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        acquire_run_advisory_lock(
+            self.session, customer_id=customer_id, run_id=run_id
+        )
         status = str(run_row["status"])
         if status in _TERMINAL_STATUSES:
             raise HarnessAdvanceBlocked(
@@ -683,6 +753,579 @@ class Orchestrator:
                 detail=f"run state transition rejected ({state})",
             ) from exc
         return uuid.UUID(str(returned))
+
+    def _authorize(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        role: str,
+        tool: str,
+        client: str,
+        stage: str,
+        arguments: Mapping[str, Any],
+    ) -> None:
+        decision = PolicyGate(self.session, env=self.env).authorize(
+            ToolRequest(
+                customer_id=customer_id,
+                run_id=run_id,
+                role=role,
+                client=client,
+                tool=tool,
+                actor_id=identity.user_id,
+                actor_kind="AGENT",
+                arg_digest=digest_tool_arguments(dict(arguments)),
+                stage=stage,
+            ),
+            allowed_customer_ids=[customer_id],
+        )
+        if decision.verdict == "STOP":
+            raise StageBudgetStopped()
+        if decision.verdict != "ALLOW":
+            raise HarnessAdvanceBlocked(
+                "POLICY_DENIED",
+                customer_id=customer_id,
+                run_id=run_id,
+                audit_action="HARNESS_POLICY_DENIED",
+                detail=decision.reason_code,
+            )
+
+    def _log_artifact_event(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        events: list[dict[str, Any]],
+        artifact_id: uuid.UUID,
+        validated: ValidatedArtifact,
+        stage: str,
+        advance_key: str,
+    ) -> None:
+        already_logged = any(
+            event.get("event_type") == "ARTIFACT_APPENDED"
+            and isinstance(event.get("payload"), Mapping)
+            and str(event["payload"].get("artifactId")) == str(artifact_id)
+            for event in events
+        )
+        if already_logged:
+            return
+        _append_event(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            stage=stage,
+            event_type="ARTIFACT_APPENDED",
+            artifact_id=artifact_id,
+            payload={
+                "artifactId": str(artifact_id),
+                "digest": validated.digest,
+                "artifactType": validated.artifact_type,
+                "stage": validated.stage,
+                "advanceKey": advance_key,
+            },
+        )
+
+    def _append_usage(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        usage: ModelUsage,
+    ) -> None:
+        _append_event(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            stage="S2",
+            event_type="TOOL_DECISION",
+            payload={
+                "verdict": "USAGE",
+                "tool": "complete_hypothesis",
+                "promptTokens": usage.prompt_tokens,
+                "completionTokens": usage.completion_tokens,
+                "tokens": usage.tokens,
+                "costEstimate": usage.cost_estimate,
+            },
+        )
+
+    def _record_stage_gate(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        events: list[dict[str, Any]],
+        stage: str,
+        gate: str,
+        gate_eval: GateEvaluation,
+        artifact_id: uuid.UUID,
+        artifact_digest: str,
+        advance_key: str,
+    ) -> AdvanceOut:
+        prior_fail = sum(
+            1
+            for event in events
+            if event.get("event_type") == "GATE_RESULT"
+            and isinstance(event.get("payload"), Mapping)
+            and event["payload"].get("gate") == gate
+            and event["payload"].get("outcome") == "FAIL"
+        )
+        details = dict(gate_eval.details)
+        repair_round: int | None = None
+        if gate_eval.outcome == "FAIL" and prior_fail < 2:
+            repair_round = prior_fail + 1
+            details["repairRound"] = repair_round
+            details["repairLimit"] = 2
+        assert_safe_value(details)
+        try:
+            with self.session.begin_nested():
+                returned_gate = self.session.execute(
+                    text(
+                        "SELECT harness.append_gate_result("
+                        ":id, :customer, :run, :artifact, :gate, :outcome, "
+                        ":reason, CAST(:details AS jsonb), NULL)"
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "customer": customer_id,
+                        "run": run_id,
+                        "artifact": artifact_id,
+                        "gate": gate,
+                        "outcome": gate_eval.outcome,
+                        "reason": gate_eval.reason_code,
+                        "details": _json(details),
+                    },
+                ).scalar_one()
+        except DBAPIError as exc:
+            raise HarnessAdvanceBlocked(
+                "GATE_RECORD_REJECTED",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=f"gate result rejected ({sqlstate(exc)})",
+            ) from exc
+        gate_result_id = uuid.UUID(str(returned_gate))
+        _append_event(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            stage=stage,
+            event_type="GATE_RESULT",
+            artifact_id=artifact_id,
+            payload={
+                "gate": gate,
+                "outcome": gate_eval.outcome,
+                "reasonCode": gate_eval.reason_code,
+                "artifactId": str(artifact_id),
+                "artifactDigest": artifact_digest,
+                "gateResultId": str(gate_result_id),
+                "advanceKey": advance_key,
+            },
+        )
+        if repair_round is not None:
+            _append_event(
+                self.session,
+                customer_id=customer_id,
+                run_id=run_id,
+                stage=stage,
+                event_type="STAGE_FAILED",
+                artifact_id=artifact_id,
+                payload={
+                    "gate": gate,
+                    "reasonCode": gate_eval.reason_code,
+                    "repairRound": repair_round,
+                    "repairLimit": 2,
+                    "willRetry": True,
+                    "advanceKey": advance_key,
+                },
+            )
+            self._cas(
+                customer_id=customer_id,
+                run_id=run_id,
+                expected_revision=uuid.UUID(str(run_row["revision_id"])),
+                status=str(run_row["status"]),
+                stage=str(run_row["current_stage"]),
+            )
+        else:
+            current = RunState(
+                status=str(run_row["status"]),
+                current_stage=str(run_row["current_stage"]),
+            )
+            try:
+                transition = StageRegistry.next(
+                    current, GateResult(gate=gate, outcome=gate_eval.outcome)
+                )
+            except InvalidTransition as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_TRANSITION",
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    detail=str(exc),
+                ) from exc
+            if transition.status in _TERMINAL_STATUSES:
+                _append_event(
+                    self.session,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    stage=stage,
+                    event_type="RUN_FINISHED",
+                    payload={
+                        "status": transition.status,
+                        "stage": transition.current_stage,
+                        "reasonCode": gate_eval.reason_code,
+                        "advanceKey": advance_key,
+                    },
+                )
+            self._cas(
+                customer_id=customer_id,
+                run_id=run_id,
+                expected_revision=uuid.UUID(str(run_row["revision_id"])),
+                status=transition.status,
+                stage=transition.current_stage,
+            )
+        updated = fetch_run_row(self.session, customer_id, run_id)
+        if updated is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        fresh_events = fetch_events(self.session, customer_id, run_id)
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        fresh_gates = fetch_gate_results(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        gate_row = _find_gate(fresh_gates, gate_result_id)
+        return AdvanceOut(
+            run=run_view_from(updated, fresh_events),
+            replayed=False,
+            artifact=artifact_view(artifact_row) if artifact_row is not None else None,
+            gateResult=gate_result_view(gate_row) if gate_row is not None else None,
+        )
+
+    def _existing_hypothesis_keys(
+        self, *, customer_id: uuid.UUID, current_artifact_id: uuid.UUID
+    ) -> tuple[tuple[str, str, str, str], ...]:
+        """Dedup keys of earlier proposals for this customer, across runs."""
+        rows = (
+            self.session.execute(
+                text("SELECT id FROM harness.authorized_runs(:ids)"),
+                {"ids": [customer_id]},
+            )
+            .mappings()
+            .all()
+        )
+        keys: set[tuple[str, str, str, str]] = set()
+        for row in rows:
+            for artifact in fetch_artifacts(
+                self.session, customer_id, _as_uuid(row["id"])
+            ):
+                if artifact.get("artifact_type") != "HYPOTHESIS_PROPOSAL":
+                    continue
+                if str(artifact.get("id")) == str(current_artifact_id):
+                    continue
+                try:
+                    batch = parse_hypothesis_batch(artifact)
+                except StageArtifactInvalid:
+                    continue
+                for proposal in batch.proposals:
+                    keys.add(
+                        (
+                            str(proposal.customerId),
+                            str(proposal.reportId),
+                            proposal.techniqueId,
+                            proposal.contentDigest,
+                        )
+                    )
+        return tuple(sorted(keys))
+
+    def _advance_s1(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        events: list[dict[str, Any]],
+        advance_key: str,
+    ) -> AdvanceOut:
+        store = ArtifactStore(self.session)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        try:
+            _context_row, context = load_run_context_artifact(artifacts)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            ) from exc
+        if context.customerId != customer_id or context.runId != run_id:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        self._authorize(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            role="INTEL",
+            tool="read_authorized_report",
+            client="harness.intel",
+            stage="S1",
+            arguments={
+                "runId": str(run_id),
+                "reportRevisionId": str(context.reportRevisionId),
+            },
+        )
+        report = load_pinned_report(
+            self.session, customer_id=customer_id, run_id=run_id, context=context
+        )
+        try:
+            codes = accepted_report_admiralty(
+                self.session,
+                identity,
+                customer_id=customer_id,
+                report_id=report.report_id,
+            )
+        except NotFoundError as exc:
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+            ) from exc
+
+        def authorize_intel(tool: str, arguments: Mapping[str, Any]) -> None:
+            self._authorize(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                role="INTEL",
+                tool=tool,
+                client="harness.intel",
+                stage="S1",
+                arguments=arguments,
+            )
+
+        try:
+            brief = build_intel_brief(
+                context,
+                report,
+                admiralty_proposal=admiralty_from_codes(codes),
+                authorize=authorize_intel,
+            )
+        except StageBudgetStopped:
+            return self._fail_run(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                event_type="STAGE_FAILED",
+                reason="budget_stopped",
+                audit_action="HARNESS_RUN_BUDGET_STOPPED",
+                advance_key=advance_key,
+                requested_digest=None,
+            )
+        validated = seal_stage_artifact(
+            "INTEL_BRIEF",
+            "S1",
+            brief,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+        )
+        artifact_id, _ = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=validated,
+            created_by=identity.user_id,
+        )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=events,
+            artifact_id=artifact_id,
+            validated=validated,
+            stage="S1",
+            advance_key=advance_key,
+        )
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        if artifact_row is None:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        gate_eval = evaluate_g1(
+            run_row,
+            artifact_row,
+            report_text=report.body,
+            report_revision_id=report.report_revision_id,
+            report_digest=report.report_digest,
+        )
+        return self._record_stage_gate(
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            events=fetch_events(self.session, customer_id, run_id),
+            stage="S1",
+            gate="G1",
+            gate_eval=gate_eval,
+            artifact_id=artifact_id,
+            artifact_digest=str(artifact_row["digest"]),
+            advance_key=advance_key,
+        )
+
+    def _advance_s2(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        events: list[dict[str, Any]],
+        advance_key: str,
+    ) -> AdvanceOut:
+        del events
+        store = ArtifactStore(self.session)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        try:
+            _context_row, context = load_run_context_artifact(artifacts)
+            brief_row, brief = load_intel_brief_artifact(artifacts)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            ) from exc
+        if (
+            context.customerId != customer_id
+            or context.runId != run_id
+            or brief.customerId != customer_id
+            or brief.runId != run_id
+        ):
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        self._authorize(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            role="HYPOTHESIS",
+            tool="read_artifact",
+            client="harness.hypothesis",
+            stage="S2",
+            arguments={
+                "runId": str(run_id),
+                "briefDigest": str(brief_row["digest"]),
+                "reportRevisionId": str(context.reportRevisionId),
+            },
+        )
+        report = load_pinned_report(
+            self.session, customer_id=customer_id, run_id=run_id, context=context
+        )
+        codes = accepted_report_admiralty(
+            self.session,
+            identity,
+            customer_id=customer_id,
+            report_id=report.report_id,
+        )
+        budget = BudgetSpec.model_validate(run_row["budget"])
+        sector = resolve_sector(
+            self.session, customer_id=customer_id, report=report
+        )
+        model: HypothesisModelPort = self._model or InContourHypothesisModel()
+        registry: MetadataSource = (
+            self._metadata_registry or SqlMetadataRegistry(self.session)
+        )
+
+        def authorize_hypothesis(tool: str, arguments: Mapping[str, Any]) -> None:
+            self._authorize(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                role="HYPOTHESIS",
+                tool=tool,
+                client="harness.hypothesis",
+                stage="S2",
+                arguments=arguments,
+            )
+
+        def on_usage(usage: ModelUsage) -> None:
+            self._append_usage(customer_id=customer_id, run_id=run_id, usage=usage)
+            spent = compute_budget_spent(
+                run_row, fetch_events(self.session, customer_id, run_id)
+            )
+            if spent.maxTokens > budget.maxTokens or spent.maxCost > budget.maxCost:
+                raise StageBudgetStopped()
+
+        try:
+            batch, _usages = build_hypothesis_batch(
+                context,
+                report,
+                brief,
+                model=model,
+                few_shot_source=SqlFewShotFeedback(self.session),
+                metadata_registry=registry,
+                sector=sector,
+                authorize=authorize_hypothesis,
+                on_usage=on_usage,
+                admiralty_proposal=admiralty_from_codes(codes),
+            )
+        except StageBudgetStopped:
+            return self._fail_run(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                event_type="STAGE_FAILED",
+                reason="budget_stopped",
+                audit_action="HARNESS_RUN_BUDGET_STOPPED",
+                advance_key=advance_key,
+                requested_digest=None,
+            )
+        validated = seal_stage_artifact(
+            "HYPOTHESIS_PROPOSAL",
+            "S2",
+            batch,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+        )
+        artifact_id, _ = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=validated,
+            created_by=identity.user_id,
+        )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=fetch_events(self.session, customer_id, run_id),
+            artifact_id=artifact_id,
+            validated=validated,
+            stage="S2",
+            advance_key=advance_key,
+        )
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        if artifact_row is None:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        gate_eval = evaluate_g2(
+            run_row,
+            artifact_row,
+            report_text=report.body,
+            report_revision_id=report.report_revision_id,
+            report_digest=report.report_digest,
+            report_platforms=report.affected_platforms,
+            existing_keys=self._existing_hypothesis_keys(
+                customer_id=customer_id, current_artifact_id=artifact_id
+            ),
+        )
+        return self._record_stage_gate(
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            events=fetch_events(self.session, customer_id, run_id),
+            stage="S2",
+            gate="G2",
+            gate_eval=gate_eval,
+            artifact_id=artifact_id,
+            artifact_digest=str(artifact_row["digest"]),
+            advance_key=advance_key,
+        )
 
     def _advance_s0(
         self,

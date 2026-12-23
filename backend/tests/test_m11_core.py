@@ -542,7 +542,10 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
     assert GATE_OUTCOMES["G5"] == ("PASS", "INCONCLUSIVE", "ESCALATE")
     assert GATE_ARTIFACT_TYPE["G0"] == "RUN_CONTEXT"
     assert GATE_ARTIFACT_TYPE["G4"] == "QUERY_DRAFT"
-    for gate in ("G1", "G2", "G3", "G4", "G5"):
+    for gate in ("G1", "G2"):
+        with pytest.raises(StageArtifactInvalid):
+            evaluate_gate(gate, run, artifact)
+    for gate in ("G3", "G4", "G5"):
         with pytest.raises(GateNotImplementedError):
             evaluate_gate(gate, run, artifact)
 
@@ -1224,9 +1227,6 @@ def test_vertical_slice_create_append_g0_pass_timeline_and_idempotent_replay(
         changed = _context_body(run, outcome="UNKNOWN")
         reused = _advance(client, analyst, run, body=changed, key="advance-key-1")
         assert reused.status_code == 409, reused.text
-
-        second = _advance(client, analyst, advanced["run"], body=None, key="advance-2")
-        assert second.status_code == 409, second.text
 
         with migrator.connect() as connection:
             counts = connection.execute(

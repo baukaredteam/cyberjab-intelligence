@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -83,6 +84,36 @@ def validate_artifact_input(payload: AdvanceArtifact) -> ValidatedArtifact:
         report_digest=parsed.reportDigest,
         profile_revision_id=parsed.profileRevisionId,
         inventory_revision_id=parsed.inventoryRevisionId,
+    )
+
+
+def seal_stage_artifact(
+    artifact_type: str,
+    stage: str,
+    model: BaseModel,
+    *,
+    report_id: uuid.UUID | None = None,
+    report_revision_id: uuid.UUID | None = None,
+    report_digest: str | None = None,
+    profile_revision_id: uuid.UUID | None = None,
+    inventory_revision_id: uuid.UUID | None = None,
+    parent_artifact_id: uuid.UUID | None = None,
+) -> ValidatedArtifact:
+    """Seal a stage-produced contract model into a digest-bound artifact."""
+    body: dict[str, Any] = model.model_dump(mode="json")
+    assert_safe_value(body)
+    return ValidatedArtifact(
+        artifact_type=artifact_type,
+        stage=stage,
+        schema_version=1,
+        parent_artifact_id=parent_artifact_id,
+        body=body,
+        digest=digest_body(body),
+        report_id=report_id,
+        report_revision_id=report_revision_id,
+        report_digest=report_digest,
+        profile_revision_id=profile_revision_id,
+        inventory_revision_id=inventory_revision_id,
     )
 
 
@@ -183,5 +214,6 @@ def _json(payload: Mapping[str, Any]) -> str:
 __all__ = [
     "ArtifactStore",
     "ValidatedArtifact",
+    "seal_stage_artifact",
     "validate_artifact_input",
 ]

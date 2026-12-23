@@ -18,6 +18,11 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.modules.hunting.contracts import (
+    TECHNIQUE_ID_PATTERN,
+    HuntAdmiralty,
+    HuntEvidenceQuote,
+)
 
 SCHEMA_VERSION = 1
 STAGE_SET_VERSION = "harness-v1"
@@ -26,6 +31,12 @@ DIGEST_PATTERN = r"^[0-9a-f]{64}$"
 DigestStr = Annotated[str, Field(min_length=64, max_length=64, pattern=DIGEST_PATTERN)]
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
 BoundedText = Annotated[str, Field(min_length=1, max_length=200)]
+StageText = Annotated[str, Field(min_length=1, max_length=2000)]
+TechniqueIdStr = Annotated[str, Field(pattern=TECHNIQUE_ID_PATTERN)]
+ConfidenceLabel = Literal["LOW", "MODERATE", "HIGH"]
+TechniqueMode = Literal["OBSERVED", "INFERRED"]
+IocLabel = Literal["CONFIRMED", "REPORTED", "INFERRED"]
+TlpLabel = Literal["UNKNOWN", "CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED"]
 
 TriggerKind = Literal["REPORT_REVISION", "ANALYST_QUESTION", "PRIOR_OUTCOME"]
 RelevanceOutcome = Literal["MATCH", "UNKNOWN", "NO_MATCH"]
@@ -278,6 +289,151 @@ class RunContext(HarnessModel):
         return self
 
 
+class IntelSource(HarnessModel):
+    reportRevisionId: uuid.UUID
+    reportDigest: DigestStr
+    eventDate: datetime | None = None
+    publishedDate: datetime | None = None
+    tlp: TlpLabel = "UNKNOWN"
+
+
+class IntelJudgment(HarnessModel):
+    text: StageText
+    confidence: ConfidenceLabel
+    quotes: tuple[Annotated[str, Field(min_length=1, max_length=2000)], ...] = Field(
+        default=(), max_length=20
+    )
+    alternatives: tuple[Annotated[str, Field(min_length=1, max_length=500)], ...] = Field(
+        default=(), max_length=10
+    )
+    whatWouldChangeIt: Annotated[str, Field(max_length=1000)] = ""
+
+
+class IntelTechnique(HarnessModel):
+    id: TechniqueIdStr
+    mode: TechniqueMode
+    quotes: tuple[Annotated[str, Field(min_length=1, max_length=2000)], ...] = Field(
+        default=(), max_length=20
+    )
+
+
+class IntelIoc(HarnessModel):
+    value: Annotated[str, Field(min_length=1, max_length=500)]
+    type: Annotated[str, Field(min_length=1, max_length=64)]
+    label: IocLabel
+    seedOnly: Literal[True] = True
+
+
+class IntelBrief(HarnessModel):
+    """S1 artifact: deterministic, template-built, every quote verbatim."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    intelQuestion: StageText
+    sources: tuple[IntelSource, ...] = Field(default=(), max_length=10)
+    judgments: tuple[IntelJudgment, ...] = Field(default=(), max_length=20)
+    techniques: tuple[IntelTechnique, ...] = Field(default=(), max_length=20)
+    behaviors: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    observables: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    iocs: tuple[IntelIoc, ...] = Field(default=(), max_length=100)
+    admiraltyProposal: HuntAdmiralty
+    gaps: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+
+
+class RubricDimensions(HarnessModel):
+    Specificity: Annotated[int, Field(strict=True, ge=0, le=3)]
+    Testability: Annotated[int, Field(strict=True, ge=0, le=3)]
+    Falsifiability: Annotated[int, Field(strict=True, ge=0, le=3)]
+    Relevance: Annotated[int, Field(strict=True, ge=0, le=3)]
+    PyramidLevel: Annotated[int, Field(strict=True, ge=0, le=3)]
+
+
+class HypothesisRubric(HarnessModel):
+    """Workflow convention, not a probability; G2 enforces the threshold."""
+
+    score: Annotated[int, Field(strict=True, ge=0, le=15)]
+    dimensions: RubricDimensions
+    reasons: tuple[BoundedText, ...] = Field(default=(), max_length=20)
+    convention: Literal["WORKFLOW_NOT_PROBABILITY"] = "WORKFLOW_NOT_PROBABILITY"
+
+
+class HypothesisProposal(HarnessModel):
+    """One hunt hypothesis proposal; G2 is authoritative for quality rules."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    reportId: uuid.UUID
+    reportRevisionId: uuid.UUID
+    reportDigest: DigestStr
+    statement: StageText
+    techniqueId: TechniqueIdStr
+    logSourceType: BoundedText
+    evidence: tuple[HuntEvidenceQuote, ...] = Field(default=(), max_length=10)
+    alternatives: tuple[Annotated[str, Field(min_length=1, max_length=500)], ...] = Field(
+        default=(), max_length=10
+    )
+    expectedMalicious: Annotated[str, Field(max_length=2000)] = ""
+    expectedBenign: Annotated[str, Field(max_length=2000)] = ""
+    disproofCriterion: Annotated[str, Field(max_length=2000)] = ""
+    admiraltyProposal: HuntAdmiralty
+    rubric: HypothesisRubric
+    contentDigest: DigestStr
+
+    @model_validator(mode="after")
+    def _check_content_digest(self) -> Self:
+        payload = self.model_dump(mode="json")
+        payload.pop("contentDigest")
+        payload.pop("runId")
+        if self.contentDigest != digest_body(payload):
+            raise ValueError("contentDigest does not match the proposal content")
+        return self
+
+
+class HypothesisProposalBatch(HarnessModel):
+    """S2 artifact body: one active artifact carries up to three proposals."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    proposals: tuple[HypothesisProposal, ...] = Field(default=(), max_length=10)
+
+    @model_validator(mode="after")
+    def _check_binding(self) -> Self:
+        for proposal in self.proposals:
+            if proposal.customerId != self.customerId or proposal.runId != self.runId:
+                raise ValueError("proposal tenant/run does not match its batch")
+        return self
+
+
+def _jsonable(value: object) -> object:
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def seal_hypothesis_proposal(values: Mapping[str, Any]) -> HypothesisProposal:
+    """Validate a proposal after deriving its contentDigest from the content.
+
+    The run id is deliberately outside the content digest so the same
+    hypothesis can be deduplicated across runs by
+    ``(customerId, reportId, techniqueId, contentDigest)``.
+    """
+    model_base = {
+        key: _jsonable(item) for key, item in values.items() if key != "contentDigest"
+    }
+    digest_base = {key: item for key, item in model_base.items() if key != "runId"}
+    content_digest = digest_body(digest_base)
+    return HypothesisProposal.model_validate(
+        {**model_base, "contentDigest": content_digest}
+    )
+
+
 class RunCreateRequest(HarnessModel):
     triggerKind: TriggerKind
     triggerRef: TriggerRef
@@ -468,6 +624,16 @@ class StageArtifactInvalid(ValidationError):
     """A stage artifact does not satisfy its gate contract."""
 
 
+class HarnessSelfReviewDenied(ForbiddenError):
+    """The author of an artifact may never review it (HTTP 403)."""
+
+    audit_action = "HARNESS_SELF_REVIEW_DENIED"
+    reason_code = "SELF_REVIEW"
+
+    def __init__(self) -> None:
+        super().__init__("The author cannot review their own artifact")
+
+
 __all__ = [
     "DIGEST_PATTERN",
     "SCHEMA_VERSION",
@@ -484,6 +650,7 @@ __all__ = [
     "BudgetSpec",
     "BudgetSpent",
     "CancelRunRequest",
+    "ConfidenceLabel",
     "DigestStr",
     "EventStage",
     "EventType",
@@ -495,9 +662,20 @@ __all__ = [
     "HarnessModel",
     "HarnessRoleDenied",
     "HarnessRunNotFound",
+    "HarnessSelfReviewDenied",
     "HarnessTenantDenied",
+    "HypothesisProposal",
+    "HypothesisProposalBatch",
+    "HypothesisRubric",
+    "IntelBrief",
+    "IntelIoc",
+    "IntelJudgment",
+    "IntelSource",
+    "IntelTechnique",
+    "IocLabel",
     "RelevanceAssessment",
     "RelevanceOutcome",
+    "RubricDimensions",
     "RunContext",
     "RunContextTrigger",
     "RunCreateRequest",
@@ -508,11 +686,16 @@ __all__ = [
     "RunView",
     "Scope",
     "StageArtifactInvalid",
+    "StageText",
+    "TechniqueIdStr",
+    "TechniqueMode",
+    "TlpLabel",
     "TriggerKind",
     "TriggerRef",
     "assert_safe_value",
     "canonical_body",
     "digest_body",
+    "seal_hypothesis_proposal",
     "sqlstate",
     "trigger_digest",
     "validate_trigger_pair",
