@@ -353,8 +353,8 @@ test("M10-07: hunt log onboarding redacts raw values before the DOM; EVENT NAME,
     await page.getByTestId("hunt-log-upload").click();
     const structure = page.getByTestId("hunt-log-structure");
     await expect(structure).toBeVisible();
-    await expect(page.getByTestId("hunt-log-event-names")).toContainText("User Login");
-    await expect(page.getByTestId("hunt-log-event-names")).toContainText("Password Reset");
+    await expect(page.getByTestId("hunt-log-event-names")).toContainText("event-1");
+    await expect(page.getByTestId("hunt-log-event-names")).toContainText("event-2");
     await expect(page.getByTestId("hunt-log-field").first()).toContainText("***");
     await expect(raw).toHaveValue("");
     const dom = await page.evaluate(
@@ -367,6 +367,9 @@ test("M10-07: hunt log onboarding redacts raw values before the DOM; EVENT NAME,
     expect(dom).not.toContain(RAW_IP);
     expect(dom).not.toContain(RAW_USER);
     expect(dom).not.toContain("sk-");
+    const structureHtml = await structure.innerHTML();
+    expect(structureHtml).not.toContain("User Login");
+    expect(structureHtml).not.toContain("Password Reset");
     await expect(page.getByTestId("hunt-log-redaction-status")).toContainText(
       "Ожидает подтверждения",
     );

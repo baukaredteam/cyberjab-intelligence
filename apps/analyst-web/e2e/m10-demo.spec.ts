@@ -426,7 +426,7 @@ test("M10-08: client profile and log onboarding produce approved context and a m
 
     const structure = page.getByTestId("hunt-log-structure");
     await expect(structure).toBeVisible();
-    await expect(page.getByTestId("hunt-log-event-names")).toContainText("Process Creation");
+    await expect(page.getByTestId("hunt-log-event-names")).toContainText("event-1");
     await expect(page.getByTestId("hunt-log-field").first()).toContainText("***");
     await expect(raw).toHaveValue("");
     const dom = await page.evaluate(
@@ -439,6 +439,7 @@ test("M10-08: client profile and log onboarding produce approved context and a m
     expect(dom).not.toContain(RAW_IP);
     expect(dom).not.toContain(RAW_USER_ONE);
     expect(dom).not.toContain(RAW_USER_TWO);
+    expect(await structure.innerHTML()).not.toContain("Process Creation");
     await expect(page.getByTestId("hunt-log-redaction-status")).toContainText(
       "Ожидает подтверждения",
     );
