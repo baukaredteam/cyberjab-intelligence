@@ -338,6 +338,7 @@ def generate_hunt_hypothesis(
             admiralty_codes=admiralty_codes,
             attachments=attachments,
             clock=clock,
+            require_passing_aql=True,
         )
     except MissingVerifiedEvidence as exc:
         raise CardRefused(

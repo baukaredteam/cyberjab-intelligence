@@ -7,8 +7,10 @@ the four-field ``CloudHypothesisRequest`` with an in-memory LLM spy.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +33,13 @@ from app.modules.hunting.aql_static_check import (
     static_check_aql,
 )
 from app.modules.hunting.contracts import HuntAqlDraft, HuntFieldMapping
+from app.modules.hunting.hunt_card_generator import (
+    CardRefused,
+    HuntReportRevision,
+    generate_hunt_card,
+)
 from app.modules.hunting.log_onboarding import HuntFieldOut, HuntLogStructureOut
+from app.modules.hunting.relevance_gate import RelevanceGateOut
 from app.modules.hunting.sigma_aql import (
     MappingContext,
     MappingRefused,
@@ -42,6 +50,7 @@ from app.modules.hunting.sigma_aql import (
     transpile_sigma_to_aql,
     transpile_splunk_to_aql,
 )
+from app.modules.intel.report_link import ReportQueryAttachment
 from tests.m8_llm_spy import LLMSpy, detect_forbidden, socket_guard
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -819,3 +828,162 @@ def test_splunk_unsupported_pipeline_returns_fail_draft() -> None:
     assert draft.staticCheck == "FAIL"
     assert draft.query == "SELECT * FROM events"
     assert "Unsupported" in draft.note
+
+
+def test_deep_sigma_condition_fails_fast_without_recursion_error() -> None:
+    depth = 500
+    template = (
+        "title: Deep condition\n"
+        "detection:\n"
+        "  selection:\n"
+        "    CommandLine|contains: powershell\n"
+        "  condition: {condition}\n"
+    )
+    structure = _structure(("CommandLine", "Image"))
+    too_deep = (
+        "(" * depth + "selection" + ")" * depth,
+        "not " * depth + "selection",
+        " or ".join(["selection"] * 600),
+    )
+    for condition in too_deep:
+        with socket_guard():
+            draft = transpile_sigma_to_aql(
+                template.format(condition=condition), structure=structure
+            )
+        assert draft.staticCheck == "FAIL"
+        assert draft.query == "SELECT * FROM events"
+        assert draft.mapping == []
+        assert "Unsupported construct:" in draft.note
+        assert "LIMIT" in draft.note
+        assert "No query was executed" in draft.note
+
+    moderate = "(" * 12 + "selection" + ")" * 12
+    with socket_guard():
+        valid = transpile_sigma_to_aql(
+            template.format(condition=moderate), structure=structure
+        )
+    assert valid.staticCheck == "PASS"
+    assert "CommandLine LIKE '%powershell%'" in valid.query
+
+
+def test_deep_splunk_condition_fails_fast_without_recursion_error() -> None:
+    depth = 500
+    structure = _structure(("CommandLine",))
+    too_deep = (
+        "(" * depth + "CommandLine=powershell" + ")" * depth,
+        "NOT " * depth + "CommandLine=powershell",
+        " OR ".join(["CommandLine=x"] * 600),
+    )
+    for fragment in too_deep:
+        with socket_guard():
+            draft = transpile_splunk_to_aql(fragment, structure=structure)
+        assert draft.staticCheck == "FAIL"
+        assert draft.query == "SELECT * FROM events"
+        assert draft.mapping == []
+        assert "Unsupported construct:" in draft.note
+        assert "LIMIT" in draft.note
+        assert "No query was executed" in draft.note
+
+    moderate = "(" * 12 + "CommandLine=powershell" + ")" * 12
+    with socket_guard():
+        valid = transpile_splunk_to_aql(moderate, structure=structure)
+    assert valid.staticCheck == "PASS"
+
+
+def test_static_check_deep_nesting_and_long_queries_fail_closed() -> None:
+    depth = 500
+    schema = _schema(("CommandLine",))
+    too_deep = (
+        "SELECT * FROM events WHERE " + "NOT " * depth + "CommandLine = 'x'",
+        "SELECT * FROM events WHERE "
+        + "(" * depth
+        + "CommandLine = 'x'"
+        + ")" * depth,
+        "SELECT * FROM events WHERE CommandLine = 'x' OR " * 600 + "CommandLine = 'x'",
+    )
+    for query in too_deep:
+        result = static_check_aql(query, schema)
+        assert result.status == "FAIL"
+        assert any("LIMIT" in error for error in result.errors)
+    for depth_value in (1, 12, 24):
+        valid = (
+            "SELECT * FROM events WHERE "
+            + "(" * depth_value
+            + "CommandLine = 'x'"
+            + ")" * depth_value
+        )
+        assert static_check_aql(valid, schema).status == "PASS"
+
+
+class _HttpRegistry:
+    def organization_alias(self, customer_id: uuid.UUID) -> str:
+        del customer_id
+        return "Client A"
+
+    def approved_field_names(self, customer_id: uuid.UUID) -> Sequence[str]:
+        del customer_id
+        return ("CommandLine", "Image")
+
+    def connected_log_source_types(self, customer_id: uuid.UUID) -> Sequence[str]:
+        del customer_id
+        return ("windows_sysmon",)
+
+
+def test_http_card_generation_refuses_failing_aql_before_any_model_call() -> None:
+    body = "The loader executes PowerShell via technique T1059.001 on Windows hosts."
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    report = HuntReportRevision(
+        report_id=uuid.uuid4(),
+        report_revision_id=uuid.uuid4(),
+        revision_no=1,
+        report_digest=digest,
+        title="Synthetic deep-rule report",
+        body=body,
+        affected_platforms=("windows",),
+        applicability="exhaustive",
+        sectors=("aviation",),
+        geography=("Kazakhstan",),
+    )
+    gate = RelevanceGateOut(
+        customerId=CUSTOMER_A,
+        outcome="MATCH",
+        factors=[],
+        ruleVersion="relevance-v1",
+        decision="GENERATE",
+    )
+    deep_sigma = (
+        "title: Deep condition\n"
+        "detection:\n"
+        "  selection:\n"
+        "    CommandLine|contains: powershell\n"
+        "  condition: " + "not " * 500 + "selection\n"
+    )
+    spy = _spy("Synthetic hunt hypothesis paragraph.")
+    with socket_guard(), pytest.raises(CardRefused):
+        generate_hunt_card(
+            report,
+            customer_id=CUSTOMER_A,
+            gate=gate,
+            log_structure=_structure(("CommandLine", "Image")),
+            registry=_HttpRegistry(),
+            model=_cloud_model(spy),
+            sector="aviation",
+            attachments=ReportQueryAttachment(sigma=(deep_sigma,)),
+            require_passing_aql=True,
+        )
+    assert spy.attempts == 0
+
+    # The internal, non-HTTP usecase keeps the historical FAIL-draft behaviour.
+    with socket_guard():
+        legacy_card = generate_hunt_card(
+            report,
+            customer_id=CUSTOMER_A,
+            gate=gate,
+            log_structure=_structure(("CommandLine", "Image")),
+            registry=_HttpRegistry(),
+            model=_cloud_model(spy),
+            sector="aviation",
+            attachments=ReportQueryAttachment(sigma=(deep_sigma,)),
+        )
+    assert legacy_card.aqlDraft.staticCheck == "FAIL"
+    assert spy.attempts == 1

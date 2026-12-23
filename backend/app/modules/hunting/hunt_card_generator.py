@@ -363,6 +363,7 @@ def generate_hunt_card(
     budget: BudgetLimits | None = None,
     clock: Callable[[], datetime] | None = None,
     card_id: uuid.UUID | None = None,
+    require_passing_aql: bool = False,
 ) -> HuntHypothesisCard:
     """Build one PROPOSED card; raises without writing when evidence is absent."""
     if not _DIGEST_PATTERN.fullmatch(report.report_digest):
@@ -389,6 +390,14 @@ def generate_hunt_card(
             "no verbatim quote from the report revision could be verified"
         )
 
+    aql = build_transpiled_aql_draft(
+        log_structure=log_structure,
+        attachments=attachments,
+    )
+    if require_passing_aql and aql.staticCheck != "PASS":
+        raise CardRefused(
+            "AQL static check did not pass; the draft was not attached to a card"
+        )
     request = build_cloud_request(
         registry=registry, customer_id=customer_id, technique_id=technique
     )
@@ -414,10 +423,6 @@ def generate_hunt_card(
     )
 
     admiralty = _resolve_admiralty(admiralty_codes)
-    aql = build_transpiled_aql_draft(
-        log_structure=log_structure,
-        attachments=attachments,
-    )
     digest = _card_content_digest(
         customer_id=customer_id,
         report=report,
