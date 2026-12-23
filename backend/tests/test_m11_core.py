@@ -13,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -33,6 +35,7 @@ from app.modules.harness.artifact_store import ArtifactStore, validate_artifact_
 from app.modules.harness.contracts import (
     STAGE_SET_VERSION,
     AdvanceArtifact,
+    AdvanceRequest,
     BudgetSpec,
     BudgetSpent,
     HarnessAdvanceBlocked,
@@ -436,6 +439,7 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
     }
     context = RunContext.model_validate(_context_payload())
     body = context.model_dump(mode="json")
+    factors = context.relevance.factors
     artifact = {
         "id": uuid.UUID("00000000-0000-4000-8000-000000113f03"),
         "run_id": run["id"],
@@ -454,6 +458,7 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
         artifact,
         authoritative_outcome="MATCH",
         authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
     )
     assert isinstance(matched, GateEvaluation)
     assert (matched.gate, matched.outcome, matched.reason_code) == (
@@ -480,6 +485,7 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
             },
             authoritative_outcome=outcome,
             authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
         )
         assert (evaluated.outcome, evaluated.reason_code) == expected
 
@@ -489,17 +495,31 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
             artifact,
             authoritative_outcome="UNKNOWN",
             authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
         )
     with pytest.raises(StageArtifactInvalid):
-        evaluate_g0(run, {**artifact, "digest": "0" * 64},
-                    authoritative_outcome="MATCH",
-                    authoritative_rule_version="relevance-v1")
+        evaluate_g0(
+            run,
+            {**artifact, "digest": "0" * 64},
+            authoritative_outcome="MATCH",
+            authoritative_rule_version="relevance-v1",
+            authoritative_factors=factors,
+        )
+    with pytest.raises(StageArtifactInvalid):
+        evaluate_g0(
+            run,
+            artifact,
+            authoritative_outcome="MATCH",
+            authoritative_rule_version="relevance-v1",
+            authoritative_factors=("platform:MATCH",),
+        )
     with pytest.raises(StageArtifactInvalid):
         evaluate_g0(
             {**run, "budget": {**BUDGET, "maxStages": 99}},
             artifact,
             authoritative_outcome="MATCH",
             authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
         )
     with pytest.raises(StageArtifactInvalid):
         evaluate_g0(
@@ -507,6 +527,7 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
             artifact,
             authoritative_outcome="MATCH",
             authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
         )
     with pytest.raises(StageArtifactInvalid):
         evaluate_g0(
@@ -514,6 +535,7 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
             {**artifact, "artifact_type": "INTEL_BRIEF"},
             authoritative_outcome="MATCH",
             authoritative_rule_version="relevance-v1",
+        authoritative_factors=factors,
         )
 
     assert GATE_OUTCOMES["G0"] == ("PASS", "NEEDS_CONTEXT", "SKIP")
@@ -988,11 +1010,25 @@ def _create(
     )
 
 
+_FACTORS_BY_OUTCOME: dict[str, tuple[str, ...]] = {
+    "MATCH": ("geography:MATCH", "platform:MATCH", "sector:MATCH", "siem_inventory:UNKNOWN"),
+    "UNKNOWN": ("geography:MATCH", "platform:UNKNOWN", "sector:MATCH", "siem_inventory:UNKNOWN"),
+    "NO_MATCH": ("geography:MATCH", "platform:NO_MATCH", "sector:MATCH", "siem_inventory:UNKNOWN"),
+}
+_NO_REPORT_FACTORS: tuple[str, ...] = (
+    "geography:UNKNOWN",
+    "platform:UNKNOWN",
+    "sector:UNKNOWN",
+    "siem_inventory:UNKNOWN",
+)
+
+
 def _context_body(
     run: Mapping[str, Any],
     *,
     outcome: str = "MATCH",
     report_ref: Mapping[str, Any] | None = None,
+    factors: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     ref_values: Mapping[str, Any] = report_ref or dict(run["triggerRef"])
     ref = TriggerRef.model_validate(ref_values)
@@ -1026,7 +1062,7 @@ def _context_body(
         "relevance": {
             "outcome": outcome,
             "ruleVersion": "relevance-v1",
-            "factors": ["sector:aviation"],
+            "factors": list(factors or _FACTORS_BY_OUTCOME[outcome]),
         },
         "scope": {
             "assets": ["asset-a"],
@@ -2363,3 +2399,489 @@ def test_artifact_store_append_is_idempotent_and_reads_only_projections(
                 artifact=validated,
                 created_by=ANALYST_A,
             )
+
+
+def _analyst_identity() -> Identity:
+    return Identity(
+        user_id=ANALYST_A,
+        email=_user_email(ANALYST_A),
+        display_name="h03 analyst A",
+        roles=("ANALYST",),
+        customer_ids=(CUSTOMER_A,),
+    )
+
+
+def _service_run(
+    runtime: Engine,
+    identity: Identity,
+    *,
+    trigger_ref: Mapping[str, Any] = REPORT_REF_A,
+    budget: Mapping[str, Any] = BUDGET,
+) -> uuid.UUID:
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        created = create_run(
+            session,
+            identity,
+            customer_id=CUSTOMER_A,
+            request=RunCreateRequest.model_validate(
+                {
+                    "triggerKind": "REPORT_REVISION",
+                    "triggerRef": dict(trigger_ref),
+                    "budgetLimits": dict(budget),
+                }
+            ),
+        )
+        return created.run.id
+
+
+@db
+def test_p1_budget_race_is_serialized_by_transaction_lock(
+    seeded: tuple[Engine, Engine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrator, runtime = seeded
+    for name in ("HARNESS_KILL_SWITCH", "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    identity = _analyst_identity()
+    run_id = _service_run(
+        runtime,
+        identity,
+        budget={"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 1, "maxStages": 12},
+    )
+    barrier = threading.Barrier(8)
+    results: list[tuple[str, str]] = []
+    errors: list[str] = []
+    guard = threading.Lock()
+
+    def worker() -> None:
+        try:
+            with Session(runtime) as session, session.begin():
+                apply_identity_scope(session, identity)
+                barrier.wait(timeout=15)
+                decision = PolicyGate(session).authorize(
+                    _tool_request(run_id=run_id),
+                    allowed_customer_ids=(CUSTOMER_A,),
+                )
+                with guard:
+                    results.append((decision.verdict, decision.reason_code))
+        except Exception as exc:
+            with guard:
+                errors.append(repr(exc))
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert len(results) == 8
+    assert results.count(("ALLOW", "ALLOWED")) == 1
+    assert results.count(("STOP", "budget_stopped")) == 7
+
+    with migrator.connect() as connection:
+        events = list(
+            connection.execute(
+                text(
+                    "SELECT payload FROM harness.run_events "
+                    "WHERE run_id = :r AND event_type = 'TOOL_DECISION'"
+                ),
+                {"r": run_id},
+            ).mappings()
+        )
+        audits = list(
+            connection.execute(
+                text(
+                    "SELECT payload FROM governance.audit_events "
+                    "WHERE correlation_id = :c AND action = 'HARNESS_TOOL_DECISION'"
+                ),
+                {"c": str(run_id)},
+            ).mappings()
+        )
+    assert len(events) == 8
+    assert sum(1 for row in events if row["payload"]["verdict"] == "ALLOW") == 1
+    assert sum(1 for row in events if row["payload"]["verdict"] == "STOP") == 7
+    assert len(audits) == 8
+    assert sum(1 for row in audits if row["payload"]["verdict"] == "ALLOW") == 1
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        view = get_run(session, identity, customer_id=CUSTOMER_A, run_id=run_id)
+    assert view.budgetSpent.maxToolCalls == 1
+
+
+@db
+def test_p1_denies_do_not_consume_budget_and_rollback_releases_lock(
+    seeded: tuple[Engine, Engine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrator, runtime = seeded
+    for name in ("HARNESS_KILL_SWITCH", "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    identity = _analyst_identity()
+    canary = "SYNTHETIC_CANARY_ROLLBACK"
+    run_id = _service_run(
+        runtime,
+        identity,
+        budget={"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 1, "maxStages": 12},
+    )
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        gate = PolicyGate(session)
+        bad_digest = gate.authorize(
+            _tool_request(run_id=run_id, arg_digest=f"api_key={canary}"),
+            allowed_customer_ids=(CUSTOMER_A,),
+        )
+        bad_actor = gate.authorize(
+            _tool_request(run_id=run_id, actor_kind="ROOT"),
+            allowed_customer_ids=(CUSTOMER_A,),
+        )
+    assert (bad_digest.verdict, bad_digest.reason_code) == (
+        "DENY",
+        "INVALID_ARG_DIGEST",
+    )
+    assert (bad_actor.verdict, bad_actor.reason_code) == (
+        "DENY",
+        "UNKNOWN_ACTOR_KIND",
+    )
+    assert bad_actor.event_id is None
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        first = PolicyGate(session).authorize(
+            _tool_request(run_id=run_id), allowed_customer_ids=(CUSTOMER_A,)
+        )
+    assert (first.verdict, first.reason_code) == ("ALLOW", "ALLOWED")
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        cancel_run(
+            session,
+            identity,
+            customer_id=CUSTOMER_A,
+            run_id=run_id,
+            reason_code="TEST_CANCEL",
+        )
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        terminal = PolicyGate(session).authorize(
+            _tool_request(run_id=run_id), allowed_customer_ids=(CUSTOMER_A,)
+        )
+    assert (terminal.verdict, terminal.reason_code) == ("DENY", "RUN_TERMINAL")
+    assert terminal.event_id is None
+    assert terminal.audit_id is not None
+    with migrator.connect() as connection:
+        tool_events = list(
+            connection.execute(
+                text(
+                    "SELECT payload FROM harness.run_events "
+                    "WHERE run_id = :r AND event_type = 'TOOL_DECISION' ORDER BY seq"
+                ),
+                {"r": run_id},
+            ).mappings()
+        )
+    assert [(row["payload"]["verdict"], row["payload"]["reasonCode"]) for row in tool_events] == [
+        ("DENY", "INVALID_ARG_DIGEST"),
+        ("ALLOW", "ALLOWED"),
+    ]
+
+    # A rolled-back ALLOW leaves no event and releases the transaction lock.
+    run2 = _service_run(
+        runtime,
+        identity,
+        trigger_ref=REPORT_REF_A_UNKNOWN,
+        budget={"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 1, "maxStages": 12},
+    )
+    holder = Session(runtime)
+    transaction = holder.begin()
+    apply_identity_scope(holder, identity)
+    held = PolicyGate(holder).authorize(
+        _tool_request(run_id=run2), allowed_customer_ids=(CUSTOMER_A,)
+    )
+    assert held.verdict == "ALLOW"
+    second_result: list[tuple[str, str]] = []
+    waiter_errors: list[str] = []
+
+    def waiter() -> None:
+        try:
+            with Session(runtime) as session, session.begin():
+                apply_identity_scope(session, identity)
+                decision = PolicyGate(session).authorize(
+                    _tool_request(run_id=run2), allowed_customer_ids=(CUSTOMER_A,)
+                )
+                second_result.append((decision.verdict, decision.reason_code))
+        except Exception as exc:
+            waiter_errors.append(repr(exc))
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    time.sleep(0.3)
+    assert thread.is_alive()
+    transaction.rollback()
+    holder.close()
+    thread.join(timeout=15)
+    assert not thread.is_alive()
+    assert waiter_errors == []
+    assert second_result == [("ALLOW", "ALLOWED")]
+    with migrator.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM harness.run_events "
+                "WHERE run_id = :r AND event_type = 'TOOL_DECISION'"
+            ),
+            {"r": run2},
+        ).scalar_one() == 1
+
+
+@db
+def test_p2_1_relevance_factors_are_server_authoritative(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        unknown_run = _create(
+            client, analyst, trigger_ref=REPORT_REF_A_UNKNOWN
+        ).json()
+        honest_body = _context_body(unknown_run, outcome="UNKNOWN")
+        forged = {
+            **honest_body,
+            "relevance": {
+                **honest_body["relevance"],
+                "factors": ["totally-fake-factor"],
+            },
+        }
+        refused = _advance(
+            client, analyst, unknown_run, body=forged, key="fake-factors"
+        )
+        assert refused.status_code == 409, refused.text
+        audits = _audits(
+            migrator, run_id=unknown_run["id"], action="HARNESS_ADVANCE_BLOCKED"
+        )
+        assert [row["payload"]["reason"] for row in audits] == ["RELEVANCE_MISMATCH"]
+        honest = _advance(
+            client,
+            analyst,
+            unknown_run,
+            body=honest_body,
+            key="honest-factors",
+        )
+        assert honest.status_code == 200, honest.text
+        out = honest.json()
+        assert out["gateResult"]["outcome"] == "NEEDS_CONTEXT"
+        expected_factors = [
+            "geography:MATCH",
+            "platform:UNKNOWN",
+            "sector:MATCH",
+            "siem_inventory:UNKNOWN",
+        ]
+        assert out["artifact"]["body"]["relevance"]["factors"] == expected_factors
+        assert "totally-fake-factor" not in json.dumps(out["artifact"]["body"])
+        assert out["gateResult"]["details"]["factors"] == expected_factors
+
+
+@db
+def test_p2_2_analyst_question_without_report_pin_is_allowed(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    _, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        created = _create(
+            client,
+            analyst,
+            trigger_kind="ANALYST_QUESTION",
+            trigger_ref={"analystQuestionDigest": QUESTION_DIGEST},
+        )
+        assert created.status_code == 201, created.text
+        run = created.json()
+        body = _context_body(run, outcome="UNKNOWN", factors=_NO_REPORT_FACTORS)
+        advanced = _advance(
+            client, analyst, run, body=body, key="question-no-report"
+        )
+        assert advanced.status_code == 200, advanced.text
+        out = advanced.json()
+        assert out["run"]["status"] == "WAITING_HUMAN"
+        assert out["run"]["currentStage"] == "S0"
+        assert out["gateResult"]["outcome"] == "NEEDS_CONTEXT"
+        assert out["gateResult"]["reasonCode"] == "RELEVANCE_UNKNOWN"
+        assert out["artifact"]["body"]["reportId"] is None
+        assert out["artifact"]["body"]["relevance"]["factors"] == sorted(
+            _NO_REPORT_FACTORS
+        )
+
+
+@db
+def test_p2_3_invalid_actor_kind_keeps_unknown_actor_kind_reason(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = seeded
+    identity = _analyst_identity()
+    run_id = _service_run(runtime, identity)
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        decision = PolicyGate(session).authorize(
+            _tool_request(run_id=run_id, actor_kind="ROOT"),
+            allowed_customer_ids=(CUSTOMER_A,),
+        )
+    assert (decision.verdict, decision.reason_code) == (
+        "DENY",
+        "UNKNOWN_ACTOR_KIND",
+    )
+    assert decision.event_id is None
+    assert decision.audit_id is not None
+    audits = _audits(migrator, run_id=run_id, action="HARNESS_TOOL_DECISION")
+    assert len(audits) == 1
+    assert audits[0]["payload"]["reasonCode"] == "UNKNOWN_ACTOR_KIND"
+    assert audits[0]["payload"]["verdict"] == "DENY"
+    with migrator.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM harness.run_events "
+                "WHERE run_id = :r AND event_type = 'TOOL_DECISION'"
+            ),
+            {"r": run_id},
+        ).scalar_one() == 0
+
+
+@db
+def test_p2_4_parallel_advance_serializes_and_creates_single_gate(
+    seeded: tuple[Engine, Engine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrator, runtime = seeded
+    for name in ("HARNESS_KILL_SWITCH", "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    identity = _analyst_identity()
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        created = create_run(
+            session,
+            identity,
+            customer_id=CUSTOMER_A,
+            request=RunCreateRequest.model_validate(
+                {
+                    "triggerKind": "REPORT_REVISION",
+                    "triggerRef": REPORT_REF_A,
+                    "budgetLimits": BUDGET,
+                }
+            ),
+        )
+        run = created.run
+    body = _context_body(run.model_dump(mode="json"))
+    artifact = AdvanceArtifact.model_validate(
+        {
+            "stage": "S0",
+            "artifactType": "RUN_CONTEXT",
+            "schemaVersion": 1,
+            "body": body,
+        }
+    )
+    barrier = threading.Barrier(2)
+    results: list[tuple[str, str]] = []
+    errors: list[str] = []
+    guard = threading.Lock()
+
+    def worker(key: str) -> None:
+        try:
+            with Session(runtime) as session, session.begin():
+                apply_identity_scope(session, identity)
+                barrier.wait(timeout=10)
+                request = AdvanceRequest(
+                    expectedRevisionId=run.revisionId,
+                    idempotencyKey=key,
+                    artifact=artifact,
+                )
+                try:
+                    out = Orchestrator(session).advance(
+                        identity,
+                        customer_id=CUSTOMER_A,
+                        run_id=run.id,
+                        request=request,
+                    )
+                    with guard:
+                        results.append(("ok", out.run.currentStage))
+                except HarnessAdvanceBlocked as exc:
+                    with guard:
+                        results.append(("blocked", exc.reason_code))
+        except Exception as exc:
+            with guard:
+                errors.append(repr(exc))
+
+    threads = [
+        threading.Thread(target=worker, args=(f"adv-{index}",), daemon=True)
+        for index in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert sorted(results) == [("blocked", "STALE_RUN_REVISION"), ("ok", "S1")]
+    with migrator.connect() as connection:
+        counts = connection.execute(
+            text(
+                "SELECT "
+                "(SELECT count(*) FROM harness.artifacts WHERE run_id = :r), "
+                "(SELECT count(*) FROM harness.gate_results WHERE run_id = :r), "
+                "(SELECT count(*) FROM harness.run_events WHERE run_id = :r)"
+            ),
+            {"r": run.id},
+        ).one()
+    assert tuple(counts) == (1, 1, 3)
+
+@db
+def test_p2_4_advance_takes_run_lock_before_reading_events(
+    seeded: tuple[Engine, Engine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, runtime = seeded
+    for name in ("HARNESS_KILL_SWITCH", "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    identity = _analyst_identity()
+    run_id = _service_run(runtime, identity)
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, identity)
+        run = get_run(session, identity, customer_id=CUSTOMER_A, run_id=run_id)
+        body = _context_body(run.model_dump(mode="json"))
+    statements: list[str] = []
+
+    def _capture(
+        conn: Any, cursor: Any, statement: str, *args: Any
+    ) -> None:
+        del conn, cursor, args
+        statements.append(statement)
+
+    event.listen(runtime, "before_cursor_execute", _capture)
+    try:
+        with Session(runtime) as session, session.begin():
+            apply_identity_scope(session, identity)
+            Orchestrator(session).advance(
+                identity,
+                customer_id=CUSTOMER_A,
+                run_id=run_id,
+                request=AdvanceRequest(
+                    expectedRevisionId=run.revisionId,
+                    idempotencyKey="lock-order",
+                    artifact=AdvanceArtifact.model_validate(
+                        {
+                            "stage": "S0",
+                            "artifactType": "RUN_CONTEXT",
+                            "schemaVersion": 1,
+                            "body": body,
+                        }
+                    ),
+                ),
+            )
+    finally:
+        event.remove(runtime, "before_cursor_execute", _capture)
+    lock_index = next(
+        index
+        for index, statement in enumerate(statements)
+        if "harness.next_run_event_seq" in statement
+    )
+    events_index = next(
+        index
+        for index, statement in enumerate(statements)
+        if "FROM harness.authorized_run_events" in statement
+    )
+    assert lock_index < events_index

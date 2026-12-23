@@ -62,7 +62,7 @@ from app.modules.harness.run_service import (
     require_tenant,
     run_view_from,
 )
-from app.modules.hunting.relevance_gate import gate_relevance
+from app.modules.hunting.relevance_gate import RelevanceGateOut, gate_relevance
 from app.modules.identity.scope import apply_identity_scope
 from app.modules.relevance.engine import RULE_VERSION
 from app.modules.relevance.service import Applicability, relevance_input_for_profile
@@ -77,6 +77,13 @@ _EVENT_STAGES = frozenset(
 class G0Authority:
     relevance_outcome: str
     relevance_rule_version: str
+    relevance_factors: tuple[str, ...]
+
+
+def _factor_codes(gate_out: RelevanceGateOut) -> tuple[str, ...]:
+    return tuple(
+        sorted({f"{factor.factor}:{factor.state}" for factor in gate_out.factors})
+    )
 
 
 def _json(payload: Mapping[str, Any]) -> str:
@@ -230,6 +237,10 @@ class Orchestrator:
         run_row = fetch_run_row(self.session, customer_id, run_id)
         if run_row is None:
             raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        self._lock_run(customer_id=customer_id, run_id=run_id)
+        run_row = fetch_run_row(self.session, customer_id, run_id)
+        if run_row is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
         events = fetch_events(self.session, customer_id, run_id)
         advance_key = self._advance_key(
             run_id=run_id,
@@ -379,6 +390,21 @@ class Orchestrator:
             requested_digest=None,
         )
 
+    def _lock_run(self, *, customer_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        """Take the run row FOR UPDATE via the existing definer, held to commit."""
+        try:
+            with self.session.begin_nested():
+                self.session.execute(
+                    text("SELECT harness.next_run_event_seq(:customer, :run)"),
+                    {"customer": customer_id, "run": run_id},
+                ).scalar_one()
+        except DBAPIError as exc:
+            if sqlstate(exc) == "42501":
+                raise HarnessRunNotFound(
+                    customer_id=customer_id, run_id=run_id
+                ) from exc
+            raise
+
     def _verify_g0_authority(
         self,
         *,
@@ -387,32 +413,50 @@ class Orchestrator:
         run_id: uuid.UUID,
         context: RunContext,
     ) -> G0Authority:
-        if (
-            context.reportId is None
-            or context.reportRevisionId is None
-            or context.reportDigest is None
-        ):
+        report_pins = (
+            context.reportId,
+            context.reportRevisionId,
+            context.reportDigest,
+        )
+        platforms: tuple[str, ...] = ()
+        applicability: Applicability = "partial"
+        sectors: tuple[str, ...] = ()
+        geography: tuple[str, ...] = ()
+        if all(pin is None for pin in report_pins):
+            if context.trigger.kind == "REPORT_REVISION":
+                raise HarnessAdvanceBlocked(
+                    "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
+                )
+        elif any(pin is None for pin in report_pins):
             raise HarnessAdvanceBlocked(
                 "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
             )
-        report_row = self.session.execute(
-            text(
-                "SELECT report_id, report_revision_id, affected_platforms, "
-                "applicability, sectors, geography, content_digest "
-                "FROM intelligence.authorized_latest_report(:report_id, :customer_ids) "
-                "WHERE report_id = :report_id"
-            ),
-            {"report_id": context.reportId, "customer_ids": [customer_id]},
-        ).mappings().first()
-        if report_row is None:
-            raise HarnessArtifactForbidden(customer_id=customer_id, run_id=run_id)
-        if (
-            _as_uuid(report_row["report_revision_id"]) != context.reportRevisionId
-            or str(report_row["content_digest"]) != context.reportDigest
-        ):
-            raise HarnessAdvanceBlocked(
-                "REPORT_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
-            )
+        else:
+            assert context.reportId is not None
+            assert context.reportRevisionId is not None
+            assert context.reportDigest is not None
+            report_row = self.session.execute(
+                text(
+                    "SELECT report_id, report_revision_id, affected_platforms, "
+                    "applicability, sectors, geography, content_digest "
+                    "FROM intelligence.authorized_latest_report(:report_id, :customer_ids) "
+                    "WHERE report_id = :report_id"
+                ),
+                {"report_id": context.reportId, "customer_ids": [customer_id]},
+            ).mappings().first()
+            if report_row is None:
+                raise HarnessArtifactForbidden(customer_id=customer_id, run_id=run_id)
+            if (
+                _as_uuid(report_row["report_revision_id"]) != context.reportRevisionId
+                or str(report_row["content_digest"]) != context.reportDigest
+            ):
+                raise HarnessAdvanceBlocked(
+                    "REPORT_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+                )
+            platforms = tuple(str(v) for v in report_row["affected_platforms"] or ())
+            applicability = cast(Applicability, str(report_row["applicability"]))
+            sectors = tuple(str(v) for v in report_row["sectors"] or ())
+            geography = tuple(str(v) for v in report_row["geography"] or ())
         _, profile_content = self._approved_revision_pin(
             identity=identity,
             customer_id=customer_id,
@@ -432,10 +476,10 @@ class Orchestrator:
         try:
             relevance_input = relevance_input_for_profile(
                 profile_content,
-                platforms=tuple(str(v) for v in report_row["affected_platforms"] or ()),
-                applicability=cast(Applicability, str(report_row["applicability"])),
-                sectors=tuple(str(v) for v in report_row["sectors"] or ()),
-                geography=tuple(str(v) for v in report_row["geography"] or ()),
+                platforms=platforms,
+                applicability=applicability,
+                sectors=sectors,
+                geography=geography,
                 context_complete=True,
                 inventory_approved=True,
                 rule_version=RULE_VERSION,
@@ -445,9 +489,11 @@ class Orchestrator:
             raise HarnessAdvanceBlocked(
                 "RELEVANCE_UNAVAILABLE", customer_id=customer_id, run_id=run_id
             ) from exc
+        factors = _factor_codes(gate_out)
         if (
             context.relevance.outcome != gate_out.outcome
             or context.relevance.ruleVersion != gate_out.ruleVersion
+            or context.relevance.factors != factors
         ):
             raise HarnessAdvanceBlocked(
                 "RELEVANCE_MISMATCH", customer_id=customer_id, run_id=run_id
@@ -455,6 +501,7 @@ class Orchestrator:
         return G0Authority(
             relevance_outcome=gate_out.outcome,
             relevance_rule_version=gate_out.ruleVersion,
+            relevance_factors=factors,
         )
 
     def _approved_revision_pin(
@@ -732,6 +779,7 @@ class Orchestrator:
                 artifact_row,
                 authoritative_outcome=authority.relevance_outcome,
                 authoritative_rule_version=authority.relevance_rule_version,
+                authoritative_factors=authority.relevance_factors,
             )
         except StageArtifactInvalid as exc:
             raise HarnessAdvanceBlocked(

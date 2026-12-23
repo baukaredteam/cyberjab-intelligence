@@ -82,6 +82,7 @@ def evaluate_g0(
     *,
     authoritative_outcome: str,
     authoritative_rule_version: str,
+    authoritative_factors: tuple[str, ...],
 ) -> GateEvaluation:
     """Scope gate over the S0 RUN_CONTEXT artifact and server relevance."""
     if artifact.get("artifact_type") != GATE_ARTIFACT_TYPE["G0"]:
@@ -120,9 +121,11 @@ def evaluate_g0(
 
     if authoritative_outcome not in _RELEVANCE_TO_GATE:
         raise StageArtifactInvalid("authoritative relevance outcome is malformed")
+    factor_codes = tuple(sorted(set(authoritative_factors)))
     if (
         context.relevance.outcome != authoritative_outcome
         or context.relevance.ruleVersion != authoritative_rule_version
+        or context.relevance.factors != factor_codes
     ):
         raise StageArtifactInvalid(
             "RunContext relevance does not match the server evaluation"
@@ -133,6 +136,7 @@ def evaluate_g0(
         "artifactDigest": str(artifact.get("digest")),
         "relevanceOutcome": authoritative_outcome,
         "ruleVersion": authoritative_rule_version,
+        "factors": list(factor_codes),
     }
     return GateEvaluation(
         gate="G0", outcome=outcome, reason_code=reason_code, details=details
@@ -146,16 +150,22 @@ def evaluate_gate(
     *,
     authoritative_outcome: str | None = None,
     authoritative_rule_version: str | None = None,
+    authoritative_factors: tuple[str, ...] | None = None,
 ) -> GateEvaluation:
     """Dispatch a quality gate; only G0 is implemented."""
     if gate == "G0":
-        if authoritative_outcome is None or authoritative_rule_version is None:
+        if (
+            authoritative_outcome is None
+            or authoritative_rule_version is None
+            or authoritative_factors is None
+        ):
             raise StageArtifactInvalid("G0 requires a server relevance evaluation")
         return evaluate_g0(
             run,
             artifact,
             authoritative_outcome=authoritative_outcome,
             authoritative_rule_version=authoritative_rule_version,
+            authoritative_factors=authoritative_factors,
         )
     if gate in GATE_OUTCOMES:
         raise GateNotImplementedError(f"{gate} evaluator lands with its stage ticket")

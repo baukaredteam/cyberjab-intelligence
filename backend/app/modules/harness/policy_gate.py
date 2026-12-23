@@ -324,7 +324,10 @@ class PolicyGate:
         if session is None:
             raise RuntimeError("PolicyGate.authorize requires a database session")
         can_emit_event = (
-            run_exists and tenant_ok and run_status in _ACTIVE
+            run_exists
+            and tenant_ok
+            and run_status in _ACTIVE
+            and request.actor_kind in _ACTOR_KINDS
         )
         event_id: uuid.UUID | None = None
         if can_emit_event:
@@ -426,6 +429,10 @@ class PolicyGate:
                 run_exists=False,
                 run_status=None,
             )
+        self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"harness.policy:{request.customer_id}:{request.run_id}"},
+        )
         row = self.session.execute(
             text(
                 "SELECT id, customer_id, status, revision_id, budget, budget_spent "
