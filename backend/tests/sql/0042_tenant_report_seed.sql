@@ -109,7 +109,9 @@ SELECT (
         'intelligence.authorized_latest_report(uuid,uuid[])') IS NOT NULL
   AND (SELECT count(*) FROM intel.feed_report_link_events
        WHERE report_id = '00000000-0000-4000-8000-000000042103') = 0
-  AND (SELECT version_num FROM public.alembic_version) = '0042'
+  -- 0043 is additive to the 0042 projection, so the fixtures stay valid on
+  -- either head; extend this list when the next migration lands.
+  AND (SELECT version_num FROM public.alembic_version) IN ('0042', '0043')
 ) AS ok \gset
 \if :ok
   \echo '0042 seed: rows, functions and head are in place'

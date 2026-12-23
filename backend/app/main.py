@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -22,9 +24,15 @@ from app.core.db import (
 )
 from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.integrations.vault_writer import (
+    HttpVaultWriter,
+    VaultConfigError,
+    load_vault_settings,
+)
 from app.interfaces.analyst_api.analysis_routes import router as analysis_router
 from app.interfaces.analyst_api.review_routes import router as review_router
 from app.interfaces.analyst_api.router import router as analyst_router
+from app.modules.agents.agent_pool import AgentPool, load_pool_limits
 
 # Import every ORM model module so the declarative registry is complete in the
 # real process (not only incidentally through tests).
@@ -56,14 +64,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if resolved.database_url
         else None
     )
+    concurrency, queue_size = load_pool_limits(os.environ)
+    agent_pool = AgentPool(max_concurrency=concurrency, max_queue=queue_size)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        await agent_pool.start()
         try:
             if engine is not None:
                 assert_unprivileged_runtime_role(engine)
             yield
         finally:
+            await agent_pool.stop()
             if engine is not None:
                 engine.dispose()
             if denial_engine is not None:
@@ -82,6 +94,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.denial_engine = denial_engine
     app.state.session_factory = create_session_factory(engine) if engine else None
+    app.state.agent_pool = agent_pool
+    # The Vault writer is deployment configuration, never a request field. An
+    # incomplete or unsafe configuration leaves it unset: key writes then answer
+    # 503 and nothing falls back to a database column or a server key.
+    try:
+        vault_settings = load_vault_settings(os.environ)
+    except VaultConfigError as exc:
+        logging.getLogger(__name__).warning("Vault writer disabled: %s", exc)
+        vault_settings = None
+    app.state.vault_writer = (
+        HttpVaultWriter(vault_settings) if vault_settings is not None else None
+    )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(CorrelationIdMiddleware)

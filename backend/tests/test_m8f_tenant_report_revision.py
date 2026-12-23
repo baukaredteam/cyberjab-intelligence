@@ -1,7 +1,7 @@
 """M8-F: tenant-safe report revision projection (0042, P2-3).
 
 The pure tests pin the migration contract. The database tests run against the
-disposable test database at head 0042 and skip when its URLs are unset.
+disposable test database at head 0043 and skip when its URLs are unset.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ MIGRATION = (
 )
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0042"
+HEAD_REVISION = "0043"
 GUARD_MESSAGE = "0042 downgrade restores the cross-tenant function"
 LINK_INDEX = "ix_intel_link_report_digest_status"
 
@@ -122,10 +122,18 @@ def _alembic_environment() -> dict[str, str]:
     return environment
 
 
-def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
+def _alembic(
+    *arguments: str, waiver: bool = False, head_waiver: bool = False
+) -> subprocess.CompletedProcess[str]:
     environment = _alembic_environment()
+    flags: list[str] = []
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m8_f_drop=true"
+        flags.append("-c app.allow_m8_f_drop=true")
+    if head_waiver:
+        # Stepping 0043 -> 0042 passes the 0043 guard.
+        flags.append("-c app.allow_m9_drop=true")
+    if flags:
+        environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -150,6 +158,14 @@ def _ensure_head(engine: Engine) -> None:
         upgraded = _alembic("upgrade", "head")
         assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     assert _version(engine) == HEAD_REVISION
+
+
+def _stand_on_0042(engine: Engine) -> None:
+    """Stand on 0042 so `downgrade -1` exercises the 0042 guard."""
+    if _version(engine) == HEAD_REVISION:
+        stepped = _alembic("downgrade", "0042", head_waiver=True)
+        assert stepped.returncode == 0, stepped.stdout + stepped.stderr
+    assert _version(engine) == "0042"
 
 
 def _has_two_argument_projection(engine: Engine) -> bool:
@@ -380,7 +396,7 @@ def _project_legacy(
 
 
 @db
-def test_migration_head_is_0042(api: dict[str, Any]) -> None:
+def test_migration_head_is_0043(api: dict[str, Any]) -> None:
     assert _version(api["migrator"]) == HEAD_REVISION
 
 
@@ -533,11 +549,12 @@ def test_downgrade_guard_refuses_then_waives_and_recovers(
         migrator, "SELECT count(*) FROM intelligence.report_revisions"
     )
     try:
+        _stand_on_0042(migrator)
         refused = _alembic("downgrade", "-1")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
-        assert _version(migrator) == HEAD_REVISION
+        assert _version(migrator) == "0042"
         assert _has_two_argument_projection(migrator)
 
         waived = _alembic("downgrade", "-1", waiver=True)
@@ -609,6 +626,7 @@ def test_link_lookup_index_exists_and_a_waived_downgrade_drops_it(
     ) == 1
 
     try:
+        _stand_on_0042(migrator)
         waived = _alembic("downgrade", "-1", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
         assert _version(migrator) == "0041"

@@ -36,8 +36,40 @@ ALLOWED_TOOLS = frozenset(
         "propose_hypothesis",
         "propose_field_suggestion",
         "propose_environment_declaration",
+        # M9-03: the report reader and the two raw-log roles. Each one is
+        # further narrowed by ROLE_TOOLS below; they never become role-free.
+        "authorized_latest_report",
+        "read_raw_log",
+        "propose_field_mapping",
     }
 )
+# Least privilege over the allowlist: a role can only hold its own tools. The
+# four M7-C roles keep every tool their frozen fixture already binds, while the
+# report tool stays exclusive to the hypothesis generator and the raw-log roles
+# never reach a report.
+ROLE_TOOLS: dict[str, frozenset[str]] = {
+    "intel_ingest_triager": frozenset({"read_feed_item", "propose_hypothesis"}),
+    "field_onboarding": frozenset(
+        {
+            "read_field_proposal",
+            "propose_field_suggestion",
+            "propose_environment_declaration",
+        }
+    ),
+    "hypothesis_generator": frozenset(
+        {
+            "read_feed_item",
+            "read_field_proposal",
+            "propose_hypothesis",
+            "authorized_latest_report",
+        }
+    ),
+    "hunt_planner": frozenset(
+        {"read_feed_item", "propose_hypothesis", "propose_environment_declaration"}
+    ),
+    "log_parser": frozenset({"read_raw_log"}),
+    "field_mapper": frozenset({"propose_field_mapping"}),
+}
 # An agent proposes; only a human decides. These names are never bindable.
 HUMAN_ONLY_TOOLS = frozenset(
     {
@@ -104,7 +136,15 @@ def validate_model(value: str) -> str:
     return value
 
 
-def validate_tool_allowlist(values: Sequence[str]) -> tuple[str, ...]:
+def validate_tool_allowlist(
+    values: Sequence[str], role: str | None = None
+) -> tuple[str, ...]:
+    """Validate a definition's tools, optionally against its role (403).
+
+    `role` is optional so the frozen M7-C callers keep their exact contract;
+    a definition always passes its role, so a tool outside `ROLE_TOOLS` is
+    refused before a row is written.
+    """
     if not 1 <= len(values) <= MAX_TOOLS:
         raise ValidationError("toolAllowlist is out of bounds")
     unique = tuple(dict.fromkeys(values))
@@ -117,6 +157,13 @@ def validate_tool_allowlist(values: Sequence[str]) -> tuple[str, ...]:
             raise ForbiddenError("An agent cannot hold a human-only tool")
         if tool not in ALLOWED_TOOLS:
             raise ValidationError("an unknown tool cannot be allowlisted")
+    if role is not None:
+        permitted = ROLE_TOOLS.get(role)
+        if permitted is None:
+            raise ForbiddenError("The role is not a known agent role")
+        for tool in unique:
+            if tool not in permitted:
+                raise ForbiddenError("The tool is outside the role's allowlist")
     return unique
 
 
@@ -201,6 +248,7 @@ __all__ = [
     "MAX_SKILLS",
     "MAX_SYSTEM_PROMPT",
     "MAX_TOOLS",
+    "ROLE_TOOLS",
     "digest_text",
     "prompt_digest",
     "require_tool",
