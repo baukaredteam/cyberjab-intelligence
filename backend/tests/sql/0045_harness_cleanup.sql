@@ -59,19 +59,22 @@ ALTER TABLE hunting.hunt_hypotheses ENABLE TRIGGER trg_hunting_hunt_hypotheses_g
 
 DELETE FROM relevance.matches
 WHERE id IN ('00000000-0000-4000-8000-000000105301',
-             '00000000-0000-4000-8000-000000105302');
+             '00000000-0000-4000-8000-000000105302',
+             '00000000-0000-4000-8000-000000105303');
 
 ALTER TABLE intelligence.report_revisions
   DISABLE TRIGGER trg_intelligence_report_revisions_immutable;
 DELETE FROM intelligence.report_revisions
 WHERE id IN ('00000000-0000-4000-8000-000000105201',
-             '00000000-0000-4000-8000-000000105202');
+             '00000000-0000-4000-8000-000000105202',
+             '00000000-0000-4000-8000-000000105203');
 ALTER TABLE intelligence.report_revisions
   ENABLE TRIGGER trg_intelligence_report_revisions_immutable;
 
 DELETE FROM intelligence.reports
 WHERE id IN ('00000000-0000-4000-8000-000000105101',
-             '00000000-0000-4000-8000-000000105102');
+             '00000000-0000-4000-8000-000000105102',
+             '00000000-0000-4000-8000-000000105103');
 DELETE FROM identity.users
 WHERE id IN ('00000000-0000-4000-8000-000000105a01',
              '00000000-0000-4000-8000-000000105a02',

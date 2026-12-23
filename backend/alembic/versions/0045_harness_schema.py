@@ -579,6 +579,7 @@ def _writers() -> None:
         DECLARE
           v_id uuid;
           v_next integer;
+          v_run_status text;
           v_payload jsonb := coalesce(p_payload, '{{}}'::jsonb);
         BEGIN
           IF p_id IS NULL THEN
@@ -589,6 +590,19 @@ def _writers() -> None:
              OR NOT (p_customer_id = ANY (app.current_customer_ids())) THEN
             RAISE EXCEPTION 'run event belongs to another tenant'
               USING ERRCODE = 'insufficient_privilege';
+          END IF;
+          SELECT r.status INTO v_run_status
+          FROM harness.runs r
+          WHERE r.id = p_run_id
+            AND r.customer_id = p_customer_id
+          FOR UPDATE;
+          IF NOT FOUND THEN
+            RAISE EXCEPTION 'harness run is outside the tenant scope'
+              USING ERRCODE = 'insufficient_privilege';
+          END IF;
+          IF v_run_status IN ('COMPLETED', 'CANCELLED', 'FAILED', 'NO_GO') THEN
+            RAISE EXCEPTION 'harness run is terminal'
+              USING ERRCODE = 'check_violation';
           END IF;
           v_next := harness.next_run_event_seq(p_customer_id, p_run_id);
           IF p_seq IS NULL OR p_seq <> v_next THEN
@@ -697,6 +711,7 @@ def _writers() -> None:
               FROM intelligence.authorized_latest_report(
                      p_report_id, app.current_customer_ids()) r
               WHERE r.report_id = p_report_id
+                AND r.report_revision_id = p_report_revision_id
                 AND r.content_digest = p_report_digest
             ) THEN
               RAISE EXCEPTION 'report revision is not authorized for this tenant'
@@ -756,6 +771,7 @@ def _writers() -> None:
         DECLARE
           v_id uuid;
           v_details jsonb := coalesce(p_details, '{{}}'::jsonb);
+          v_run_status text;
           v_artifact_revision uuid;
           v_artifact_digest text;
           v_artifact_author uuid;
@@ -769,7 +785,7 @@ def _writers() -> None:
             RAISE EXCEPTION 'gate result belongs to another tenant'
               USING ERRCODE = 'insufficient_privilege';
           END IF;
-          PERFORM 1
+          SELECT r.status INTO v_run_status
           FROM harness.runs r
           WHERE r.id = p_run_id
             AND r.customer_id = p_customer_id
@@ -777,6 +793,10 @@ def _writers() -> None:
           IF NOT FOUND THEN
             RAISE EXCEPTION 'harness run is outside the tenant scope'
               USING ERRCODE = 'insufficient_privilege';
+          END IF;
+          IF v_run_status IN ('COMPLETED', 'CANCELLED', 'FAILED', 'NO_GO') THEN
+            RAISE EXCEPTION 'harness run is terminal'
+              USING ERRCODE = 'check_violation';
           END IF;
           IF jsonb_typeof(v_details) IS DISTINCT FROM 'object' THEN
             RAISE EXCEPTION 'gate details must be a JSON object'
@@ -832,7 +852,7 @@ def _writers() -> None:
             PERFORM pg_advisory_xact_lock(
               hashtextextended(
                 p_customer_id::text || ':' || p_artifact_id::text || ':' || p_gate, 0));
-            IF p_outcome IN ('ACCEPT', 'REJECT') AND EXISTS (
+            IF EXISTS (
               SELECT 1 FROM harness.gate_results g
               WHERE g.customer_id = p_customer_id
                 AND g.artifact_id = p_artifact_id

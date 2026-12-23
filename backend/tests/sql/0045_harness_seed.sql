@@ -30,7 +30,8 @@ ON CONFLICT DO NOTHING;
 INSERT INTO intelligence.reports (id, source_key)
 VALUES
   ('00000000-0000-4000-8000-000000105101', 'feed:0045-harness-probe-a'),
-  ('00000000-0000-4000-8000-000000105102', 'feed:0045-harness-probe-b')
+  ('00000000-0000-4000-8000-000000105102', 'feed:0045-harness-probe-b'),
+  ('00000000-0000-4000-8000-000000105103', 'feed:0045-harness-probe-c')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO intelligence.report_revisions (
@@ -48,7 +49,13 @@ VALUES
    '0045 harness report B',
    'Synthetic sentence used as a verbatim hunt evidence quote.',
    ARRAY['synthetic-vpn'], 'partial', ARRAY['aviation'], ARRAY['Kazakhstan'],
-   repeat('b', 64))
+   repeat('b', 64)),
+  ('00000000-0000-4000-8000-000000105203',
+   '00000000-0000-4000-8000-000000105103', 1,
+   '0045 harness report C',
+   'Synthetic sentence used as a verbatim hunt evidence quote.',
+   ARRAY['synthetic-vpn'], 'partial', ARRAY['aviation'], ARRAY['Kazakhstan'],
+   repeat('a', 64))
 ON CONFLICT DO NOTHING;
 
 INSERT INTO relevance.matches (id, customer_id, report_id, current_revision_id)
@@ -58,7 +65,10 @@ VALUES
    '00000000-0000-4000-8000-000000105101', NULL),
   ('00000000-0000-4000-8000-000000105302',
    '00000000-0000-4000-8000-000000105b00',
-   '00000000-0000-4000-8000-000000105102', NULL)
+   '00000000-0000-4000-8000-000000105102', NULL),
+  ('00000000-0000-4000-8000-000000105303',
+   '00000000-0000-4000-8000-000000105a00',
+   '00000000-0000-4000-8000-000000105103', NULL)
 ON CONFLICT DO NOTHING;
 
 DO $$
@@ -72,13 +82,16 @@ BEGIN
                        '00000000-0000-4000-8000-000000105b01')) = 3
      AND (SELECT count(*) FROM intelligence.reports
           WHERE id IN ('00000000-0000-4000-8000-000000105101',
-                       '00000000-0000-4000-8000-000000105102')) = 2
+                       '00000000-0000-4000-8000-000000105102',
+                       '00000000-0000-4000-8000-000000105103')) = 3
      AND (SELECT count(*) FROM intelligence.report_revisions
           WHERE id IN ('00000000-0000-4000-8000-000000105201',
-                       '00000000-0000-4000-8000-000000105202')) = 2
+                       '00000000-0000-4000-8000-000000105202',
+                       '00000000-0000-4000-8000-000000105203')) = 3
      AND (SELECT count(*) FROM relevance.matches
           WHERE id IN ('00000000-0000-4000-8000-000000105301',
-                       '00000000-0000-4000-8000-000000105302')) = 2
+                       '00000000-0000-4000-8000-000000105302',
+                       '00000000-0000-4000-8000-000000105303')) = 3
      AND (SELECT version_num FROM public.alembic_version) IN ('0045') THEN
     RAISE NOTICE '0045 seed: rows and head are in place';
   ELSE

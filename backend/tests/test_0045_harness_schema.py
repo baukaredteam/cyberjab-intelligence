@@ -82,10 +82,13 @@ REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-000000125a02")
 USER_B = uuid.UUID("00000000-0000-4000-8000-000000125b01")
 REPORT_A = uuid.UUID("00000000-0000-4000-8000-000000125101")
 REPORT_B = uuid.UUID("00000000-0000-4000-8000-000000125102")
+REPORT_A2 = uuid.UUID("00000000-0000-4000-8000-000000125103")
 REVISION_A = uuid.UUID("00000000-0000-4000-8000-000000125201")
 REVISION_B = uuid.UUID("00000000-0000-4000-8000-000000125202")
+REVISION_A2 = uuid.UUID("00000000-0000-4000-8000-000000125203")
 MATCH_A = uuid.UUID("00000000-0000-4000-8000-000000125301")
 MATCH_B = uuid.UUID("00000000-0000-4000-8000-000000125302")
+MATCH_A2 = uuid.UUID("00000000-0000-4000-8000-000000125303")
 HYPOTHESIS = uuid.UUID("00000000-0000-4000-8000-000000125401")
 RUN = uuid.UUID("00000000-0000-4000-8000-000000125701")
 ARTIFACT = uuid.UUID("00000000-0000-4000-8000-000000125801")
@@ -126,6 +129,9 @@ def test_migration_chain_is_additive() -> None:
     assert "position(p_quote IN rr.summary) > 0" in source
     assert "verified evidence quote must be an exact substring" in source
     assert "of the authorized report revision" in source
+    assert "AND r.report_revision_id = p_report_revision_id" in source
+    assert "harness run is terminal" in source
+    assert "IF p_outcome IN ('ACCEPT', 'REJECT') AND EXISTS (" not in source
 
 
 def test_rls_definers_guards_and_constraints_are_declared() -> None:
@@ -301,10 +307,11 @@ def _seed_reference_rows(engine: Engine) -> None:
             text(
                 "INSERT INTO intelligence.reports (id, source_key) VALUES "
                 "(:a, 'feed:0045-schema-report-a'), "
-                "(:b, 'feed:0045-schema-report-b') "
+                "(:b, 'feed:0045-schema-report-b'), "
+                "(:c, 'feed:0045-schema-report-c') "
                 "ON CONFLICT DO NOTHING"
             ),
-            {"a": REPORT_A, "b": REPORT_B},
+            {"a": REPORT_A, "b": REPORT_B, "c": REPORT_A2},
         )
         connection.execute(
             text(
@@ -320,14 +327,18 @@ def _seed_reference_rows(engine: Engine) -> None:
                 "(:ra, :a, 1, '0045 report A', :summary, ARRAY['synthetic-vpn'], "
                 "'partial', ARRAY['aviation'], ARRAY['Kazakhstan'], :da), "
                 "(:rb, :b, 1, '0045 report B', :summary, ARRAY['synthetic-vpn'], "
-                "'partial', ARRAY['aviation'], ARRAY['Kazakhstan'], :db) "
+                "'partial', ARRAY['aviation'], ARRAY['Kazakhstan'], :db), "
+                "(:rc, :c, 1, '0045 report C', :summary, ARRAY['synthetic-vpn'], "
+                "'partial', ARRAY['aviation'], ARRAY['Kazakhstan'], :da) "
                 "ON CONFLICT DO NOTHING"
             ),
             {
                 "ra": REVISION_A,
                 "rb": REVISION_B,
+                "rc": REVISION_A2,
                 "a": REPORT_A,
                 "b": REPORT_B,
+                "c": REPORT_A2,
                 "summary": QUOTE,
                 "da": DIGEST_A,
                 "db": DIGEST_B,
@@ -343,16 +354,19 @@ def _seed_reference_rows(engine: Engine) -> None:
             text(
                 "INSERT INTO relevance.matches "
                 "(id, customer_id, report_id, current_revision_id) VALUES "
-                "(:ma, :ca, :ra, NULL), (:mb, :cb, :rb, NULL) "
+                "(:ma, :ca, :ra, NULL), (:mb, :cb, :rb, NULL), "
+                "(:mc, :ca, :rc, NULL) "
                 "ON CONFLICT DO NOTHING"
             ),
             {
                 "ma": MATCH_A,
                 "mb": MATCH_B,
+                "mc": MATCH_A2,
                 "ca": CUSTOMER_A,
                 "cb": CUSTOMER_B,
                 "ra": REPORT_A,
                 "rb": REPORT_B,
+                "rc": REPORT_A2,
             },
         )
 
@@ -461,8 +475,11 @@ def _reset(engine: Engine) -> None:
             )
         )
         connection.execute(
-            text("DELETE FROM intelligence.report_revisions WHERE id IN (:a, :b)"),
-            {"a": REVISION_A, "b": REVISION_B},
+            text(
+                "DELETE FROM intelligence.report_revisions "
+                "WHERE id IN (:a, :b, :c)"
+            ),
+            {"a": REVISION_A, "b": REVISION_B, "c": REVISION_A2},
         )
         connection.execute(
             text(
@@ -471,8 +488,8 @@ def _reset(engine: Engine) -> None:
             )
         )
         connection.execute(
-            text("DELETE FROM intelligence.reports WHERE id IN (:a, :b)"),
-            {"a": REPORT_A, "b": REPORT_B},
+            text("DELETE FROM intelligence.reports WHERE id IN (:a, :b, :c)"),
+            {"a": REPORT_A, "b": REPORT_B, "c": REPORT_A2},
         )
         connection.execute(
             text("DELETE FROM identity.users WHERE id IN (:a, :r, :b)"),
@@ -802,6 +819,16 @@ def test_run_events_artifacts_guards_and_idempotency(
                 ).scalar_one()
                 == 1
             )
+        with pytest.raises(DBAPIError) as cross_report:
+            _append_artifact(
+                runtime,
+                uuid.uuid4(),
+                stage="S1",
+                artifact_type="INTEL_BRIEF",
+                revision=REVISION_A2,
+                digest=DIGEST_D,
+            )
+        assert _sqlstate(cross_report) == "42501"
         with pytest.raises(DBAPIError) as active, runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(
@@ -1001,13 +1028,66 @@ def test_human_gate_self_review_digest_and_duplicate_final_decision(
                 },
             )
         assert _sqlstate(duplicate) == "40001"
+        with pytest.raises(DBAPIError) as after_final, runtime.begin() as connection:
+            _scope(connection, CUSTOMER_A, REVIEWER_A)
+            connection.execute(
+                text(
+                    "SELECT harness.append_gate_result("
+                    "gen_random_uuid(), :c, :r, :a, 'H1', 'REQUEST_CHANGES', "
+                    "'FORMAT_FIX', CAST(:details AS jsonb), :u)"
+                ),
+                {
+                    "c": CUSTOMER_A,
+                    "r": RUN,
+                    "a": ARTIFACT,
+                    "details": json.dumps({"expectedArtifactDigest": DIGEST_C}),
+                    "u": REVIEWER_A,
+                },
+            )
+        assert _sqlstate(after_final) == "40001"
+
+        # REQUEST_CHANGES before any final decision is accepted, and a final
+        # decision on that second artifact closes it too.
+        artifact2 = uuid.uuid4()
+        _append_artifact(
+            runtime,
+            artifact2,
+            stage="S1",
+            artifact_type="INTEL_BRIEF",
+            digest=DIGEST_D,
+        )
         request_changes = _append_gate(
             runtime,
+            artifact_id=artifact2,
             outcome="REQUEST_CHANGES",
             reason="FORMAT_FIX",
-            details={"expectedArtifactDigest": DIGEST_C},
+            details={"expectedArtifactDigest": DIGEST_D},
         )
-        assert request_changes != decision_id
+        final_second = _append_gate(
+            runtime,
+            artifact_id=artifact2,
+            outcome="REJECT",
+            reason="REVIEWED",
+            details={"expectedArtifactDigest": DIGEST_D},
+        )
+        assert request_changes != decision_id and final_second != request_changes
+        with pytest.raises(DBAPIError) as after_final_second, runtime.begin() as connection:
+            _scope(connection, CUSTOMER_A, REVIEWER_A)
+            connection.execute(
+                text(
+                    "SELECT harness.append_gate_result("
+                    "gen_random_uuid(), :c, :r, :a, 'H1', 'REQUEST_CHANGES', "
+                    "'FORMAT_FIX', CAST(:details AS jsonb), :u)"
+                ),
+                {
+                    "c": CUSTOMER_A,
+                    "r": RUN,
+                    "a": artifact2,
+                    "details": json.dumps({"expectedArtifactDigest": DIGEST_D}),
+                    "u": REVIEWER_A,
+                },
+            )
+        assert _sqlstate(after_final_second) == "40001"
         with migrator.connect() as connection:
             count = connection.execute(
                 text(
@@ -1024,8 +1104,8 @@ def test_human_gate_self_review_digest_and_duplicate_final_decision(
                 ),
                 {"c": CUSTOMER_A, "corr": str(RUN)},
             ).scalar_one()
-        assert count == 2
-        assert audits == 2
+        assert count == 3
+        assert audits == 3
         with pytest.raises(DBAPIError), migrator.begin() as connection:
             connection.execute(text("DELETE FROM harness.gate_results"))
     finally:
@@ -1248,6 +1328,28 @@ def test_cas_run_artifact_cancel_and_tenant_isolation(
                 {"c": CUSTOMER_A, "r": RUN, "digest": DIGEST_F, "u": USER_A},
             )
         assert _sqlstate(cancelled) == "23514"
+        with pytest.raises(DBAPIError) as cancelled_event, runtime.begin() as connection:
+            _scope(connection, CUSTOMER_A, USER_A)
+            connection.execute(
+                text(
+                    "SELECT harness.append_run_event("
+                    "gen_random_uuid(), :c, :r, 3, 'S3', 'KILLED', NULL, :u, "
+                    "'USER', '{}'::jsonb)"
+                ),
+                {"c": CUSTOMER_A, "r": RUN, "u": USER_A},
+            )
+        assert _sqlstate(cancelled_event) == "23514"
+        with pytest.raises(DBAPIError) as cancelled_gate, runtime.begin() as connection:
+            _scope(connection, CUSTOMER_A, USER_A)
+            connection.execute(
+                text(
+                    "SELECT harness.append_gate_result("
+                    "gen_random_uuid(), :c, :r, NULL, 'G5', 'PASS', "
+                    "'COVERAGE_CONFIRMED', '{}'::jsonb, NULL)"
+                ),
+                {"c": CUSTOMER_A, "r": RUN},
+            )
+        assert _sqlstate(cancelled_gate) == "23514"
     finally:
         _reset(migrator)
 

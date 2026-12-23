@@ -209,6 +209,16 @@ BEGIN
   END IF;
   BEGIN
     PERFORM harness.append_artifact(
+      gen_random_uuid(), v_customer, v_run, 'S1', 'INTEL_BRIEF', 1, NULL,
+      '{}'::jsonb, repeat('d', 64), v_report,
+      '00000000-0000-4000-8000-000000105203', repeat('a', 64),
+      NULL, NULL, v_analyst);
+    RAISE EXCEPTION '0045 P2-1 accepted a revision of another report';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    PERFORM harness.append_artifact(
       gen_random_uuid(), v_customer, v_run, 'S0', 'RUN_CONTEXT', 1, NULL,
       '{}'::jsonb, 'not-a-digest', NULL, NULL, NULL, NULL, NULL, v_analyst);
     RAISE EXCEPTION '0045 accepted a malformed artifact digest';
@@ -310,6 +320,10 @@ BEGIN
     NULL;
   END;
   PERFORM harness.append_gate_result(
+    gen_random_uuid(), v_customer, v_run, v_artifact3, 'H1', 'REQUEST_CHANGES',
+    'FORMAT_FIX', jsonb_build_object('expectedArtifactDigest', repeat('9', 64)),
+    v_reviewer);
+  PERFORM harness.append_gate_result(
     '00000000-0000-4000-8000-000000105902', v_customer, v_run, v_artifact3,
     'H1', 'ACCEPT', 'REVIEWED',
     jsonb_build_object(
@@ -327,10 +341,15 @@ BEGIN
   EXCEPTION WHEN serialization_failure THEN
     NULL;
   END;
-  PERFORM harness.append_gate_result(
-    gen_random_uuid(), v_customer, v_run, v_artifact3, 'H1', 'REQUEST_CHANGES',
-    'FORMAT_FIX', jsonb_build_object('expectedArtifactDigest', repeat('9', 64)),
-    v_reviewer);
+  BEGIN
+    PERFORM harness.append_gate_result(
+      gen_random_uuid(), v_customer, v_run, v_artifact3, 'H1', 'REQUEST_CHANGES',
+      'FORMAT_FIX', jsonb_build_object('expectedArtifactDigest', repeat('9', 64)),
+      v_reviewer);
+    RAISE EXCEPTION '0045 P2-2 accepted REQUEST_CHANGES after a final decision';
+  EXCEPTION WHEN serialization_failure THEN
+    NULL;
+  END;
   PERFORM set_config('app.user_id', v_analyst::text, true);
 
   SELECT revision_id INTO v_rev
@@ -391,6 +410,22 @@ BEGIN
       gen_random_uuid(), v_customer, v_run, 'S4', 'QUERY_DRAFT', 1, NULL,
       '{}'::jsonb, repeat('7', 64), NULL, NULL, NULL, NULL, NULL, v_analyst);
     RAISE EXCEPTION '0045 accepted an artifact into a cancelled run';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+  BEGIN
+    PERFORM harness.append_run_event(
+      gen_random_uuid(), v_customer, v_run, 4, 'S3', 'KILLED', NULL,
+      v_analyst, 'USER', '{}'::jsonb);
+    RAISE EXCEPTION '0045 P2-3 accepted an event on a terminal run';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+  BEGIN
+    PERFORM harness.append_gate_result(
+      gen_random_uuid(), v_customer, v_run, NULL, 'G5', 'PASS',
+      'COVERAGE_CONFIRMED', '{}'::jsonb, NULL);
+    RAISE EXCEPTION '0045 P2-3 accepted a gate result on a terminal run';
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
