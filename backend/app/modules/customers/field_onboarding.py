@@ -325,6 +325,9 @@ _EVENT_KEY_QUOTED = re.compile(
 _ANY_ASSIGN_KEY = re.compile(
     r"(?i)(?:\"[^\"\r\n]{1,60}\"|'[^'\r\n]{1,60}'|[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*="
 )
+_ANY_COLON_KEY = re.compile(
+    r"(?i)[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:(?![:\d/])"
+)
 _EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _-]?name|qidname)$")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -696,7 +699,10 @@ def _unquoted_event_end(text: str, start: int) -> int:
             next_index = index
             while next_index < length and text[next_index] in " \t":
                 next_index += 1
-            if _ANY_ASSIGN_KEY.match(text, next_index) is not None:
+            if (
+                _ANY_ASSIGN_KEY.match(text, next_index) is not None
+                or _ANY_COLON_KEY.match(text, next_index) is not None
+            ):
                 break
             index = next_index
             continue

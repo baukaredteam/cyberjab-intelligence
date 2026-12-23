@@ -532,6 +532,30 @@ def test_redact_text_normalizes_event_name_quoted_colon_unquoted_and_csv_forms()
     assert "event-1" in csv and "event-2" in csv
 
 
+def test_redact_text_preserves_colon_fields_after_colon_event_name() -> None:
+    assert _hunt_redact(
+        "eventName: Brute Force Attempt srcuser: alice action: success"
+    ) == "eventName: event-1 srcuser: *** action: success"
+    assert _hunt_redact("eventName: User Login action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact(
+        "eventName: User Login action: success srcuser: alice"
+    ) == "eventName: event-1 action: success srcuser: ***"
+    assert _hunt_redact(
+        "eventName: User Login srcuser=alice action=success"
+    ) == "eventName: event-1 srcuser=*** action=success"
+    assert _hunt_redact("eventName: Login 10:00:00 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact("eventName: Login 2001:db8::1 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact("eventName: Login http://example.test/x action: success") == (
+        "eventName: event-1 action: success"
+    )
+
+
 def test_redact_text_does_not_over_redact_file_names_prose_or_cpp_tokens() -> None:
     raw = "report.pdf for authentication std::vector"
     assert _hunt_redact(raw) == raw
