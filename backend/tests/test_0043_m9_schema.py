@@ -26,7 +26,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0043_m9_agent_control.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0045"
 GUARD_REVISION = "0043"
 GUARD_MESSAGE = "0043 downgrade drops the M9 agent control objects"
 TABLES = ("agents.agent_sessions", "agents.analyst_keys", "agents.agent_enabled")
@@ -95,7 +95,7 @@ def test_downgrade_guard_is_the_first_statement() -> None:
     )
 
 
-def test_no_head_pin_still_says_0042() -> None:
+def test_no_head_pin_still_says_0044() -> None:
     pinned: list[tuple[Path, int, str]] = []
     candidates: list[Path] = sorted((BACKEND_DIR / "tests").glob("*.py"))
     candidates += [
@@ -103,15 +103,15 @@ def test_no_head_pin_still_says_0042() -> None:
         REPO_ROOT / "scripts" / "m3-e2e-prepare.mjs",
         REPO_ROOT / ".github" / "workflows" / "ci.yml",
     ]
-    pattern = re.compile(r'HEAD_REVISION\s*=\s*"0042"|EXPECTED_HEAD[^\n]*"0042"|'
-                         r'\?\?\s*"0042"')
+    pattern = re.compile(r'HEAD_REVISION\s*=\s*"0044"|EXPECTED_HEAD[^\n]*["\']0044["\']|'
+                         r'\?\?\s*["\']0044["\']|_version\([^)]*\)\s*==\s*"0044"')
     for path in candidates:
         if not path.exists() or path == Path(__file__).resolve():
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if pattern.search(line):
                 pinned.append((path, number, line.strip()))
-    assert not pinned, f"stale 0042 head pins: {pinned}"
+    assert not pinned, f"stale 0044 head pins: {pinned}"
 
 
 # --- database harness -------------------------------------------------------
@@ -122,13 +122,16 @@ def _alembic_environment() -> dict[str, str]:
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
+    environment["PGOPTIONS"] = "-c app.allow_m11_drop=true"
     return environment
 
 
 def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProcess[str]:
     environment = _alembic_environment()
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m9_drop=true"
+        environment["PGOPTIONS"] = (
+            "-c app.allow_m9_drop=true -c app.allow_m11_drop=true"
+        )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -213,7 +216,7 @@ def _table_exists(engine: Engine, name: str) -> bool:
 
 
 @db
-def test_head_is_0044_and_rls_is_enabled_and_forced(migrator_engine: Engine) -> None:
+def test_head_is_0045_and_rls_is_enabled_and_forced(migrator_engine: Engine) -> None:
     _ensure_head(migrator_engine)
     with migrator_engine.connect() as connection:
         rows = connection.execute(
@@ -313,7 +316,7 @@ def test_the_owner_waiver_is_required_to_drop_the_m9_objects(
     migrator_engine: Engine,
 ) -> None:
     _ensure_head(migrator_engine)
-    # Stand on 0043 so `downgrade -1` exercises the 0043 guard, not 0044.
+    # Stand on 0043 so `downgrade -1` exercises the 0043 guard, not 0044/0045.
     if _version(migrator_engine) == HEAD_REVISION:
         stepped = _alembic("downgrade", GUARD_REVISION)
         assert stepped.returncode == 0, stepped.stdout + stepped.stderr

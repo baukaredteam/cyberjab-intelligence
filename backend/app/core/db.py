@@ -10,11 +10,34 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, bindparam, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 _ALLOWED_URL_PREFIX = "postgresql+psycopg://"
+
+# The runtime role must not own any object in any application schema.
+APPLICATION_SCHEMAS: tuple[str, ...] = (
+    "app",
+    "identity",
+    "customers",
+    "intelligence",
+    "relevance",
+    "analysis",
+    "assessment",
+    "review",
+    "products",
+    "search",
+    "memory",
+    "m6",
+    "intel",
+    "onboarding",
+    "agents",
+    "hunting",
+    "governance",
+    "operations",
+    "harness",
+)
 
 
 class Base(DeclarativeBase):
@@ -68,10 +91,10 @@ def assert_unprivileged_runtime_role(engine: Engine) -> None:
             text(
                 "SELECT count(*) FROM pg_class c "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname IN ('identity','customers','intelligence','relevance',"
-                "'analysis','review','products','governance','operations') "
+                "WHERE n.nspname IN :schemas "
                 "AND pg_get_userbyid(c.relowner) = current_user"
-            )
+            ).bindparams(bindparam("schemas", expanding=True)),
+            {"schemas": list(APPLICATION_SCHEMAS)},
         ).scalar_one()
     session_user, current_user, *flags = row
     if session_user != current_user:

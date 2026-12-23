@@ -49,12 +49,12 @@ try {
         # A previous E2E run leaves edited profiles and analyses behind; the
         # fixture import only accepts the seeded baseline, so rebuild the
         # disposable database (migrate down/up, seed, fixtures, relevance).
-        $env:EXPECTED_HEAD = '0044'
+        $env:EXPECTED_HEAD = '0045'
         Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "Database preparation failed with exit code $LASTEXITCODE" }
 
-        # The M4/M5/M6/M7/M8/M9/M10 SQL probes are part of the gate, not an
-        # optional extra: they prove the 0027-0044 storage boundaries that
+        # The M4/M5/M6/M7/M8/M9/M10/M11 SQL probes are part of the gate, not an
+        # optional extra: they prove the 0027-0045 storage boundaries that
         # pytest exercises through the service layer. Each probe raises and
         # exits 3 on failure.
         $psql = (Get-Command psql -ErrorAction SilentlyContinue).Source
@@ -63,7 +63,7 @@ try {
                 Sort-Object FullName -Descending | Select-Object -First 1
             if ($candidate) { $psql = $candidate.FullName }
         }
-        if (-not $psql) { throw 'psql was not found; the 0027-0044 SQL probes cannot run.' }
+        if (-not $psql) { throw 'psql was not found; the 0027-0045 SQL probes cannot run.' }
 
         $migratorUrl = $env:TEST_DATABASE_URL_MIGRATOR -replace 'postgresql\+psycopg://', 'postgresql://'
         $appUrl = $env:TEST_DATABASE_URL -replace 'postgresql\+psycopg://', 'postgresql://'
@@ -120,7 +120,10 @@ try {
             @{ Url = $migratorUrl; File = '0043_agent_control_cleanup.sql' },
             @{ Url = $migratorUrl; File = '0044_hunt_seed.sql' },
             @{ Url = $appUrl; File = '0044_hunt_probe.sql' },
-            @{ Url = $migratorUrl; File = '0044_hunt_cleanup.sql' }
+            @{ Url = $migratorUrl; File = '0044_hunt_cleanup.sql' },
+            @{ Url = $migratorUrl; File = '0045_harness_seed.sql' },
+            @{ Url = $appUrl; File = '0045_harness_probe.sql' },
+            @{ Url = $migratorUrl; File = '0045_harness_cleanup.sql' }
         )
         foreach ($step in $sqlSteps) {
             Invoke-Native -Command $psql -Arguments @($step.Url, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $sqlDir $step.File))
@@ -140,7 +143,7 @@ try {
     if ($E2E) {
         # pytest approves analyses in the shared test database; the runtime gate
         # needs the seeded baseline, so rebuild the disposable database again.
-        $env:EXPECTED_HEAD = '0044'
+        $env:EXPECTED_HEAD = '0045'
         Invoke-Native -Command node -Arguments @(Join-Path $RepoRoot 'scripts\m3-e2e-prepare.mjs')
         if ($LASTEXITCODE -ne 0) { throw "E2E database preparation failed with exit code $LASTEXITCODE" }
         Invoke-Native -Command pnpm -Arguments @('playwright', 'test')
