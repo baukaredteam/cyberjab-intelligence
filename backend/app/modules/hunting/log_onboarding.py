@@ -91,6 +91,7 @@ PreviewAttribute = Literal["type", "examples", "aliases", "pii"]
 _FIELD_ATTRIBUTES: tuple[PreviewAttribute, ...] = ("type", "examples", "aliases", "pii")
 _MASKED_EXAMPLE = "***"
 _EVENT_NAME_KEYS = frozenset({"eventname", "qidname"})
+_EVENT_LABEL = re.compile(r"event-([1-9][0-9]*)")
 _LOG_SOURCE_TYPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _./()+-]{0,119}$")
 _HUNT_PII_NAMES = frozenset(
     {
@@ -266,8 +267,19 @@ def hunt_source_category(log_source_type: str) -> str:
     return slug[:MAX_NAME] or "unclassified"
 
 
+def _event_label_sort_key(value: str) -> tuple[int, int, str]:
+    match = _EVENT_LABEL.fullmatch(value)
+    if match is not None:
+        return (0, int(match.group(1)), value)
+    return (1, 0, value)
+
+
 def group_event_names(parsed: ParsedLog) -> list[str]:
-    """Distinct EVENT NAME values, sorted; keys may be spaced or camel-cased."""
+    """Distinct EVENT NAME groups as opaque ``event-N`` labels, never raw values.
+
+    Keys may be spaced or camel-cased. Values already replaced by redaction
+    keep their label; raw values are sorted and mapped to fresh labels.
+    """
     names: set[str] = set()
     for record in parsed.records:
         for key, value in record.items():
@@ -280,7 +292,8 @@ def group_event_names(parsed: ParsedLog) -> list[str]:
                 and not m7b._is_masked(candidate)
             ):
                 names.add(candidate)
-    return sorted(names)
+    ordered = sorted(names, key=_event_label_sort_key)
+    return [f"event-{index}" for index in range(1, min(len(ordered), MAX_FIELDS) + 1)]
 
 
 class HuntStructureDraft:

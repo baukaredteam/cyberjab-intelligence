@@ -69,7 +69,7 @@ def _structure(
         sourceCategory="windows-sysmon",
         product="windows_sysmon",
         detectedFormat="json",
-        eventNames=["Process Creation"],
+        eventNames=["event-1"],
         fields=[
             HuntFieldOut(name=name, type=kind.get(name, "keyword"))  # type: ignore[arg-type]
             for name in names

@@ -153,7 +153,7 @@ def _structure() -> HuntLogStructureOut:
         sourceCategory="windows-sysmon",
         product=LOG_SOURCE_TYPE,
         detectedFormat="key_value",
-        eventNames=["Process Creation"],
+        eventNames=["event-1"],
         fields=[
             HuntFieldOut(name="EventName", type="keyword", examples=["***"], pii=False),
             HuntFieldOut(name="CommandLine", type="keyword", examples=["***"], pii=False),
@@ -703,7 +703,7 @@ def _approve_profile_and_log(
     )
     assert upload.status_code == 201, upload.text
     structure = upload.json()
-    assert structure["eventNames"] == ["Process Creation"]
+    assert structure["eventNames"] == ["event-1"]
     assert all(field["examples"] == ["***"] for field in structure["fields"])
     assert "CommandLine" in {field["name"] for field in structure["fields"]}
     upload_id = structure["uploadId"]

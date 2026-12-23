@@ -420,7 +420,7 @@ test("M10-08: client profile and log onboarding produce approved context and a m
     };
     uploadId = uploadJson.uploadId;
     expect(uploadId).not.toBe("");
-    expect(uploadJson.eventNames).toEqual(["Process Creation"]);
+    expect(uploadJson.eventNames).toEqual(["event-1"]);
     expect(uploadJson.fields.every((field) => field.examples.join() === "***")).toBe(true);
     expect(uploadJson.fields.map((field) => field.name)).toContain("CommandLine");
 

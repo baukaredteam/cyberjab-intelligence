@@ -225,11 +225,59 @@ _USER_KV = re.compile(
 )
 _USER_JSON = re.compile(r'(?i)("(?:' + _USER_NAMES + r')"\s*:\s*)"[^"]*"')
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6 = re.compile(
+    r"(?<![0-9A-Fa-f:])"
+    r"(?:"
+    r"(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,7}:"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}"
+    r"|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}"
+    r"|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:)"
+    r"|(?:[0-9A-Fa-f]{1,4}:){1,4}:(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])\.){3}"
+    r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
+    r")"
+    r"(?![0-9A-Fa-f:])"
+)
+_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
 _DOMAIN_NAMES = r"domain|fqdn|hostname|host|computer|url|uri|dns|query"
 _DOMAIN_KV = re.compile(
     r"(?i)\b(" + _DOMAIN_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _DOMAIN_JSON = re.compile(r'(?i)("(?:' + _DOMAIN_NAMES + r')"\s*:\s*)"[^"]*"')
+_DOMAIN_FREE = re.compile(
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z][A-Za-z0-9-]{0,23}"
+    r"(?![A-Za-z0-9_.-])"
+)
+_USER_COLON = re.compile(
+    r'(?i)(?<![\"\w])(' + _USER_NAMES + r')\s*:\s*'
+    r"(\"[^\"]*\"|'[^']*'|[^\s,;}\]]+)"
+)
+_FREE_STOPWORDS = (
+    r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
+    r"were|to|of|in|on|at|with|from|by|for|as|user|users|account|login|"
+    r"success|failure|event|host|port|ssh2"
+)
+_USER_FREE = re.compile(
+    r"(?i)\b(user(?:name)?|account|subject|srcuser|dstuser|owner|"
+    r"login(?:\s+name)?|for|by|as)"
+    r"(\s+(?:user\s+)?)"
+    r"(?!" + _FREE_STOPWORDS + r"\b)"
+    r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
+)
+_EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
+_EVENT_NAME_JSON = re.compile(
+    r'(?i)("' + _EVENT_NAME_KEY + r'"\s*:\s*)("(?:[^"\\]|\\.)*")'
+)
+_EVENT_NAME_KV = re.compile(
+    r"(?i)\b(" + _EVENT_NAME_KEY + r")(\s*=\s*)"
+    r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|[^\s,;&}]+)"
+)
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -530,6 +578,7 @@ class RedactionProfile:
     mask_usernames: bool = False
     mask_domains: bool = False
     mask_uuids: bool = False
+    mask_event_names: bool = False
 
 
 # The legacy onboarding path keeps its historical defaults; hunt uploads mask identifiers.
@@ -539,7 +588,53 @@ HUNT_ONBOARDING_PROFILE = RedactionProfile(
     mask_usernames=True,
     mask_domains=True,
     mask_uuids=True,
+    mask_event_names=True,
 )
+
+
+def _unquoted(raw_value: str) -> str:
+    if (
+        len(raw_value) >= 2
+        and raw_value[0] == raw_value[-1]
+        and raw_value[0] in "\"'"
+    ):
+        return raw_value[1:-1]
+    return raw_value
+
+
+def _redact_event_names(text: str) -> str:
+    """Replace each distinct EVENT NAME value with an opaque ``event-N`` label."""
+    raw_values: set[str] = set()
+    for match in _EVENT_NAME_JSON.finditer(text):
+        raw_values.add(_unquoted(match.group(2)))
+    for match in _EVENT_NAME_KV.finditer(text):
+        raw_values.add(_unquoted(match.group(3)))
+    labels = {
+        raw: f"event-{index}"
+        for index, raw in enumerate(
+            sorted(raw for raw in raw_values if raw.strip() and not _is_masked(raw)),
+            start=1,
+        )
+    }
+    if not labels:
+        return text
+
+    def _json_replace(match: re.Match[str]) -> str:
+        label = labels.get(_unquoted(match.group(2)))
+        if label is None:
+            return match.group(0)
+        return f'{match.group(1)}"{label}"'
+
+    def _kv_replace(match: re.Match[str]) -> str:
+        raw_token = match.group(3)
+        label = labels.get(_unquoted(raw_token))
+        if label is None:
+            return match.group(0)
+        quote = raw_token[0] if raw_token[0] in "\"'" else ""
+        return f"{match.group(1)}{match.group(2)}{quote}{label}{quote}"
+
+    value = _EVENT_NAME_JSON.sub(_json_replace, text)
+    return _EVENT_NAME_KV.sub(_kv_replace, value)
 
 
 def redact_text(
@@ -549,26 +644,36 @@ def redact_text(
     mask_usernames: bool = False,
     mask_domains: bool = False,
     mask_uuids: bool = False,
+    mask_event_names: bool = False,
 ) -> str:
     """Mask secrets always; identifiers only when configured.
 
     Secrets are removed before storage and before any port call. Identifier
     masking stays configurable so M7-B keeps its defaults while the M10 hunt
-    profile can mask IPs, usernames, domains and UUIDs before storage.
+    profile can mask IPs (v4/v6), usernames (key/value and free text), emails,
+    domains, UUIDs and EVENT NAME values before storage.
     """
     value = _SECRET_JSON.sub(r'\1"***"', text)
     value = _SECRET_KV.sub(r"\1=***", value)
     value = _SECRET_COLON.sub(r"\1: ***", value)
+    if mask_event_names:
+        value = _redact_event_names(value)
     if mask_ips:
+        value = _IPV6.sub("***", value)
         value = _IPV4.sub("***", value)
-    if mask_usernames:
-        value = _USER_JSON.sub(r'\1"***"', value)
-        value = _USER_KV.sub(r"\1=***", value)
+    if mask_uuids:
+        value = _UUID.sub("***", value)
+    if mask_usernames or mask_domains:
+        value = _EMAIL.sub("***", value)
     if mask_domains:
         value = _DOMAIN_JSON.sub(r'\1"***"', value)
         value = _DOMAIN_KV.sub(r"\1=***", value)
-    if mask_uuids:
-        value = _UUID.sub("***", value)
+        value = _DOMAIN_FREE.sub("***", value)
+    if mask_usernames:
+        value = _USER_JSON.sub(r'\1"***"', value)
+        value = _USER_KV.sub(r"\1=***", value)
+        value = _USER_COLON.sub(r"\1: ***", value)
+        value = _USER_FREE.sub(r"\1\2***", value)
     return value
 
 
@@ -984,6 +1089,7 @@ def store_upload(
         mask_usernames=profile.mask_usernames,
         mask_domains=profile.mask_domains,
         mask_uuids=profile.mask_uuids,
+        mask_event_names=profile.mask_event_names,
     )
     try:
         assert_safe_content({"payload": redacted})

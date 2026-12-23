@@ -70,6 +70,27 @@ CANARY_VALUES = (
     CANARY_DOMAIN,
     CANARY_UUID,
 )
+CANARY_IPV6 = "2001:db8:0:1::42"
+CANARY_IPV6_2 = "fe80::1ff:fe23:4567:890a"
+CANARY_EMAIL = "ivan.hunt@corp.example.test"
+CANARY_FREE_USER = "svc.backup.hunt"
+CANARY_EVENT_NAME = "SYNTHETIC_EVENT_NAME_CANARY"
+EXTENDED_CANARIES = (
+    CANARY_IPV6,
+    CANARY_IPV6_2,
+    CANARY_EMAIL,
+    CANARY_FREE_USER,
+    CANARY_EVENT_NAME,
+)
+RAW_LOG_EXTENDED = (
+    f'eventName="{CANARY_EVENT_NAME}" srcip={CANARY_IPV6} dstip={CANARY_IPV6_2} '
+    f'srcuser={CANARY_FREE_USER} '
+    f'message="login for {CANARY_FREE_USER} from {CANARY_IPV6} '
+    f'email {CANARY_EMAIL}" action=success\n'
+    "\n"
+    f'eventName="User Login" srcip={CANARY_IP} srcuser={CANARY_USER} '
+    f'domain={CANARY_DOMAIN} session={CANARY_UUID} action=success\n'
+)
 LOG_SOURCE_TYPE = "Linux Server Auth Logs"
 RAW_LOG = (
     f'eventName="User Login" srcip={CANARY_IP} dstip={CANARY_IP_2} '
@@ -259,7 +280,7 @@ def test_structure_groups_event_names_and_hides_every_value() -> None:
         source_digest="a" * 64,
     )
     assert draft.detected_format == "key_value"
-    assert list(draft.event_names) == ["Password Reset", "User Login"]
+    assert list(draft.event_names) == ["event-1", "event-2"]
     fields = {field.name: field for field in draft.fields}
     assert set(fields) >= {
         "eventName",
@@ -316,7 +337,7 @@ def test_group_event_names_reads_json_event_name_variants() -> None:
         log_source_type="QRadar Events",
         source_digest="b" * 64,
     )
-    assert list(draft.event_names) == ["Login Success", "Logout"]
+    assert list(draft.event_names) == ["event-1", "event-2"]
     for field in draft.fields:
         assert field.examples == ["***"]
 
@@ -355,9 +376,88 @@ def test_port_payload_is_structure_only_and_bounded() -> None:
         "eventNames",
         "fields",
     }
-    assert body["eventNames"] == ["Password Reset", "User Login"]
+    assert body["eventNames"] == ["event-1", "event-2"]
     assert all(field["examples"] == ["***"] for field in body["fields"])
     assert "eventName=" not in payload and "srcip=" not in payload
+
+
+def _hunt_redact(text_value: str) -> str:
+    profile = field_onboarding.HUNT_ONBOARDING_PROFILE
+    return redact_text(
+        text_value,
+        mask_ips=profile.mask_ips,
+        mask_usernames=profile.mask_usernames,
+        mask_domains=profile.mask_domains,
+        mask_uuids=profile.mask_uuids,
+        mask_event_names=profile.mask_event_names,
+    )
+
+
+def test_redact_text_masks_ipv6_free_text_pii_and_event_names_only_in_hunt_profile() -> None:
+    legacy = redact_text(RAW_LOG_EXTENDED)
+    assert CANARY_IPV6 in legacy
+    assert CANARY_FREE_USER in legacy
+    assert CANARY_EVENT_NAME in legacy
+    assert CANARY_EMAIL in legacy
+    legacy_profile = field_onboarding.LEGACY_ONBOARDING_PROFILE
+    assert legacy_profile.mask_event_names is False
+
+    profile = field_onboarding.HUNT_ONBOARDING_PROFILE
+    assert (
+        profile.mask_ips,
+        profile.mask_usernames,
+        profile.mask_domains,
+        profile.mask_uuids,
+        profile.mask_event_names,
+    ) == (True, True, True, True, True)
+    redacted = _hunt_redact(RAW_LOG_EXTENDED)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in redacted, canary
+    assert "***" in redacted
+    assert 'eventName="event-1"' in redacted
+    assert 'eventName="event-2"' in redacted
+
+
+def test_group_event_names_never_expose_raw_event_names() -> None:
+    from app.modules.customers.log_parsers import parse_log
+
+    raw = json.dumps(
+        [
+            {"EVENT NAME": CANARY_EVENT_NAME, "srcip": CANARY_IPV6},
+            {
+                "eventName": "User Login",
+                "message": f"login for {CANARY_FREE_USER} email {CANARY_EMAIL}",
+            },
+        ]
+    )
+    redacted = _hunt_redact(raw)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in redacted, canary
+    draft = hunt.build_hunt_structure(
+        redacted, log_source_type="QRadar Events", source_digest="d" * 64
+    )
+    assert list(draft.event_names) == ["event-1", "event-2"]
+    for field in draft.fields:
+        assert field.examples == ["***"]
+    out = draft.to_out(
+        upload_id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        customer_id=CUSTOMER_A,
+        log_source_type="QRadar Events",
+        source_digest="d" * 64,
+        redaction_confirmed=True,
+        status="PROPOSED",
+    )
+    serialized = out.model_dump_json()
+    payload = hunt.structure_port_payload(out)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in serialized, canary
+        assert canary not in payload, canary
+    assert "User Login" not in serialized and "User Login" not in payload
+    assert json.loads(payload)["eventNames"] == ["event-1", "event-2"]
+
+    # Defense in depth: even an unredacted parse never exposes raw names.
+    assert hunt.group_event_names(parse_log(raw)) == ["event-1", "event-2"]
 
 
 def test_compare_hunt_fields_covers_type_examples_aliases_and_pii() -> None:
@@ -617,7 +717,7 @@ def test_upload_masks_identifiers_at_rest_and_returns_masked_structure(
     assert structure.sourceCategory == "linux-server-auth-logs"
     assert structure.product == LOG_SOURCE_TYPE
     assert structure.detectedFormat == "key_value"
-    assert structure.eventNames == ["Password Reset", "User Login"]
+    assert structure.eventNames == ["event-1", "event-2"]
     assert len(structure.sourceDigest) == 64
     assert structure.redactionConfirmed is False
     assert structure.status == "PROPOSED"
@@ -640,8 +740,77 @@ def test_upload_masks_identifiers_at_rest_and_returns_masked_structure(
         ).decode("utf-8")
     _assert_no_canaries(payload)
     assert "***" in payload
-    assert "User Login" in payload
+    assert 'eventName="event-2"' in payload
+    assert "User Login" not in payload
+    assert "Password Reset" not in payload
     assert "Hunter" not in payload
+
+
+@db
+def test_upload_redacts_ipv6_free_text_and_raw_event_names_at_rest(
+    clean: dict[str, Any],
+) -> None:
+    proposer = _proposer()
+    reviewer = _reviewer()
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        structure = hunt.upload_hunt_log(
+            session,
+            proposer,
+            customer_id=CUSTOMER_A,
+            body=_upload_body(RAW_LOG_EXTENDED),
+        )
+        session.commit()
+    assert structure.eventNames == ["event-1", "event-2"]
+    assert all(field.examples == ["***"] for field in structure.fields)
+    rendered = structure.model_dump_json()
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in rendered, canary
+    assert "User Login" not in rendered
+
+    with clean["migrator"].connect() as connection:
+        payload = bytes(
+            connection.execute(
+                text("SELECT payload FROM onboarding.uploaded_files WHERE id = :id"),
+                {"id": structure.uploadId},
+            ).scalar_one()
+        ).decode("utf-8")
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in payload, canary
+    assert "User Login" not in payload
+    assert 'eventName="event-1"' in payload
+    assert "***" in payload
+
+    with _session(clean["runtime"], CUSTOMER_A, reviewer.user_id) as session:
+        hunt.confirm_redaction(
+            session,
+            reviewer,
+            customer_id=CUSTOMER_A,
+            upload_id=structure.uploadId,
+            request=_confirm_request(structure),
+        )
+        session.commit()
+    port = SpyPort()
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        suggestion = hunt.propose_hunt_fields(
+            session,
+            proposer,
+            customer_id=CUSTOMER_A,
+            upload_id=structure.uploadId,
+            port=port,
+        )
+        session.commit()
+    assert len(port.calls) == 1
+    sent, _ = port.calls[0]
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in sent, canary
+    assert json.loads(sent)["eventNames"] == ["event-1", "event-2"]
+    assert all(field["examples"] == ["***"] for field in json.loads(sent)["fields"])
+    audit = _audit_payloads(clean["migrator"])
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in audit, canary
+    suggestion_json = suggestion.model_dump_json()
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in suggestion_json, canary
 
 
 @db
@@ -823,7 +992,7 @@ def test_propose_sends_structure_only_and_scrubs_port_examples(
     body = json.loads(sent)
     assert set(body) == {"sourceCategory", "product", "logSourceType", "eventNames", "fields"}
     assert all(field["examples"] == ["***"] for field in body["fields"])
-    assert body["eventNames"] == ["Password Reset", "User Login"]
+    assert body["eventNames"] == ["event-1", "event-2"]
 
     assert isinstance(suggestion, HuntSuggestionOut)
     assert suggestion.status == "PROPOSED"
@@ -1122,7 +1291,7 @@ def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
         )
         assert upload.status_code == 201, upload.text
         upload_json = upload.json()
-        assert upload_json["eventNames"] == ["Password Reset", "User Login"]
+        assert upload_json["eventNames"] == ["event-1", "event-2"]
         assert all(field["examples"] == ["***"] for field in upload_json["fields"])
         _assert_no_canaries(upload.text)
         upload_id = upload_json["uploadId"]

@@ -160,3 +160,18 @@ uv run --directory backend pytest -q tests/test_m10_log_onboarding.py tests/test
 uv run --directory backend ruff check . ; uv run --directory backend mypy app ; uv run --directory backend lint-imports
 rg -n 'SYNTHETIC_RAW_[A-Z]+|([0-9]{1,3}\.){3}[0-9]{1,3}' docs/evidence/M10-log-redaction.md
 ```
+
+## 8. P3-02 (M11 P-3, Medium M-3) — IPv6/free-text PII и нормализованные EVENT NAME
+
+- **Ветка / коммит:** `m11-p3-m10-mediums`, коммит P3-02 (SHA — в `docs/evidence/M11-P3.md`).
+- `backend/app/modules/customers/field_onboarding.py`:
+  - `RedactionProfile` + `redact_text(..., mask_event_names=False)`: новый флаг по умолчанию `False`; `LEGACY_ONBOARDING_PROFILE` не изменён, `HUNT_ONBOARDING_PROFILE.mask_event_names=True`; `store_upload` передаёт флаг профиля.
+  - `mask_ips=True`: IPv6 (полные, сжатые `::`, IPv4-embedded) маскируется до IPv4; `mask_usernames`/`mask_domains=True`: дополнительно email в свободном тексте, `key: value`-формы username, username после `user/account/login/for/by/as` (со стоп-словами), домены в свободном тексте; `mask_uuids` по-прежнему маскирует UUID везде.
+  - `mask_event_names=True`: значения `eventName` / `event_name` / `EVENT NAME` / `qidname` (KV и JSON) заменяются до хранения на непрозрачные метки `event-1..N` (детерминированно по отсортированным исходным значениям).
+- `backend/app/modules/hunting/log_onboarding.py`: `group_event_names(parsed)` возвращает только метки `event-1..N` (сырые значения не представимы в `eventNames`), сохраняя число и группировку; `HuntFieldOut.examples` остаётся ровно `["***"]`.
+- Тесты (`backend/tests/test_m10_log_onboarding.py`): `test_redact_text_masks_ipv6_free_text_pii_and_event_names_only_in_hunt_profile`, `test_group_event_names_never_expose_raw_event_names`, `test_upload_redacts_ipv6_free_text_and_raw_event_names_at_rest` (payload at rest, DTO, audit, port payload, suggestion DTO); существующие M10-тесты обновлены на метки `event-N`; `test_m10_demo.py`, `test_m10_review.py`, `test_m10_sigma_aql.py`, `apps/analyst-web/e2e/m10-demo.spec.ts` — фикстуры/ожидания `event-1`.
+- **TDD RED:** `uv run --directory backend pytest -q tests/test_m10_log_onboarding.py` → exit **1**, `9 failed, 10 passed` (сырые event names в DTO/payload; отсутствует `mask_event_names`; IPv6/free-text не маскируются).
+- **TDD GREEN:** `uv run --directory backend pytest -q tests/test_m10_log_onboarding.py tests/test_m7b_onboarding.py` → exit **0**, `63 passed, 1 warning in 4.75s`.
+- **Расширенный targeted:** `uv run --directory backend pytest -q tests/test_m10_log_onboarding.py tests/test_m7b_onboarding.py tests/test_m10_demo.py tests/test_m10_review.py tests/test_m10_sigma_aql.py tests/test_m10_hunt_card.py` → exit **0**, `171 passed, 1 warning in 11.55s`.
+- **Canary grep:** поиск трёх синтетических маркеров (raw-log, IPv6, event-name) по этому файлу в `docs/evidence/M11-P3.md` → exit **1** (0 совпадений).
+- Дефолты M7-B (`LEGACY_ONBOARDING_PROFILE`, `SuggestionRequest().maskIps/maskUsernames == False`, `redact_text` без флагов) не изменены.
