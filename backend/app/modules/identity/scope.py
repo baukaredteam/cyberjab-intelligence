@@ -17,6 +17,20 @@ def _set_scope(session: Session, key: str, value: str) -> None:
     session.execute(text("SELECT set_config(:key, :value, true)"), {"key": key, "value": value})
 
 
+def apply_identity_scope(session: Session, identity: Identity) -> None:
+    """Set the caller's RLS scope on a session that has no request of its own.
+
+    Values come from the resolved identity, never from a path or a body, so a
+    pool worker thread reads exactly what the caller is allowed to read.
+    """
+    _set_scope(session, "app.user_id", str(identity.user_id))
+    _set_scope(
+        session,
+        "app.customer_ids",
+        ",".join(str(customer_id) for customer_id in identity.customer_ids),
+    )
+
+
 def resolve_identity(request: Request, session: Session, settings: Settings) -> Identity:
     """Resolve the caller from the dev header (development only) or refuse.
 

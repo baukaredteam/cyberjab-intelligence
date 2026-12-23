@@ -4,11 +4,13 @@ import { FieldOnboardingPanel } from "./features/customers/FieldOnboardingPanel"
 import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { AgentStudioPage } from "./pages/AgentStudioPage";
+import { AgentsPage } from "./pages/AgentsPage";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
+import { SessionsPage } from "./pages/SessionsPage";
 import { IDENTITIES, useWorkspace, type IdentityKey } from "./workspace";
 
 type NavItem = {
@@ -28,6 +30,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Отчёты", path: "/reports", inM1: true },
   { label: "Обзор работы", path: "/ops", inM1: false },
   { label: "Agent Studio", path: "/agents", inM1: true },
+  { label: "Агенты", path: "/agents-registry", inM1: true },
+  { label: "Сессии", path: "/sessions", inM1: true },
 ];
 
 function Sidebar() {
@@ -124,6 +128,8 @@ export function App() {
           <Route path="/feed" element={<FeedTriagePanel />} />
           <Route path="/onboarding" element={<FieldOnboardingPanel />} />
           <Route path="/agents" element={<AgentStudioPage />} />
+          <Route path="/agents-registry" element={<AgentsPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/organizations" element={<OrganizationsPage />} />
           <Route path="/work" element={<MemoryPage />} />
           <Route path="/reviews" element={<ReviewsPage />} />

@@ -9,6 +9,11 @@ cloud attempt (including a kill-switch refusal) becomes an append-only
 The provider config is read from the process environment (or an injected
 mapping for tests); the endpoint host must be in
 ``MODEL_ENDPOINT_HOST_ALLOWLIST`` or selection fails closed.
+
+The analyst path additionally requires the caller's own per-call ``vault://``
+reference from ``agents.analyst_keys``; a missing one is a closed ``403``
+before any transport, secret read or model call, and the server-side
+``CLOUD_MODEL_API_KEY_REF`` is never a fallback there.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
+from app.core.errors import ForbiddenError
 from app.integrations.model_port.cloud_model_adapter import (
     HttpTransport,
     HypothesisModelPort,
@@ -29,6 +35,7 @@ from app.integrations.model_port.cloud_model_adapter import (
 from app.integrations.model_port.cloud_model_config import (
     SecretResolver,
     load_cloud_model_config,
+    validate_api_key_ref,
 )
 from app.modules.agents.hypothesis_bridge import SqlCloudAuditSink
 
@@ -54,8 +61,54 @@ def build_hypothesis_model(
     env: Mapping[str, str] | None = None,
     transport: HttpTransport | None = None,
     secret_resolver: SecretResolver | None = None,
+    api_key_ref: str | None = None,
 ) -> HypothesisModelPort:
-    """Select the cloud/in-contour port with the caller's SQL audit sink."""
+    """Select the preview port with the caller's SQL audit sink.
+
+    Legacy M8-E E6 wiring: when no per-call reference is supplied it explicitly
+    uses the server-side config reference. An analyst run must use
+    ``build_analyst_hypothesis_model`` instead.
+    """
+    active_env = os.environ if env is None else env
+    config = load_cloud_model_config(active_env)
+    sink = SqlCloudAuditSink(session, actor_id=identity.user_id)
+    effective_ref = api_key_ref
+    if effective_ref is None and config is not None:
+        effective_ref = config.apiKeyRef
+    return select_hypothesis_model(
+        config,
+        transport=transport if transport is not None else _state_transport(request),
+        secret_resolver=(
+            secret_resolver
+            if secret_resolver is not None
+            else _state_secret_resolver(request)
+        ),
+        audit_sink=sink,
+        api_key_ref=effective_ref,
+        env=active_env,
+    )
+
+
+def build_analyst_hypothesis_model(
+    request: Request,
+    identity: Identity,
+    session: Session,
+    *,
+    api_key_ref: str,
+    env: Mapping[str, str] | None = None,
+    transport: HttpTransport | None = None,
+    secret_resolver: SecretResolver | None = None,
+) -> HypothesisModelPort:
+    """Build the per-call model for one analyst; fail closed without a key.
+
+    ``api_key_ref`` comes from ``agents.analyst_keys`` through
+    ``analyst_keys.key_ref_for_run``. It is the only reference this path can
+    resolve; a missing or malformed reference is refused before selection, so
+    no server key, transport or model object exists.
+    """
+    if not api_key_ref:
+        raise ForbiddenError("Analyst API key is not configured")
+    validate_api_key_ref(api_key_ref)
     active_env = os.environ if env is None else env
     config = load_cloud_model_config(active_env)
     sink = SqlCloudAuditSink(session, actor_id=identity.user_id)
@@ -68,8 +121,9 @@ def build_hypothesis_model(
             else _state_secret_resolver(request)
         ),
         audit_sink=sink,
+        api_key_ref=api_key_ref,
         env=active_env,
     )
 
 
-__all__ = ["build_hypothesis_model"]
+__all__ = ["build_analyst_hypothesis_model", "build_hypothesis_model"]

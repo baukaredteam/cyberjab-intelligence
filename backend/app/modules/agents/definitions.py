@@ -43,20 +43,27 @@ AgentRole = Literal[
     "field_onboarding",
     "hypothesis_generator",
     "hunt_planner",
+    "log_parser",
+    "field_mapper",
 ]
 DefinitionStatus = Literal["PROPOSED", "APPROVED"]
 Decision = Literal["ACCEPT", "REJECT"]
 
+# The M7-C fixed tuple keeps its four rows: the shared fixture and its contract
+# test bind these names and their order. `AGENT_ROLE_NAMES` is the full set the
+# 0043 database CHECK accepts; every new definition is validated against it.
 AGENT_ROLES: tuple[str, ...] = (
     "intel_ingest_triager",
     "field_onboarding",
     "hypothesis_generator",
     "hunt_planner",
 )
+AGENT_ROLE_NAMES: tuple[str, ...] = (*AGENT_ROLES, "log_parser", "field_mapper")
 PROPOSED_ACTION = "AGENT_DEFINITION_PROPOSED"
 APPROVED_ACTION = "AGENT_DEFINITION_APPROVED"
 REJECTED_ACTION = "AGENT_DEFINITION_REJECTED"
 DENIED_ACTION = "AGENT_DEFINITION_REVIEW_DENIED"
+ENABLED_ACTION = "AGENT_DEFINITION_ENABLED"
 MAX_RATIONALE = 2000
 
 _ACTION_STATUS: dict[str, DefinitionStatus] = {
@@ -96,7 +103,7 @@ class AgentDefinitionIn(BaseModel):
         guardrails.validate_name(self.name)
         guardrails.validate_system_prompt(self.systemPrompt)
         guardrails.validate_model(self.model)
-        guardrails.validate_tool_allowlist(self.toolAllowlist)
+        guardrails.validate_tool_allowlist(self.toolAllowlist, self.role)
         guardrails.validate_guardrails(self.guardrails)
         guardrails.validate_closed_schema(self.outputSchema)
         return self
@@ -120,6 +127,22 @@ class DefinitionDecisionRequest(BaseModel):
     expectedVersion: int = Field(ge=1)
     decision: Decision
     rationale: str = Field(default="", max_length=MAX_RATIONALE)
+
+
+class AgentEnabledIn(BaseModel):
+    """The only mutable part of an agent: a separate toggle row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class AgentEnabledOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    definitionId: uuid.UUID
+    enabled: bool
+    updatedAt: datetime | None = None
 
 
 def _ids(identity: Identity, customer_id: uuid.UUID) -> list[uuid.UUID]:
@@ -216,18 +239,23 @@ def _out(
 ) -> AgentDefinitionOut:
     version = int(row["version"])
     status, approved_by = decisions.get(version, ("PROPOSED", None))
+    role = cast(AgentRole, row["role"])
+    tools = list(cast(Sequence[str], row["tool_allowlist"]))
+    # A row written by any other path is re-checked against its role on read: a
+    # foreign tool is a 403, never a quiet pass.
+    guardrails.validate_tool_allowlist(tools, role)
     return AgentDefinitionOut(
         id=cast(uuid.UUID, row["definition_id"]),
         version=version,
         name=str(row["name"]),
-        role=cast(AgentRole, row["role"]),
+        role=role,
         systemPrompt=str(row["system_prompt"]),
         skills=[
             SkillRef(skillId=uuid.UUID(str(item["skillId"])), version=int(item["version"]))
             for item in cast(Sequence[Mapping[Any, Any]], row["skills"])
         ],
         model=str(row["model"]),
-        toolAllowlist=list(cast(Sequence[str], row["tool_allowlist"])),
+        toolAllowlist=tools,
         customerScope=str(row["customer_scope"]),
         guardrails=cast(dict[str, Any], row["guardrails"]),
         outputSchema=cast(dict[str, Any], row["output_schema"]),
@@ -380,6 +408,90 @@ def list_definitions(
     ]
 
 
+def _enabled_row(
+    session: Session, customer_id: uuid.UUID, definition_id: uuid.UUID
+) -> Mapping[Any, Any] | None:
+    return (
+        session.execute(
+            text(
+                "SELECT definition_id, enabled, updated_at "
+                "FROM agents.authorized_agent_enabled(CAST(:ids AS uuid[])) "
+                "WHERE definition_id = CAST(:definition_id AS uuid)"
+            ),
+            {"ids": [customer_id], "definition_id": definition_id},
+        )
+        .mappings()
+        .first()
+    )
+
+
+def _enabled_out(
+    row: Mapping[Any, Any] | None, definition_id: uuid.UUID
+) -> AgentEnabledOut:
+    # No row means the definition has never been toggled: the default is on.
+    if row is None:
+        return AgentEnabledOut(definitionId=definition_id, enabled=True)
+    return AgentEnabledOut(
+        definitionId=cast(uuid.UUID, row["definition_id"]),
+        enabled=bool(row["enabled"]),
+        updatedAt=cast(datetime | None, row["updated_at"]),
+    )
+
+
+def definition_enabled(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+) -> AgentEnabledOut:
+    """Read the toggle through the 0043 projection; absent means enabled."""
+    _ids(identity, customer_id)
+    if _row(session, customer_id, definition_id) is None:
+        raise NotFoundError("Agent definition not found")
+    return _enabled_out(
+        _enabled_row(session, customer_id, definition_id), definition_id
+    )
+
+
+def set_definition_enabled(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    body: AgentEnabledIn,
+) -> AgentEnabledOut:
+    """Toggle an agent without touching any immutable definition version."""
+    _ids(identity, customer_id)
+    require_role(identity, "REVIEWER")
+    if _row(session, customer_id, definition_id) is None:
+        raise NotFoundError("Agent definition not found")
+    session.execute(
+        text(
+            "SELECT agents.set_agent_enabled("
+            "CAST(:customer_id AS uuid), CAST(:definition_id AS uuid), :enabled)"
+        ),
+        {
+            "customer_id": customer_id,
+            "definition_id": definition_id,
+            "enabled": body.enabled,
+        },
+    )
+    record_audit(
+        session,
+        actor_id=identity.user_id,
+        action=ENABLED_ACTION,
+        object_type="agent_definition",
+        object_id=definition_id,
+        customer_id=customer_id,
+        payload={"enabled": body.enabled},
+    )
+    return _enabled_out(
+        _enabled_row(session, customer_id, definition_id), definition_id
+    )
+
+
 def decide_definition(
     session: Session,
     identity: Identity,
@@ -448,12 +560,16 @@ def assert_definition_approved(
 
 __all__ = [
     "AGENT_ROLES",
+    "AGENT_ROLE_NAMES",
     "APPROVED_ACTION",
     "DENIED_ACTION",
+    "ENABLED_ACTION",
     "PROPOSED_ACTION",
     "REJECTED_ACTION",
     "AgentDefinitionIn",
     "AgentDefinitionOut",
+    "AgentEnabledIn",
+    "AgentEnabledOut",
     "AgentRole",
     "DefinitionDecisionRequest",
     "DefinitionStatus",
@@ -462,6 +578,8 @@ __all__ = [
     "create_definition",
     "create_version",
     "decide_definition",
+    "definition_enabled",
     "get_definition",
     "list_definitions",
+    "set_definition_enabled",
 ]

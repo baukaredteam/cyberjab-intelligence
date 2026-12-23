@@ -43,12 +43,14 @@ from pydantic import (
     ValidationError as PydanticValidationError,
 )
 
+from app.core.errors import ForbiddenError
 from app.integrations.model_port.cloud_model_config import (
     CloudModelProviderConfig,
     CloudProviderAlias,
     SecretResolver,
     SecretUnavailable,
     kill_switch_enabled,
+    validate_api_key_ref,
 )
 from app.modules.agents.workers import BudgetLimits
 
@@ -373,6 +375,7 @@ class CloudModelAdapter:
         transport: HttpTransport,
         secret_resolver: SecretResolver,
         audit_sink: AuditSink,
+        api_key_ref: str | None = None,
         clock: Callable[[], datetime] | None = None,
         sleeper: Callable[[float], None] | None = None,
         env: Mapping[str, str] | None = None,
@@ -381,11 +384,22 @@ class CloudModelAdapter:
         self.transport = transport
         self.secret_resolver = secret_resolver
         self.audit_sink = audit_sink
+        # M9-05: the per-call analyst reference. ``None`` keeps the M8-D/M8-E
+        # preview wiring (the server-side config reference); the analyst bridge
+        # always passes a reference and never relies on that default.
+        self._api_key_ref = (
+            validate_api_key_ref(api_key_ref) if api_key_ref is not None else None
+        )
         self._clock = clock or (lambda: datetime.now(UTC))
         self._sleeper = sleeper or time.sleep
         # ``None`` means the process environment is read at call time, so the
         # kill-switch is fail-closed even when a caller forgets to pass it.
         self._env = env
+
+    @property
+    def api_key_ref(self) -> str:
+        """The reference this adapter resolves; never the resolved value."""
+        return self._api_key_ref or self.config.apiKeyRef
 
     def _kill_switch_on(self) -> bool:
         return kill_switch_enabled(os.environ if self._env is None else self._env)
@@ -419,7 +433,7 @@ class CloudModelAdapter:
             raise CloudModelFailure("EMPTY_BUDGET")
 
         try:
-            key = self.secret_resolver.resolve(self.config.apiKeyRef)
+            key = self.secret_resolver.resolve(self.api_key_ref)
         except (SecretUnavailable, KeyError, ValueError, RuntimeError) as exc:
             self._audit(customer_id, status="FAILED", digest=digest, attempts=0)
             raise CloudModelFailure("SECRET_UNAVAILABLE") from exc
@@ -633,6 +647,7 @@ def select_hypothesis_model(
     audit_sink: AuditSink,
     transport: HttpTransport | None = None,
     secret_resolver: SecretResolver | None = None,
+    api_key_ref: str | None = None,
     env: Mapping[str, str] | None = None,
     clock: Callable[[], datetime] | None = None,
     sleeper: Callable[[float], None] | None = None,
@@ -641,7 +656,10 @@ def select_hypothesis_model(
 
     ``audit_sink`` is required: production always passes
     ``SqlCloudAuditSink``, and a selection without a sink must fail loudly
-    instead of silently using the in-memory test double.
+    instead of silently using the in-memory test double. On the cloud branch
+    ``api_key_ref`` is the per-call analyst reference and must be present: a
+    missing one is a closed ``403``, and the server-side
+    ``CLOUD_MODEL_API_KEY_REF`` in ``config`` is never a fallback.
     """
     active_env = os.environ if env is None else env
     if kill_switch_enabled(active_env):
@@ -654,11 +672,14 @@ def select_hypothesis_model(
         raise CloudModelEgressDisabled(
             "cloud egress is on but no transport or secret resolver is wired"
         )
+    if not api_key_ref:
+        raise ForbiddenError("Analyst API key is not configured")
     return CloudModelAdapter(
         config=config,
         transport=transport,
         secret_resolver=secret_resolver,
         audit_sink=audit_sink,
+        api_key_ref=api_key_ref,
         clock=clock,
         sleeper=sleeper,
         env=active_env,

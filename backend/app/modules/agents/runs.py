@@ -10,6 +10,7 @@ row after the in-process runner returns.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
@@ -21,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.policy import require_customer_access
 from app.modules.agents import workers
 from app.modules.agents.definitions import (
@@ -38,8 +39,11 @@ RunStatus = Literal[
     "requested", "running", "completed", "paused", "failed", "budget_stopped"
 ]
 DIGEST_PATTERN = "^[0-9a-f]{64}$"
+API_KEY_REF_PATTERN = r"^vault://[A-Za-z0-9._/-]{1,200}$"
 
 ExecutorFactory = Callable[[uuid.UUID, "AgentPlan"], "AgentExecutorPort"]
+# Runs inside the run's savepoint, so a failure rolls the run back with it.
+PersistHook = Callable[[Session, "AgentRunOut"], None]
 
 
 class ToolCallRecord(BaseModel):
@@ -203,9 +207,21 @@ def request_run(
     body: RunRequest,
     executor_factory: ExecutorFactory | None = None,
     persist: bool = True,
+    api_key_ref: str | None = None,
+    on_persisted: PersistHook | None = None,
 ) -> AgentRunOut:
-    """Execute one in-process run; a replay returns the first stored row."""
+    """Execute one in-process run; a replay returns the first stored row.
+
+    With ``on_persisted`` set, a per-analyst ``vault://`` reference is mandatory:
+    a missing key fails closed with ``403`` before any executor or row exists,
+    and the hook runs inside the same savepoint as the run insert.
+    """
     _ids(identity, customer_id)
+    if on_persisted is not None:
+        if not api_key_ref:
+            raise ForbiddenError("Analyst API key is not configured")
+        if re.fullmatch(API_KEY_REF_PATTERN, api_key_ref) is None:
+            raise ValidationError("analyst key reference must be a vault:// path")
     worker = workers.worker_row(session, customer_id, body.workerId)
     if worker is None:
         raise NotFoundError("Worker not found")
@@ -272,6 +288,10 @@ def request_run(
                     "result_digest": out.resultDigest,
                 },
             )
+            if on_persisted is not None:
+                # Same savepoint as the run: the session is exactly one row and
+                # a failure here rolls the run back with it.
+                on_persisted(session, out)
     except IntegrityError:
         # The unique key is the last barrier; a concurrent replay wins.
         existing = _existing(
@@ -317,8 +337,10 @@ def list_runs(
 
 
 __all__ = [
+    "API_KEY_REF_PATTERN",
     "AgentRunOut",
     "ExecutorFactory",
+    "PersistHook",
     "RunRequest",
     "RunStatus",
     "ToolCallRecord",
