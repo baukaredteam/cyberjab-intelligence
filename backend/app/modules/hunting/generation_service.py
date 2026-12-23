@@ -8,6 +8,7 @@ or model work. No query is executed and no SIEM API is called.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -200,30 +201,60 @@ def read_report_attachments(
     return read_query_attachments({})
 
 
-def _existing_card_ids(
+def _generation_lock_key(
+    *, customer_id: uuid.UUID, report_id: uuid.UUID, technique_id: str
+) -> int:
+    payload = f"hunt-generation:{customer_id}:{report_id}:{technique_id}".encode()
+    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big", signed=True)
+
+
+def _lock_generation(
     session: Session,
     *,
     customer_id: uuid.UUID,
     report_id: uuid.UUID,
     technique_id: str,
-) -> set[uuid.UUID]:
-    rows = (
-        session.execute(
-            text(
-                "SELECT id FROM hunting.authorized_hunt_hypotheses("
-                "CAST(:ids AS uuid[])) "
-                "WHERE report_id = :report_id AND technique_id = :technique"
-            ),
-            {
-                "ids": [str(customer_id)],
-                "report_id": report_id,
-                "technique": technique_id,
-            },
-        )
-        .mappings()
-        .all()
+) -> None:
+    """Serialize one card generation until commit (P3-05/M-7).
+
+    The transaction-scoped advisory lock is taken per
+    ``(customer_id, report_id, technique_id)`` before any model call, so a
+    concurrent request waits, then observes the committed card and returns it
+    without calling the model again.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))"),
+        {
+            "lock_key": _generation_lock_key(
+                customer_id=customer_id,
+                report_id=report_id,
+                technique_id=technique_id,
+            )
+        },
     )
-    return {cast(uuid.UUID, row["id"]) for row in rows}
+
+
+def _existing_card_id(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+    technique_id: str,
+) -> uuid.UUID | None:
+    row = session.execute(
+        text(
+            "SELECT id FROM hunting.authorized_hunt_hypotheses("
+            "CAST(:ids AS uuid[])) "
+            "WHERE report_id = :report_id AND technique_id = :technique "
+            "ORDER BY created_at, id LIMIT 1"
+        ),
+        {
+            "ids": [str(customer_id)],
+            "report_id": report_id,
+            "technique": technique_id,
+        },
+    ).scalar_one_or_none()
+    return cast(uuid.UUID, row) if row is not None else None
 
 
 def _view_of(stored_card: HuntHypothesisCard, revision_id: uuid.UUID) -> HuntHypothesisView:
@@ -316,12 +347,24 @@ def generate_hunt_hypothesis(
         session, customer_id=customer_id, report_id=request.reportId
     )
     technique_id = resolve_technique_id(report, request.techniqueId)
-    existing_ids = _existing_card_ids(
+    _lock_generation(
         session,
         customer_id=customer_id,
         report_id=request.reportId,
         technique_id=technique_id,
     )
+    existing_id = _existing_card_id(
+        session,
+        customer_id=customer_id,
+        report_id=request.reportId,
+        technique_id=technique_id,
+    )
+    if existing_id is not None:
+        stored_existing = review_store.get(
+            customer_id=customer_id, hypothesis_id=existing_id
+        )
+        if stored_existing is not None:
+            return _view_of(stored_existing.card, stored_existing.revision_id), False
     examples = SqlHuntFewShotReader(session).for_sector_and_technique(
         customer_id=customer_id, sector=sector, technique_id=technique_id
     )
@@ -359,7 +402,7 @@ def generate_hunt_hypothesis(
     stored = review_store.get(customer_id=customer_id, hypothesis_id=saved.id)
     if stored is None:
         raise NotFoundError("Hunt hypothesis not found")
-    return _view_of(stored.card, stored.revision_id), saved.id not in existing_ids
+    return _view_of(stored.card, stored.revision_id), existing_id is None
 
 
 __all__ = [

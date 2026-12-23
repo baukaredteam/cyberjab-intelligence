@@ -9,6 +9,8 @@ import base64
 import hashlib
 import json
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -21,6 +23,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
@@ -239,6 +242,20 @@ class _RefSpy(LLMSpy):
     def resolve(self, ref: str) -> str:
         self.refs.append(ref)
         return super().resolve(ref)
+
+
+class _SlowSpy(_RefSpy):
+    """Widens the race window so two unlocked callers both reach the provider."""
+
+    def __init__(self, *args: Any, delay: float = 0.4, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._delay = delay
+        self._attempt_lock = threading.Lock()
+
+    def post_json(self, **kwargs: Any) -> Any:
+        time.sleep(self._delay)
+        with self._attempt_lock:
+            return super().post_json(**kwargs)
 
 
 def test_attached_sigma_transpiles_to_passing_aql_with_mapping() -> None:
@@ -1442,6 +1459,143 @@ def test_http_ambiguous_mapping_uses_no_llm_and_returns_422(
             ),
             {"c": CUSTOMER_A, "r": REPORT_B},
         ).scalar_one() == 0
+
+
+@db
+def test_parallel_generation_calls_the_model_once_and_returns_one_existing_card(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _SlowSpy(
+        response={
+            "text": "Synthetic concurrent hunt hypothesis paragraph.",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+
+    runtime_engine = create_engine(RUNTIME_URL)
+    start = threading.Barrier(2)
+    results: list[tuple[uuid.UUID, bool]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        session = Session(runtime_engine)
+        try:
+            session.begin()
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(CUSTOMER_A)},
+            )
+            session.execute(
+                text("SELECT set_config('app.user_id', :uid, true)"),
+                {"uid": str(ANALYST_A)},
+            )
+            start.wait(timeout=10)
+            view, created = generate_hunt_hypothesis(
+                session,
+                _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
+                customer_id=CUSTOMER_A,
+                request=HuntGenerateRequest(
+                    reportId=REPORT_A,
+                    uploadId=upload_id,
+                    agentDefinitionId=DEF_A,
+                ),
+                model=_cloud_model(spy),
+            )
+            session.commit()
+            results.append((view.id, created))
+        except BaseException as exc:
+            errors.append(exc)
+            session.rollback()
+        finally:
+            session.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    runtime_engine.dispose()
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert len(results) == 2
+    assert {created for _, created in results} == {True, False}
+    assert len({card_id for card_id, _ in results}) == 1
+    assert spy.attempts == 1
+    assert all(set(call.body) == set(CLOUD_REQUEST_KEYS) for call in spy.captured)
+    assert detect_forbidden(spy.sent_text()) == {}
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_A},
+        ).scalar_one() == 1
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypothesis_evidence "
+                "WHERE customer_id = :c"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one() == 1
+
+    # A later sequential repeat reuses the card without calling the model again.
+    session = Session(runtime_engine)
+    try:
+        session.begin()
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(CUSTOMER_A)},
+        )
+        session.execute(
+            text("SELECT set_config('app.user_id', :uid, true)"),
+            {"uid": str(ANALYST_A)},
+        )
+        repeat_view, repeat_created = generate_hunt_hypothesis(
+            session,
+            _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
+            customer_id=CUSTOMER_A,
+            request=HuntGenerateRequest(
+                reportId=REPORT_A,
+                uploadId=upload_id,
+                agentDefinitionId=DEF_A,
+            ),
+            model=_cloud_model(spy),
+        )
+        session.commit()
+    finally:
+        session.close()
+    assert repeat_created is False
+    assert repeat_view.id == results[0][0] or repeat_view.id == results[1][0]
+    assert spy.attempts == 1
 
 
 @db
