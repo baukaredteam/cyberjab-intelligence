@@ -1,8 +1,7 @@
-"""Quality gates: G0 is real in H-03; G1-G5 are typed skeletons for later stages.
-
-All gates are deterministic code over immutable artifacts pinned by
+"""Quality gates: deterministic code over immutable artifacts pinned by
 `artifact_id + digest`. G0 checks the S0 RunContext against the run it is
-attached to and maps relevance to PASS / NEEDS_CONTEXT / SKIP.
+attached to and maps relevance to PASS / NEEDS_CONTEXT / SKIP; G1-G5 are
+typed skeletons for later stages.
 """
 
 from __future__ import annotations
@@ -127,7 +126,7 @@ def evaluate_g0(run: Mapping[str, Any], artifact: Mapping[str, Any]) -> GateEval
 def evaluate_gate(
     gate: str, run: Mapping[str, Any], artifact: Mapping[str, Any]
 ) -> GateEvaluation:
-    """Dispatch a quality gate; only G0 exists in the H-03 core."""
+    """Dispatch a quality gate; only G0 is implemented."""
     if gate == "G0":
         return evaluate_g0(run, artifact)
     if gate in GATE_OUTCOMES:

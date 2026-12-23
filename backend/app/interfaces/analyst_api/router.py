@@ -75,8 +75,6 @@ router.include_router(cloud_router)
 # route table registers them here without applying this router's prefix twice.
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
-# M11 H-03: harness run/advance/timeline routes are additive under the same
-# `/api/analyst/v1` prefix; existing paths and schemas are untouched.
 router.include_router(harness_router)
 
 MAX_QUERY_LENGTH = 200

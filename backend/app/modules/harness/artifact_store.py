@@ -34,7 +34,7 @@ _ARTIFACT_COLUMNS = (
     "updated_at"
 )
 
-# artifact_type -> (contract model, owning stage). H-04+ adds its contracts here.
+# artifact_type -> (contract model, owning stage).
 _CONTRACTS: dict[str, tuple[type[RunContext], str]] = {
     "RUN_CONTEXT": (RunContext, "S0"),
 }
@@ -86,7 +86,7 @@ def validate_artifact_input(payload: AdvanceArtifact) -> ValidatedArtifact:
 
 
 class ArtifactStore:
-    """Tenant-scoped artifact writer/reader over the 0045 definers."""
+    """Tenant-scoped artifact writer/reader over the harness definers."""
 
     def __init__(self, session: Session) -> None:
         self.session = session

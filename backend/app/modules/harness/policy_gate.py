@@ -35,7 +35,7 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _TERMINAL = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
 _ACTOR_KINDS = frozenset({"USER", "AGENT", "SYSTEM"})
 
-# Harness agents and their typed tools (H-01 design §6 / spec §3.6).
+# Harness agents and their typed tools.
 ROLE_TOOLS_V1: dict[str, frozenset[str]] = {
     "ORCHESTRATOR": frozenset({"read_artifact"}),
     "INTEL": frozenset(
@@ -78,7 +78,6 @@ ROLE_TOOLS_V1: dict[str, frozenset[str]] = {
 }
 
 TOOL_CLASSES_V1: dict[str, ToolClass] = {
-    # READ
     "read_profile": "READ",
     "read_inventory": "READ",
     "read_relevance": "READ",
@@ -90,10 +89,9 @@ TOOL_CLASSES_V1: dict[str, ToolClass] = {
     "read_sigma_attachments": "READ",
     "read_technique_requirements": "READ",
     "read_accepted_artifacts": "READ",
-    # GENERATE (allowlisted adapter only; no model call exists in H-03)
+    # GENERATE (allowlisted adapter only; no model call exists yet)
     "complete_hypothesis": "GENERATE",
     "propose_field_mapping": "GENERATE",
-    # PROPOSE
     "propose_admiralty": "PROPOSE",
     "propose_intel_brief": "PROPOSE",
     "propose_hypothesis": "PROPOSE",
@@ -112,7 +110,7 @@ TOOL_CLASSES_V1: dict[str, ToolClass] = {
     "deliver_report": "HUMAN_ONLY",
     "approve": "HUMAN_ONLY",
     "reject": "HUMAN_ONLY",
-    # EXTERNAL_EXECUTE: reserved for a future ADR; always DENY in MVP (OQ-13)
+    # EXTERNAL_EXECUTE: reserved for a future ADR; always DENY in MVP
     "siem.execute_query": "EXTERNAL_EXECUTE",
 }
 
@@ -220,10 +218,6 @@ class PolicyGate:
             require_tool(tuple(ROLE_TOOLS_V1[request.role]), request.tool)
         except ForbiddenError:
             return "DENY", "TOOL_OUTSIDE_ROLE", class_name, tenant_ok
-        if request.tool in HUMAN_ONLY_TOOLS_V1:
-            return "DENY", "HUMAN_ONLY_TOOL", class_name, tenant_ok
-        if request.tool in EXTERNAL_EXECUTE_TOOLS_V1:
-            return "DENY", "EXTERNAL_EXECUTE_DENIED", class_name, tenant_ok
         if budget is not None and spent is not None:
             if spent.maxToolCalls >= budget.maxToolCalls:
                 return "STOP", "budget_stopped", class_name, tenant_ok

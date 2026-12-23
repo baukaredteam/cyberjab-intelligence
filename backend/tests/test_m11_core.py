@@ -1,4 +1,4 @@
-"""M11 H-03 harness core: contracts, registry, policy gate, gates, store, service and routes.
+"""Harness core tests: contracts, registry, policy gate, gates, store, service and routes.
 
 Pure tests pin the immutable artifact contract, the pure state machine, the
 default-deny policy gate and the G0 gate. Database/HTTP tests run against the
@@ -119,11 +119,6 @@ db = pytest.mark.skipif(
 )
 
 
-# ---------------------------------------------------------------------------
-# Pure contract tests
-# ---------------------------------------------------------------------------
-
-
 def _context_payload() -> dict[str, Any]:
     ref = TriggerRef.model_validate(REPORT_REF_A)
     return {
@@ -171,7 +166,6 @@ def test_contracts_are_frozen_strict_and_canonical_digest_is_stable() -> None:
     expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert digest_body(dumped) == expected
     assert digest_body(context) == expected
-    # Same content, different insertion order -> the same digest.
     reordered = {key: dumped[key] for key in reversed(list(dumped))}
     assert digest_body(reordered) == expected
 
@@ -457,11 +451,6 @@ def test_gates_g0_rules_and_g1_g5_skeleton() -> None:
     for gate in ("G1", "G2", "G3", "G4", "G5"):
         with pytest.raises(GateNotImplementedError):
             evaluate_gate(gate, run, artifact)
-
-
-# ---------------------------------------------------------------------------
-# Database / HTTP fixtures
-# ---------------------------------------------------------------------------
 
 
 def _alembic_upgrade() -> None:
@@ -948,11 +937,6 @@ def _audits(
         )
 
 
-# ---------------------------------------------------------------------------
-# Database / HTTP tests
-# ---------------------------------------------------------------------------
-
-
 @db
 def test_vertical_slice_create_append_g0_pass_timeline_and_idempotent_replay(
     seeded: tuple[Engine, Engine],
@@ -1017,7 +1001,6 @@ def test_vertical_slice_create_append_g0_pass_timeline_and_idempotent_replay(
         assert advanced["gateResult"]["reasonCode"] == "RELEVANCE_MATCH"
         gate_result_id = advanced["gateResult"]["id"]
 
-        # Identical repeat (same body, old revision) is an idempotent replay.
         replay = _advance(client, analyst, run, body=body, key="advance-key-1")
         assert replay.status_code == 200, replay.text
         replayed = replay.json()
@@ -1026,12 +1009,10 @@ def test_vertical_slice_create_append_g0_pass_timeline_and_idempotent_replay(
         assert replayed["artifact"]["id"] == artifact["id"]
         assert replayed["gateResult"]["id"] == gate_result_id
 
-        # Same key with different payload is a conflict, not a replay.
         changed = _context_body(run, outcome="UNKNOWN")
         reused = _advance(client, analyst, run, body=changed, key="advance-key-1")
         assert reused.status_code == 409, reused.text
 
-        # A second new request at S1 (unimplemented stage) is blocked.
         second = _advance(client, analyst, advanced["run"], body=None, key="advance-2")
         assert second.status_code == 409, second.text
 
@@ -1239,7 +1220,6 @@ def test_foreign_tenant_gets_404_and_denial_audit(
         assert advanced.status_code == 200, advanced.text
         advanced_run = advanced.json()["run"]
 
-        # B reads A's run under B's own customer path -> 404.
         assert (
             client.get(f"{_runs_url(CUSTOMER_B)}/{run_a['id']}", headers=analyst_b)
             .status_code
@@ -1249,7 +1229,6 @@ def test_foreign_tenant_gets_404_and_denial_audit(
             _timeline(client, analyst_b, run_a, customer=CUSTOMER_B).status_code
             == 404
         )
-        # B tries to reach customer A's path -> 404 before any read.
         assert client.get(_runs_url(CUSTOMER_A), headers=analyst_b).status_code == 404
         assert (
             _create(client, analyst_b, customer=CUSTOMER_A).status_code == 404
@@ -1265,7 +1244,6 @@ def test_foreign_tenant_gets_404_and_denial_audit(
             ).status_code
             == 404
         )
-        # B's list never shows A's run.
         listed_b = client.get(_runs_url(CUSTOMER_B), headers=analyst_b)
         assert listed_b.status_code == 200
         assert listed_b.json() == []
@@ -1304,7 +1282,6 @@ def test_foreign_report_revision_pin_is_refused_by_definer_and_audited(
         assert created.status_code == 201, created.text
         run = created.json()
         body = _context_body(run)
-        # Report pins deliberately point at tenant B's revision.
         body["reportId"] = str(REPORT_B)
         body["reportRevisionId"] = str(REVISION_B)
         body["reportDigest"] = DIGEST_B

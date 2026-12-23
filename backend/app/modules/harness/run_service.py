@@ -1,9 +1,9 @@
-"""Run service: create/list/get/cancel and timeline over the 0045 definers.
+"""Run service: create/list/get/cancel and timeline over the harness definers.
 
 All reads go through the `harness.authorized_*` projections; all writes go
 through the definer functions. There is no direct table access under the
 runtime role. Budget counters are derived from the append-only timeline
-(`runs.budget_spent` has no definer writer in 0045).
+(`runs.budget_spent` has no definer writer in the schema).
 """
 
 from __future__ import annotations

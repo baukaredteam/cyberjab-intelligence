@@ -1,4 +1,4 @@
-"""Deterministic orchestrator for the harness core (H-03).
+"""Deterministic orchestrator for the harness core.
 
 `advance` locks/reads the run through the tenant projections, reads the
 kill-switch on every step, enforces the stage budget, appends the S0

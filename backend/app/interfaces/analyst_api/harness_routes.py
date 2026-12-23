@@ -1,4 +1,4 @@
-"""Thin analyst routes for the M11 harness core (H-03).
+"""Thin analyst routes for the harness core.
 
 The router carries customer-scoped paths without the `/api/analyst/v1` prefix
 so the shared analyst router registers them once. Policy, contracts, gates and
