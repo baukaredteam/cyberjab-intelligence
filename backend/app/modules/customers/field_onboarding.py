@@ -168,9 +168,15 @@ _PII_FIELDS = frozenset(
     {
         "user",
         "username",
+        "userid",
         "user_name",
         "srcuser",
         "dstuser",
+        "src_user",
+        "dst_user",
+        "sourceuser",
+        "destinationuser",
+        "login",
         "account",
         "subject",
         "email",
@@ -219,39 +225,58 @@ _SECRET_COLON = re.compile(
     r"(?i)(?<![\"\w])(" + _SECRET_NAMES + r")\s*:\s*"
     r"(\"[^\"]*\"|'[^']*'|[^\s,;}]+)"
 )
-_USER_NAMES = r"user(?:name)?|account|subject|srcuser|dstuser|email|owner"
+_USER_NAMES = (
+    r"user(?:name|id|[_-](?:id|name))?|"
+    r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
+    r"account|subject|email|owner|login(?:[ _-]?name)?"
+)
 _USER_KV = re.compile(
     r"(?i)\b(" + _USER_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _USER_JSON = re.compile(r'(?i)("(?:' + _USER_NAMES + r')"\s*:\s*)"[^"]*"')
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV4_OCTET = r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
+_IPV4_EMBEDDED = rf"(?:{_IPV4_OCTET}\.){{3}}{_IPV4_OCTET}"
+_IPV6_HEX = r"[0-9A-Fa-f]{1,4}"
 _IPV6 = re.compile(
-    r"(?<![0-9A-Fa-f:])"
+    r"(?<![0-9A-Fa-f:\w])"
     r"(?:"
-    r"(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,7}:"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}"
-    r"|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}"
+    rf"(?:{_IPV6_HEX}:){{6}}{_IPV4_EMBEDDED}"
+    rf"|(?:{_IPV6_HEX}:){{1,5}}:(?:{_IPV4_EMBEDDED})"
+    rf"|::(?:{_IPV6_HEX}:)?(?:{_IPV4_EMBEDDED})"
+    rf"|(?:{_IPV6_HEX}:){{7}}{_IPV6_HEX}"
+    rf"|(?:{_IPV6_HEX}:){{1,7}}:"
+    rf"|(?:{_IPV6_HEX}:){{1,6}}:{_IPV6_HEX}"
+    rf"|(?:{_IPV6_HEX}:){{1,5}}(?::{_IPV6_HEX}){{1,2}}"
+    rf"|(?:{_IPV6_HEX}:){{1,4}}(?::{_IPV6_HEX}){{1,3}}"
+    rf"|(?:{_IPV6_HEX}:){{1,3}}(?::{_IPV6_HEX}){{1,4}}"
+    rf"|(?:{_IPV6_HEX}:){{1,2}}(?::{_IPV6_HEX}){{1,5}}"
+    rf"|{_IPV6_HEX}:(?::{_IPV6_HEX}){{1,6}}"
     r"|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:)"
-    r"|(?:[0-9A-Fa-f]{1,4}:){1,4}:(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])\.){3}"
-    r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
     r")"
-    r"(?![0-9A-Fa-f:])"
+    r"(?![0-9A-Fa-f:.\w])"
 )
-_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+-])"
+    r"(?>[A-Za-z0-9._%+-]+)@"
+    r"(?>(?:[A-Za-z0-9-]+\.)+)"
+    r"[A-Za-z]{2,24}\b"
+)
 _DOMAIN_NAMES = r"domain|fqdn|hostname|host|computer|url|uri|dns|query"
 _DOMAIN_KV = re.compile(
     r"(?i)\b(" + _DOMAIN_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _DOMAIN_JSON = re.compile(r'(?i)("(?:' + _DOMAIN_NAMES + r')"\s*:\s*)"[^"]*"')
+_DOMAIN_TLDS = (
+    r"com|net|org|edu|gov|mil|int|io|ai|co|dev|app|cloud|info|biz|me|tv|"
+    r"xyz|online|site|tech|ru|uk|de|fr|us|ca|au|jp|cn|in|kz|uz|by|ua|"
+    r"pl|nl|se|no|fi|ch|at|it|es|br|mx|tr|ae|il|sg|hk|kr|"
+    r"test|example|invalid|local|localhost|internal|corp|lan|home|arpa"
+)
 _DOMAIN_FREE = re.compile(
-    r"(?<![A-Za-z0-9_.-])"
-    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
-    r"[A-Za-z][A-Za-z0-9-]{0,23}"
+    r"(?i)(?<![A-Za-z0-9_.-])"
+    r"(?>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)"
+    r"(?:" + _DOMAIN_TLDS + r")"
     r"(?![A-Za-z0-9_.-])"
 )
 _USER_COLON = re.compile(
@@ -260,24 +285,32 @@ _USER_COLON = re.compile(
 )
 _FREE_STOPWORDS = (
     r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
-    r"were|to|of|in|on|at|with|from|by|for|as|user|users|account|login|"
-    r"success|failure|event|host|port|ssh2"
+    r"were|be|been|being|to|of|in|on|at|with|from|by|for|as|user|users|"
+    r"account|login|success|failure|event|host|port|ssh2|invalid|"
+    r"authentication|authorization|verification|validation|identification|"
+    r"access|denied|refused|failed|accepted|unknown|none"
 )
 _USER_FREE = re.compile(
-    r"(?i)\b(user(?:name)?|account|subject|srcuser|dstuser|owner|"
-    r"login(?:\s+name)?|for|by|as)"
-    r"(\s+(?:user\s+)?)"
-    r"(?!" + _FREE_STOPWORDS + r"\b)"
+    r"(?i)\b(" + _USER_NAMES + r"|for|by|as)"
+    r"(\s+(?:(?:invalid\s+)?user\s+)?)"
+    r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
     r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
+    r"(?![A-Za-z0-9_=.:\\-])"
 )
 _EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
-_EVENT_NAME_JSON = re.compile(
-    r'(?i)("' + _EVENT_NAME_KEY + r'"\s*:\s*)("(?:[^"\\]|\\.)*")'
+_EVENT_NAME_LABEL = re.compile(r"^event-[1-9][0-9]*$")
+_EVENT_NAME_NEXT_KEY = (
+    r"\s+(?:[A-Za-z_][A-Za-z0-9_.-]*|[\"'][^\"'\r\n]{1,60}[\"'])\s*[=:]"
 )
-_EVENT_NAME_KV = re.compile(
-    r"(?i)\b(" + _EVENT_NAME_KEY + r")(\s*=\s*)"
-    r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|[^\s,;&}]+)"
+_EVENT_NAME_ASSIGN = re.compile(
+    r'(?i)(?P<keyq>["\']?)'
+    r"(?P<key>" + _EVENT_NAME_KEY + r")"
+    r"(?P=keyq)"
+    r"(?P<sep>\s*[=:]\s*)"
+    r"(?P<value>\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|"
+    r"[^\r\n,;&}]+?(?=" + _EVENT_NAME_NEXT_KEY + r"|[\r\n,;&}]|$))"
 )
+_EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _-]?name|qidname)$")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -602,39 +635,105 @@ def _unquoted(raw_value: str) -> str:
     return raw_value
 
 
+def _event_name_raw(raw_token: str) -> str:
+    return _unquoted(raw_token).strip()
+
+
+def _csv_event_cells(text: str) -> list[tuple[int, int, str]]:
+    """(line index, column index, raw value) for CSV blocks with an EVENT NAME header."""
+    cells: list[tuple[int, int, str]] = []
+    columns: list[int] = []
+    for line_no, line in enumerate(text.splitlines()):
+        if not line.strip():
+            columns = []
+            continue
+        header = line.split(",")
+        header_columns = [
+            index
+            for index, cell in enumerate(header)
+            if _EVENT_NAME_HEADER.fullmatch(cell.strip().strip("\"'"))
+        ]
+        if header_columns:
+            columns = header_columns
+            continue
+        if not columns:
+            continue
+        row = line.split(",")
+        for column in columns:
+            if column < len(row):
+                raw = row[column].strip().strip("\"'")
+                if raw:
+                    cells.append((line_no, column, raw))
+    return cells
+
+
+def _redact_csv_event_names(
+    text: str,
+    cells: list[tuple[int, int, str]],
+    labels: Mapping[str, str],
+) -> str:
+    if not cells:
+        return text
+    lines = text.splitlines(keepends=True)
+    for line_no, column, _ in cells:
+        line = lines[line_no]
+        if line.endswith("\r\n"):
+            ending = "\r\n"
+        elif line.endswith("\n"):
+            ending = "\n"
+        else:
+            ending = ""
+        body = line[: -len(ending)] if ending else line
+        parts = body.split(",")
+        if column >= len(parts):
+            continue
+        raw = parts[column].strip().strip("\"'")
+        label = labels.get(raw)
+        if label is not None:
+            parts[column] = label
+            lines[line_no] = ",".join(parts) + ending
+    return "".join(lines)
+
+
 def _redact_event_names(text: str) -> str:
     """Replace each distinct EVENT NAME value with an opaque ``event-N`` label."""
     raw_values: set[str] = set()
-    for match in _EVENT_NAME_JSON.finditer(text):
-        raw_values.add(_unquoted(match.group(2)))
-    for match in _EVENT_NAME_KV.finditer(text):
-        raw_values.add(_unquoted(match.group(3)))
+    for match in _EVENT_NAME_ASSIGN.finditer(text):
+        raw_values.add(_event_name_raw(match.group("value")))
+    csv_cells = _csv_event_cells(text)
+    raw_values.update(raw for _, _, raw in csv_cells)
     labels = {
         raw: f"event-{index}"
         for index, raw in enumerate(
-            sorted(raw for raw in raw_values if raw.strip() and not _is_masked(raw)),
+            sorted(
+                raw
+                for raw in raw_values
+                if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw)
+            ),
             start=1,
         )
     }
     if not labels:
         return text
 
-    def _json_replace(match: re.Match[str]) -> str:
-        label = labels.get(_unquoted(match.group(2)))
-        if label is None:
-            return match.group(0)
-        return f'{match.group(1)}"{label}"'
-
-    def _kv_replace(match: re.Match[str]) -> str:
-        raw_token = match.group(3)
-        label = labels.get(_unquoted(raw_token))
+    def _assign_replace(match: re.Match[str]) -> str:
+        raw_token = match.group("value")
+        label = labels.get(_event_name_raw(raw_token))
         if label is None:
             return match.group(0)
         quote = raw_token[0] if raw_token[0] in "\"'" else ""
-        return f"{match.group(1)}{match.group(2)}{quote}{label}{quote}"
+        return (
+            match.group("keyq")
+            + match.group("key")
+            + match.group("keyq")
+            + match.group("sep")
+            + quote
+            + label
+            + quote
+        )
 
-    value = _EVENT_NAME_JSON.sub(_json_replace, text)
-    return _EVENT_NAME_KV.sub(_kv_replace, value)
+    csv_redacted = _redact_csv_event_names(text, csv_cells, labels)
+    return _EVENT_NAME_ASSIGN.sub(_assign_replace, csv_redacted)
 
 
 def redact_text(

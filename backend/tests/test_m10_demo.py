@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
-from app.core.errors import ForbiddenError, NotFoundError, ValidationError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
     CloudModelAdapter,
@@ -41,6 +41,7 @@ from app.modules.agents.hypothesis_bridge import (
     authorize_hunt_card_generation,
 )
 from app.modules.agents.workers import BudgetLimits
+from app.modules.hunting import generation_service
 from app.modules.hunting.contracts import HuntAqlDraft, HuntHypothesisCard
 from app.modules.hunting.generation_service import (
     HuntGenerateRequest,
@@ -1761,6 +1762,55 @@ def test_parallel_generation_calls_the_model_once_and_returns_one_existing_card(
     assert repeat_created is False
     assert repeat_view.id == results[0][0] or repeat_view.id == results[1][0]
     assert spy.attempts == 1
+
+
+@db
+def test_generation_lock_times_out_with_conflict(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        generation_service, "_GENERATION_LOCK_TIMEOUT", "100ms", raising=False
+    )
+    key = generation_service._generation_lock_key(
+        customer_id=CUSTOMER_A,
+        report_id=REPORT_A,
+        technique_id=TECHNIQUE,
+    )
+    holder = Session(seeded)
+    holder.begin()
+    holder.execute(
+        text("SELECT pg_advisory_xact_lock(CAST(:key AS bigint))"),
+        {"key": key},
+    )
+    outcome: list[object] = []
+
+    def waiter_worker() -> None:
+        waiter = Session(seeded)
+        try:
+            waiter.begin()
+            generation_service._lock_generation(
+                waiter,
+                customer_id=CUSTOMER_A,
+                report_id=REPORT_A,
+                technique_id=TECHNIQUE,
+            )
+            outcome.append("acquired")
+        except BaseException as exc:
+            outcome.append(exc)
+        finally:
+            waiter.rollback()
+            waiter.close()
+
+    thread = threading.Thread(target=waiter_worker)
+    thread.start()
+    time.sleep(0.5)
+    holder.rollback()
+    holder.close()
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], ConflictError)
+    assert outcome[0].status_code == 409
 
 
 @db

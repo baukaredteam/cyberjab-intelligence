@@ -17,6 +17,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -62,6 +63,7 @@ from app.modules.intel.report_link import (
 from app.modules.relevance.service import Applicability, gate_report
 
 _DIGEST_PATTERN = r"^[0-9a-f]{64}$"
+_GENERATION_LOCK_TIMEOUT = "65s"
 
 
 class HuntGenerateRequest(BaseModel):
@@ -225,18 +227,30 @@ def _lock_generation(
     The transaction-scoped advisory lock is taken per
     ``(customer_id, report_id, technique_id)`` before any model call, so a
     concurrent request waits, then observes the committed card and returns it
-    without calling the model again.
+    without calling the model again. The wait is bounded by ``lock_timeout``;
+    a busy generation returns 409 instead of holding the connection forever.
     """
     session.execute(
-        text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))"),
-        {
-            "lock_key": _generation_lock_key(
-                customer_id=customer_id,
-                report_id=report_id,
-                technique_id=technique_id,
-            )
-        },
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": _GENERATION_LOCK_TIMEOUT},
     )
+    try:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))"),
+            {
+                "lock_key": _generation_lock_key(
+                    customer_id=customer_id,
+                    report_id=report_id,
+                    technique_id=technique_id,
+                )
+            },
+        )
+    except DBAPIError as exc:
+        orig = getattr(exc, "orig", None)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if sqlstate == "55P03":
+            raise ConflictError("Hunt card generation is already in progress") from exc
+        raise
 
 
 def _existing_card_id(
@@ -370,8 +384,9 @@ def generate_hunt_hypothesis(
         stored_existing = review_store.get(
             customer_id=customer_id, hypothesis_id=existing_id
         )
-        if stored_existing is not None:
-            return _view_of(stored_existing.card, stored_existing.revision_id), False
+        if stored_existing is None:
+            raise ConflictError("Hunt hypothesis exists but is not readable")
+        return _view_of(stored_existing.card, stored_existing.revision_id), False
     examples = SqlHuntFewShotReader(session).for_sector_and_technique(
         customer_id=customer_id, sector=sector, technique_id=technique_id
     )
@@ -409,7 +424,7 @@ def generate_hunt_hypothesis(
     stored = review_store.get(customer_id=customer_id, hypothesis_id=saved.id)
     if stored is None:
         raise NotFoundError("Hunt hypothesis not found")
-    return _view_of(stored.card, stored.revision_id), existing_id is None
+    return _view_of(stored.card, stored.revision_id), True
 
 
 __all__ = [

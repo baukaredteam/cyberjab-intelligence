@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -391,6 +392,149 @@ def _hunt_redact(text_value: str) -> str:
         mask_uuids=profile.mask_uuids,
         mask_event_names=profile.mask_event_names,
     )
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "abc.def." * 15000,
+        "abc.def-ghi_" * 12000,
+    ],
+)
+def test_redact_text_handles_long_dotted_tokens_in_linear_time(token: str) -> None:
+    sample = f"{token} {CANARY_EMAIL} {token}"
+    started = time.perf_counter()
+    redacted = _hunt_redact(sample)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, f"redaction took {elapsed:.3f}s"
+    assert CANARY_EMAIL not in redacted
+    assert "***" in redacted
+
+
+def test_redact_text_masks_sshd_usernames_and_preserves_kv_structure() -> None:
+    sshd_alice = (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for alice "
+        "from 203.0.113.7 port 22 ssh2"
+    )
+    alice_out = _hunt_redact(sshd_alice)
+    assert "alice" not in alice_out
+    assert alice_out == (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for *** "
+        "from *** port 22 ssh2"
+    )
+
+    sshd_admin = (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for invalid user admin "
+        "from 2001:db8::9 port 22 ssh2"
+    )
+    admin_out = _hunt_redact(sshd_admin)
+    assert "admin" not in admin_out
+    assert admin_out == (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for invalid user *** "
+        "from *** port 22 ssh2"
+    )
+
+    prose = 'message="login for admin from host" action=success'
+    prose_out = _hunt_redact(prose)
+    assert "admin" not in prose_out
+    assert prose_out == 'message="login for *** from host" action=success'
+
+    for username in ("tom", "user1", "bob"):
+        assert _hunt_redact(f"login for {username}") == "login for ***"
+
+    kv = _hunt_redact("eventName=User Login srcuser=alice action=success")
+    assert "User Login" not in kv
+    assert "alice" not in kv
+    assert kv == "eventName=event-1 srcuser=*** action=success"
+
+    failed = _hunt_redact("Failed login srcuser=alice action=success")
+    assert failed == "Failed login srcuser=*** action=success"
+    assert "***=***" not in failed
+
+
+def test_redact_text_masks_ipv4_embedded_ipv6_in_full() -> None:
+    samples = (
+        "::ffff:192.0.2.128",
+        "64:ff9b::192.0.2.33",
+        "2001:db8::192.0.2.33",
+        "0:0:0:0:0:ffff:192.0.2.128",
+        "::192.0.2.33",
+    )
+    for raw in samples:
+        out = _hunt_redact(f"srcip={raw} action=success")
+        assert out == "srcip=*** action=success", raw
+        assert ".0.2." not in out
+    assert _hunt_redact("dstip=2001:db8::42") == "dstip=***"
+
+
+def test_redact_text_masks_extended_username_keys_and_hunt_pii_names() -> None:
+    raw = (
+        "src_user=bob0 srcuser=bob2 sourceuser=bob3 userid=bob4 "
+        "user_name=bob5 login=bob6 dst_user=bob7 destinationuser=bob8 "
+        "action=success"
+    )
+    redacted = _hunt_redact(raw)
+    for value in ("bob0", "bob2", "bob3", "bob4", "bob5", "bob6", "bob7", "bob8"):
+        assert value not in redacted, value
+    for key in (
+        "src_user",
+        "srcuser",
+        "sourceuser",
+        "userid",
+        "user_name",
+        "login",
+        "dst_user",
+        "destinationuser",
+    ):
+        assert f"{key}=***" in redacted, key
+    assert "action=success" in redacted
+    for name in (
+        "src_user",
+        "dst_user",
+        "sourceuser",
+        "destinationuser",
+        "userid",
+        "user_name",
+        "login",
+    ):
+        assert hunt._is_hunt_pii(name) is True, name
+
+
+def test_redact_text_normalizes_event_name_quoted_colon_unquoted_and_csv_forms() -> None:
+    cases = (
+        (
+            '"EVENT NAME"="User Login" srcuser=alice',
+            '"EVENT NAME"="event-1" srcuser=***',
+        ),
+        ("eventName: User Login", "eventName: event-1"),
+        (
+            "eventName=User Login srcuser=alice action=success",
+            "eventName=event-1 srcuser=*** action=success",
+        ),
+        (
+            'eventName="User Login" srcuser=alice',
+            'eventName="event-1" srcuser=***',
+        ),
+        (
+            "eventName='Password Reset' user=bob",
+            "eventName='event-1' user=***",
+        ),
+    )
+    for raw, expected in cases:
+        assert _hunt_redact(raw) == expected, raw
+    same = _hunt_redact('eventName=User Login x=1 eventName="User Login"')
+    assert same == 'eventName=event-1 x=1 eventName="event-1"'
+    csv = _hunt_redact(
+        "eventName,action\nUser Login,success\nPassword Reset,failure\n"
+    )
+    assert "User Login" not in csv
+    assert "Password Reset" not in csv
+    assert "event-1" in csv and "event-2" in csv
+
+
+def test_redact_text_does_not_over_redact_file_names_prose_or_cpp_tokens() -> None:
+    raw = "report.pdf for authentication std::vector"
+    assert _hunt_redact(raw) == raw
 
 
 def test_redact_text_masks_ipv6_free_text_pii_and_event_names_only_in_hunt_profile() -> None:
