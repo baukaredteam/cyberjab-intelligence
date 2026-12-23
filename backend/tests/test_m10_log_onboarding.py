@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -69,6 +70,27 @@ CANARY_VALUES = (
     CANARY_USER_3,
     CANARY_DOMAIN,
     CANARY_UUID,
+)
+CANARY_IPV6 = "2001:db8:0:1::42"
+CANARY_IPV6_2 = "fe80::1ff:fe23:4567:890a"
+CANARY_EMAIL = "ivan.hunt@corp.example.test"
+CANARY_FREE_USER = "svc.backup.hunt"
+CANARY_EVENT_NAME = "SYNTHETIC_EVENT_NAME_CANARY"
+EXTENDED_CANARIES = (
+    CANARY_IPV6,
+    CANARY_IPV6_2,
+    CANARY_EMAIL,
+    CANARY_FREE_USER,
+    CANARY_EVENT_NAME,
+)
+RAW_LOG_EXTENDED = (
+    f'eventName="{CANARY_EVENT_NAME}" srcip={CANARY_IPV6} dstip={CANARY_IPV6_2} '
+    f'srcuser={CANARY_FREE_USER} '
+    f'message="login for {CANARY_FREE_USER} from {CANARY_IPV6} '
+    f'email {CANARY_EMAIL}" action=success\n'
+    "\n"
+    f'eventName="User Login" srcip={CANARY_IP} srcuser={CANARY_USER} '
+    f'domain={CANARY_DOMAIN} session={CANARY_UUID} action=success\n'
 )
 LOG_SOURCE_TYPE = "Linux Server Auth Logs"
 RAW_LOG = (
@@ -259,7 +281,7 @@ def test_structure_groups_event_names_and_hides_every_value() -> None:
         source_digest="a" * 64,
     )
     assert draft.detected_format == "key_value"
-    assert list(draft.event_names) == ["Password Reset", "User Login"]
+    assert list(draft.event_names) == ["event-1", "event-2"]
     fields = {field.name: field for field in draft.fields}
     assert set(fields) >= {
         "eventName",
@@ -316,7 +338,7 @@ def test_group_event_names_reads_json_event_name_variants() -> None:
         log_source_type="QRadar Events",
         source_digest="b" * 64,
     )
-    assert list(draft.event_names) == ["Login Success", "Logout"]
+    assert list(draft.event_names) == ["event-1", "event-2"]
     for field in draft.fields:
         assert field.examples == ["***"]
 
@@ -355,9 +377,503 @@ def test_port_payload_is_structure_only_and_bounded() -> None:
         "eventNames",
         "fields",
     }
-    assert body["eventNames"] == ["Password Reset", "User Login"]
+    assert body["eventNames"] == ["event-1", "event-2"]
     assert all(field["examples"] == ["***"] for field in body["fields"])
     assert "eventName=" not in payload and "srcip=" not in payload
+
+
+def _hunt_redact(text_value: str) -> str:
+    profile = field_onboarding.HUNT_ONBOARDING_PROFILE
+    return redact_text(
+        text_value,
+        mask_ips=profile.mask_ips,
+        mask_usernames=profile.mask_usernames,
+        mask_domains=profile.mask_domains,
+        mask_uuids=profile.mask_uuids,
+        mask_event_names=profile.mask_event_names,
+    )
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "abc.def." * 15000,
+        "abc.def-ghi_" * 12000,
+    ],
+)
+def test_redact_text_handles_long_dotted_tokens_in_linear_time(token: str) -> None:
+    sample = f"{token} {CANARY_EMAIL} {token}"
+    started = time.perf_counter()
+    redacted = _hunt_redact(sample)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, f"redaction took {elapsed:.3f}s"
+    assert CANARY_EMAIL not in redacted
+    assert "***" in redacted
+
+
+def test_redact_text_masks_sshd_usernames_and_preserves_kv_structure() -> None:
+    sshd_alice = (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for alice "
+        "from 203.0.113.7 port 22 ssh2"
+    )
+    alice_out = _hunt_redact(sshd_alice)
+    assert "alice" not in alice_out
+    assert alice_out == (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for *** "
+        "from *** port 22 ssh2"
+    )
+
+    sshd_admin = (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for invalid user admin "
+        "from 2001:db8::9 port 22 ssh2"
+    )
+    admin_out = _hunt_redact(sshd_admin)
+    assert "admin" not in admin_out
+    assert admin_out == (
+        "Dec 23 10:00:00 web01 sshd[1234]: Failed password for invalid user *** "
+        "from *** port 22 ssh2"
+    )
+
+    prose = 'message="login for admin from host" action=success'
+    prose_out = _hunt_redact(prose)
+    assert "admin" not in prose_out
+    assert prose_out == 'message="login for *** from host" action=success'
+
+    for username in ("tom", "user1", "bob"):
+        assert _hunt_redact(f"login for {username}") == "login for ***"
+
+    kv = _hunt_redact("eventName=User Login srcuser=alice action=success")
+    assert "User Login" not in kv
+    assert "alice" not in kv
+    assert kv == "eventName=event-1 srcuser=*** action=success"
+
+    failed = _hunt_redact("Failed login srcuser=alice action=success")
+    assert failed == "Failed login srcuser=*** action=success"
+    assert "***=***" not in failed
+
+
+def test_redact_text_masks_ipv4_embedded_ipv6_in_full() -> None:
+    samples = (
+        "::ffff:192.0.2.128",
+        "64:ff9b::192.0.2.33",
+        "2001:db8::192.0.2.33",
+        "0:0:0:0:0:ffff:192.0.2.128",
+        "::192.0.2.33",
+    )
+    for raw in samples:
+        out = _hunt_redact(f"srcip={raw} action=success")
+        assert out == "srcip=*** action=success", raw
+        assert ".0.2." not in out
+    assert _hunt_redact("dstip=2001:db8::42") == "dstip=***"
+
+
+def test_redact_text_masks_extended_username_keys_and_hunt_pii_names() -> None:
+    raw = (
+        "src_user=bob0 srcuser=bob2 sourceuser=bob3 userid=bob4 "
+        "user_name=bob5 login=bob6 dst_user=bob7 destinationuser=bob8 "
+        "action=success"
+    )
+    redacted = _hunt_redact(raw)
+    for value in ("bob0", "bob2", "bob3", "bob4", "bob5", "bob6", "bob7", "bob8"):
+        assert value not in redacted, value
+    for key in (
+        "src_user",
+        "srcuser",
+        "sourceuser",
+        "userid",
+        "user_name",
+        "login",
+        "dst_user",
+        "destinationuser",
+    ):
+        assert f"{key}=***" in redacted, key
+    assert "action=success" in redacted
+    for name in (
+        "src_user",
+        "dst_user",
+        "sourceuser",
+        "destinationuser",
+        "userid",
+        "user_name",
+        "login",
+    ):
+        assert hunt._is_hunt_pii(name) is True, name
+
+
+def test_redact_text_normalizes_event_name_quoted_colon_unquoted_and_csv_forms() -> None:
+    cases = (
+        (
+            '"EVENT NAME"="User Login" srcuser=alice',
+            '"EVENT NAME"="event-1" srcuser=***',
+        ),
+        ("eventName: User Login", "eventName: event-1"),
+        (
+            "eventName=User Login srcuser=alice action=success",
+            "eventName=event-1 srcuser=*** action=success",
+        ),
+        (
+            'eventName="User Login" srcuser=alice',
+            'eventName="event-1" srcuser=***',
+        ),
+        (
+            "eventName='Password Reset' user=bob",
+            "eventName='event-1' user=***",
+        ),
+    )
+    for raw, expected in cases:
+        assert _hunt_redact(raw) == expected, raw
+    same = _hunt_redact('eventName=User Login x=1 eventName="User Login"')
+    assert same == 'eventName=event-1 x=1 eventName="event-1"'
+    csv = _hunt_redact(
+        "eventName,action\nUser Login,success\nPassword Reset,failure\n"
+    )
+    assert "User Login" not in csv
+    assert "Password Reset" not in csv
+    assert "event-1" in csv and "event-2" in csv
+
+
+def test_redact_text_preserves_colon_fields_after_colon_event_name() -> None:
+    assert _hunt_redact(
+        "eventName: Brute Force Attempt srcuser: alice action: success"
+    ) == "eventName: event-1 srcuser: *** action: success"
+    assert _hunt_redact("eventName: User Login action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact(
+        "eventName: User Login action: success srcuser: alice"
+    ) == "eventName: event-1 action: success srcuser: ***"
+    assert _hunt_redact(
+        "eventName: User Login srcuser=alice action=success"
+    ) == "eventName: event-1 srcuser=*** action=success"
+    assert _hunt_redact("eventName: Login 10:00:00 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact("eventName: Login 2001:db8::1 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    assert _hunt_redact("eventName: Login http://example.test/x action: success") == (
+        "eventName: event-1 action: success"
+    )
+
+
+def test_redact_text_does_not_over_redact_file_names_prose_or_cpp_tokens() -> None:
+    raw = "report.pdf for authentication std::vector"
+    assert _hunt_redact(raw) == raw
+
+
+def test_redact_text_keeps_json_and_quoted_kv_valid_when_message_mentions_event_name() -> None:
+    from app.modules.customers.log_parsers import parse_log
+
+    raw_json = '{"message": "saw eventName=User Login today", "user": "alice"}'
+    out = _hunt_redact(raw_json)
+    parsed = json.loads(out)
+    assert parsed["message"] == "saw eventName=User Login today"
+    assert parsed["user"] == "***"
+    assert "alice" not in out
+
+    raw_json2 = '{"eventName": "User Login", "message": "eventName=Other"}'
+    out2 = _hunt_redact(raw_json2)
+    parsed2 = json.loads(out2)
+    assert parsed2["eventName"] == "event-1"
+    assert parsed2["message"] == "eventName=Other"
+
+    raw_ndjson = (
+        '{"eventName": "User Login", "message": "saw eventName=Other today", '
+        '"user": "alice"}\n'
+        '{"eventName": "Password Reset", "message": "ok", "user": "bob"}\n'
+    )
+    out_nd = _hunt_redact(raw_ndjson)
+    rows = [json.loads(line) for line in out_nd.splitlines() if line.strip()]
+    assert rows[0]["eventName"] == "event-2"
+    assert rows[0]["message"] == "saw eventName=Other today"
+    assert rows[0]["user"] == "***"
+    assert rows[1]["eventName"] == "event-1"
+    for raw_value in ("alice", "bob", "User Login", "Password Reset"):
+        assert raw_value not in out_nd
+
+    raw_kv = 'message="saw eventName=User Login today" srcuser=alice action=success'
+    out_kv = _hunt_redact(raw_kv)
+    assert out_kv == 'message="saw eventName=User Login today" srcuser=*** action=success'
+    assert "message" in parse_log(out_kv).field_names()
+
+
+def test_redact_text_masks_free_text_domains_without_whitelist_and_keeps_files() -> None:
+    domains = (
+        "web.company.ge",
+        "api.security",
+        "host.solutions",
+        "box.network",
+        "mail.company",
+        "dc.office",
+        "x.pro",
+        "y.cc",
+        "z.name",
+        "host.mobi",
+        "server.corp.company",
+    )
+    for domain in domains:
+        out = _hunt_redact(f"visited {domain} today")
+        assert out == "visited *** today", domain
+    for filename in (
+        "report.pdf",
+        "README.md",
+        "notes.txt",
+        "access.log",
+        "data.json",
+        "archive.zip",
+        "image.png",
+    ):
+        assert _hunt_redact(f"attached {filename}") == f"attached {filename}", filename
+
+
+def test_redact_text_masks_usernames_before_colon_paren_and_equals() -> None:
+    cases = (
+        ("user alice: logged in", "user ***: logged in"),
+        ("login for alice: ok", "login for ***: ok"),
+        ("Failed password for alice: bad", "Failed password for ***: bad"),
+        ("user (alice)", "user (***)"),
+        ("for invalid alice", "for invalid ***"),
+    )
+    for raw, expected in cases:
+        assert _hunt_redact(raw) == expected, raw
+    equals = _hunt_redact("user alice=admin")
+    assert "alice" not in equals
+    assert equals == "user ***=***"
+    assert _hunt_redact("user id 123 by services") == "user id 123 by services"
+
+
+def test_redact_text_preserves_json_for_non_string_event_name_values() -> None:
+    cases = (
+        ('{"eventName": null, "user": "alice"}', {"eventName": None, "user": "***"}),
+        (
+            '{"eventName": 12345, "user": "alice"}',
+            {"eventName": 12345, "user": "***"},
+        ),
+        (
+            '{"qidname": 4625, "srcip": "10.0.0.1"}',
+            {"qidname": 4625, "srcip": "***"},
+        ),
+        ('{"eventName": true}', {"eventName": True}),
+        ('{"eventName": [], "user": "alice"}', {"eventName": [], "user": "***"}),
+        ('{"eventName": {}, "user": "alice"}', {"eventName": {}, "user": "***"}),
+        (
+            '{"eventName": ["User Login"], "user": "alice"}',
+            {"eventName": ["event-1"], "user": "***"},
+        ),
+    )
+    for raw, expected in cases:
+        out = _hunt_redact(raw)
+        assert json.loads(out) == expected, (raw, out)
+        for canary in ("alice", "10.0.0.1", "User Login"):
+            assert canary not in out, (raw, out)
+
+    nested = '{"eventName": {"a": "User Login", "b": null, "c": 7}, "user": "alice"}'
+    assert json.loads(_hunt_redact(nested)) == {
+        "eventName": {"a": "event-1", "b": None, "c": 7},
+        "user": "***",
+    }
+
+    ndjson = (
+        '{"eventName": null, "user": "alice"}\n'
+        '{"eventName": ["User Login"], "user": "bob"}\n'
+    )
+    out_nd = _hunt_redact(ndjson)
+    rows = [json.loads(line) for line in out_nd.splitlines() if line.strip()]
+    assert rows == [
+        {"eventName": None, "user": "***"},
+        {"eventName": ["event-1"], "user": "***"},
+    ]
+    assert "alice" not in out_nd and "bob" not in out_nd
+
+
+def test_redact_text_p2_login_pairs_domain_collisions_and_numeric_colon_fields() -> None:
+    assert _hunt_redact("login alice") == "login ***"
+    assert _hunt_redact("login alice ok") == "login *** ok"
+    assert _hunt_redact("login name alice") == "login name ***"
+    assert _hunt_redact("login=alice action=success") == "login=*** action=success"
+    assert _hunt_redact("user alice=admin") == "user ***=***"
+    assert _hunt_redact("user alice/admin") == "user ***/***"
+    assert _hunt_redact("login alice/admin") == "login ***/***"
+    assert _hunt_redact("eventName: User Login srcport:443 action: success") == (
+        "eventName: event-1 srcport:443 action: success"
+    )
+    assert _hunt_redact("eventName: User Login id:42 action: success") == (
+        "eventName: event-1 id:42 action: success"
+    )
+    assert _hunt_redact("eventName: Login 10:00:00 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    for domain in ("host.md", "api.sh", "svc.so", "host.rs"):
+        assert _hunt_redact(f"visited {domain} today") == "visited *** today", domain
+    for filename in (
+        "README.md",
+        "report.pdf",
+        "notes.txt",
+        "access.log",
+        "data.json",
+        "archive.zip",
+        "image.png",
+        "app.py",
+        "config.yaml",
+    ):
+        assert _hunt_redact(f"attached {filename}") == f"attached {filename}", filename
+    assert _hunt_redact("README.md") == "README.md"
+
+
+def test_redact_text_keeps_kv_keys_after_login_triggers_and_p2_edges() -> None:
+    assert _hunt_redact("Failed login action=success srcip=10.0.0.1") == (
+        "Failed login action=success srcip=***"
+    )
+    assert _hunt_redact("login action=success") == "login action=success"
+    assert _hunt_redact("login status=failed") == "login status=failed"
+    assert _hunt_redact("login result=ok") == "login result=ok"
+    assert _hunt_redact("login msg=hello") == "login msg=hello"
+    assert _hunt_redact("login severity=high") == "login severity=high"
+    assert _hunt_redact("login srcip=10.0.0.1 dstip=10.0.0.2") == (
+        "login srcip=*** dstip=***"
+    )
+    assert _hunt_redact("someeventName=User Login action=success") == (
+        "someeventName=User Login action=success"
+    )
+    assert _hunt_redact("message=Failed login action=success srcip=10.0.0.1") == (
+        "message=Failed login action=success srcip=***"
+    )
+    assert _hunt_redact("login successful action=accept") == (
+        "login successful action=accept"
+    )
+    assert _hunt_redact("user alice=admin=root") == "user ***=***=root"
+    assert _hunt_redact("see report.md") == "see report.md"
+    assert _hunt_redact("Report.md") == "Report.md"
+    assert _hunt_redact("event:name=User Login action=success") == (
+        "event:name=event-1 action=success"
+    )
+    assert _hunt_redact("event.name=User Login action=success") == (
+        "event.name=event-1 action=success"
+    )
+    pretty = '{\n  "eventName": "User Login",\n  "user": "alice"\n}'
+    assert json.loads(_hunt_redact(pretty)) == {
+        "eventName": "event-1",
+        "user": "***",
+    }
+    duplicate = (
+        '{"eventName": "User Login", "eventName": "Password Reset", '
+        '"user": "alice"}'
+    )
+    duplicate_out = _hunt_redact(duplicate)
+    assert json.loads(duplicate_out)["user"] == "***"
+    assert "User Login" not in duplicate_out
+    assert "Password Reset" not in duplicate_out
+    assert _hunt_redact("login alice") == "login ***"
+    assert _hunt_redact("for invalid alice") == "for invalid ***"
+    assert _hunt_redact("user (alice)") == "user (***)"
+    assert _hunt_redact("Failed login srcuser=alice action=success") == (
+        "Failed login srcuser=*** action=success"
+    )
+    assert _hunt_redact("user alice=admin") == "user ***=***"
+    assert _hunt_redact("user alice/admin") == "user ***/***"
+
+
+def test_redact_text_masks_compressed_ipv4_embedded_ipv6_with_many_hex_groups() -> None:
+    samples = (
+        "::1:2:192.0.2.1",
+        "::1:2:3:192.0.2.1",
+        "::1:2:3:4:5:192.0.2.1",
+        "::ffff:0:192.0.2.128",
+        "::ffff:0:0:192.0.2.128",
+        "1:2::3:4:192.0.2.1",
+        "1:2:3:4:5:6:192.0.2.1",
+        "1:2:3:4:5::192.0.2.1",
+        "2001:db8:0:0:0:0:192.0.2.33",
+        "2001:db8::192.0.2.33",
+        "::ffff:192.0.2.128",
+    )
+    for raw in samples:
+        out = _hunt_redact(f"ip={raw} x=1")
+        assert out == "ip=*** x=1", raw
+        assert ".0.2." not in out
+    assert _hunt_redact("std::vector C::foo") == "std::vector C::foo"
+
+
+def test_redact_text_handles_quoted_csv_event_name_cells_and_key_boundary() -> None:
+    raw = 'eventName,action\n"User, Login",success\n"Password Reset",failure\n'
+    out = _hunt_redact(raw)
+    assert "User, Login" not in out
+    assert "Password Reset" not in out
+    assert out.splitlines() == [
+        "eventName,action",
+        "event-2,success",
+        "event-1,failure",
+    ]
+    assert _hunt_redact("someeventName=Foo action=success") == (
+        "someeventName=Foo action=success"
+    )
+
+
+def test_redact_text_masks_ipv6_free_text_pii_and_event_names_only_in_hunt_profile() -> None:
+    legacy = redact_text(RAW_LOG_EXTENDED)
+    assert CANARY_IPV6 in legacy
+    assert CANARY_FREE_USER in legacy
+    assert CANARY_EVENT_NAME in legacy
+    assert CANARY_EMAIL in legacy
+    legacy_profile = field_onboarding.LEGACY_ONBOARDING_PROFILE
+    assert legacy_profile.mask_event_names is False
+
+    profile = field_onboarding.HUNT_ONBOARDING_PROFILE
+    assert (
+        profile.mask_ips,
+        profile.mask_usernames,
+        profile.mask_domains,
+        profile.mask_uuids,
+        profile.mask_event_names,
+    ) == (True, True, True, True, True)
+    redacted = _hunt_redact(RAW_LOG_EXTENDED)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in redacted, canary
+    assert "***" in redacted
+    assert 'eventName="event-1"' in redacted
+    assert 'eventName="event-2"' in redacted
+
+
+def test_group_event_names_never_expose_raw_event_names() -> None:
+    from app.modules.customers.log_parsers import parse_log
+
+    raw = json.dumps(
+        [
+            {"EVENT NAME": CANARY_EVENT_NAME, "srcip": CANARY_IPV6},
+            {
+                "eventName": "User Login",
+                "message": f"login for {CANARY_FREE_USER} email {CANARY_EMAIL}",
+            },
+        ]
+    )
+    redacted = _hunt_redact(raw)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in redacted, canary
+    draft = hunt.build_hunt_structure(
+        redacted, log_source_type="QRadar Events", source_digest="d" * 64
+    )
+    assert list(draft.event_names) == ["event-1", "event-2"]
+    for field in draft.fields:
+        assert field.examples == ["***"]
+    out = draft.to_out(
+        upload_id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        customer_id=CUSTOMER_A,
+        log_source_type="QRadar Events",
+        source_digest="d" * 64,
+        redaction_confirmed=True,
+        status="PROPOSED",
+    )
+    serialized = out.model_dump_json()
+    payload = hunt.structure_port_payload(out)
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in serialized, canary
+        assert canary not in payload, canary
+    assert "User Login" not in serialized and "User Login" not in payload
+    assert json.loads(payload)["eventNames"] == ["event-1", "event-2"]
+
+    # Defense in depth: even an unredacted parse never exposes raw names.
+    assert hunt.group_event_names(parse_log(raw)) == ["event-1", "event-2"]
 
 
 def test_compare_hunt_fields_covers_type_examples_aliases_and_pii() -> None:
@@ -617,7 +1133,7 @@ def test_upload_masks_identifiers_at_rest_and_returns_masked_structure(
     assert structure.sourceCategory == "linux-server-auth-logs"
     assert structure.product == LOG_SOURCE_TYPE
     assert structure.detectedFormat == "key_value"
-    assert structure.eventNames == ["Password Reset", "User Login"]
+    assert structure.eventNames == ["event-1", "event-2"]
     assert len(structure.sourceDigest) == 64
     assert structure.redactionConfirmed is False
     assert structure.status == "PROPOSED"
@@ -640,8 +1156,77 @@ def test_upload_masks_identifiers_at_rest_and_returns_masked_structure(
         ).decode("utf-8")
     _assert_no_canaries(payload)
     assert "***" in payload
-    assert "User Login" in payload
+    assert 'eventName="event-2"' in payload
+    assert "User Login" not in payload
+    assert "Password Reset" not in payload
     assert "Hunter" not in payload
+
+
+@db
+def test_upload_redacts_ipv6_free_text_and_raw_event_names_at_rest(
+    clean: dict[str, Any],
+) -> None:
+    proposer = _proposer()
+    reviewer = _reviewer()
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        structure = hunt.upload_hunt_log(
+            session,
+            proposer,
+            customer_id=CUSTOMER_A,
+            body=_upload_body(RAW_LOG_EXTENDED),
+        )
+        session.commit()
+    assert structure.eventNames == ["event-1", "event-2"]
+    assert all(field.examples == ["***"] for field in structure.fields)
+    rendered = structure.model_dump_json()
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in rendered, canary
+    assert "User Login" not in rendered
+
+    with clean["migrator"].connect() as connection:
+        payload = bytes(
+            connection.execute(
+                text("SELECT payload FROM onboarding.uploaded_files WHERE id = :id"),
+                {"id": structure.uploadId},
+            ).scalar_one()
+        ).decode("utf-8")
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in payload, canary
+    assert "User Login" not in payload
+    assert 'eventName="event-1"' in payload
+    assert "***" in payload
+
+    with _session(clean["runtime"], CUSTOMER_A, reviewer.user_id) as session:
+        hunt.confirm_redaction(
+            session,
+            reviewer,
+            customer_id=CUSTOMER_A,
+            upload_id=structure.uploadId,
+            request=_confirm_request(structure),
+        )
+        session.commit()
+    port = SpyPort()
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        suggestion = hunt.propose_hunt_fields(
+            session,
+            proposer,
+            customer_id=CUSTOMER_A,
+            upload_id=structure.uploadId,
+            port=port,
+        )
+        session.commit()
+    assert len(port.calls) == 1
+    sent, _ = port.calls[0]
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in sent, canary
+    assert json.loads(sent)["eventNames"] == ["event-1", "event-2"]
+    assert all(field["examples"] == ["***"] for field in json.loads(sent)["fields"])
+    audit = _audit_payloads(clean["migrator"])
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in audit, canary
+    suggestion_json = suggestion.model_dump_json()
+    for canary in (*CANARY_VALUES, *EXTENDED_CANARIES):
+        assert canary not in suggestion_json, canary
 
 
 @db
@@ -823,7 +1408,7 @@ def test_propose_sends_structure_only_and_scrubs_port_examples(
     body = json.loads(sent)
     assert set(body) == {"sourceCategory", "product", "logSourceType", "eventNames", "fields"}
     assert all(field["examples"] == ["***"] for field in body["fields"])
-    assert body["eventNames"] == ["Password Reset", "User Login"]
+    assert body["eventNames"] == ["event-1", "event-2"]
 
     assert isinstance(suggestion, HuntSuggestionOut)
     assert suggestion.status == "PROPOSED"
@@ -1122,7 +1707,7 @@ def test_http_flow_rejects_missing_reviewer_and_reports_accepted_status(
         )
         assert upload.status_code == 201, upload.text
         upload_json = upload.json()
-        assert upload_json["eventNames"] == ["Password Reset", "User Login"]
+        assert upload_json["eventNames"] == ["event-1", "event-2"]
         assert all(field["examples"] == ["***"] for field in upload_json["fields"])
         _assert_no_canaries(upload.text)
         upload_id = upload_json["uploadId"]

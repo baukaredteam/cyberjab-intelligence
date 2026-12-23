@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Final, Protocol
 
 from app.core.errors import ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
@@ -56,6 +56,8 @@ _DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IN_CONTOUR_MARKER = "in-contour-metadata-only:"
 MAX_STATEMENT = 2000
 MAX_PRECEDENT = 600
+# The HTTP generation path never asks a model to map ambiguous fields.
+LLM_MAPPING_ENABLED_IN_HTTP: Final[bool] = False
 DEFAULT_BUDGET = BudgetLimits(
     maxTokens=2000, maxCost=1.0, maxToolCalls=2, maxDurationSeconds=60
 )
@@ -245,14 +247,19 @@ def build_transpiled_aql_draft(
     *,
     log_structure: HuntLogStructureOut,
     attachments: ReportQueryAttachment | None,
+    allow_llm_mapping: bool = LLM_MAPPING_ENABLED_IN_HTTP,
 ) -> HuntAqlDraft:
     """Deterministic Sigma/Splunk-to-AQL draft for the report's attachments.
 
     The first attachment that passes the inventory static check wins; when none
     passes, the first honest FAIL draft is kept. No attachment yields an
-    explicit FAIL draft. Ambiguous fields are never sent to a model on this path
-    and no query is ever executed.
+    explicit FAIL draft. ``allow_llm_mapping`` is pinned off in HTTP
+    (``LLM_MAPPING_ENABLED_IN_HTTP is False``): ambiguous fields keep the
+    deterministic fallback and fail the static check, and no query is ever
+    executed.
     """
+    if allow_llm_mapping and not LLM_MAPPING_ENABLED_IN_HTTP:
+        raise CardRefused("LLM field mapping is disabled in the HTTP generation path")
     candidates: list[tuple[str, str]] = []
     if attachments is not None:
         candidates.extend(("sigma", query) for query in attachments.sigma)
@@ -270,9 +277,13 @@ def build_transpiled_aql_draft(
     first: HuntAqlDraft | None = None
     for kind, query in candidates:
         draft = (
-            transpile_sigma_to_aql(query, structure=log_structure)
+            transpile_sigma_to_aql(
+                query, structure=log_structure, model=None, context=None
+            )
             if kind == "sigma"
-            else transpile_splunk_to_aql(query, structure=log_structure)
+            else transpile_splunk_to_aql(
+                query, structure=log_structure, model=None, context=None
+            )
         )
         if first is None:
             first = draft
@@ -363,6 +374,8 @@ def generate_hunt_card(
     budget: BudgetLimits | None = None,
     clock: Callable[[], datetime] | None = None,
     card_id: uuid.UUID | None = None,
+    require_passing_aql: bool = False,
+    allow_llm_mapping: bool = LLM_MAPPING_ENABLED_IN_HTTP,
 ) -> HuntHypothesisCard:
     """Build one PROPOSED card; raises without writing when evidence is absent."""
     if not _DIGEST_PATTERN.fullmatch(report.report_digest):
@@ -389,6 +402,15 @@ def generate_hunt_card(
             "no verbatim quote from the report revision could be verified"
         )
 
+    aql = build_transpiled_aql_draft(
+        log_structure=log_structure,
+        attachments=attachments,
+        allow_llm_mapping=allow_llm_mapping,
+    )
+    if require_passing_aql and aql.staticCheck != "PASS":
+        raise CardRefused(
+            "AQL static check did not pass; the draft was not attached to a card"
+        )
     request = build_cloud_request(
         registry=registry, customer_id=customer_id, technique_id=technique
     )
@@ -414,10 +436,6 @@ def generate_hunt_card(
     )
 
     admiralty = _resolve_admiralty(admiralty_codes)
-    aql = build_transpiled_aql_draft(
-        log_structure=log_structure,
-        attachments=attachments,
-    )
     digest = _card_content_digest(
         customer_id=customer_id,
         report=report,
@@ -452,6 +470,7 @@ def generate_hunt_card(
 __all__ = [
     "DEFAULT_BUDGET",
     "IN_CONTOUR_MARKER",
+    "LLM_MAPPING_ENABLED_IN_HTTP",
     "MAX_STATEMENT",
     "TECHNIQUE_PATTERN",
     "CardRefused",

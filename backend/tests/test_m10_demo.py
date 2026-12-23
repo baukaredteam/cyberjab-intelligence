@@ -9,6 +9,8 @@ import base64
 import hashlib
 import json
 import os
+import threading
+import time
 import uuid
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -21,10 +23,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
-from app.core.errors import ForbiddenError, NotFoundError, ValidationError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
     CloudModelAdapter,
@@ -38,6 +41,7 @@ from app.modules.agents.hypothesis_bridge import (
     authorize_hunt_card_generation,
 )
 from app.modules.agents.workers import BudgetLimits
+from app.modules.hunting import generation_service
 from app.modules.hunting.contracts import HuntAqlDraft, HuntHypothesisCard
 from app.modules.hunting.generation_service import (
     HuntGenerateRequest,
@@ -78,6 +82,8 @@ FEED_ITEM_B = uuid.UUID("00000000-0000-4000-8000-0000000f9a04")
 DEF_A = uuid.UUID("00000000-0000-4000-8000-0000000fca01")
 DEF_A_DISABLED = uuid.UUID("00000000-0000-4000-8000-0000000fca02")
 DEF_A_UNTOGGLED = uuid.UUID("00000000-0000-4000-8000-0000000fca03")
+DEF_A_UNAPPROVED = uuid.UUID("00000000-0000-4000-8000-0000000fca04")
+DEF_A_WRONG_ROLE = uuid.UUID("00000000-0000-4000-8000-0000000fca05")
 DEF_B = uuid.UUID("00000000-0000-4000-8000-0000000fcb01")
 ANALYST_KEY_REF_A = (
     f"vault://cyberjab/customers/{CUSTOMER_A}/analysts/{ANALYST_A}/cloud-model-key"
@@ -153,7 +159,7 @@ def _structure() -> HuntLogStructureOut:
         sourceCategory="windows-sysmon",
         product=LOG_SOURCE_TYPE,
         detectedFormat="key_value",
-        eventNames=["Process Creation"],
+        eventNames=["event-1"],
         fields=[
             HuntFieldOut(name="EventName", type="keyword", examples=["***"], pii=False),
             HuntFieldOut(name="CommandLine", type="keyword", examples=["***"], pii=False),
@@ -239,6 +245,20 @@ class _RefSpy(LLMSpy):
     def resolve(self, ref: str) -> str:
         self.refs.append(ref)
         return super().resolve(ref)
+
+
+class _SlowSpy(_RefSpy):
+    """Widens the race window so two unlocked callers both reach the provider."""
+
+    def __init__(self, *args: Any, delay: float = 0.4, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._delay = delay
+        self._attempt_lock = threading.Lock()
+
+    def post_json(self, **kwargs: Any) -> Any:
+        time.sleep(self._delay)
+        with self._attempt_lock:
+            return super().post_json(**kwargs)
 
 
 def test_attached_sigma_transpiles_to_passing_aql_with_mapping() -> None:
@@ -703,7 +723,7 @@ def _approve_profile_and_log(
     )
     assert upload.status_code == 201, upload.text
     structure = upload.json()
-    assert structure["eventNames"] == ["Process Creation"]
+    assert structure["eventNames"] == ["event-1"]
     assert all(field["examples"] == ["***"] for field in structure["fields"])
     assert "CommandLine" in {field["name"] for field in structure["fields"]}
     upload_id = structure["uploadId"]
@@ -778,6 +798,7 @@ def _seed(engine: Engine) -> None:
             (DEF_A, CUSTOMER_A, ANALYST_A),
             (DEF_A_DISABLED, CUSTOMER_A, ANALYST_A),
             (DEF_A_UNTOGGLED, CUSTOMER_A, ANALYST_A),
+            (DEF_A_UNAPPROVED, CUSTOMER_A, ANALYST_A),
             (DEF_B, CUSTOMER_B, REVIEWER_B),
         ):
             connection.execute(
@@ -802,9 +823,56 @@ def _seed(engine: Engine) -> None:
                     ),
                 },
             )
+        connection.execute(
+            text(
+                "INSERT INTO agents.agent_definitions ("
+                "customer_id, definition_id, version, name, role, "
+                "system_prompt, skills, model, tool_allowlist, customer_scope, "
+                "guardrails, output_schema, created_by) VALUES ("
+                ":customer, :definition, 1, 'M10-08 wrong role', 'log_parser', "
+                "'M10-08 synthetic definition', '[]'::jsonb, "
+                "'neutral-cloud-hypothesis', ARRAY['read_raw_log'], "
+                ":customer, '{}'::jsonb, CAST(:output_schema AS jsonb), :creator)"
+            ),
+            {
+                "customer": CUSTOMER_A,
+                "definition": DEF_A_WRONG_ROLE,
+                "creator": ANALYST_A,
+                "output_schema": (
+                    '{"type":"object","additionalProperties":false,'
+                    '"properties":{}}'
+                ),
+            },
+        )
+        for definition_id in (DEF_A, DEF_A_DISABLED, DEF_A_UNTOGGLED, DEF_A_WRONG_ROLE):
+            connection.execute(
+                text(
+                    "INSERT INTO governance.audit_events "
+                    "(id, actor_id, action, object_type, object_id, customer_id, "
+                    "correlation_id, payload) VALUES "
+                    "(:id, :actor, 'AGENT_DEFINITION_APPROVED', 'agent_definition', "
+                    ":definition, :customer, '-', CAST(:payload AS jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "actor": REVIEWER_A,
+                    "definition": definition_id,
+                    "customer": CUSTOMER_A,
+                    "payload": json.dumps(
+                        {
+                            "version": 1,
+                            "decision": "ACCEPT",
+                            "rationale": "M11 P3-06 synthetic approval",
+                            "authorId": str(ANALYST_A),
+                        }
+                    ),
+                },
+            )
         for definition_id, customer_id, enabled in (
             (DEF_A, CUSTOMER_A, True),
             (DEF_A_DISABLED, CUSTOMER_A, False),
+            (DEF_A_UNAPPROVED, CUSTOMER_A, True),
+            (DEF_A_WRONG_ROLE, CUSTOMER_A, True),
             (DEF_B, CUSTOMER_B, True),
         ):
             connection.execute(
@@ -1013,7 +1081,7 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
                 headers=analyst,
             )
             assert refused_def.status_code == 404, refused_def.text
-        for disabled_def in (DEF_A_DISABLED, DEF_A_UNTOGGLED):
+        for disabled_def in (DEF_A_DISABLED, DEF_A_UNAPPROVED, DEF_A_WRONG_ROLE):
             refused_enabled = client.post(
                 gen_url,
                 json={**base_body, "agentDefinitionId": str(disabled_def)},
@@ -1349,6 +1417,423 @@ def test_http_generation_uses_each_analysts_own_key_and_fails_closed_without_one
     assert server_ref not in spy.refs
     assert all(set(call.body) == set(CLOUD_REQUEST_KEYS) for call in spy.captured)
     assert detect_forbidden(spy.sent_text()) == {}
+
+
+@db
+def test_http_ambiguous_mapping_uses_no_llm_and_returns_422(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _RefSpy(
+        response={
+            "text": "ProcessName",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    ambiguous_sigma = (
+        "title: Ambiguous mapping\n"
+        "detection:\n"
+        "  selection:\n"
+        "    NewProcessName|contains: powershell\n"
+        "  condition: selection\n"
+    )
+    with seeded.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO intel.feed_items "
+                "(id, customer_id, scope_key, source_id, external_id, content_digest, "
+                "raw, tlp, report_id) VALUES "
+                "(:id, :customer, :scope, :source, 'm10-08-demo-ambiguous', :digest, "
+                "CAST(:raw AS jsonb), 'CLEAR', :report)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": CUSTOMER_A,
+                "scope": f"customer:{CUSTOMER_A}",
+                "source": FEED_SOURCE,
+                "digest": DIGEST_B,
+                "raw": json.dumps(
+                    {
+                        "title": "Synthetic ambiguous-mapping report B",
+                        "summary": REPORT_BODY_B,
+                        "sigma": [ambiguous_sigma],
+                    }
+                ),
+                "report": REPORT_B,
+            },
+        )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+        with socket_guard():
+            response = client.post(
+                f"{path}/hunting/hypotheses/generate",
+                json={
+                    "reportId": str(REPORT_B),
+                    "uploadId": upload_id,
+                    "agentDefinitionId": str(DEF_A),
+                },
+                headers=analyst,
+            )
+    assert response.status_code == 422, response.text
+    assert spy.attempts == 0
+    assert spy.resolves == 0
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_B},
+        ).scalar_one() == 0
+
+
+@db
+def test_http_definition_gate_is_fail_closed_and_matches_ui_toggle(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _RefSpy(
+        response={
+            "text": "Synthetic approved-definition hypothesis paragraph.",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    gen_url = f"{path}/hunting/hypotheses/generate"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+        toggle_url = f"{path}/agents/definitions/{DEF_A_UNTOGGLED}/enabled"
+        default_toggle = client.get(toggle_url, headers=reviewer)
+        assert default_toggle.status_code == 200, default_toggle.text
+        assert default_toggle.json()["enabled"] is True
+
+        for refused_def, expected in (
+            (uuid.uuid4(), 404),
+            (DEF_B, 404),
+            (DEF_A_UNAPPROVED, 403),
+            (DEF_A_WRONG_ROLE, 403),
+            (DEF_A_DISABLED, 403),
+        ):
+            refused = client.post(
+                gen_url,
+                json={
+                    "reportId": str(REPORT_A),
+                    "uploadId": upload_id,
+                    "agentDefinitionId": str(refused_def),
+                },
+                headers=analyst,
+            )
+            assert refused.status_code == expected, (refused_def, refused.text)
+        assert spy.attempts == 0
+        assert spy.resolves == 0
+        with seeded.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM hunting.hunt_hypotheses "
+                    "WHERE customer_id = :c"
+                ),
+                {"c": CUSTOMER_A},
+            ).scalar_one() == 0
+
+        first = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_A),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A_UNTOGGLED),
+            },
+            headers=analyst,
+        )
+        assert first.status_code == 201, first.text
+        assert spy.attempts == 1
+
+        disabled = client.post(toggle_url, json={"enabled": False}, headers=reviewer)
+        assert disabled.status_code == 200, disabled.text
+        assert disabled.json()["enabled"] is False
+        refused_after_toggle = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_B),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A_UNTOGGLED),
+            },
+            headers=analyst,
+        )
+        assert refused_after_toggle.status_code == 403, refused_after_toggle.text
+        assert spy.attempts == 1
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_A},
+        ).scalar_one() == 1
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_B},
+        ).scalar_one() == 0
+
+
+@db
+def test_parallel_generation_calls_the_model_once_and_returns_one_existing_card(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _SlowSpy(
+        response={
+            "text": "Synthetic concurrent hunt hypothesis paragraph.",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+
+    runtime_engine = create_engine(RUNTIME_URL)
+    start = threading.Barrier(2)
+    results: list[tuple[uuid.UUID, bool]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        session = Session(runtime_engine)
+        try:
+            session.begin()
+            session.execute(
+                text("SELECT set_config('app.customer_ids', :ids, true)"),
+                {"ids": str(CUSTOMER_A)},
+            )
+            session.execute(
+                text("SELECT set_config('app.user_id', :uid, true)"),
+                {"uid": str(ANALYST_A)},
+            )
+            start.wait(timeout=10)
+            view, created = generate_hunt_hypothesis(
+                session,
+                _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
+                customer_id=CUSTOMER_A,
+                request=HuntGenerateRequest(
+                    reportId=REPORT_A,
+                    uploadId=upload_id,
+                    agentDefinitionId=DEF_A,
+                ),
+                model=_cloud_model(spy),
+            )
+            session.commit()
+            results.append((view.id, created))
+        except BaseException as exc:
+            errors.append(exc)
+            session.rollback()
+        finally:
+            session.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    runtime_engine.dispose()
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    assert len(results) == 2
+    assert {created for _, created in results} == {True, False}
+    assert len({card_id for card_id, _ in results}) == 1
+    assert spy.attempts == 1
+    assert all(set(call.body) == set(CLOUD_REQUEST_KEYS) for call in spy.captured)
+    assert detect_forbidden(spy.sent_text()) == {}
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_A},
+        ).scalar_one() == 1
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypothesis_evidence "
+                "WHERE customer_id = :c"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one() == 1
+
+    # A later sequential repeat reuses the card without calling the model again.
+    session = Session(runtime_engine)
+    try:
+        session.begin()
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(CUSTOMER_A)},
+        )
+        session.execute(
+            text("SELECT set_config('app.user_id', :uid, true)"),
+            {"uid": str(ANALYST_A)},
+        )
+        repeat_view, repeat_created = generate_hunt_hypothesis(
+            session,
+            _identity(ANALYST_A, ("ANALYST",), (CUSTOMER_A,)),
+            customer_id=CUSTOMER_A,
+            request=HuntGenerateRequest(
+                reportId=REPORT_A,
+                uploadId=upload_id,
+                agentDefinitionId=DEF_A,
+            ),
+            model=_cloud_model(spy),
+        )
+        session.commit()
+    finally:
+        session.close()
+    assert repeat_created is False
+    assert repeat_view.id == results[0][0] or repeat_view.id == results[1][0]
+    assert spy.attempts == 1
+
+
+@db
+def test_generation_lock_restores_previous_lock_timeout(seeded: Engine) -> None:
+    session = Session(seeded)
+    try:
+        session.begin()
+        previous = str(
+            session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+        )
+        generation_service._lock_generation(
+            session,
+            customer_id=CUSTOMER_A,
+            report_id=REPORT_A,
+            technique_id=TECHNIQUE,
+        )
+        restored = str(
+            session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+        )
+        assert restored == previous
+        session.rollback()
+    finally:
+        session.close()
+
+
+@db
+def test_generation_lock_times_out_with_conflict(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        generation_service, "_GENERATION_LOCK_TIMEOUT", "100ms", raising=False
+    )
+    key = generation_service._generation_lock_key(
+        customer_id=CUSTOMER_A,
+        report_id=REPORT_A,
+        technique_id=TECHNIQUE,
+    )
+    holder = Session(seeded)
+    holder.begin()
+    holder.execute(
+        text("SELECT pg_advisory_xact_lock(CAST(:key AS bigint))"),
+        {"key": key},
+    )
+    outcome: list[object] = []
+
+    def waiter_worker() -> None:
+        waiter = Session(seeded)
+        try:
+            waiter.begin()
+            generation_service._lock_generation(
+                waiter,
+                customer_id=CUSTOMER_A,
+                report_id=REPORT_A,
+                technique_id=TECHNIQUE,
+            )
+            outcome.append("acquired")
+        except BaseException as exc:
+            outcome.append(exc)
+        finally:
+            waiter.rollback()
+            waiter.close()
+
+    thread = threading.Thread(target=waiter_worker)
+    thread.start()
+    time.sleep(0.5)
+    holder.rollback()
+    holder.close()
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], ConflictError)
+    assert outcome[0].status_code == 409
 
 
 @db

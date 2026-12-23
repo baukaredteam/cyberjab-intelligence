@@ -211,7 +211,7 @@ def _structure() -> HuntLogStructureOut:
         sourceCategory="windows-sysmon",
         product="windows_sysmon",
         detectedFormat="kv",
-        eventNames=["Process Create"],
+        eventNames=["event-1"],
         fields=[
             HuntFieldOut(name="CommandLine", type="keyword", examples=["***"], pii=False),
             HuntFieldOut(name="Image", type="keyword", examples=["***"], pii=False),

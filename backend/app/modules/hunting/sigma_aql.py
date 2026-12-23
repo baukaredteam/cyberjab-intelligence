@@ -49,6 +49,8 @@ DEFAULT_MAPPING_BUDGET: Final[BudgetLimits] = BudgetLimits(
 SKELETON_QUERY: Final[str] = "SELECT * FROM events"
 MAX_NOTE = 4000
 MAX_REASON = 300
+MAX_CONDITION_TOKENS: Final[int] = 512
+MAX_CONDITION_DEPTH: Final[int] = 32
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,119}$")
 _TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
@@ -466,6 +468,10 @@ def _tokenize_condition(condition: str) -> list[str]:
             raise UnsupportedSigmaConstruct("unsupported Sigma condition syntax")
         token = match.group("lparen") or match.group("rparen") or match.group("word")
         tokens.append(token)
+        if len(tokens) > MAX_CONDITION_TOKENS:
+            raise UnsupportedSigmaConstruct(
+                f"SIGMA_TOKEN_LIMIT: condition exceeds {MAX_CONDITION_TOKENS} tokens"
+            )
         position = match.end()
     if not tokens:
         raise UnsupportedSigmaConstruct("Sigma condition is empty")
@@ -478,6 +484,17 @@ class _ConditionParser:
         self._index = 0
         self._blocks = list(block_names)
         self._fold = {name.casefold(): name for name in block_names}
+        self._depth = 0
+
+    def _enter(self) -> None:
+        self._depth += 1
+        if self._depth > MAX_CONDITION_DEPTH:
+            raise UnsupportedSigmaConstruct(
+                f"SIGMA_DEPTH_LIMIT: condition nesting exceeds {MAX_CONDITION_DEPTH}"
+            )
+
+    def _leave(self) -> None:
+        self._depth -= 1
 
     def _peek(self) -> str | None:
         if self._index >= len(self._tokens):
@@ -519,14 +536,23 @@ class _ConditionParser:
         token = self._peek()
         if token is not None and token.lower() == "not":
             self._advance()
-            return _NotNode(self._parse_not())
+            self._enter()
+            try:
+                child = self._parse_not()
+            finally:
+                self._leave()
+            return _NotNode(child)
         return self._parse_factor()
 
     def _parse_factor(self) -> _Node:
         token = self._advance()
         if token == "(":
-            node = self._parse_or()
-            closing = self._advance()
+            self._enter()
+            try:
+                node = self._parse_or()
+                closing = self._advance()
+            finally:
+                self._leave()
             if closing != ")":
                 raise UnsupportedSigmaConstruct("unbalanced Sigma condition parentheses")
             return node
@@ -688,6 +714,10 @@ def _tokenize_splunk(splunk: str) -> list[_SplToken]:
             tokens.append(_SplToken("lp", "("))
         else:
             tokens.append(_SplToken("rp", ")"))
+        if len(tokens) > MAX_CONDITION_TOKENS:
+            raise UnsupportedSigmaConstruct(
+                f"SPLUNK_TOKEN_LIMIT: fragment exceeds {MAX_CONDITION_TOKENS} tokens"
+            )
         position = match.end()
     if not tokens:
         raise UnsupportedSigmaConstruct("Splunk fragment is empty")
@@ -698,6 +728,17 @@ class _SplunkParser:
     def __init__(self, tokens: list[_SplToken]) -> None:
         self._tokens = tokens
         self._index = 0
+        self._depth = 0
+
+    def _enter(self) -> None:
+        self._depth += 1
+        if self._depth > MAX_CONDITION_DEPTH:
+            raise UnsupportedSigmaConstruct(
+                f"SPLUNK_DEPTH_LIMIT: fragment nesting exceeds {MAX_CONDITION_DEPTH}"
+            )
+
+    def _leave(self) -> None:
+        self._depth -= 1
 
     def _peek(self) -> _SplToken | None:
         if self._index >= len(self._tokens):
@@ -750,11 +791,20 @@ class _SplunkParser:
 
     def _parse_not(self) -> _Node:
         if self._match_keyword("NOT"):
-            return _NotNode(self._parse_not())
+            self._enter()
+            try:
+                child = self._parse_not()
+            finally:
+                self._leave()
+            return _NotNode(child)
         token = self._advance()
         if token.kind == "lp":
-            node = self._parse_or()
-            closing = self._advance()
+            self._enter()
+            try:
+                node = self._parse_or()
+                closing = self._advance()
+            finally:
+                self._leave()
             if closing.kind != "rp":
                 raise UnsupportedSigmaConstruct("unbalanced Splunk parentheses")
             return node
@@ -863,8 +913,10 @@ def transpile_sigma_to_aql(
         for field in fields:
             resolver.resolve(field)
         query = f"{SKELETON_QUERY} WHERE {_render_node(node, resolver, blocks)}"
-    except UnsupportedSigmaConstruct as exc:
-        return _unsupported_draft(resolved_schema, str(exc))
+    except (UnsupportedSigmaConstruct, RecursionError) as exc:
+        return _unsupported_draft(
+            resolved_schema, str(exc) or "SIGMA_DEPTH_LIMIT: recursion limit"
+        )
     return _finalize(query, resolver)
 
 
@@ -891,8 +943,10 @@ def transpile_splunk_to_aql(
         for field in sorted({term.field for term in terms}):
             resolver.resolve(field)
         query = f"{SKELETON_QUERY} WHERE {_render_node(node, resolver, {})}"
-    except UnsupportedSigmaConstruct as exc:
-        return _unsupported_draft(resolved_schema, str(exc))
+    except (UnsupportedSigmaConstruct, RecursionError) as exc:
+        return _unsupported_draft(
+            resolved_schema, str(exc) or "SPLUNK_DEPTH_LIMIT: recursion limit"
+        )
     return _finalize(query, resolver)
 
 

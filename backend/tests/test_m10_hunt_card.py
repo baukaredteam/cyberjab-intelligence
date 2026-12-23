@@ -18,7 +18,14 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
+from app.core.errors import (
+    ValidationError as CoreValidationError,
+)
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
     PROMPT_TEMPLATE,
@@ -35,6 +42,7 @@ from app.modules.agents.hypothesis_bridge import (
     HuntCardStore,
     InMemoryHuntCardStore,
     SqlAuthorizedReportRevisionReader,
+    SqlHuntCardStore,
     authorize_hunt_card_generation,
     generate_hunt_card_for_report,
 )
@@ -246,7 +254,15 @@ def test_evidence_quote_must_be_verbatim_in_the_report() -> None:
     assert verify_quote(REPORT_BODY, EVIDENCE_SENTENCE) is True
     assert verify_quote(REPORT_BODY, "The actor used a zero-day exploit.") is False
     assert verify_quote(REPORT_BODY, "") is False
+    assert verify_quote(REPORT_BODY, "   ") is False
     assert verify_quote(REPORT_BODY, "  " + EVIDENCE_SENTENCE) is False
+    assert (
+        verify_quote(REPORT_BODY, EVIDENCE_SENTENCE.replace("PowerShell", "powershell"))
+        is False
+    )
+    assert verify_quote(REPORT_BODY, EVIDENCE_SENTENCE.upper()) is False
+    assert verify_quote(cast(Any, None), EVIDENCE_SENTENCE) is False
+    assert verify_quote(REPORT_BODY, cast(Any, None)) is False
 
     assert (
         build_verified_quote(
@@ -1136,6 +1152,86 @@ def test_unverifiable_report_creates_no_card_in_database(
                 c=CUSTOMER_A,
             )
             == 0
+        )
+    finally:
+        _purge(migrator)
+
+
+@db
+def test_sql_store_refuses_verified_evidence_without_exact_substring(
+    dbs: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = dbs
+    _purge(migrator)
+    _seed(migrator)
+    try:
+        card = _generate()
+        assert [quote.quote for quote in card.evidence] == [EVIDENCE_SENTENCE]
+        forged_quotes = (
+            HuntEvidenceQuote(
+                quote="A fabricated sentence with T1059.001 absent from the revision.",
+                reportRevisionId=REVISION_ID,
+                reportDigest=DIGEST,
+                verified=True,
+            ),
+            HuntEvidenceQuote(
+                quote=EVIDENCE_SENTENCE.replace("PowerShell", "powershell"),
+                reportRevisionId=REVISION_ID,
+                reportDigest=DIGEST,
+                verified=True,
+            ),
+            HuntEvidenceQuote(
+                quote=EVIDENCE_SENTENCE,
+                reportRevisionId=uuid.uuid4(),
+                reportDigest=DIGEST,
+                verified=True,
+            ),
+        )
+        for forged_quote in forged_quotes:
+            forged = card.model_copy(update={"evidence": [forged_quote]})
+            session = _runtime_session(runtime, CUSTOMER_A, USER_A)
+            try:
+                with pytest.raises(CoreValidationError):
+                    SqlHuntCardStore(session).save(forged)
+                session.rollback()
+            finally:
+                session.close()
+            assert (
+                _count(
+                    migrator,
+                    "SELECT count(*) FROM hunting.hunt_hypotheses "
+                    "WHERE customer_id = :c",
+                    c=CUSTOMER_A,
+                )
+                == 0
+            )
+            assert (
+                _count(
+                    migrator,
+                    "SELECT count(*) FROM hunting.hunt_hypothesis_evidence "
+                    "WHERE customer_id = :c",
+                    c=CUSTOMER_A,
+                )
+                == 0
+            )
+
+        session = _runtime_session(runtime, CUSTOMER_A, USER_A)
+        try:
+            saved = SqlHuntCardStore(session).save(card)
+            session.commit()
+        finally:
+            session.close()
+        assert saved.id == card.id
+        assert [quote.quote for quote in saved.evidence] == [EVIDENCE_SENTENCE]
+        assert (
+            _count(
+                migrator,
+                "SELECT count(*) FROM hunting.hunt_hypothesis_evidence "
+                "WHERE customer_id = :c AND hypothesis_id = :h AND verified",
+                c=CUSTOMER_A,
+                h=card.id,
+            )
+            == 1
         )
     finally:
         _purge(migrator)

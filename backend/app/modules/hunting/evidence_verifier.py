@@ -64,9 +64,11 @@ def split_sentences(document: str) -> tuple[str, ...]:
     return tuple(sentences)
 
 
-def verify_quote(document: str, quote: str) -> bool:
+def verify_quote(document: object, quote: object) -> bool:
     """Exact substring membership only; no case folding or whitespace changes."""
-    if not isinstance(quote, str) or not quote.strip():
+    if not isinstance(document, str) or not isinstance(quote, str):
+        return False
+    if not quote.strip():
         return False
     if len(quote) > MAX_QUOTE:
         return False
