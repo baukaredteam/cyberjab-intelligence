@@ -64,11 +64,11 @@ customer context snapshot assembled by deterministic code.
 | Counting-effective origin key and `proposition_independent_lines` | M4 bundle | Yes |
 | Evidence id and `evidence_state` | M4 bundle | Id only |
 | Claim and assessment review state, including `NEEDS_EVIDENCE` | M4 bundle | Yes, as a state |
-| Reason for every missing claim (`PROPOSED`, `REJECTED`, `SUPERSEDED`, `TOMBSTONED`, `UNKNOWN`) | M4 bundle `missing[]` | Yes, as a code |
+| Reason for every missing claim (`PROPOSED`, `REJECTED`, `SUPERSEDED`, `UNKNOWN`; a tombstoned claim is purged and reports `UNKNOWN`) | M4 bundle `missing[]` | Yes, as a code |
 | Active PIR id, revision, question, priority | M2 | Yes |
 | Industry, subindustry, geography, technology classes | M1/M2 | Only under the approved egress policy |
 | Inventory revision id, telemetry availability, retention | M2 | Yes, as capability flags |
-| Relevance dimensions, business impact and `assessment_overall` | M2/M4 | Yes |
+| Relevance dimensions, claim-level business impact (from either relevance route, including the M2 PIR route) and `assessment_overall` | M2/M4 | Yes |
 | Exposure context | Optional provider contract below | Only under the approved egress policy |
 | Analyst rationale, review notes, provider title, summary, body, `fields_json` | M2/M3/M4 free text | **Never** |
 | Customer name, contacts, internal identifiers | M1 | **Never**; a per-run opaque token replaces the customer id in prompts |
@@ -144,7 +144,7 @@ a proposal with an explicit state.
 | `CREDIBILITY_UNKNOWN` | `NEEDS_EVIDENCE` | `F`, `6`, uncorroborated or contradictory intelligence; caveats required, never an automatic rejection |
 | `PIR_NOT_ACTIVE` | `NEEDS_EVIDENCE` | The cited PIR is not active; alignment is unknown |
 | `FALSIFIABILITY_INCOMPLETE` | `NEEDS_EVIDENCE` | No expected observation, no weakening condition or no contradiction condition |
-| `RELEVANCE_NOT_MATCHED` | `NEEDS_REVIEW` | The analyst must confirm or reject; the system does not reject on relevance alone |
+| `RELEVANCE_NOT_MATCHED` | `NEEDS_REVIEW` | The analyst must confirm or reject; the system does not reject on relevance alone. Reads `assessment_overall`, not applicability alone |
 
 Rules:
 
@@ -287,10 +287,10 @@ M4 changes required before M5.4 starts:
 
 1. The AI-facing assessment bundle, its `schema_version`/`digest` contract and
    its `missing[]` reasons (M4.6). The bundle is a function —
-   `assessment_bundle(store, claim_ids)` in `backend/shared_intel.py` — and
-   M5's generator calls that function directly; the HTTP route is only a
-   wrapper. M5 never re-implements the projection and never calls its own
-   HTTP surface.
+   `assessment_bundle(store, claim_ids, schema_version="m4.assessment-bundle.v1")`
+   in `backend/shared_intel.py` — and M5's generator calls that function
+   directly; the HTTP route is only a wrapper. M5 never re-implements the
+   projection and never calls its own HTTP surface.
 2. The explicit rule that `F`/`6`, low reliability and contradictory evidence do
    not block acceptance or cause automatic rejection.
 3. The reservation of `author_kind=AUTOMATION` for a future approved spec; M5

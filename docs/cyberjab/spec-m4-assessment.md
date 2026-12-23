@@ -725,7 +725,10 @@ query. They carry no `reason_code` and are not audited. Changing that shape
 globally would alter M2/M3 bodies, one of which is asserted exactly, so the
 exception is deliberate and narrow.
 
-Every write and every service-level refusal appends one `shared_audit` row:
+Every write request (POST) and every service-level refusal on a write appends
+one `shared_audit` row. A read (`GET`) writes nothing, including a `404`: an
+auditor does not need a trail of every read, and auditing reads would let a
+caller grow the audit table by guessing ids.
 
 | Action | `entity_type` | `entity_id` | `detail_code` |
 | --- | --- | --- | --- |
@@ -737,9 +740,10 @@ Every write and every service-level refusal appends one `shared_audit` row:
 | `claim.review` | `REVIEW` | new review id | refusal code on `deny`, `null` on `allow` |
 | `assessment.list` (`context_audit`) | `RELEVANCE` | `null` | `null` |
 
-A `404 NOT_FOUND` on a tombstoned or unknown target is audited with
-`entity_id` set to the requested id, so an auditor sees the attempt without a
-route ever confirming existence to the caller.
+A `404 NOT_FOUND` on a write is audited with `entity_id` set to the requested
+id, so an auditor sees the attempt without a route ever confirming existence to
+the caller. A refusal on a write that has a subject records that subject id as
+`entity_id`, never `null`.
 
 No audit row contains rationale, note, title, summary or body text — only
 identifiers, action names and codes.

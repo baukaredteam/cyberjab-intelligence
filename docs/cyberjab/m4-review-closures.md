@@ -80,7 +80,7 @@ below are the reviewers' own.
 | T-N9 | Origin rule 9 splits: tombstoned identity `404`, all-`LOCKED` or superseded `409 SUBJECT_NOT_CURRENT` | Origin rule 9 |
 | T-N10 | `snapshot` is one value, `{"reviews_sequence": COALESCE(MAX(sequence), 0)}`, and the claim that it detects a race is removed | Bundle rule 8 |
 | T-N11, T-N18 | The queue excludes non-newest subjects and orders by the subject's `created_at DESC, id` | Review queue |
-| T-N12 | The seam takes the projection version: `assessment_bundle(store, claim_ids, schema_version=…)` | Bundle preamble, A14, test 40 |
+| T-N12 | The seam takes the projection version: `assessment_bundle(store, claim_ids, schema_version=?)` | Bundle preamble, A14, test 40 |
 | T-N13, S16 | Matrix gains a `422 BUSINESS_ELEMENT_REQUIRED` row and a `NOT_FOUND` code for service 404s; the framework exceptions are named; an audit test walks all six write actions | Status matrix, Refusals, test 36 |
 | T-N14 | `evidence_state` is documented as constant `ACTIVE` in an item and bound so a future state cannot pass unnoticed | Bundle rule 2 |
 | T-N15 | `business_element` is required for every non-unknown impact, including `MATCHED` | `business_impact_assessments` |
