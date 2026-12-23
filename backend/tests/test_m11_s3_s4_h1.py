@@ -51,6 +51,7 @@ from app.modules.harness.gates import (
     evaluate_g4,
     parse_card_view,
     parse_hunt_plan,
+    parse_hypothesis_batch,
     parse_query_draft_batch,
 )
 from app.modules.harness.stages.card_composition import (
@@ -566,6 +567,16 @@ def test_g3_reports_no_go_visibility_gap_and_rejects_tampered_plans() -> None:
         "TELEMETRY_GAP",
     )
     assert conditional_eval.details["visibilityGap"] is False
+    missing_condition = conditional_plan.model_copy(update={"conditions": ()})
+    condition_eval = evaluate_g3(
+        _run(),
+        _artifact("HUNT_PLAN", "S3", missing_condition),
+        inventory_content=_inventory(),
+        inventory_revision_id=INVENTORY_A,
+        customer_scope=context.scope,
+    )
+    assert condition_eval.outcome == "NO_GO"
+    assert "CONDITIONS_MISMATCH" in condition_eval.details["failures"]
 
     over_retention = plan.model_copy(
         update={
@@ -816,6 +827,18 @@ def test_g4_rejects_fail_drafts_bad_provenance_digest_and_wrong_pin() -> None:
     assert no_schema.outcome == "FAIL"
     assert "STATIC_CHECK_FAILED" in no_schema.details["failures"]
 
+    partial_batch = drafts.model_copy(update={"drafts": (first,)})
+    partial_eval = evaluate_g4(
+        _run(),
+        _artifact("QUERY_DRAFT", "S4", partial_batch),
+        field_schema=schema.closed,
+        inventory_revision_id=INVENTORY_A,
+        expected_story_ids=story_ids,
+    )
+    assert partial_eval.outcome == "FAIL"
+    assert "MISSING_STORY_DRAFT" in partial_eval.details["failures"]
+    assert partial_eval.details["missingStoryIds"] == [story_ids[1]]
+
 
 def test_hunt_card_is_composed_with_the_real_query_draft_aql() -> None:
     batch, _batch_artifact, plan, plan_artifact = _plan_inputs()
@@ -899,13 +922,26 @@ def test_h1_self_review_round_limit_and_gate_details_are_pure() -> None:
         round_number=1,
         feedback_id=uuid.uuid4(),
         review_audit_id=uuid.uuid4(),
+        technique_id="T1059.001",
         note="  approved for hunting  ",
     )
     assert details["expectedArtifactDigest"] == "a" * 64
     assert details["round"] == 1
+    assert details["techniqueId"] == "T1059.001"
+    assert details["note"] == "approved for hunting"
     assert details["noteDigest"] == hashlib.sha256(b"approved for hunting").hexdigest()
-    assert "note" not in details
     assert "vault://" not in json.dumps(details)
+    bounded = h1_gate_details(
+        artifact_id=uuid.uuid4(),
+        artifact_digest="a" * 64,
+        hypothesis_id=uuid.uuid4(),
+        hypothesis_revision_id=uuid.uuid4(),
+        previous_hypothesis_revision_id=uuid.uuid4(),
+        decision="REQUEST_CHANGES",
+        round_number=1,
+        note="x" * 5000,
+    )
+    assert len(bounded["note"]) == 500
 
     request = H1DecisionRequest.model_validate(
         {
@@ -1467,6 +1503,67 @@ def _set_sigma_attachment(engine: Engine, sigma_rule: str) -> None:
         )
 
 
+FOREIGN_DIGEST = "e5" * 32
+FOREIGN_SIGMA_RULE = (
+    "title: Foreign attachment from a later feed item\n"
+    "detection:\n"
+    "  selection:\n"
+    "    Image|endswith: explorer\n"
+    "    ParentImage|contains: WINWORD\n"
+    "  condition: selection\n"
+)
+
+
+def _insert_foreign_feed_item(
+    engine: Engine,
+    *,
+    digest: str = FOREIGN_DIGEST,
+    sigma_rule: str = FOREIGN_SIGMA_RULE,
+) -> uuid.UUID:
+    item_id = uuid.uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO intel.feed_items "
+                "(id, customer_id, scope_key, source_id, external_id, content_digest, "
+                "raw, tlp, report_id, fetched_at) VALUES "
+                "(:id, :customer, :scope, :source, :external, :digest, "
+                "CAST(:raw AS jsonb), 'CLEAR', :report, now() + interval '1 hour')"
+            ),
+            {
+                "id": item_id,
+                "customer": CUSTOMER_A,
+                "scope": f"customer:{CUSTOMER_A}",
+                "source": FEED_SOURCE,
+                "external": f"h05-foreign-{item_id.hex[:8]}",
+                "digest": digest,
+                "raw": json.dumps(
+                    {
+                        "title": "H05 foreign report A",
+                        "summary": REPORT_BODY,
+                        "sigma": [sigma_rule],
+                    }
+                ),
+                "report": REPORT_A,
+            },
+        )
+    return item_id
+
+
+def _delete_pinned_feed_item(engine: Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE intel.feed_items DISABLE TRIGGER USER")
+        )
+        connection.execute(
+            text("DELETE FROM intel.feed_items WHERE id = :id"),
+            {"id": FEED_ITEM},
+        )
+        connection.execute(
+            text("ALTER TABLE intel.feed_items ENABLE TRIGGER USER")
+        )
+
+
 def _insert_inventory_v2(engine: Engine) -> None:
     with engine.begin() as connection:
         _seed_inventory(
@@ -1851,8 +1948,8 @@ def test_db_s3_s4_h1_accept_end_to_end_with_real_query_draft_and_feedback(
         assert body["gateResult"]["gate"] == "H1"
         assert body["gateResult"]["outcome"] == "ACCEPT"
         assert body["gateResult"]["decidedBy"] == str(REVIEWER_A)
-        assert body["run"]["status"] == "RUNNING"
-        assert body["run"]["currentStage"] == "S6"
+        assert body["run"]["status"] == "WAITING_HUMAN"
+        assert body["run"]["currentStage"] == "H1"
 
         stored = next(
             row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
@@ -1949,6 +2046,34 @@ def test_db_s3_s4_h1_accept_end_to_end_with_real_query_draft_and_feedback(
             ).scalar_one()
         assert feedback_count == 1
         assert len([g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]) == 1
+
+        other_artifact = next(
+            artifact
+            for artifact in by_type["HUNT_HYPOTHESIS_CARD_VIEW"]
+            if artifact["id"] != card_artifact["id"]
+        )
+        other_view = parse_card_view(other_artifact)
+        other_hypothesis = next(
+            row
+            for row in _hypotheses(migrator)
+            if str(row["id"]) == str(other_view.card.id)
+        )
+        accepted_second = _h1(
+            client,
+            reviewer,
+            run["id"],
+            other_artifact,
+            other_view.card.id,
+            other_hypothesis["revision_id"],
+            "ACCEPT",
+            note="second card accepted for hunting",
+        )
+        assert accepted_second.status_code == 200, accepted_second.text
+        second_body = accepted_second.json()
+        assert second_body["hypothesisStatus"] == "ACCEPTED"
+        assert second_body["run"]["status"] == "RUNNING"
+        assert second_body["run"]["currentStage"] == "S6"
+        assert all(row["status"] == "ACCEPTED" for row in _hypotheses(migrator))
 
 
 @db
@@ -2077,8 +2202,8 @@ def test_db_h1_binding_rejects_mismatches_and_reject_closes_run(
         body = rejected.json()
         assert body["decision"] == "REJECT"
         assert body["hypothesisStatus"] == "REJECTED"
-        assert body["run"]["status"] == "COMPLETED"
-        assert body["run"]["currentStage"] == "DONE"
+        assert body["run"]["status"] == "WAITING_HUMAN"
+        assert body["run"]["currentStage"] == "H1"
         assert body["gateResult"]["outcome"] == "REJECT"
         stored = next(
             row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
@@ -2104,11 +2229,47 @@ def test_db_h1_binding_rejects_mismatches_and_reject_closes_run(
         assert len(feedback) == 1
         assert feedback[0]["kind"] == "REJECT"
         assert feedback[0]["accepted_statement"] is None
-        after = _timeline(client, analyst, run["id"])
-        assert any(event["eventType"] == "RUN_FINISHED" for event in after["events"])
         repeat = client.post(url, headers=reviewer, json=base_body)
         assert repeat.status_code == 409, repeat.text
         assert len([g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]) == 1
+        assert not any(
+            event["eventType"] == "RUN_FINISHED"
+            for event in _timeline(client, analyst, run["id"])["events"]
+        )
+
+        other_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+            and artifact["id"] != card_artifact["id"]
+        )
+        other_view = parse_card_view(other_artifact)
+        other_hypothesis = next(
+            row
+            for row in _hypotheses(migrator)
+            if str(row["id"]) == str(other_view.card.id)
+        )
+        second_reject = client.post(
+            url,
+            headers=reviewer,
+            json={
+                "artifactId": other_artifact["id"],
+                "expectedArtifactDigest": other_artifact["digest"],
+                "hypothesisId": str(other_view.card.id),
+                "expectedRevisionId": str(other_hypothesis["revision_id"]),
+                "decision": "REJECT",
+                "note": "reason for second card",
+            },
+        )
+        assert second_reject.status_code == 200, second_reject.text
+        second_body = second_reject.json()
+        assert second_body["hypothesisStatus"] == "REJECTED"
+        assert second_body["run"]["status"] == "COMPLETED"
+        assert second_body["run"]["currentStage"] == "DONE"
+        assert all(row["status"] == "REJECTED" for row in _hypotheses(migrator))
+        after = _timeline(client, analyst, run["id"])
+        assert any(event["eventType"] == "RUN_FINISHED" for event in after["events"])
+        assert len([g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]) == 2
 
 
 @db
@@ -2180,6 +2341,14 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             artifact["id"]: artifact["status"] for artifact in old_timeline["artifacts"]
         }
         assert old_status[first_card["id"]] == "SUPERSEDED"
+        other_card = next(
+            row
+            for row in first["HUNT_HYPOTHESIS_CARD_VIEW"]
+            if row["id"] != first_card["id"]
+        )
+        assert old_status[other_card["id"]] == "PROPOSED"
+        other_view = parse_card_view(other_card)
+        target_technique = first_view.card.techniqueId
 
         s2 = _advance(client, analyst, body["run"], key="rework1-s2")
         assert s2.status_code == 200, s2.text
@@ -2200,6 +2369,9 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             artifact for artifact in s2_artifacts if artifact["id"] != newest_s2["id"]
         )
         assert newest_s2["parentArtifactId"] == oldest_s2["id"]
+        reworked_proposals = parse_hypothesis_batch(newest_s2).proposals
+        assert [item.techniqueId for item in reworked_proposals] == [target_technique]
+        assert newest_s2["body"]["reviewNote"] == "clarify benign baseline"
 
         s3 = _advance(client, analyst, s2_body["run"], key="rework1-s3")
         assert s3.status_code == 200, s3.text
@@ -2221,9 +2393,17 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
         card_rows = second["HUNT_HYPOTHESIS_CARD_VIEW"]
         assert len(plan_rows) == 2
         assert len(draft_rows) == 2
-        assert len(card_rows) == 4
+        assert len(card_rows) == 3
         assert plan_rows[-1]["parentArtifactId"] == plan_rows[0]["id"]
         assert draft_rows[-1]["parentArtifactId"] == draft_rows[0]["id"]
+        reworked_plan = parse_hunt_plan(plan_rows[-1])
+        assert [story.techniqueId for story in reworked_plan.stories] == [
+            target_technique
+        ]
+        assert reworked_plan.reviewNote == "clarify benign baseline"
+        reworked_drafts = parse_query_draft_batch(draft_rows[-1])
+        assert len(reworked_drafts.drafts) == 1
+        assert reworked_drafts.reviewNote == "clarify benign baseline"
         old_card_ids = {
             row["id"] for row in first["HUNT_HYPOTHESIS_CARD_VIEW"]
         }
@@ -2232,16 +2412,18 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             for row in card_rows
             if row["status"] == "PROPOSED" and row["id"] not in old_card_ids
         ]
-        assert len(new_cards) == 2
-        assert all(
-            row["parentArtifactId"] in old_card_ids for row in new_cards
+        assert len(new_cards) == 1
+        assert new_cards[0]["parentArtifactId"] == first_card["id"]
+        assert new_cards[0]["body"]["reviewNote"] == "clarify benign baseline"
+        restatus = {row["id"]: row["status"] for row in card_rows}
+        assert restatus[first_card["id"]] == "SUPERSEDED"
+        assert restatus[other_card["id"]] == "PROPOSED"
+        other_hypothesis = next(
+            row
+            for row in _hypotheses(migrator)
+            if str(row["id"]) == str(other_view.card.id)
         )
-        assert all(row["status"] == "PROPOSED" for row in new_cards)
-        assert all(
-            row["status"] == "SUPERSEDED"
-            for row in card_rows
-            if row["id"] in old_card_ids
-        )
+        assert other_hypothesis["status"] == "PROPOSED"
 
         second_card = parse_card_view(new_cards[0])
         second_hypothesis = next(
@@ -2277,7 +2459,11 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             if row["status"] == "PROPOSED"
         ]
         assert len(third_cards) == 2
-        third_card = parse_card_view(third_cards[0])
+        newest_third = next(
+            row for row in third_cards if row["id"] not in old_card_ids
+        )
+        assert newest_third["id"] != new_cards[0]["id"]
+        third_card = parse_card_view(newest_third)
         third_hypothesis = next(
             row for row in _hypotheses(migrator) if str(row["id"]) == str(third_card.card.id)
         )
@@ -2285,7 +2471,7 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             client,
             reviewer,
             run["id"],
-            third_cards[0],
+            newest_third,
             third_card.card.id,
             third_hypothesis["revision_id"],
             "REQUEST_CHANGES",
@@ -2305,6 +2491,527 @@ def test_db_h1_request_changes_two_rounds_keep_proposed_and_parent_chain(
             == 2
         )
         assert all(row["status"] == "PROPOSED" for row in _hypotheses(migrator))
+
+
+@db
+def test_db_p1_1_accept_one_reject_other_finalizes_both(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline = _timeline(client, analyst, run["id"])
+        cards = {
+            parse_card_view(artifact).card.techniqueId: artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        }
+        assert set(cards) == {TECHNIQUE, TECHNIQUE_SECOND}
+        views = {tech: parse_card_view(artifact) for tech, artifact in cards.items()}
+        hypotheses = {str(row["id"]): row for row in _hypotheses(migrator)}
+
+        accepted = _h1(
+            client,
+            reviewer,
+            run["id"],
+            cards[TECHNIQUE],
+            views[TECHNIQUE].card.id,
+            hypotheses[str(views[TECHNIQUE].card.id)]["revision_id"],
+            "ACCEPT",
+            note="accept first card",
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["hypothesisStatus"] == "ACCEPTED"
+        assert accepted.json()["run"]["status"] == "WAITING_HUMAN"
+        assert accepted.json()["run"]["currentStage"] == "H1"
+
+        rejected = _h1(
+            client,
+            reviewer,
+            run["id"],
+            cards[TECHNIQUE_SECOND],
+            views[TECHNIQUE_SECOND].card.id,
+            hypotheses[str(views[TECHNIQUE_SECOND].card.id)]["revision_id"],
+            "REJECT",
+            note="reject second card",
+        )
+        assert rejected.status_code == 200, rejected.text
+        body = rejected.json()
+        assert body["hypothesisStatus"] == "REJECTED"
+        assert body["run"]["status"] == "RUNNING"
+        assert body["run"]["currentStage"] == "S6"
+
+        stored = {row["technique_id"]: row["status"] for row in _hypotheses(migrator)}
+        assert stored == {TECHNIQUE: "ACCEPTED", TECHNIQUE_SECOND: "REJECTED"}
+        after = _timeline(client, analyst, run["id"])
+        statuses = {artifact["id"]: artifact["status"] for artifact in after["artifacts"]}
+        assert statuses[cards[TECHNIQUE]["id"]] == "ACCEPTED"
+        assert statuses[cards[TECHNIQUE_SECOND]["id"]] == "REJECTED"
+        h1_rows = [g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]
+        assert [(row["outcome"], row["artifact_id"]) for row in h1_rows] == [
+            ("ACCEPT", uuid.UUID(cards[TECHNIQUE]["id"])),
+            ("REJECT", uuid.UUID(cards[TECHNIQUE_SECOND]["id"])),
+        ]
+        with migrator.connect() as connection:
+            feedback_kind = connection.execute(
+                text(
+                    "SELECT kind FROM hunting.hunt_hypothesis_feedback "
+                    "WHERE customer_id = :c AND hypothesis_id = :h"
+                ),
+                {"c": CUSTOMER_A, "h": views[TECHNIQUE_SECOND].card.id},
+            ).scalar_one()
+        assert feedback_kind == "REJECT"
+        assert (
+            _h1(
+                client,
+                reviewer,
+                run["id"],
+                cards[TECHNIQUE],
+                views[TECHNIQUE].card.id,
+                hypotheses[str(views[TECHNIQUE].card.id)]["revision_id"],
+                "ACCEPT",
+            ).status_code
+            == 409
+        )
+        assert (
+            _h1(
+                client,
+                reviewer,
+                run["id"],
+                cards[TECHNIQUE_SECOND],
+                views[TECHNIQUE_SECOND].card.id,
+                hypotheses[str(views[TECHNIQUE_SECOND].card.id)]["revision_id"],
+                "REJECT",
+            ).status_code
+            == 409
+        )
+
+
+@db
+def test_db_p1_1_request_changes_after_accept_revises_only_target_card(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline = _timeline(client, analyst, run["id"])
+        cards = {
+            parse_card_view(artifact).card.techniqueId: artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        }
+        views = {tech: parse_card_view(artifact) for tech, artifact in cards.items()}
+        original_card_ids = {artifact["id"] for artifact in cards.values()}
+        hypotheses = {str(row["id"]): row for row in _hypotheses(migrator)}
+        target = TECHNIQUE_SECOND
+        accepted_card = _h1(
+            client,
+            reviewer,
+            run["id"],
+            cards[TECHNIQUE],
+            views[TECHNIQUE].card.id,
+            hypotheses[str(views[TECHNIQUE].card.id)]["revision_id"],
+            "ACCEPT",
+            note="accept first",
+        )
+        assert accepted_card.status_code == 200, accepted_card.text
+        assert accepted_card.json()["run"]["status"] == "WAITING_HUMAN"
+        assert accepted_card.json()["run"]["currentStage"] == "H1"
+        accepted_artifact_before = next(
+            artifact
+            for artifact in _timeline(client, analyst, run["id"])["artifacts"]
+            if artifact["id"] == cards[TECHNIQUE]["id"]
+        )
+        target_revision = hypotheses[str(views[target].card.id)]["revision_id"]
+        note = "please clarify benign baseline"
+
+        changes = _h1(
+            client,
+            reviewer,
+            run["id"],
+            cards[target],
+            views[target].card.id,
+            target_revision,
+            "REQUEST_CHANGES",
+            note=note,
+        )
+        assert changes.status_code == 200, changes.text
+        assert changes.json()["run"]["status"] == "RUNNING"
+        assert changes.json()["run"]["currentStage"] == "S2"
+        assert changes.json()["hypothesisStatus"] == "PROPOSED"
+
+        rc_timeline = _timeline(client, analyst, run["id"])
+        rc_status = {
+            artifact["id"]: artifact["status"] for artifact in rc_timeline["artifacts"]
+        }
+        assert rc_status[cards[TECHNIQUE]["id"]] == "ACCEPTED"
+        assert rc_status[cards[target]["id"]] == "SUPERSEDED"
+        assert rc_status[cards[TECHNIQUE]["id"]] == "ACCEPTED"
+        h1_row = next(
+            g
+            for g in _gate_rows(migrator, run["id"])
+            if g["gate"] == "H1" and str(g["artifact_id"]) == cards[target]["id"]
+        )
+        assert h1_row["details"]["note"] == note
+        assert h1_row["details"]["noteDigest"] == hashlib.sha256(note.encode()).hexdigest()
+        assert h1_row["details"]["techniqueId"] == target
+
+        s2 = _advance(client, analyst, changes.json()["run"], key="mix-r1-s2")
+        assert s2.status_code == 200, s2.text
+        assert s2.json()["gateResult"]["outcome"] == "PASS"
+        s3 = _advance(client, analyst, s2.json()["run"], key="mix-r1-s3")
+        assert s3.status_code == 200, s3.text
+        assert s3.json()["gateResult"]["outcome"] == "GO"
+        s4 = _advance(client, analyst, s3.json()["run"], key="mix-r1-s4")
+        assert s4.status_code == 200, s4.text
+        assert s4.json()["gateResult"]["outcome"] == "PASS"
+        assert (s4.json()["run"]["status"], s4.json()["run"]["currentStage"]) == (
+            "WAITING_HUMAN",
+            "H1",
+        )
+
+        after = _timeline(client, analyst, run["id"])
+        by_type: dict[str, list[dict[str, Any]]] = {}
+        for artifact in after["artifacts"]:
+            by_type.setdefault(artifact["artifactType"], []).append(artifact)
+        proposals = parse_hypothesis_batch(by_type["HYPOTHESIS_PROPOSAL"][-1])
+        assert [item.techniqueId for item in proposals.proposals] == [target]
+        assert by_type["HYPOTHESIS_PROPOSAL"][-1]["body"]["reviewNote"] == note
+        plan = parse_hunt_plan(by_type["HUNT_PLAN"][-1])
+        assert [story.techniqueId for story in plan.stories] == [target]
+        assert plan.reviewNote == note
+        drafts = parse_query_draft_batch(by_type["QUERY_DRAFT"][-1])
+        assert len(drafts.drafts) == 1
+        assert drafts.reviewNote == note
+        new_cards = [
+            artifact
+            for artifact in by_type["HUNT_HYPOTHESIS_CARD_VIEW"]
+            if artifact["status"] == "PROPOSED"
+            and artifact["id"] not in original_card_ids
+        ]
+        assert len(new_cards) == 1
+        assert parse_card_view(new_cards[0]).card.techniqueId == target
+        assert new_cards[0]["parentArtifactId"] == cards[target]["id"]
+        assert new_cards[0]["body"]["reviewNote"] == note
+        accepted_artifact_after = next(
+            artifact
+            for artifact in after["artifacts"]
+            if artifact["id"] == cards[TECHNIQUE]["id"]
+        )
+        assert accepted_artifact_after["status"] == "ACCEPTED"
+        assert accepted_artifact_after["digest"] == accepted_artifact_before["digest"]
+        assert accepted_artifact_after["revisionId"] == accepted_artifact_before["revisionId"]
+        hyp_status = {row["technique_id"]: row["status"] for row in _hypotheses(migrator)}
+        assert hyp_status == {TECHNIQUE: "ACCEPTED", target: "PROPOSED"}
+        target_hyp = next(
+            row for row in _hypotheses(migrator) if row["technique_id"] == target
+        )
+        assert target_hyp["revision_id"] == target_revision
+        assert len([g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]) == 2
+
+        new_view = parse_card_view(new_cards[0])
+        final_accept = _h1(
+            client,
+            reviewer,
+            run["id"],
+            new_cards[0],
+            new_view.card.id,
+            target_hyp["revision_id"],
+            "ACCEPT",
+            note="revised card accepted",
+        )
+        assert final_accept.status_code == 200, final_accept.text
+        assert final_accept.json()["run"]["status"] == "RUNNING"
+        assert final_accept.json()["run"]["currentStage"] == "S6"
+        assert all(row["status"] == "ACCEPTED" for row in _hypotheses(migrator))
+
+
+@db
+def test_db_p1_2_s4_uses_only_pinned_attachment_after_later_feed_item(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        run = _to_s2(client, analyst)
+        _insert_foreign_feed_item(migrator)
+        s3 = _advance(client, analyst, run, key="pinned-s3")
+        assert s3.status_code == 200, s3.text
+        assert s3.json()["gateResult"]["outcome"] == "GO"
+        s4 = _advance(client, analyst, s3.json()["run"], key="pinned-s4")
+        assert s4.status_code == 200, s4.text
+        assert s4.json()["gateResult"]["outcome"] == "PASS"
+        timeline = _timeline(client, analyst, run["id"])
+        draft_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "QUERY_DRAFT"
+        )
+        drafts = parse_query_draft_batch(draft_artifact)
+        assert len(drafts.drafts) == 2
+        for draft in drafts.drafts:
+            assert "powershell" in draft.query
+            assert "svchost" in draft.query
+            assert "explorer" not in draft.query
+            assert "WINWORD" not in draft.query
+        cards = [
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        ]
+        assert len(cards) == 2
+        for card in cards:
+            query = parse_card_view(card).card.aqlDraft.query
+            assert "powershell" in query and "explorer" not in query
+
+
+@db
+def test_db_p1_2_missing_pinned_attachment_fails_closed_not_foreign(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        run = _to_s2(client, analyst)
+        _insert_foreign_feed_item(migrator)
+        _delete_pinned_feed_item(migrator)
+        s3 = _advance(client, analyst, run, key="pinned-s3")
+        assert s3.status_code == 200, s3.text
+        assert s3.json()["gateResult"]["outcome"] == "GO"
+        s4 = _advance(client, analyst, s3.json()["run"], key="pinned-s4")
+        assert s4.status_code == 409, s4.text
+        assert s4.json()["code"] == "CONFLICT"
+        timeline = _timeline(client, analyst, run["id"])
+        assert not [
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] in ("QUERY_DRAFT", "HUNT_HYPOTHESIS_CARD_VIEW")
+        ]
+        assert _hypotheses(migrator) == []
+        assert [g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "G4"] == []
+        assert timeline["run"]["currentStage"] == "S4"
+
+
+@db
+def test_db_p1_3_m10_route_denies_harness_card_and_h1_remains_available(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline = _timeline(client, analyst, run["id"])
+        card_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        view = parse_card_view(card_artifact)
+        hypothesis = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+        m10_url = (
+            f"/api/analyst/v1/customers/{CUSTOMER_A}/hunting/hypotheses/"
+            f"{view.card.id}/decisions"
+        )
+        bypass = client.post(
+            m10_url,
+            headers=reviewer,
+            json={
+                "expectedRevisionId": str(hypothesis["revision_id"]),
+                "decision": "ACCEPT",
+            },
+        )
+        assert bypass.status_code == 409, bypass.text
+        assert bypass.json()["code"] == "CONFLICT"
+        stored = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+        assert stored["status"] == "PROPOSED"
+        assert stored["revision_id"] == hypothesis["revision_id"]
+        after_bypass = _timeline(client, analyst, run["id"])
+        statuses = {artifact["id"]: artifact["status"] for artifact in after_bypass["artifacts"]}
+        assert statuses[card_artifact["id"]] == "PROPOSED"
+        assert after_bypass["run"]["status"] == "WAITING_HUMAN"
+        assert after_bypass["run"]["currentStage"] == "H1"
+        assert [g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"] == []
+        with migrator.connect() as connection:
+            feedback_count = connection.execute(
+                text(
+                    "SELECT count(*) FROM hunting.hunt_hypothesis_feedback "
+                    "WHERE customer_id = :c"
+                ),
+                {"c": CUSTOMER_A},
+            ).scalar_one()
+        assert feedback_count == 0
+        denied_audits = _audits(
+            migrator,
+            action="HUNT_HYPOTHESIS_HARNESS_ROUTE_DENIED",
+            customer=CUSTOMER_A,
+        )
+        assert denied_audits
+        assert any(
+            row["object_id"] == view.card.id for row in denied_audits
+        )
+
+        allowed = _h1(
+            client,
+            reviewer,
+            run["id"],
+            card_artifact,
+            view.card.id,
+            hypothesis["revision_id"],
+            "ACCEPT",
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["hypothesisStatus"] == "ACCEPTED"
+
+
+@db
+def test_db_p2_1_requester_cannot_review_own_run(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        requester = _headers(SELF_A)
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        created = _create(client, requester)
+        assert created.status_code == 201, created.text
+        run = created.json()
+        assert run["requestedBy"] == str(SELF_A)
+        s0 = _advance(client, analyst, run, key="req-s0", body=_context_body(run))
+        assert s0.status_code == 200, s0.text
+        run = s0.json()["run"]
+        for key in ("req-s1", "req-s2", "req-s3", "req-s4"):
+            response = _advance(client, analyst, run, key=key)
+            assert response.status_code == 200, response.text
+            run = response.json()["run"]
+        assert (run["status"], run["currentStage"]) == ("WAITING_HUMAN", "H1")
+        timeline = _timeline(client, analyst, run["id"])
+        card_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        view = parse_card_view(card_artifact)
+        hypothesis = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+
+        denied = _h1(
+            client,
+            requester,
+            run["id"],
+            card_artifact,
+            view.card.id,
+            hypothesis["revision_id"],
+            "ACCEPT",
+        )
+        assert denied.status_code == 403, denied.text
+        assert denied.json()["code"] == "FORBIDDEN"
+        assert all(row["status"] == "PROPOSED" for row in _hypotheses(migrator))
+        after_denied = _timeline(client, analyst, run["id"])
+        statuses = {artifact["id"]: artifact["status"] for artifact in after_denied["artifacts"]}
+        assert statuses[card_artifact["id"]] == "PROPOSED"
+        assert [g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"] == []
+        with migrator.connect() as connection:
+            feedback_count = connection.execute(
+                text(
+                    "SELECT count(*) FROM hunting.hunt_hypothesis_feedback "
+                    "WHERE customer_id = :c"
+                ),
+                {"c": CUSTOMER_A},
+            ).scalar_one()
+        assert feedback_count == 0
+        assert _audits(
+            migrator,
+            run_id=run["id"],
+            action="HARNESS_SELF_REVIEW_DENIED",
+        )
+        allowed = _h1(
+            client,
+            reviewer,
+            run["id"],
+            card_artifact,
+            view.card.id,
+            hypothesis["revision_id"],
+            "ACCEPT",
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["hypothesisStatus"] == "ACCEPTED"
+
+
+@db
+def test_db_p2_2_request_changes_note_stored_and_visible_in_rework(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline = _timeline(client, analyst, run["id"])
+        original_card_ids = {
+            artifact["id"]
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        }
+        card_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        view = parse_card_view(card_artifact)
+        hypothesis = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+        note = "please clarify benign baseline"
+        changes = _h1(
+            client,
+            reviewer,
+            run["id"],
+            card_artifact,
+            view.card.id,
+            hypothesis["revision_id"],
+            "REQUEST_CHANGES",
+            note=note,
+        )
+        assert changes.status_code == 200, changes.text
+        h1_row = next(
+            g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"
+        )
+        assert h1_row["details"]["note"] == note
+        assert h1_row["details"]["noteDigest"] == hashlib.sha256(note.encode()).hexdigest()
+        assert h1_row["details"]["techniqueId"] == view.card.techniqueId
+
+        s2 = _advance(client, analyst, changes.json()["run"], key="note-s2")
+        assert s2.status_code == 200, s2.text
+        s3 = _advance(client, analyst, s2.json()["run"], key="note-s3")
+        assert s3.status_code == 200, s3.text
+        s4 = _advance(client, analyst, s3.json()["run"], key="note-s4")
+        assert s4.status_code == 200, s4.text
+        after = _timeline(client, analyst, run["id"])
+        by_type: dict[str, list[dict[str, Any]]] = {}
+        for artifact in after["artifacts"]:
+            by_type.setdefault(artifact["artifactType"], []).append(artifact)
+        assert by_type["HYPOTHESIS_PROPOSAL"][-1]["body"]["reviewNote"] == note
+        assert parse_hunt_plan(by_type["HUNT_PLAN"][-1]).reviewNote == note
+        assert parse_query_draft_batch(by_type["QUERY_DRAFT"][-1]).reviewNote == note
+        new_cards = [
+            artifact
+            for artifact in by_type["HUNT_HYPOTHESIS_CARD_VIEW"]
+            if artifact["status"] == "PROPOSED"
+            and artifact["id"] not in original_card_ids
+        ]
+        assert len(new_cards) == 1
+        assert new_cards[0]["body"]["reviewNote"] == note
+        assert note in json.dumps([artifact["body"] for artifact in after["artifacts"]])
 
 
 @db

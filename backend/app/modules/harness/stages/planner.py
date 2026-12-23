@@ -106,6 +106,7 @@ def build_hunt_plan(
     intel_question: str,
     clock: Callable[[], datetime] | None = None,
     rework_round: int = 0,
+    review_note: str | None = None,
 ) -> HuntPlan:
     """Build the S3 plan from proposals and the pinned approved inventory."""
     now = (clock or (lambda: datetime.now(UTC)))()
@@ -196,6 +197,7 @@ def build_hunt_plan(
         validationPlan=validation_plan,
         intelQuestion=question,
         reworkRound=rework_round,
+        reviewNote=review_note,
     )
 
 

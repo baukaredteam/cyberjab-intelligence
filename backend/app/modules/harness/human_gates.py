@@ -48,6 +48,7 @@ from app.modules.harness.run_service import (
 from app.modules.harness.stages.card_composition import assert_not_self_review
 from app.modules.harness.stages.h1 import (
     assert_round_allowed,
+    card_lineage_ids,
     h1_gate_details,
     h1_reason_code,
     h1_transition,
@@ -63,6 +64,76 @@ from app.modules.identity.scope import apply_identity_scope
 _TERMINAL_STATUSES = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
 _FINAL_DECISIONS = frozenset({"ACCEPT", "REJECT"})
 _REVIEW_ROLES: tuple[str, ...] = ("REVIEWER",)
+ACTION_CARD_VIEW_PUBLISHED = "HARNESS_CARD_VIEW_PUBLISHED"
+ACTION_M10_ROUTE_DENIED = "HUNT_HYPOTHESIS_HARNESS_ROUTE_DENIED"
+
+
+def record_harness_card_published(
+    session: Session,
+    *,
+    actor_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    hypothesis_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    digest: str,
+) -> None:
+    existing = session.execute(
+        text(
+            "SELECT 1 FROM governance.audit_events "
+            "WHERE customer_id = :customer AND object_id = :hypothesis "
+            "AND action = :action LIMIT 1"
+        ),
+        {
+            "customer": customer_id,
+            "hypothesis": hypothesis_id,
+            "action": ACTION_CARD_VIEW_PUBLISHED,
+        },
+    ).scalar_one_or_none()
+    if existing is not None:
+        return
+    payload = {
+        "runId": str(run_id),
+        "artifactId": str(artifact_id),
+        "artifactDigest": digest,
+    }
+    assert_safe_value(payload)
+    session.execute(
+        text(
+            "INSERT INTO governance.audit_events "
+            "(id, actor_id, action, object_type, object_id, customer_id, "
+            "correlation_id, payload) VALUES "
+            "(:id, :actor, :action, 'hunt_hypothesis', :object_id, :customer, "
+            ":corr, CAST(:payload AS jsonb))"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "actor": actor_id,
+            "action": ACTION_CARD_VIEW_PUBLISHED,
+            "object_id": hypothesis_id,
+            "customer": customer_id,
+            "corr": str(run_id),
+            "payload": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        },
+    )
+
+
+def is_harness_origin_hypothesis(
+    session: Session, *, customer_id: uuid.UUID, hypothesis_id: uuid.UUID
+) -> bool:
+    marker = session.execute(
+        text(
+            "SELECT 1 FROM governance.audit_events "
+            "WHERE customer_id = :customer AND object_id = :hypothesis "
+            "AND action = :action LIMIT 1"
+        ),
+        {
+            "customer": customer_id,
+            "hypothesis": hypothesis_id,
+            "action": ACTION_CARD_VIEW_PUBLISHED,
+        },
+    ).scalar_one_or_none()
+    return marker is not None
 
 
 def _orig_text(exc: BaseException) -> str:
@@ -333,11 +404,15 @@ def decide_h1(
         customer_id=customer_id,
         run_id=run_id,
     )
+    requester_id = cast(uuid.UUID | None, run_row.get("requested_by"))
+    if requester_id is not None and identity.user_id == requester_id:
+        raise HarnessSelfReviewDenied(customer_id=customer_id, run_id=run_id)
 
     gate_rows = fetch_gate_results(session, customer_id, run_id)
     artifact_id = cast(uuid.UUID, artifact["id"])
     artifact_digest = str(artifact["digest"])
     artifact_revision = cast(uuid.UUID, artifact["revision_id"])
+    lineage_ids = card_lineage_ids(artifacts, artifact_id)
     if any(
         str(row.get("artifact_id")) == str(artifact_id)
         and row.get("gate") == "H1"
@@ -354,7 +429,10 @@ def decide_h1(
     hypothesis_revision: uuid.UUID
     if request.decision == "REQUEST_CHANGES":
         round_number = assert_round_allowed(
-            gate_rows, customer_id=customer_id, run_id=run_id
+            gate_rows,
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact_ids=lineage_ids,
         )
         stored = store.get(
             customer_id=customer_id, hypothesis_id=request.hypothesisId
@@ -370,7 +448,7 @@ def decide_h1(
         hypothesis_status = "PROPOSED"
         hypothesis_revision = request.expectedRevisionId
     else:
-        round_number = request_changes_count(gate_rows) + 1
+        round_number = request_changes_count(gate_rows, artifact_ids=lineage_ids) + 1
         review = decide_hunt_hypothesis(
             identity,
             customer_id=customer_id,
@@ -400,6 +478,7 @@ def decide_h1(
         round_number=round_number,
         feedback_id=feedback_id,
         review_audit_id=review_audit_id,
+        technique_id=view.card.techniqueId,
         note=request.note,
     )
     gate_result_id = _append_h1_gate_result(
@@ -460,34 +539,59 @@ def decide_h1(
         actor_id=identity.user_id,
         artifact_id=artifact_id,
     )
-    try:
-        transition = h1_transition(request.decision)
-    except InvalidTransition as exc:
-        raise HarnessAdvanceBlocked(
-            "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
-        ) from exc
-    if transition.status in _TERMINAL_STATUSES:
-        _append_human_event(
+    transition = None
+    if request.decision == "REQUEST_CHANGES":
+        try:
+            transition = h1_transition("REQUEST_CHANGES")
+        except InvalidTransition as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
+            ) from exc
+    else:
+        remaining_proposed = [
+            row
+            for row in artifacts
+            if row.get("artifact_type") == "HUNT_HYPOTHESIS_CARD_VIEW"
+            and row.get("stage") == "S4_VIEW"
+            and row.get("status") == "PROPOSED"
+            and str(row.get("id")) != str(artifact_id)
+        ]
+        if not remaining_proposed:
+            any_accepted = request.decision == "ACCEPT" or any(
+                row.get("artifact_type") == "HUNT_HYPOTHESIS_CARD_VIEW"
+                and row.get("stage") == "S4_VIEW"
+                and row.get("status") == "ACCEPTED"
+                for row in artifacts
+            )
+            try:
+                transition = h1_transition("ACCEPT" if any_accepted else "REJECT")
+            except InvalidTransition as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
+                ) from exc
+    if transition is not None:
+        if transition.status in _TERMINAL_STATUSES:
+            _append_human_event(
+                session,
+                customer_id=customer_id,
+                run_id=run_id,
+                event_type="RUN_FINISHED",
+                payload={
+                    "status": transition.status,
+                    "stage": transition.current_stage,
+                    "reasonCode": h1_reason_code("REJECT"),
+                },
+                actor_id=identity.user_id,
+                artifact_id=artifact_id,
+            )
+        _cas_run_state(
             session,
             customer_id=customer_id,
             run_id=run_id,
-            event_type="RUN_FINISHED",
-            payload={
-                "status": transition.status,
-                "stage": transition.current_stage,
-                "reasonCode": h1_reason_code(request.decision),
-            },
-            actor_id=identity.user_id,
-            artifact_id=artifact_id,
+            expected_revision_id=cast(uuid.UUID, run_row["revision_id"]),
+            status=transition.status,
+            stage=transition.current_stage,
         )
-    _cas_run_state(
-        session,
-        customer_id=customer_id,
-        run_id=run_id,
-        expected_revision_id=cast(uuid.UUID, run_row["revision_id"]),
-        status=transition.status,
-        stage=transition.current_stage,
-    )
 
     updated = fetch_run_row(session, customer_id, run_id)
     if updated is None:
@@ -516,4 +620,11 @@ def decide_h1(
     )
 
 
-__all__ = ["assert_not_self_review", "decide_h1"]
+__all__ = [
+    "ACTION_CARD_VIEW_PUBLISHED",
+    "ACTION_M10_ROUTE_DENIED",
+    "assert_not_self_review",
+    "decide_h1",
+    "is_harness_origin_hypothesis",
+    "record_harness_card_published",
+]

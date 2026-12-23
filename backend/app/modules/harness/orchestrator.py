@@ -67,6 +67,7 @@ from app.modules.harness.gates import (
     parse_hypothesis_batch,
     parse_run_context,
 )
+from app.modules.harness.human_gates import record_harness_card_published
 from app.modules.harness.policy_gate import (
     PolicyGate,
     ToolRequest,
@@ -101,6 +102,7 @@ from app.modules.harness.stages.intake import (
     latest_artifact,
     load_intel_brief_artifact,
     load_pinned_report,
+    load_pinned_report_attachments,
     load_run_context_artifact,
     resolve_sector,
 )
@@ -115,7 +117,6 @@ from app.modules.harness.stages.planner import (
 from app.modules.harness.stages.query import build_query_draft_batch
 from app.modules.hunting.contracts import HuntAqlDraft
 from app.modules.hunting.few_shot import SqlFewShotFeedback
-from app.modules.hunting.generation_service import read_report_attachments
 from app.modules.hunting.hunt_card_generator import MetadataSource
 from app.modules.hunting.relevance_gate import RelevanceGateOut, gate_relevance
 from app.modules.hunting.review_service import (
@@ -1247,6 +1248,32 @@ class Orchestrator:
             advance_key=advance_key,
         )
 
+    def _rework_context(
+        self,
+        gates: list[dict[str, Any]],
+        artifacts: list[dict[str, Any]],
+    ) -> tuple[int, str | None, str | None]:
+        del artifacts
+        rows = [
+            row
+            for row in gates
+            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        ]
+        if not rows:
+            return 0, None, None
+        latest = rows[-1]
+        raw_details = latest.get("details")
+        details: Mapping[str, Any] = (
+            raw_details if isinstance(raw_details, Mapping) else {}
+        )
+        technique = details.get("techniqueId")
+        note = details.get("note")
+        return (
+            len(rows),
+            str(technique) if isinstance(technique, str) and technique else None,
+            str(note) if isinstance(note, str) and note else None,
+        )
+
     def _advance_s2(
         self,
         *,
@@ -1261,10 +1288,8 @@ class Orchestrator:
         store = ArtifactStore(self.session)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
         gates = fetch_gate_results(self.session, customer_id, run_id)
-        rework_round = sum(
-            1
-            for row in gates
-            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        rework_round, rework_technique, review_note = self._rework_context(
+            gates, artifacts
         )
         prior = (
             latest_artifact(
@@ -1378,12 +1403,19 @@ class Orchestrator:
             )
             not in existing_key_set
         )
+        if rework_round > 0 and rework_technique is not None:
+            novel_proposals = tuple(
+                proposal
+                for proposal in novel_proposals
+                if proposal.techniqueId == rework_technique
+            )
         batch = HypothesisProposalBatch(
             schemaVersion=batch.schemaVersion,
             customerId=batch.customerId,
             runId=batch.runId,
             proposals=novel_proposals,
             reworkRound=rework_round,
+            reviewNote=review_note,
         )
         parent_id = (
             uuid.UUID(str(prior["id"]))
@@ -1529,10 +1561,8 @@ class Orchestrator:
         store = ArtifactStore(self.session)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
         gates = fetch_gate_results(self.session, customer_id, run_id)
-        rework_round = sum(
-            1
-            for row in gates
-            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        rework_round, _rework_technique, review_note = self._rework_context(
+            gates, artifacts
         )
         prior = (
             latest_artifact(artifacts, artifact_type="HUNT_PLAN", stage="S3")
@@ -1603,6 +1633,7 @@ class Orchestrator:
             inventory,
             intel_question=brief.intelQuestion,
             rework_round=rework_round,
+            review_note=review_note,
         )
         authorize_planner(
             "propose_hunt_plan",
@@ -1685,10 +1716,8 @@ class Orchestrator:
         store = ArtifactStore(self.session)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
         gates = fetch_gate_results(self.session, customer_id, run_id)
-        rework_round = sum(
-            1
-            for row in gates
-            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        rework_round, _rework_technique, review_note = self._rework_context(
+            gates, artifacts
         )
         prior = (
             latest_artifact(artifacts, artifact_type="QUERY_DRAFT", stage="S4")
@@ -1753,12 +1782,6 @@ class Orchestrator:
             inventory_revision_id=context.inventoryRevisionId,
             inventory_digest=context.inventoryDigest,
         )
-        attachments = read_report_attachments(
-            self.session,
-            customer_id=customer_id,
-            report_id=context.reportId,
-        )
-
         def authorize_query_builder(tool: str, arguments: Mapping[str, Any]) -> None:
             self._authorize(
                 identity=identity,
@@ -1784,9 +1807,14 @@ class Orchestrator:
             {
                 "runId": str(run_id),
                 "reportRevisionId": str(context.reportRevisionId),
-                "sigmaCount": len(attachments.sigma),
-                "splunkCount": len(attachments.splunk),
+                "reportDigest": context.reportDigest,
             },
+        )
+        attachments = load_pinned_report_attachments(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            context=context,
         )
         authorize_query_builder(
             "propose_field_mapping",
@@ -1799,6 +1827,7 @@ class Orchestrator:
             attachments=attachments,
             field_schema=field_schema,
             rework_round=rework_round,
+            review_note=review_note,
         )
         authorize_query_builder(
             "static_check_aql",
@@ -1869,6 +1898,7 @@ class Orchestrator:
                 query_row=artifact_row,
                 advance_key=advance_key,
                 prior_cards=prior_cards,
+                review_note=review_note,
             )
         return self._record_stage_gate(
             customer_id=customer_id,
@@ -1898,6 +1928,7 @@ class Orchestrator:
         query_row: Mapping[str, Any],
         advance_key: str,
         prior_cards: list[dict[str, Any]],
+        review_note: str | None = None,
     ) -> None:
         store = ArtifactStore(self.session)
         stories_by_id = {story.id: story for story in plan.stories}
@@ -1910,6 +1941,7 @@ class Orchestrator:
                 prior_by_technique[parse_card_view(row).card.techniqueId] = row
             except StageArtifactInvalid:
                 continue
+        replaced_prior: list[dict[str, Any]] = []
         plan_ref = ArtifactRef(
             artifactId=uuid.UUID(str(plan_row["id"])),
             digest=str(plan_row["digest"]),
@@ -1960,6 +1992,8 @@ class Orchestrator:
                 store=review_store,
             )
             previous = prior_by_technique.get(saved.techniqueId)
+            if previous is not None:
+                replaced_prior.append(previous)
             parent_id = (
                 uuid.UUID(str(previous["id"]))
                 if previous is not None
@@ -1973,6 +2007,7 @@ class Orchestrator:
                 planRef=plan_ref,
                 queryRef=query_ref,
                 reworkRound=query_batch.reworkRound,
+                reviewNote=review_note,
             )
             validated = seal_stage_artifact(
                 "HUNT_HYPOTHESIS_CARD_VIEW",
@@ -1991,6 +2026,15 @@ class Orchestrator:
                 artifact=validated,
                 created_by=identity.user_id,
             )
+            record_harness_card_published(
+                self.session,
+                actor_id=identity.user_id,
+                customer_id=customer_id,
+                run_id=run_id,
+                hypothesis_id=saved.id,
+                artifact_id=card_artifact_id,
+                digest=validated.digest,
+            )
             self._log_artifact_event(
                 customer_id=customer_id,
                 run_id=run_id,
@@ -2000,7 +2044,7 @@ class Orchestrator:
                 stage="S4",
                 advance_key=advance_key,
             )
-        for row in prior_cards:
+        for row in replaced_prior:
             if row.get("status") == "PROPOSED":
                 self._supersede_artifact(
                     customer_id=customer_id, run_id=run_id, artifact=row

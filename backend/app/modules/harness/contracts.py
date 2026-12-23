@@ -35,6 +35,7 @@ DigestStr = Annotated[str, Field(min_length=64, max_length=64, pattern=DIGEST_PA
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
 BoundedText = Annotated[str, Field(min_length=1, max_length=200)]
 StageText = Annotated[str, Field(min_length=1, max_length=2000)]
+ReviewNoteStr = Annotated[str, Field(min_length=1, max_length=500)]
 TechniqueIdStr = Annotated[str, Field(pattern=TECHNIQUE_ID_PATTERN)]
 ConfidenceLabel = Literal["LOW", "MODERATE", "HIGH"]
 TechniqueMode = Literal["OBSERVED", "INFERRED"]
@@ -402,6 +403,7 @@ class HypothesisProposalBatch(HarnessModel):
     runId: uuid.UUID
     proposals: tuple[HypothesisProposal, ...] = Field(default=(), max_length=10)
     reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
     @model_validator(mode="after")
     def _check_binding(self) -> Self:
@@ -463,6 +465,7 @@ class HuntPlan(HarnessModel):
     validationPlan: StageText
     intelQuestion: StageText
     reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
 
 class QueryDraft(HarnessModel):
@@ -492,6 +495,7 @@ class QueryDraftBatch(HarnessModel):
     planRef: ArtifactRef
     drafts: tuple[QueryDraft, ...] = Field(default=(), max_length=20)
     reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
 
 class HuntCardView(HarnessModel):
@@ -504,6 +508,7 @@ class HuntCardView(HarnessModel):
     planRef: ArtifactRef
     queryRef: ArtifactRef
     reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
 
 def _jsonable(value: object) -> object:

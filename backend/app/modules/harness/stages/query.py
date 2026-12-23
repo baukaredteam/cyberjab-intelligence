@@ -168,6 +168,7 @@ def build_query_draft_batch(
     attachments: ReportQueryAttachment,
     field_schema: PinnedFieldSchema | None,
     rework_round: int = 0,
+    review_note: str | None = None,
 ) -> QueryDraftBatch:
     """Build one statically checked draft per story; never executes AQL."""
     if plan.customerId != context.customerId or plan.runId != context.runId:
@@ -192,6 +193,7 @@ def build_query_draft_batch(
         ),
         drafts=drafts,
         reworkRound=rework_round,
+        reviewNote=review_note,
     )
 
 

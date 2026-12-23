@@ -7,14 +7,15 @@ stage may read the body.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.modules.agents.hypothesis_bridge import SqlAuthorizedReportRevisionReader
 from app.modules.harness.contracts import (
     HarnessAdvanceBlocked,
@@ -30,6 +31,11 @@ from app.modules.harness.gates import (
     parse_run_context,
 )
 from app.modules.hunting.hunt_card_generator import HuntReportRevision
+from app.modules.intel.report_link import (
+    ReportLinkError,
+    ReportQueryAttachment,
+    read_query_attachments,
+)
 
 
 def latest_artifact(
@@ -111,6 +117,61 @@ def load_pinned_report(
     return report
 
 
+def load_pinned_report_attachments(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    context: RunContext,
+) -> ReportQueryAttachment:
+    if context.reportId is None or context.reportDigest is None:
+        raise HarnessAdvanceBlocked(
+            "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
+        )
+    rows = (
+        session.execute(
+            text(
+                "SELECT content_digest, raw FROM intel.authorized_feed_items("
+                ":scope_key, CAST(:ids AS uuid[])) "
+                "WHERE report_id = :report_id "
+                "ORDER BY fetched_at DESC, id DESC"
+            ),
+            {
+                "scope_key": f"customer:{customer_id}",
+                "ids": [str(customer_id)],
+                "report_id": context.reportId,
+            },
+        )
+        .mappings()
+        .all()
+    )
+    pinned = [
+        row for row in rows if str(row["content_digest"]) == context.reportDigest
+    ]
+    if not pinned:
+        if rows:
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+            )
+        return ReportQueryAttachment()
+    for row in pinned:
+        raw: object = row["raw"]
+        if isinstance(raw, str):
+            raw = json.loads(raw)
+        if not isinstance(raw, Mapping):
+            continue
+        payload = cast(Mapping[str, Any], raw)
+        if "sigma" not in payload and "splunk" not in payload:
+            continue
+        try:
+            attachment = read_query_attachments(payload)
+        except ReportLinkError as exc:
+            raise ValidationError("report query attachments are malformed") from exc
+        if attachment.sigma or attachment.splunk:
+            return attachment
+    return ReportQueryAttachment()
+
+
 def resolve_sector(
     session: Session, *, customer_id: uuid.UUID, report: HuntReportRevision
 ) -> str:
@@ -131,6 +192,7 @@ __all__ = [
     "latest_artifact",
     "load_intel_brief_artifact",
     "load_pinned_report",
+    "load_pinned_report_attachments",
     "load_run_context_artifact",
     "parse_batch_artifact",
     "resolve_sector",

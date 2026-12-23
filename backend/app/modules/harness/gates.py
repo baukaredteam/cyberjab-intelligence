@@ -580,8 +580,17 @@ def evaluate_g3(
         expected_feasibility = "GO"
     if plan.feasibility != expected_feasibility:
         failures.append("FEASIBILITY_MISMATCH")
-    if expected_feasibility == "CONDITIONAL" and not plan.conditions:
-        failures.append("CONDITIONS_MISSING")
+    if expected_feasibility == "CONDITIONAL":
+        expected_conditions = tuple(
+            sorted(
+                {
+                    f"PROVIDE_TELEMETRY:{gap}"[:200]
+                    for gap in expected_gaps_tuple
+                }
+            )
+        )
+        if tuple(sorted(set(plan.conditions))) != expected_conditions:
+            failures.append("CONDITIONS_MISMATCH")
 
     codes = _unique_codes(failures)
     visibility_gap = False
@@ -678,6 +687,12 @@ def evaluate_g4(
         if codes_for_draft:
             failures.extend(codes_for_draft)
             failed_story_ids.append(draft.storyId)
+    if expected_ids is not None:
+        missing_story_ids = sorted(expected_ids - seen_story_ids)
+        if missing_story_ids:
+            failures.append("MISSING_STORY_DRAFT")
+    else:
+        missing_story_ids = []
 
     codes = _unique_codes(failures)
     details: dict[str, Any] = {
@@ -685,6 +700,7 @@ def evaluate_g4(
         "artifactDigest": str(artifact.get("digest")),
         "draftCount": len(batch.drafts),
         "failedStoryIds": failed_story_ids,
+        "missingStoryIds": missing_story_ids,
         "failures": list(codes),
     }
     if codes:
