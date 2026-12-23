@@ -1,0 +1,640 @@
+"""Deterministic orchestrator for the harness core (H-03).
+
+`advance` locks/reads the run through the tenant projections, reads the
+kill-switch on every step, enforces the stage budget, appends the S0
+`RunContext` artifact idempotently, runs G0, records the gate result and the
+mirrored audit row, then moves the run with the `cas_run_state` definer.
+There is no LLM and no network call in this module.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from app.core.auth import Identity
+from app.modules.harness.artifact_store import (
+    ArtifactStore,
+    ValidatedArtifact,
+    validate_artifact_input,
+)
+from app.modules.harness.contracts import (
+    AdvanceOut,
+    AdvanceRequest,
+    BudgetSpec,
+    HarnessAdvanceBlocked,
+    HarnessRunNotFound,
+    HarnessTenantDenied,
+    StageArtifactInvalid,
+    assert_safe_value,
+    sqlstate,
+)
+from app.modules.harness.gates import evaluate_g0
+from app.modules.harness.policy_gate import kill_switch_active
+from app.modules.harness.registry import (
+    GateResult,
+    InvalidTransition,
+    RunState,
+    StageRegistry,
+)
+from app.modules.harness.run_service import (
+    START_ROLES,
+    artifact_view,
+    compute_budget_spent,
+    fetch_artifacts,
+    fetch_events,
+    fetch_gate_results,
+    fetch_run_row,
+    gate_result_view,
+    require_role,
+    require_tenant,
+    run_view_from,
+)
+from app.modules.identity.scope import apply_identity_scope
+
+_TERMINAL_STATUSES = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
+_EVENT_STAGES = frozenset(
+    {"S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "H1", "H2", "H3", "POLICY", "ORCH"}
+)
+
+
+def _json(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _append_event(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    stage: str,
+    event_type: str,
+    payload: Mapping[str, Any],
+    artifact_id: uuid.UUID | None = None,
+    actor_kind: str = "SYSTEM",
+) -> uuid.UUID:
+    assert_safe_value(payload)
+    event_stage = stage if stage in _EVENT_STAGES else "ORCH"
+    try:
+        with session.begin_nested():
+            seq = int(
+                session.execute(
+                    text("SELECT harness.next_run_event_seq(:customer, :run)"),
+                    {"customer": customer_id, "run": run_id},
+                ).scalar_one()
+            )
+            candidate = uuid.uuid4()
+            returned = session.execute(
+                text(
+                    "SELECT harness.append_run_event("
+                    ":id, :customer, :run, :seq, :stage, :event_type, :artifact, "
+                    "NULL, :actor_kind, CAST(:payload AS jsonb))"
+                ),
+                {
+                    "id": candidate,
+                    "customer": customer_id,
+                    "run": run_id,
+                    "seq": seq,
+                    "stage": event_stage,
+                    "event_type": event_type,
+                    "artifact": artifact_id,
+                    "actor_kind": actor_kind,
+                    "payload": _json(payload),
+                },
+            ).scalar_one()
+    except DBAPIError as exc:
+        raise HarnessAdvanceBlocked(
+            "EVENT_REJECTED",
+            customer_id=customer_id,
+            run_id=run_id,
+            detail=f"run event rejected ({sqlstate(exc)})",
+        ) from exc
+    return uuid.UUID(str(returned))
+
+
+def _insert_audit(
+    session: Session,
+    *,
+    actor_id: uuid.UUID | None,
+    action: str,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    payload: Mapping[str, Any],
+) -> uuid.UUID:
+    assert_safe_value(payload)
+    audit_id = uuid.uuid4()
+    session.execute(
+        text(
+            "INSERT INTO governance.audit_events "
+            "(id, actor_id, action, object_type, object_id, customer_id, "
+            "correlation_id, payload) VALUES "
+            "(:id, :actor, :action, 'harness_run', :object_id, :customer, :corr, "
+            "CAST(:payload AS jsonb))"
+        ),
+        {
+            "id": audit_id,
+            "actor": actor_id,
+            "action": action,
+            "object_id": run_id,
+            "customer": customer_id,
+            "corr": str(run_id),
+            "payload": _json(payload),
+        },
+    )
+    return audit_id
+
+
+def _find_artifact(
+    artifacts: list[dict[str, Any]], artifact_id: str | uuid.UUID | None
+) -> dict[str, Any] | None:
+    if artifact_id is None:
+        return None
+    target = str(artifact_id)
+    for row in artifacts:
+        if str(row["id"]) == target:
+            return row
+    return None
+
+
+def _find_gate(
+    gates: list[dict[str, Any]], gate_id: str | uuid.UUID | None
+) -> dict[str, Any] | None:
+    if gate_id is None:
+        return None
+    target = str(gate_id)
+    for row in gates:
+        if str(row["id"]) == target:
+            return row
+    return None
+
+
+def _prior_artifact_digest(event: Mapping[str, Any]) -> str | None:
+    payload = event.get("payload") or {}
+    if not isinstance(payload, Mapping):
+        return None
+    for key in ("artifactDigest", "digest", "requestedArtifactDigest"):
+        value = payload.get(key)
+        if isinstance(value, str):
+            return value
+    return None
+
+
+class Orchestrator:
+    """Stateless per-call orchestrator bound to one request session."""
+
+    def __init__(
+        self, session: Session, *, env: Mapping[str, str] | None = None
+    ) -> None:
+        self.session = session
+        self.env = env
+
+    def advance(
+        self,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        request: AdvanceRequest,
+    ) -> AdvanceOut:
+        apply_identity_scope(self.session, identity)
+        require_tenant(identity, customer_id)
+        require_role(identity, START_ROLES, customer_id=customer_id, run_id=run_id)
+        validated = (
+            validate_artifact_input(request.artifact)
+            if request.artifact is not None
+            else None
+        )
+        incoming_digest = validated.digest if validated is not None else None
+
+        run_row = fetch_run_row(self.session, customer_id, run_id)
+        if run_row is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        events = fetch_events(self.session, customer_id, run_id)
+        advance_key = self._advance_key(
+            run_id=run_id,
+            expected_revision=request.expectedRevisionId,
+            idempotency_key=request.idempotencyKey,
+            incoming_digest=incoming_digest,
+        )
+
+        prior = [
+            event
+            for event in events
+            if isinstance(event.get("payload"), Mapping)
+            and event["payload"].get("advanceKey") == advance_key
+        ]
+        if prior:
+            for event in prior:
+                recorded = _prior_artifact_digest(event)
+                if recorded is not None and recorded != incoming_digest:
+                    raise HarnessAdvanceBlocked(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        customer_id=customer_id,
+                        run_id=run_id,
+                    )
+            if incoming_digest is not None and not any(
+                _prior_artifact_digest(event) == incoming_digest for event in prior
+            ):
+                raise HarnessAdvanceBlocked(
+                    "IDEMPOTENCY_KEY_REUSED",
+                    customer_id=customer_id,
+                    run_id=run_id,
+                )
+            return self._replay(
+                customer_id=customer_id,
+                run_id=run_id,
+                prior=prior,
+            )
+
+        current_stage = str(run_row["current_stage"])
+        status = str(run_row["status"])
+        if status in _TERMINAL_STATUSES:
+            raise HarnessAdvanceBlocked(
+                "RUN_TERMINAL", customer_id=customer_id, run_id=run_id
+            )
+        if status == "WAITING_HUMAN":
+            raise HarnessAdvanceBlocked(
+                "RUN_AWAITING_HUMAN", customer_id=customer_id, run_id=run_id
+            )
+        if status != "RUNNING":
+            raise HarnessAdvanceBlocked(
+                "RUN_STATE_INVALID", customer_id=customer_id, run_id=run_id
+            )
+
+        if kill_switch_active(self.env):
+            return self._fail_run(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                event_type="KILLED",
+                reason="KILL_SWITCH",
+                audit_action="HARNESS_RUN_KILLED",
+                advance_key=advance_key,
+                requested_digest=incoming_digest,
+            )
+
+        if str(run_row["revision_id"]) != str(request.expectedRevisionId):
+            raise HarnessAdvanceBlocked(
+                "STALE_RUN_REVISION", customer_id=customer_id, run_id=run_id
+            )
+
+        budget = BudgetSpec.model_validate(run_row["budget"])
+        spent = compute_budget_spent(run_row, events)
+        if spent.maxStages >= budget.maxStages:
+            return self._fail_run(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                run_row=run_row,
+                event_type="STAGE_FAILED",
+                reason="budget_stopped",
+                audit_action="HARNESS_RUN_BUDGET_STOPPED",
+                advance_key=advance_key,
+                requested_digest=incoming_digest,
+            )
+
+        if current_stage != "S0":
+            raise HarnessAdvanceBlocked(
+                "STAGE_NOT_IMPLEMENTED", customer_id=customer_id, run_id=run_id
+            )
+
+        return self._advance_s0(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            validated=validated,
+            advance_key=advance_key,
+        )
+
+    def _advance_key(
+        self,
+        *,
+        run_id: uuid.UUID,
+        expected_revision: uuid.UUID,
+        idempotency_key: str | None,
+        incoming_digest: str | None,
+    ) -> str:
+        if idempotency_key is not None:
+            material = f"explicit|{idempotency_key}"
+        else:
+            material = (
+                f"derived|{run_id}|{expected_revision}|{incoming_digest or 'none'}"
+            )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    def _replay(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        prior: list[dict[str, Any]],
+    ) -> AdvanceOut:
+        run_row = fetch_run_row(self.session, customer_id, run_id)
+        if run_row is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        events = fetch_events(self.session, customer_id, run_id)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        gates = fetch_gate_results(self.session, customer_id, run_id)
+        gate_event = next(
+            (event for event in prior if event.get("event_type") == "GATE_RESULT"), None
+        )
+        artifact_event = next(
+            (event for event in prior if event.get("event_type") == "ARTIFACT_APPENDED"),
+            None,
+        )
+        artifact_id = None
+        if artifact_event is not None:
+            artifact_id = (artifact_event.get("payload") or {}).get("artifactId")
+        if artifact_id is None and gate_event is not None:
+            artifact_id = (gate_event.get("payload") or {}).get("artifactId")
+        gate_result_id = (
+            (gate_event.get("payload") or {}).get("gateResultId")
+            if gate_event is not None
+            else None
+        )
+        artifact_row = _find_artifact(artifacts, artifact_id)
+        gate_row = _find_gate(gates, gate_result_id)
+        return AdvanceOut(
+            run=run_view_from(run_row, events),
+            replayed=True,
+            artifact=artifact_view(artifact_row) if artifact_row is not None else None,
+            gateResult=gate_result_view(gate_row) if gate_row is not None else None,
+        )
+
+    def _fail_run(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        event_type: str,
+        reason: str,
+        audit_action: str,
+        advance_key: str,
+        requested_digest: str | None,
+    ) -> AdvanceOut:
+        current_stage = str(run_row["current_stage"])
+        payload: dict[str, Any] = {
+            "reasonCode": reason,
+            "advanceKey": advance_key,
+        }
+        if requested_digest is not None:
+            payload["requestedArtifactDigest"] = requested_digest
+        _append_event(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            stage=current_stage,
+            event_type=event_type,
+            payload=payload,
+        )
+        _insert_audit(
+            self.session,
+            actor_id=identity.user_id,
+            action=audit_action,
+            customer_id=customer_id,
+            run_id=run_id,
+            payload={"reason": reason, "status": "FAILED"},
+        )
+        self._cas(
+            customer_id=customer_id,
+            run_id=run_id,
+            expected_revision=uuid.UUID(str(run_row["revision_id"])),
+            status="FAILED",
+            stage=current_stage,
+        )
+        updated = fetch_run_row(self.session, customer_id, run_id)
+        if updated is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        events = fetch_events(self.session, customer_id, run_id)
+        return AdvanceOut(run=run_view_from(updated, events), replayed=False)
+
+    def _cas(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        expected_revision: uuid.UUID,
+        status: str,
+        stage: str,
+    ) -> uuid.UUID:
+        try:
+            with self.session.begin_nested():
+                returned = self.session.execute(
+                    text(
+                        "SELECT harness.cas_run_state("
+                        ":customer, :run, :expected, :status, :stage)"
+                    ),
+                    {
+                        "customer": customer_id,
+                        "run": run_id,
+                        "expected": expected_revision,
+                        "status": status,
+                        "stage": stage,
+                    },
+                ).scalar_one()
+        except DBAPIError as exc:
+            state = sqlstate(exc)
+            if state == "40001":
+                raise HarnessAdvanceBlocked(
+                    "STALE_RUN_REVISION",
+                    customer_id=customer_id,
+                    run_id=run_id,
+                ) from exc
+            if state == "42501":
+                raise HarnessTenantDenied(customer_id) from exc
+            raise HarnessAdvanceBlocked(
+                "INVALID_TRANSITION",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=f"run state transition rejected ({state})",
+            ) from exc
+        return uuid.UUID(str(returned))
+
+    def _advance_s0(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        validated: ValidatedArtifact | None,
+        advance_key: str,
+    ) -> AdvanceOut:
+        store = ArtifactStore(self.session)
+        events = fetch_events(self.session, customer_id, run_id)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        if validated is not None:
+            artifact_id, _ = store.append(
+                customer_id=customer_id,
+                run_id=run_id,
+                artifact=validated,
+                created_by=identity.user_id,
+            )
+            already_logged = any(
+                event.get("event_type") == "ARTIFACT_APPENDED"
+                and isinstance(event.get("payload"), Mapping)
+                and str((event["payload"] or {}).get("artifactId")) == str(artifact_id)
+                for event in events
+            )
+            if not already_logged:
+                _append_event(
+                    self.session,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    stage="S0",
+                    event_type="ARTIFACT_APPENDED",
+                    artifact_id=artifact_id,
+                    payload={
+                        "artifactId": str(artifact_id),
+                        "digest": validated.digest,
+                        "artifactType": validated.artifact_type,
+                        "stage": validated.stage,
+                        "advanceKey": advance_key,
+                    },
+                )
+            artifacts = fetch_artifacts(self.session, customer_id, run_id)
+            artifact_row = _find_artifact(artifacts, artifact_id)
+        else:
+            candidates = [
+                row
+                for row in artifacts
+                if row.get("artifact_type") == "RUN_CONTEXT"
+                and row.get("stage") == "S0"
+                and row.get("status") == "PROPOSED"
+            ]
+            if not candidates:
+                raise HarnessAdvanceBlocked(
+                    "STAGE_ARTIFACT_MISSING", customer_id=customer_id, run_id=run_id
+                )
+            artifact_row = candidates[-1]
+            artifact_id = _as_uuid(artifact_row["id"])
+
+        if artifact_row is None:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        try:
+            gate_eval = evaluate_g0(run_row, artifact_row)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=str(exc.detail) if exc.detail else None,
+            ) from exc
+
+        assert_safe_value(gate_eval.details)
+        try:
+            with self.session.begin_nested():
+                returned_gate = self.session.execute(
+                    text(
+                        "SELECT harness.append_gate_result("
+                        ":id, :customer, :run, :artifact, 'G0', :outcome, "
+                        ":reason, CAST(:details AS jsonb), NULL)"
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "customer": customer_id,
+                        "run": run_id,
+                        "artifact": artifact_id,
+                        "outcome": gate_eval.outcome,
+                        "reason": gate_eval.reason_code,
+                        "details": _json(gate_eval.details),
+                    },
+                ).scalar_one()
+        except DBAPIError as exc:
+            raise HarnessAdvanceBlocked(
+                "GATE_RECORD_REJECTED",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=f"gate result rejected ({sqlstate(exc)})",
+            ) from exc
+        gate_result_id = uuid.UUID(str(returned_gate))
+
+        _append_event(
+            self.session,
+            customer_id=customer_id,
+            run_id=run_id,
+            stage="S0",
+            event_type="GATE_RESULT",
+            artifact_id=artifact_id,
+            payload={
+                "gate": gate_eval.gate,
+                "outcome": gate_eval.outcome,
+                "reasonCode": gate_eval.reason_code,
+                "artifactId": str(artifact_id),
+                "artifactDigest": str(artifact_row["digest"]),
+                "gateResultId": str(gate_result_id),
+                "advanceKey": advance_key,
+            },
+        )
+
+        current = RunState(
+            status=str(run_row["status"]), current_stage=str(run_row["current_stage"])
+        )
+        try:
+            transition = StageRegistry.next(
+                current, GateResult(gate=gate_eval.gate, outcome=gate_eval.outcome)
+            )
+        except InvalidTransition as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_TRANSITION",
+                customer_id=customer_id,
+                run_id=run_id,
+                detail=str(exc),
+            ) from exc
+
+        if transition.status in _TERMINAL_STATUSES:
+            _append_event(
+                self.session,
+                customer_id=customer_id,
+                run_id=run_id,
+                stage="S0",
+                event_type="RUN_FINISHED",
+                payload={
+                    "status": transition.status,
+                    "stage": transition.current_stage,
+                    "reasonCode": gate_eval.reason_code,
+                    "advanceKey": advance_key,
+                },
+            )
+        self._cas(
+            customer_id=customer_id,
+            run_id=run_id,
+            expected_revision=uuid.UUID(str(run_row["revision_id"])),
+            status=transition.status,
+            stage=transition.current_stage,
+        )
+
+        updated = fetch_run_row(self.session, customer_id, run_id)
+        if updated is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        fresh_events = fetch_events(self.session, customer_id, run_id)
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        fresh_gates = fetch_gate_results(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        gate_row = _find_gate(fresh_gates, gate_result_id)
+        return AdvanceOut(
+            run=run_view_from(updated, fresh_events),
+            replayed=False,
+            artifact=artifact_view(artifact_row) if artifact_row is not None else None,
+            gateResult=gate_result_view(gate_row) if gate_row is not None else None,
+        )
+
+
+def _as_uuid(value: object) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
+__all__ = ["Orchestrator"]

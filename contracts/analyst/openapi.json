@@ -183,6 +183,147 @@
         "title": "AdmiraltyRatingOut",
         "type": "object"
       },
+      "AdvanceArtifact": {
+        "additionalProperties": false,
+        "properties": {
+          "artifactType": {
+            "enum": [
+              "RUN_CONTEXT",
+              "INTEL_BRIEF",
+              "HYPOTHESIS_PROPOSAL",
+              "HUNT_PLAN",
+              "QUERY_DRAFT",
+              "HUNT_HYPOTHESIS_CARD_VIEW",
+              "HUNT_OUTCOME",
+              "HUNT_REPORT_DRAFT",
+              "MEMORY_CANDIDATE"
+            ],
+            "title": "Artifacttype",
+            "type": "string"
+          },
+          "body": {
+            "additionalProperties": true,
+            "title": "Body",
+            "type": "object"
+          },
+          "parentArtifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentartifactid"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "S0",
+              "S1",
+              "S2",
+              "S3",
+              "S4",
+              "S4_VIEW",
+              "S6",
+              "S7"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "artifactType",
+          "body"
+        ],
+        "title": "AdvanceArtifact",
+        "type": "object"
+      },
+      "AdvanceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gateResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateResultView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          }
+        },
+        "required": [
+          "run",
+          "replayed"
+        ],
+        "title": "AdvanceOut",
+        "type": "object"
+      },
+      "AdvanceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdvanceArtifact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedRevisionId": {
+            "format": "uuid",
+            "title": "Expectedrevisionid",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotencykey"
+          }
+        },
+        "required": [
+          "expectedRevisionId"
+        ],
+        "title": "AdvanceRequest",
+        "type": "object"
+      },
       "AgentDefinitionIn": {
         "additionalProperties": false,
         "description": "A bounded definition body; provider/protocol/spend keys are refused.",
@@ -863,6 +1004,205 @@
         "title": "ApproveRequest",
         "type": "object"
       },
+      "ArtifactView": {
+        "additionalProperties": false,
+        "properties": {
+          "artifactType": {
+            "enum": [
+              "RUN_CONTEXT",
+              "INTEL_BRIEF",
+              "HYPOTHESIS_PROPOSAL",
+              "HUNT_PLAN",
+              "QUERY_DRAFT",
+              "HUNT_HYPOTHESIS_CARD_VIEW",
+              "HUNT_OUTCOME",
+              "HUNT_REPORT_DRAFT",
+              "MEMORY_CANDIDATE"
+            ],
+            "title": "Artifacttype",
+            "type": "string"
+          },
+          "body": {
+            "additionalProperties": true,
+            "title": "Body",
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "createdBy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdby"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "inventoryRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventoryrevisionid"
+          },
+          "parentArtifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentartifactid"
+          },
+          "profileRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profilerevisionid"
+          },
+          "reportDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportdigest"
+          },
+          "reportId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportid"
+          },
+          "reportRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportrevisionid"
+          },
+          "revisionId": {
+            "format": "uuid",
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "S0",
+              "S1",
+              "S2",
+              "S3",
+              "S4",
+              "S4_VIEW",
+              "S6",
+              "S7"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "ACCEPTED",
+              "REJECTED",
+              "SUPERSEDED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revisionId",
+          "customerId",
+          "runId",
+          "stage",
+          "artifactType",
+          "schemaVersion",
+          "parentArtifactId",
+          "body",
+          "digest",
+          "reportId",
+          "reportRevisionId",
+          "reportDigest",
+          "profileRevisionId",
+          "inventoryRevisionId",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ArtifactView",
+        "type": "object"
+      },
       "AssessmentReviewOut": {
         "additionalProperties": false,
         "description": "One append-only review decision; `active` is derived from the head row.",
@@ -1014,6 +1354,89 @@
           "maxDurationSeconds"
         ],
         "title": "BudgetLimits",
+        "type": "object"
+      },
+      "BudgetSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "maxCost": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Maxcost",
+            "type": "number"
+          },
+          "maxStages": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Maxstages",
+            "type": "integer"
+          },
+          "maxTokens": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Maxtokens",
+            "type": "integer"
+          },
+          "maxToolCalls": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Maxtoolcalls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "maxTokens",
+          "maxCost",
+          "maxToolCalls",
+          "maxStages"
+        ],
+        "title": "BudgetSpec",
+        "type": "object"
+      },
+      "BudgetSpent": {
+        "additionalProperties": false,
+        "properties": {
+          "maxCost": {
+            "default": 0.0,
+            "title": "Maxcost",
+            "type": "number"
+          },
+          "maxStages": {
+            "default": 0,
+            "title": "Maxstages",
+            "type": "integer"
+          },
+          "maxTokens": {
+            "default": 0,
+            "title": "Maxtokens",
+            "type": "integer"
+          },
+          "maxToolCalls": {
+            "default": 0,
+            "title": "Maxtoolcalls",
+            "type": "integer"
+          }
+        },
+        "title": "BudgetSpent",
+        "type": "object"
+      },
+      "CancelRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reasonCode": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z0-9_]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoncode"
+          }
+        },
+        "title": "CancelRunRequest",
         "type": "object"
       },
       "ChatMessageIn": {
@@ -3385,6 +3808,118 @@
           "createdAt"
         ],
         "title": "FieldSuggestionOut",
+        "type": "object"
+      },
+      "GateResultView": {
+        "additionalProperties": false,
+        "properties": {
+          "artifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifactid"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "title": "Decidedat",
+            "type": "string"
+          },
+          "decidedBy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decidedby"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "gate": {
+            "enum": [
+              "G0",
+              "G1",
+              "G2",
+              "G3",
+              "G4",
+              "G5",
+              "H1",
+              "H2",
+              "H3"
+            ],
+            "title": "Gate",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "NEEDS_CONTEXT",
+              "SKIP",
+              "GO",
+              "CONDITIONAL",
+              "NO_GO",
+              "INCONCLUSIVE",
+              "ESCALATE",
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_CHANGES"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoncode"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "runId",
+          "artifactId",
+          "gate",
+          "outcome",
+          "reasonCode",
+          "details",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "title": "GateResultView",
         "type": "object"
       },
       "GenerationOut": {
@@ -7689,6 +8224,156 @@
         "title": "RevisionProposalRequest",
         "type": "object"
       },
+      "RunCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "budgetLimits": {
+            "$ref": "#/components/schemas/BudgetSpec"
+          },
+          "triggerKind": {
+            "enum": [
+              "REPORT_REVISION",
+              "ANALYST_QUESTION",
+              "PRIOR_OUTCOME"
+            ],
+            "title": "Triggerkind",
+            "type": "string"
+          },
+          "triggerRef": {
+            "$ref": "#/components/schemas/TriggerRef"
+          }
+        },
+        "required": [
+          "triggerKind",
+          "triggerRef"
+        ],
+        "title": "RunCreateRequest",
+        "type": "object"
+      },
+      "RunEventView": {
+        "additionalProperties": false,
+        "properties": {
+          "actorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actorid"
+          },
+          "actorKind": {
+            "enum": [
+              "USER",
+              "AGENT",
+              "SYSTEM"
+            ],
+            "title": "Actorkind",
+            "type": "string"
+          },
+          "artifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifactid"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "eventType": {
+            "enum": [
+              "RUN_CREATED",
+              "STAGE_STARTED",
+              "ARTIFACT_APPENDED",
+              "GATE_RESULT",
+              "TOOL_DECISION",
+              "HUMAN_DECISION",
+              "STAGE_FAILED",
+              "RUN_FINISHED",
+              "KILLED",
+              "CANCELLED"
+            ],
+            "title": "Eventtype",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurredAt": {
+            "format": "date-time",
+            "title": "Occurredat",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "S0",
+                  "S1",
+                  "S2",
+                  "S3",
+                  "S4",
+                  "S5",
+                  "S6",
+                  "S7",
+                  "H1",
+                  "H2",
+                  "H3",
+                  "POLICY",
+                  "ORCH"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "runId",
+          "seq",
+          "stage",
+          "eventType",
+          "artifactId",
+          "actorId",
+          "actorKind",
+          "payload",
+          "occurredAt"
+        ],
+        "title": "RunEventView",
+        "type": "object"
+      },
       "RunRequest": {
         "additionalProperties": false,
         "description": "A client request; `customerId`, `status` and approval keys are refused.",
@@ -7717,6 +8402,149 @@
           "expectedDefinitionVersion"
         ],
         "title": "RunRequest",
+        "type": "object"
+      },
+      "RunTimelineView": {
+        "additionalProperties": false,
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactView"
+            },
+            "title": "Artifacts",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventView"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "gateResults": {
+            "items": {
+              "$ref": "#/components/schemas/GateResultView"
+            },
+            "title": "Gateresults",
+            "type": "array"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          }
+        },
+        "required": [
+          "run",
+          "events",
+          "artifacts",
+          "gateResults"
+        ],
+        "title": "RunTimelineView",
+        "type": "object"
+      },
+      "RunView": {
+        "additionalProperties": false,
+        "properties": {
+          "budgetLimits": {
+            "$ref": "#/components/schemas/BudgetSpec"
+          },
+          "budgetSpent": {
+            "$ref": "#/components/schemas/BudgetSpent"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "currentStage": {
+            "enum": [
+              "S0",
+              "S1",
+              "S2",
+              "S3",
+              "S4",
+              "H1",
+              "S6",
+              "H2",
+              "S7",
+              "H3",
+              "DONE"
+            ],
+            "title": "Currentstage",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Idempotencykey",
+            "type": "string"
+          },
+          "requestedBy": {
+            "format": "uuid",
+            "title": "Requestedby",
+            "type": "string"
+          },
+          "revisionId": {
+            "format": "uuid",
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "RUNNING",
+              "WAITING_HUMAN",
+              "COMPLETED",
+              "CANCELLED",
+              "FAILED",
+              "NO_GO"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "triggerKind": {
+            "enum": [
+              "REPORT_REVISION",
+              "ANALYST_QUESTION",
+              "PRIOR_OUTCOME"
+            ],
+            "title": "Triggerkind",
+            "type": "string"
+          },
+          "triggerRef": {
+            "$ref": "#/components/schemas/TriggerRef"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customerId",
+          "triggerKind",
+          "triggerRef",
+          "requestedBy",
+          "status",
+          "currentStage",
+          "revisionId",
+          "idempotencyKey",
+          "budgetLimits",
+          "budgetSpent",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "RunView",
         "type": "object"
       },
       "SearchHit": {
@@ -8359,6 +9187,92 @@
           "at"
         ],
         "title": "ToolCallRecord",
+        "type": "object"
+      },
+      "TriggerRef": {
+        "additionalProperties": false,
+        "description": "Trigger pins: ids and digests only, no free text.",
+        "properties": {
+          "analystQuestionDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analystquestiondigest"
+          },
+          "priorOutcomeDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prioroutcomedigest"
+          },
+          "priorOutcomeId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prioroutcomeid"
+          },
+          "reportDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportdigest"
+          },
+          "reportId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportid"
+          },
+          "reportRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportrevisionid"
+          }
+        },
+        "title": "TriggerRef",
         "type": "object"
       },
       "UploadIn": {
@@ -15000,6 +15914,732 @@
         "tags": [
           "analyst",
           "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs": {
+      "get": {
+        "operationId": "list_runs_route_api_analyst_v1_customers__customer_id__harness_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunView"
+                  },
+                  "title": "Response List Runs Route Api Analyst V1 Customers  Customer Id  Harness Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Runs Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      },
+      "post": {
+        "operationId": "create_run_route_api_analyst_v1_customers__customer_id__harness_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Run Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Run Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/advance": {
+      "post": {
+        "operationId": "advance_run_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__advance_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdvanceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Advance Run Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_run_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelRunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cancel Run Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/timeline": {
+      "get": {
+        "operationId": "timeline_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTimelineView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Timeline Route",
+        "tags": [
+          "analyst",
+          "harness"
         ]
       }
     },

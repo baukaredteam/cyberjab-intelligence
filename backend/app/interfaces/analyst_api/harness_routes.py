@@ -1,0 +1,258 @@
+"""Thin analyst routes for the M11 harness core (H-03).
+
+The router carries customer-scoped paths without the `/api/analyst/v1` prefix
+so the shared analyst router registers them once. Policy, contracts, gates and
+audit live in `app.modules.harness`; handlers only translate HTTP.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, Query, Request, Response
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.core.auth import Identity
+from app.core.errors import ErrorEnvelope
+from app.core.logging import get_correlation_id
+from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
+from app.modules.harness.contracts import (
+    AdvanceOut,
+    AdvanceRequest,
+    CancelRunRequest,
+    HarnessAdvanceBlocked,
+    HarnessArtifactForbidden,
+    HarnessRoleDenied,
+    HarnessRunNotFound,
+    HarnessTenantDenied,
+    RunCreateRequest,
+    RunTimelineView,
+    RunView,
+)
+from app.modules.harness.orchestrator import Orchestrator
+from app.modules.harness.run_service import (
+    cancel_run,
+    create_run,
+    get_run,
+    list_runs,
+    timeline_for_run,
+)
+
+router = APIRouter(tags=["harness"])
+
+RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorEnvelope},
+    403: {"model": ErrorEnvelope},
+    404: {"model": ErrorEnvelope},
+    409: {"model": ErrorEnvelope},
+    422: {"model": ErrorEnvelope},
+    500: {"model": ErrorEnvelope},
+    503: {"model": ErrorEnvelope},
+}
+
+_DENIED = (
+    HarnessTenantDenied,
+    HarnessRunNotFound,
+    HarnessRoleDenied,
+    HarnessArtifactForbidden,
+    HarnessAdvanceBlocked,
+)
+
+
+def _record_denial(request: Request, identity: Identity, exc: Exception) -> None:
+    """Persist the denial on its own connection; the request transaction rolls back."""
+    engine = cast(Engine | None, request.app.state.denial_engine)
+    if engine is None:
+        return
+    audit_action = str(getattr(exc, "audit_action", "HARNESS_ACCESS_DENIED"))
+    reason = str(getattr(exc, "reason_code", type(exc).__name__))
+    audit_customer_id = cast(uuid.UUID | None, getattr(exc, "audit_customer_id", None))
+    attempted_customer_id = cast(
+        uuid.UUID | None, getattr(exc, "attempted_customer_id", None)
+    )
+    run_id = cast(uuid.UUID | None, getattr(exc, "run_id", None))
+    object_id = run_id or attempted_customer_id or audit_customer_id or identity.user_id
+    object_type = "harness_run" if run_id is not None else "harness_runs"
+    correlation = str(run_id) if run_id is not None else (get_correlation_id() or "-")
+    payload = json.dumps(
+        {
+            "reason": reason,
+            "endpoint": request.url.path,
+            "method": request.method,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    with Session(engine) as denial, denial.begin():
+        denial.execute(
+            text("SELECT set_config('app.user_id', :uid, true)"),
+            {"uid": str(identity.user_id)},
+        )
+        denial.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": ",".join(str(cid) for cid in identity.customer_ids)},
+        )
+        denial.execute(
+            text(
+                "INSERT INTO governance.audit_events "
+                "(id, actor_id, action, object_type, object_id, customer_id, "
+                "attempted_customer_id, correlation_id, payload) VALUES "
+                "(:id, :actor, :action, :object_type, :object_id, :customer_id, "
+                ":attempted, :corr, CAST(:payload AS jsonb))"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "actor": identity.user_id,
+                "action": audit_action,
+                "object_type": object_type,
+                "object_id": object_id,
+                "customer_id": audit_customer_id,
+                "attempted": attempted_customer_id,
+                "corr": correlation,
+                "payload": payload,
+            },
+        )
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs",
+    response_model=RunView,
+    status_code=201,
+    responses=RESPONSES,
+)
+def create_run_route(
+    customer_id: uuid.UUID,
+    body: RunCreateRequest,
+    response: Response,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> RunView:
+    try:
+        out = create_run(session, identity, customer_id=customer_id, request=body)
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    if not out.created:
+        response.status_code = 200
+    return out.run
+
+
+@router.get(
+    "/customers/{customer_id}/harness/runs",
+    response_model=list[RunView],
+    responses=RESPONSES,
+)
+def list_runs_route(
+    customer_id: uuid.UUID,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[RunView]:
+    try:
+        return list_runs(
+            session, identity, customer_id=customer_id, limit=limit, offset=offset
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+
+
+@router.get(
+    "/customers/{customer_id}/harness/runs/{run_id}",
+    response_model=RunView,
+    responses=RESPONSES,
+)
+def get_run_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> RunView:
+    try:
+        return get_run(session, identity, customer_id=customer_id, run_id=run_id)
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs/{run_id}/cancel",
+    response_model=RunView,
+    responses=RESPONSES,
+)
+def cancel_run_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+    body: CancelRunRequest | None = None,
+) -> RunView:
+    reason_code = body.reasonCode if body is not None else None
+    try:
+        out = cancel_run(
+            session,
+            identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            reason_code=reason_code,
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs/{run_id}/advance",
+    response_model=AdvanceOut,
+    responses=RESPONSES,
+)
+def advance_run_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: AdvanceRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> AdvanceOut:
+    try:
+        out = Orchestrator(session).advance(
+            identity, customer_id=customer_id, run_id=run_id, request=body
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    return out
+
+
+@router.get(
+    "/customers/{customer_id}/harness/runs/{run_id}/timeline",
+    response_model=RunTimelineView,
+    responses=RESPONSES,
+)
+def timeline_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> RunTimelineView:
+    try:
+        return timeline_for_run(
+            session, identity, customer_id=customer_id, run_id=run_id
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise

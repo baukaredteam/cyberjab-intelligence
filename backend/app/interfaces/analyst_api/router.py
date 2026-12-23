@@ -19,6 +19,7 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
+from app.interfaces.analyst_api.harness_routes import router as harness_router
 from app.interfaces.analyst_api.hunt_generation_routes import (
     router as hunt_generation_router,
 )
@@ -74,6 +75,9 @@ router.include_router(cloud_router)
 # route table registers them here without applying this router's prefix twice.
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
+# M11 H-03: harness run/advance/timeline routes are additive under the same
+# `/api/analyst/v1` prefix; existing paths and schemas are untouched.
+router.include_router(harness_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50
