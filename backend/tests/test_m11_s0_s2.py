@@ -74,7 +74,11 @@ from app.modules.harness.stages.hypothesis import (
     build_hypothesis_batch,
 )
 from app.modules.harness.stages.intel import build_intel_brief
-from app.modules.hunting.contracts import HuntEvidenceQuote, HuntHypothesisCard
+from app.modules.hunting.contracts import (
+    HuntAdmiralty,
+    HuntEvidenceQuote,
+    HuntHypothesisCard,
+)
 from app.modules.hunting.evidence_verifier import verify_quote
 from app.modules.hunting.few_shot import FewShotExample, InMemoryFewShotFeedback
 from app.modules.hunting.hunt_card_generator import HuntReportRevision
@@ -673,6 +677,62 @@ def test_g2_rejects_admiralty_above_weakest_and_foreign_log_source() -> None:
     source = _proposal(logSourceType="linux_auditd")
     result = _g2(_artifact("HYPOTHESIS_PROPOSAL", "S2", _batch(source)))
     assert (result.outcome, result.reason_code) == ("FAIL", "INVALID_LOG_SOURCE")
+
+
+def test_g2_rejects_proposal_outside_pinned_report_and_brief() -> None:
+    foreign_report = _proposal(reportId=str(uuid.uuid4()))
+    result = _g2(
+        _artifact("HYPOTHESIS_PROPOSAL", "S2", _batch(foreign_report)),
+        report_id=REPORT_ID,
+        allowed_techniques=(TECHNIQUE, TECHNIQUE_SECOND),
+    )
+    assert (result.outcome, result.reason_code) == ("FAIL", "REPORT_PIN_MISMATCH")
+
+    foreign_revision = _proposal(reportRevisionId=str(uuid.uuid4()))
+    result = _g2(
+        _artifact("HYPOTHESIS_PROPOSAL", "S2", _batch(foreign_revision)),
+        report_id=REPORT_ID,
+        allowed_techniques=(TECHNIQUE, TECHNIQUE_SECOND),
+    )
+    assert (result.outcome, result.reason_code) == ("FAIL", "REPORT_PIN_MISMATCH")
+
+    outside_brief = _proposal(techniqueId=TECHNIQUE_EXTRA)
+    result = _g2(
+        _artifact("HYPOTHESIS_PROPOSAL", "S2", _batch(outside_brief)),
+        report_id=REPORT_ID,
+        allowed_techniques=(TECHNIQUE, TECHNIQUE_SECOND),
+    )
+    assert (result.outcome, result.reason_code) == ("FAIL", "TECHNIQUE_NOT_IN_BRIEF")
+
+
+def test_g1_rejects_admiralty_above_accepted_weakest() -> None:
+    report = _report()
+    brief = build_intel_brief(_context(), report)
+    forged = brief.model_copy(
+        update={
+            "admiraltyProposal": HuntAdmiralty(
+                sourceReliability="A",
+                informationCredibility="1",
+                confidence="HIGH",
+            )
+        }
+    )
+    result = evaluate_g1(
+        _run(),
+        _artifact("INTEL_BRIEF", "S1", forged),
+        report_text=report.body,
+        report_revision_id=report.report_revision_id,
+        report_digest=report.report_digest,
+        accepted_admiralty=HuntAdmiralty(
+            sourceReliability="D",
+            informationCredibility="4",
+            confidence="LOW",
+        ),
+    )
+    assert (result.outcome, result.reason_code) == (
+        "FAIL",
+        "ADMIRALTY_CONFIDENCE_EXCEEDS_WEAKEST",
+    )
 
 
 def test_self_review_guard_is_forbidden() -> None:
@@ -1628,7 +1688,7 @@ def test_db_s0_s1_s2_vertical_slice_collects_artifacts_gates_and_composes_card(
 
 
 @db
-def test_db_cross_run_duplicate_hypothesis_is_rejected(
+def test_db_cross_run_duplicate_hypothesis_is_deduplicated(
     seeded: tuple[Engine, Engine],
 ) -> None:
     _migrator, _ = seeded
@@ -1682,12 +1742,18 @@ def test_db_cross_run_duplicate_hypothesis_is_rejected(
         body = second.json()
         assert (body["gateResult"]["outcome"], body["gateResult"]["reasonCode"]) == (
             "FAIL",
-            "DUPLICATE_HYPOTHESIS",
+            "EMPTY_HYPOTHESES",
         )
         assert (body["run"]["status"], body["run"]["currentStage"]) == (
             "RUNNING",
             "S2",
         )
+        artifacts = _timeline(client, analyst, run2["id"])["artifacts"]
+        proposal_artifacts = [
+            a for a in artifacts if a["artifactType"] == "HYPOTHESIS_PROPOSAL"
+        ]
+        assert proposal_artifacts
+        assert proposal_artifacts[0]["body"]["proposals"] == []
 
 
 @db
@@ -2147,3 +2213,311 @@ def test_db_five_mixed_advance_and_authorize_rounds_never_deadlock(
     assert advisory == 0
     assert (persisted["status"], persisted["current_stage"]) == ("RUNNING", "S3")
     assert event_count >= 10
+
+
+def _pinned_question_body(
+    run: Mapping[str, Any], question_digest: str
+) -> dict[str, Any]:
+    ref_values = {"analystQuestionDigest": question_digest}
+    ref = TriggerRef.model_validate(ref_values)
+    return {
+        "schemaVersion": 1,
+        "customerId": str(CUSTOMER_A),
+        "runId": str(run["id"]),
+        "trigger": {
+            "kind": "ANALYST_QUESTION",
+            "ref": ref_values,
+            "triggerDigest": trigger_digest(ref),
+        },
+        "reportId": str(REPORT_A),
+        "reportRevisionId": str(REVISION_A),
+        "reportDigest": DIGEST_A,
+        "profileRevisionId": str(PROFILE_A),
+        "profileDigest": PROFILE_DIGEST_A,
+        "inventoryRevisionId": str(INVENTORY_A),
+        "inventoryDigest": INVENTORY_DIGEST_A,
+        "relevance": {
+            "outcome": "MATCH",
+            "ruleVersion": "relevance-v1",
+            "factors": list(_FACTORS_BY_OUTCOME["MATCH"]),
+        },
+        "scope": {"assets": ["asset-a"], "segments": ["segment-a"], "exclusions": []},
+        "budget": dict(run["budgetLimits"]),
+        "stageSetVersion": STAGE_SET_VERSION,
+    }
+
+
+@db
+def test_db_policy_stop_at_stage_entry_fails_run_cleanly_over_http(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    cases = (
+        (
+            {"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 0, "maxStages": 12},
+            "S1",
+            0,
+        ),
+        (
+            {"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 2, "maxStages": 12},
+            "S2",
+            1,
+        ),
+        (
+            {"maxTokens": 0, "maxCost": 1, "maxToolCalls": 12, "maxStages": 12},
+            "S2",
+            2,
+        ),
+        (
+            {"maxTokens": 2000, "maxCost": 1, "maxToolCalls": 1, "maxStages": 12},
+            "S1",
+            3,
+        ),
+    )
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        for budget, stop_stage, index in cases:
+            question_digest = f"{index + 5:x}" * 64
+            created = _create(
+                client,
+                analyst,
+                trigger_kind="ANALYST_QUESTION",
+                trigger_ref={"analystQuestionDigest": question_digest},
+                budget=budget,
+            )
+            assert created.status_code == 201, created.text
+            run = created.json()
+            s0 = _advance(
+                client,
+                analyst,
+                run,
+                body=_pinned_question_body(run, question_digest),
+                key=f"budget-{index}-s0",
+            )
+            assert s0.status_code == 200, s0.text
+            run = s0.json()["run"]
+            assert (run["status"], run["currentStage"]) == ("RUNNING", "S1")
+
+            if stop_stage == "S2":
+                s1 = _advance(client, analyst, run, key=f"budget-{index}-s1")
+                assert s1.status_code == 200, s1.text
+                run = s1.json()["run"]
+                assert (run["status"], run["currentStage"]) == ("RUNNING", "S2")
+
+            stopped = _advance(
+                client, analyst, run, key=f"budget-{index}-{stop_stage.lower()}"
+            )
+            assert stopped.status_code == 200, stopped.text
+            stopped_run = stopped.json()["run"]
+            assert stopped_run["status"] == "FAILED"
+            assert stopped_run["currentStage"] == stop_stage
+            timeline = _timeline(client, analyst, run["id"])
+            stage_failed = [
+                event
+                for event in timeline["events"]
+                if event["eventType"] == "STAGE_FAILED"
+                and event["payload"].get("reasonCode") == "budget_stopped"
+            ]
+            assert stage_failed, timeline["events"]
+            if index == 3:
+                tool_stops = [
+                    event
+                    for event in timeline["events"]
+                    if event["eventType"] == "TOOL_DECISION"
+                    and event["payload"].get("verdict") == "STOP"
+                ]
+                assert tool_stops, timeline["events"]
+            audits = _audits(
+                migrator, run_id=run["id"], action="HARNESS_RUN_BUDGET_STOPPED"
+            )
+            assert audits and audits[-1]["payload"]["reason"] == "budget_stopped"
+            again = _advance(
+                client, analyst, stopped_run, key=f"budget-{index}-again"
+            )
+            assert again.status_code == 409, again.text
+
+
+@db
+def test_db_parallel_s2_on_two_runs_dedups_with_report_lock_and_no_deadlock(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = seeded
+    identity = _analyst_identity()
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        first = _create(client, analyst).json()
+        first = _advance(
+            client, analyst, first, body=_context_body(first), key="par-r1-s0"
+        ).json()["run"]
+        first = _advance(client, analyst, first, key="par-r1-s1").json()["run"]
+
+        question_digest = "e7" * 32
+        second = _create(
+            client,
+            analyst,
+            trigger_kind="ANALYST_QUESTION",
+            trigger_ref={"analystQuestionDigest": question_digest},
+            budget={
+                "maxTokens": 2000,
+                "maxCost": 1,
+                "maxToolCalls": 40,
+                "maxStages": 12,
+            },
+        ).json()
+        second = _advance(
+            client,
+            analyst,
+            second,
+            body=_pinned_question_body(second, question_digest),
+            key="par-r2-s0",
+        ).json()["run"]
+        second = _advance(client, analyst, second, key="par-r2-s1").json()["run"]
+
+    run_ids = (uuid.UUID(first["id"]), uuid.UUID(second["id"]))
+    revisions: dict[uuid.UUID, uuid.UUID] = {}
+    for run_id in run_ids:
+        with Session(runtime) as session:
+            view = get_run(
+                session, identity, customer_id=CUSTOMER_A, run_id=run_id
+            )
+            revisions[run_id] = view.revisionId
+
+    barrier = threading.Barrier(2)
+    results: list[tuple[uuid.UUID, str, str, str, str]] = []
+    errors: list[str] = []
+    guard = threading.Lock()
+
+    def run_s2(run_id: uuid.UUID) -> None:
+        try:
+            with Session(runtime) as session, session.begin():
+                apply_identity_scope(session, identity)
+                barrier.wait(timeout=15)
+                out = Orchestrator(session).advance(
+                    identity,
+                    customer_id=CUSTOMER_A,
+                    run_id=run_id,
+                    request=AdvanceRequest(
+                        expectedRevisionId=revisions[run_id],
+                        idempotencyKey=f"parallel-s2-{run_id}",
+                    ),
+                )
+                gate = out.gateResult
+                with guard:
+                    results.append(
+                        (
+                            run_id,
+                            out.run.status,
+                            out.run.currentStage,
+                            gate.outcome if gate is not None else "NONE",
+                            gate.reasonCode if gate is not None and gate.reasonCode else "",
+                        )
+                    )
+        except Exception as exc:  # pragma: no cover - failure path
+            with guard:
+                errors.append(f"{type(exc).__name__}:{exc}")
+
+    threads = [threading.Thread(target=run_s2, args=(run_id,), daemon=True) for run_id in run_ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads), "deadlock in parallel S2"
+    assert errors == [], errors
+    assert len(results) == 2
+    passed = [row for row in results if row[3] == "PASS"]
+    failed = [row for row in results if row[3] == "FAIL"]
+    assert len(passed) == 1, results
+    assert passed[0][1:3] == ("RUNNING", "S3")
+    assert len(failed) == 1, results
+    assert failed[0][1:3] == ("RUNNING", "S2")
+    assert failed[0][4] in {"EMPTY_HYPOTHESES", "DUPLICATE_HYPOTHESIS"}
+
+    with migrator.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT run_id, body FROM harness.artifacts "
+                "WHERE customer_id = :c AND artifact_type = 'HYPOTHESIS_PROPOSAL'"
+            ),
+            {"c": CUSTOMER_A},
+        ).mappings().all()
+        proposal_keys: list[tuple[str, str]] = []
+        for row in rows:
+            for proposal in row["body"].get("proposals", []):
+                proposal_keys.append(
+                    (proposal["techniqueId"], proposal["contentDigest"])
+                )
+        g2_passes = connection.execute(
+            text(
+                "SELECT count(*) FROM harness.gate_results "
+                "WHERE customer_id = :c AND gate = 'G2' AND outcome = 'PASS'"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one()
+        advisory = connection.execute(
+            text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+        ).scalar_one()
+    assert proposal_keys, rows
+    assert len(proposal_keys) == len(set(proposal_keys)), proposal_keys
+    assert g2_passes == 1
+    assert advisory == 0
+
+    loser = failed[0][0]
+    with Session(runtime) as session:
+        view = get_run(session, identity, customer_id=CUSTOMER_A, run_id=loser)
+        revision = view.revisionId
+    for round_no in (2, 3):
+        try:
+            with Session(runtime) as session, session.begin():
+                apply_identity_scope(session, identity)
+                out = Orchestrator(session).advance(
+                    identity,
+                    customer_id=CUSTOMER_A,
+                    run_id=loser,
+                    request=AdvanceRequest(
+                        expectedRevisionId=revision,
+                        idempotencyKey=f"parallel-s2-repair-{round_no}",
+                    ),
+                )
+                revision = out.run.revisionId
+                gate_outcome = (
+                    out.gateResult.outcome if out.gateResult is not None else None
+                )
+                info = (out.run.status, out.run.currentStage, gate_outcome)
+        except HarnessAdvanceBlocked as exc:
+            with Session(runtime) as session:
+                current = get_run(
+                    session, identity, customer_id=CUSTOMER_A, run_id=loser
+                )
+            raise AssertionError(
+                (
+                    round_no,
+                    exc.reason_code,
+                    current.status,
+                    current.currentStage,
+                    revision,
+                    current.revisionId,
+                )
+            ) from exc
+        assert info[0] in ("RUNNING", "NO_GO")
+    with Session(runtime) as session:
+        view = get_run(session, identity, customer_id=CUSTOMER_A, run_id=loser)
+    assert (view.status, view.currentStage) == ("NO_GO", "DONE")
+
+
+@db
+def test_db_replay_s0_without_artifact_is_rejected(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    _migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        run = _create(client, analyst).json()
+        first = _advance(client, analyst, run, body=_context_body(run), key="replay-s0")
+        assert first.status_code == 200, first.text
+        replay = _advance(client, analyst, run, body=None, key="replay-s0")
+        assert replay.status_code == 409, replay.text
+        replayed = _advance(
+            client, analyst, run, body=_context_body(run), key="replay-s0"
+        )
+        assert replayed.status_code == 200, replayed.text
+        assert replayed.json()["replayed"] is True

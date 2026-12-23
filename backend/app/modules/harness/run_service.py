@@ -113,6 +113,21 @@ def acquire_run_advisory_lock(
     )
 
 
+def report_dedup_lock_key(customer_id: uuid.UUID, report_id: uuid.UUID) -> str:
+    """Dedup lock shared by all runs of one customer and report."""
+    return f"harness.dedup:{customer_id}:{report_id}"
+
+
+def acquire_report_dedup_lock(
+    session: Session, *, customer_id: uuid.UUID, report_id: uuid.UUID
+) -> None:
+    """Third lock in the order: run advisory -> run row -> report advisory."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": report_dedup_lock_key(customer_id, report_id)},
+    )
+
+
 def _json(payload: Mapping[str, Any]) -> str:
     return json.dumps(dict(payload), sort_keys=True, separators=(",", ":"))
 
@@ -521,6 +536,7 @@ __all__ = [
     "READ_ROLES",
     "START_ROLES",
     "CreateRunOut",
+    "acquire_report_dedup_lock",
     "acquire_run_advisory_lock",
     "artifact_view",
     "cancel_run",
@@ -536,6 +552,7 @@ __all__ = [
     "gate_result_view",
     "get_run",
     "list_runs",
+    "report_dedup_lock_key",
     "require_role",
     "require_tenant",
     "run_lock_key",

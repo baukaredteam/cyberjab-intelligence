@@ -42,6 +42,7 @@ from app.modules.harness.contracts import (
     HarnessArtifactForbidden,
     HarnessRunNotFound,
     HarnessTenantDenied,
+    HypothesisProposalBatch,
     RunContext,
     StageArtifactInvalid,
     assert_safe_value,
@@ -69,6 +70,7 @@ from app.modules.harness.registry import (
 )
 from app.modules.harness.run_service import (
     START_ROLES,
+    acquire_report_dedup_lock,
     acquire_run_advisory_lock,
     artifact_view,
     compute_budget_spent,
@@ -301,7 +303,20 @@ class Orchestrator:
             and event["payload"].get("advanceKey") == advance_key
         ]
         if prior:
-            if incoming_digest is not None:
+            if incoming_digest is None:
+                for event in prior:
+                    payload = event.get("payload")
+                    if (
+                        isinstance(payload, Mapping)
+                        and payload.get("artifactType") == "RUN_CONTEXT"
+                        and _prior_artifact_digest(event) is not None
+                    ):
+                        raise HarnessAdvanceBlocked(
+                            "IDEMPOTENCY_KEY_REUSED",
+                            customer_id=customer_id,
+                            run_id=run_id,
+                        )
+            else:
                 for event in prior:
                     recorded = _prior_artifact_digest(event)
                     if recorded is not None and recorded != incoming_digest:
@@ -359,9 +374,19 @@ class Orchestrator:
 
         budget = BudgetSpec.model_validate(run_row["budget"])
         spent = compute_budget_spent(run_row, events)
+        tool_exhausted = (
+            spent.maxToolCalls >= budget.maxToolCalls
+            if current_stage in ("S1", "S2")
+            else spent.maxToolCalls > budget.maxToolCalls
+        )
+        generation_exhausted = current_stage == "S2" and (
+            spent.maxTokens >= budget.maxTokens
+            or spent.maxCost >= budget.maxCost
+        )
         if (
             spent.maxStages >= budget.maxStages
-            or spent.maxToolCalls > budget.maxToolCalls
+            or tool_exhausted
+            or generation_exhausted
         ):
             return self._fail_run(
                 identity=identity,
@@ -388,23 +413,36 @@ class Orchestrator:
             raise HarnessAdvanceBlocked(
                 "UNEXPECTED_ARTIFACT", customer_id=customer_id, run_id=run_id
             )
-        if current_stage == "S1":
-            return self._advance_s1(
+        try:
+            if current_stage == "S1":
+                return self._advance_s1(
+                    identity=identity,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    run_row=run_row,
+                    events=events,
+                    advance_key=advance_key,
+                )
+            if current_stage == "S2":
+                return self._advance_s2(
+                    identity=identity,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    run_row=run_row,
+                    events=events,
+                    advance_key=advance_key,
+                )
+        except StageBudgetStopped:
+            return self._fail_run(
                 identity=identity,
                 customer_id=customer_id,
                 run_id=run_id,
                 run_row=run_row,
-                events=events,
+                event_type="STAGE_FAILED",
+                reason="budget_stopped",
+                audit_action="HARNESS_RUN_BUDGET_STOPPED",
                 advance_key=advance_key,
-            )
-        if current_stage == "S2":
-            return self._advance_s2(
-                identity=identity,
-                customer_id=customer_id,
-                run_id=run_id,
-                run_row=run_row,
-                events=events,
-                advance_key=advance_key,
+                requested_digest=incoming_digest,
             )
         raise HarnessAdvanceBlocked(
             "STAGE_NOT_IMPLEMENTED", customer_id=customer_id, run_id=run_id
@@ -999,12 +1037,23 @@ class Orchestrator:
         )
 
     def _existing_hypothesis_keys(
-        self, *, customer_id: uuid.UUID, current_artifact_id: uuid.UUID
+        self,
+        *,
+        customer_id: uuid.UUID,
+        report_id: uuid.UUID,
+        exclude_run_id: uuid.UUID | None = None,
     ) -> tuple[tuple[str, str, str, str], ...]:
-        """Dedup keys of earlier proposals for this customer, across runs."""
+        """Dedup keys of earlier proposals for this customer and report.
+
+        Only runs that already passed S1 can carry an S2 artifact, so earlier
+        stages are skipped; the full indexed dedup table belongs to the H-07
+        migration, not to frozen 0045.
+        """
         rows = (
             self.session.execute(
-                text("SELECT id FROM harness.authorized_runs(:ids)"),
+                text(
+                    "SELECT id, current_stage FROM harness.authorized_runs(:ids)"
+                ),
                 {"ids": [customer_id]},
             )
             .mappings()
@@ -1012,18 +1061,21 @@ class Orchestrator:
         )
         keys: set[tuple[str, str, str, str]] = set()
         for row in rows:
-            for artifact in fetch_artifacts(
-                self.session, customer_id, _as_uuid(row["id"])
-            ):
+            row_id = _as_uuid(row["id"])
+            if exclude_run_id is not None and row_id == exclude_run_id:
+                continue
+            if str(row["current_stage"]) in ("S0", "S1"):
+                continue
+            for artifact in fetch_artifacts(self.session, customer_id, row_id):
                 if artifact.get("artifact_type") != "HYPOTHESIS_PROPOSAL":
-                    continue
-                if str(artifact.get("id")) == str(current_artifact_id):
                     continue
                 try:
                     batch = parse_hypothesis_batch(artifact)
                 except StageArtifactInvalid:
                     continue
                 for proposal in batch.proposals:
+                    if proposal.reportId != report_id:
+                        continue
                     keys.add(
                         (
                             str(proposal.customerId),
@@ -1096,25 +1148,12 @@ class Orchestrator:
                 arguments=arguments,
             )
 
-        try:
-            brief = build_intel_brief(
-                context,
-                report,
-                admiralty_proposal=admiralty_from_codes(codes),
-                authorize=authorize_intel,
-            )
-        except StageBudgetStopped:
-            return self._fail_run(
-                identity=identity,
-                customer_id=customer_id,
-                run_id=run_id,
-                run_row=run_row,
-                event_type="STAGE_FAILED",
-                reason="budget_stopped",
-                audit_action="HARNESS_RUN_BUDGET_STOPPED",
-                advance_key=advance_key,
-                requested_digest=None,
-            )
+        brief = build_intel_brief(
+            context,
+            report,
+            admiralty_proposal=admiralty_from_codes(codes),
+            authorize=authorize_intel,
+        )
         validated = seal_stage_artifact(
             "INTEL_BRIEF",
             "S1",
@@ -1152,6 +1191,7 @@ class Orchestrator:
             report_text=report.body,
             report_revision_id=report.report_revision_id,
             report_digest=report.report_digest,
+            accepted_admiralty=admiralty_from_codes(codes),
         )
         return self._record_stage_gate(
             customer_id=customer_id,
@@ -1195,6 +1235,19 @@ class Orchestrator:
             raise HarnessAdvanceBlocked(
                 "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
             )
+        if context.reportId is None:
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
+            )
+        # Lock order: run advisory -> run row -> report dedup advisory.
+        acquire_report_dedup_lock(
+            self.session, customer_id=customer_id, report_id=context.reportId
+        )
+        existing_keys = self._existing_hypothesis_keys(
+            customer_id=customer_id,
+            report_id=context.reportId,
+            exclude_run_id=run_id,
+        )
         self._authorize(
             identity=identity,
             customer_id=customer_id,
@@ -1247,30 +1300,36 @@ class Orchestrator:
             if spent.maxTokens > budget.maxTokens or spent.maxCost > budget.maxCost:
                 raise StageBudgetStopped()
 
-        try:
-            batch, _usages = build_hypothesis_batch(
-                context,
-                report,
-                brief,
-                model=model,
-                few_shot_source=SqlFewShotFeedback(self.session),
-                metadata_registry=registry,
-                sector=sector,
-                authorize=authorize_hypothesis,
-                on_usage=on_usage,
-                admiralty_proposal=admiralty_from_codes(codes),
+        batch, _usages = build_hypothesis_batch(
+            context,
+            report,
+            brief,
+            model=model,
+            few_shot_source=SqlFewShotFeedback(self.session),
+            metadata_registry=registry,
+            sector=sector,
+            authorize=authorize_hypothesis,
+            on_usage=on_usage,
+            admiralty_proposal=admiralty_from_codes(codes),
+        )
+        existing_key_set = set(existing_keys)
+        novel_proposals = tuple(
+            proposal
+            for proposal in batch.proposals
+            if (
+                str(proposal.customerId),
+                str(proposal.reportId),
+                proposal.techniqueId,
+                proposal.contentDigest,
             )
-        except StageBudgetStopped:
-            return self._fail_run(
-                identity=identity,
-                customer_id=customer_id,
-                run_id=run_id,
-                run_row=run_row,
-                event_type="STAGE_FAILED",
-                reason="budget_stopped",
-                audit_action="HARNESS_RUN_BUDGET_STOPPED",
-                advance_key=advance_key,
-                requested_digest=None,
+            not in existing_key_set
+        )
+        if len(novel_proposals) != len(batch.proposals):
+            batch = HypothesisProposalBatch(
+                schemaVersion=batch.schemaVersion,
+                customerId=batch.customerId,
+                runId=batch.runId,
+                proposals=novel_proposals,
             )
         validated = seal_stage_artifact(
             "HYPOTHESIS_PROPOSAL",
@@ -1309,10 +1368,10 @@ class Orchestrator:
             report_text=report.body,
             report_revision_id=report.report_revision_id,
             report_digest=report.report_digest,
+            report_id=context.reportId,
+            allowed_techniques=tuple(technique.id for technique in brief.techniques),
             report_platforms=report.affected_platforms,
-            existing_keys=self._existing_hypothesis_keys(
-                customer_id=customer_id, current_artifact_id=artifact_id
-            ),
+            existing_keys=existing_keys,
         )
         return self._record_stage_gate(
             customer_id=customer_id,

@@ -215,6 +215,26 @@ def _integrity_defect(texts: Sequence[str]) -> bool:
     return any(pattern in folded for pattern in _LOCAL_CLAIM_PATTERNS)
 
 
+def _weakest_confidence_rank(admiralty: HuntAdmiralty) -> int:
+    if (
+        admiralty.sourceReliability is None
+        or admiralty.informationCredibility is None
+    ):
+        return _CONFIDENCE_RANK["LOW"]
+    weakest = weakest_admiralty(
+        admiralty.sourceReliability, admiralty.informationCredibility
+    )
+    return _CONFIDENCE_RANK[weakest.confidence]
+
+
+def _confidence_within_ceiling(
+    confidence: str, ceiling: HuntAdmiralty | None
+) -> bool:
+    if ceiling is None:
+        return True
+    return _CONFIDENCE_RANK[confidence] <= _weakest_confidence_rank(ceiling)
+
+
 def evaluate_g1(
     run: Mapping[str, Any],
     artifact: Mapping[str, Any],
@@ -222,6 +242,7 @@ def evaluate_g1(
     report_text: str,
     report_revision_id: uuid.UUID,
     report_digest: str,
+    accepted_admiralty: HuntAdmiralty | None = None,
 ) -> GateEvaluation:
     """G1 Intel quality: verbatim quotes, provenance, alternatives, integrity."""
     _check_artifact_binding(
@@ -274,6 +295,10 @@ def evaluate_g1(
         texts.append(judgment.whatWouldChangeIt)
     if _integrity_defect(texts):
         failures.append("INTEGRITY_DEFECT")
+    if not _confidence_within_ceiling(
+        brief.admiraltyProposal.confidence, accepted_admiralty
+    ):
+        failures.append("ADMIRALTY_CONFIDENCE_EXCEEDS_WEAKEST")
 
     codes = tuple(dict.fromkeys(failures))
     details: dict[str, Any] = {
@@ -294,15 +319,7 @@ def evaluate_g1(
 
 
 def _admiralty_within_weakest(admiralty: HuntAdmiralty) -> bool:
-    if (
-        admiralty.sourceReliability is None
-        or admiralty.informationCredibility is None
-    ):
-        return _CONFIDENCE_RANK[admiralty.confidence] <= _CONFIDENCE_RANK["LOW"]
-    weakest = weakest_admiralty(
-        admiralty.sourceReliability, admiralty.informationCredibility
-    )
-    return _CONFIDENCE_RANK[admiralty.confidence] <= _CONFIDENCE_RANK[weakest.confidence]
+    return _confidence_within_ceiling(admiralty.confidence, admiralty)
 
 
 def _timestamp(value: object) -> str:
@@ -327,8 +344,20 @@ def _proposal_failures(
     report_revision_id: uuid.UUID,
     report_digest: str,
     report_platforms: Sequence[str],
+    report_id: uuid.UUID | None = None,
+    allowed_techniques: Sequence[str] | None = None,
 ) -> list[str]:
     failures: list[str] = []
+    if (
+        (report_id is not None and proposal.reportId != report_id)
+        or proposal.reportRevisionId != report_revision_id
+        or proposal.reportDigest != report_digest
+    ):
+        failures.append("REPORT_PIN_MISMATCH")
+    if allowed_techniques is not None and proposal.techniqueId not in set(
+        allowed_techniques
+    ):
+        failures.append("TECHNIQUE_NOT_IN_BRIEF")
     if not proposal.evidence:
         failures.append("UNVERIFIED_EVIDENCE")
     for evidence in proposal.evidence:
@@ -375,6 +404,8 @@ def evaluate_g2(
     report_text: str,
     report_revision_id: uuid.UUID,
     report_digest: str,
+    report_id: uuid.UUID | None = None,
+    allowed_techniques: Sequence[str] | None = None,
     report_platforms: Sequence[str] = (),
     existing_keys: Sequence[tuple[str, str, str, str]] = (),
 ) -> GateEvaluation:
@@ -403,6 +434,8 @@ def evaluate_g2(
             report_revision_id=report_revision_id,
             report_digest=report_digest,
             report_platforms=report_platforms,
+            report_id=report_id,
+            allowed_techniques=allowed_techniques,
         ):
             failures.append(failure)
         key = (
@@ -446,6 +479,9 @@ def evaluate_gate(
     report_digest: str | None = None,
     report_platforms: Sequence[str] = (),
     existing_keys: Sequence[tuple[str, str, str, str]] = (),
+    report_id: uuid.UUID | None = None,
+    allowed_techniques: Sequence[str] | None = None,
+    accepted_admiralty: HuntAdmiralty | None = None,
 ) -> GateEvaluation:
     """Dispatch a quality gate; G0-G2 are implemented."""
     if gate == "G0":
@@ -472,6 +508,7 @@ def evaluate_gate(
                 report_text=report_text,
                 report_revision_id=report_revision_id,
                 report_digest=report_digest,
+                accepted_admiralty=accepted_admiralty,
             )
         return evaluate_g2(
             run,
@@ -479,6 +516,8 @@ def evaluate_gate(
             report_text=report_text,
             report_revision_id=report_revision_id,
             report_digest=report_digest,
+            report_id=report_id,
+            allowed_techniques=allowed_techniques,
             report_platforms=report_platforms,
             existing_keys=existing_keys,
         )
