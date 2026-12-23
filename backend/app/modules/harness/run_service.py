@@ -98,6 +98,36 @@ def require_role(
         raise HarnessRoleDenied(customer_id=customer_id, run_id=run_id)
 
 
+def run_lock_key(customer_id: uuid.UUID, run_id: uuid.UUID) -> str:
+    """Single lock key shared by Orchestrator.advance and PolicyGate."""
+    return f"harness.policy:{customer_id}:{run_id}"
+
+
+def acquire_run_advisory_lock(
+    session: Session, *, customer_id: uuid.UUID, run_id: uuid.UUID
+) -> None:
+    """First lock in the unified order: advisory(run) before row FOR UPDATE."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": run_lock_key(customer_id, run_id)},
+    )
+
+
+def report_dedup_lock_key(customer_id: uuid.UUID, report_id: uuid.UUID) -> str:
+    """Dedup lock shared by all runs of one customer and report."""
+    return f"harness.dedup:{customer_id}:{report_id}"
+
+
+def acquire_report_dedup_lock(
+    session: Session, *, customer_id: uuid.UUID, report_id: uuid.UUID
+) -> None:
+    """Third lock in the order: run advisory -> run row -> report advisory."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": report_dedup_lock_key(customer_id, report_id)},
+    )
+
+
 def _json(payload: Mapping[str, Any]) -> str:
     return json.dumps(dict(payload), sort_keys=True, separators=(",", ":"))
 
@@ -126,14 +156,24 @@ def fetch_run_rows(
         text(
             f"SELECT {_RUN_SELECT_PREFIXED}, "
             "coalesce(ev.counted_stages, 0) AS counted_stages, "
-            "coalesce(ev.counted_tool_calls, 0) AS counted_tool_calls "
+            "coalesce(ev.counted_tool_calls, 0) AS counted_tool_calls, "
+            "coalesce(ev.counted_tokens, 0) AS counted_tokens, "
+            "coalesce(ev.counted_cost, 0) AS counted_cost "
             "FROM harness.authorized_runs(:customer_ids) r "
             "LEFT JOIN LATERAL ("
             " SELECT "
             " count(*) FILTER (WHERE e.event_type = 'GATE_RESULT')::int "
             "   AS counted_stages, "
             " count(*) FILTER (WHERE e.event_type = 'TOOL_DECISION' "
-            "   AND e.payload->>'verdict' = 'ALLOW')::int AS counted_tool_calls "
+            "   AND e.payload->>'verdict' = 'ALLOW')::int AS counted_tool_calls, "
+            " coalesce(sum(CASE WHEN e.event_type = 'TOOL_DECISION' "
+            "   AND e.payload->>'verdict' = 'USAGE' "
+            "   THEN coalesce((e.payload->>'tokens')::bigint, 0) ELSE 0 END), 0) "
+            "   AS counted_tokens, "
+            " coalesce(sum(CASE WHEN e.event_type = 'TOOL_DECISION' "
+            "   AND e.payload->>'verdict' = 'USAGE' "
+            "   THEN coalesce((e.payload->>'costEstimate')::double precision, 0) "
+            "   ELSE 0 END), 0) AS counted_cost "
             " FROM harness.authorized_run_events(r.id, :customer_ids) e"
             ") ev ON TRUE "
             "WHERE r.customer_id = :customer_id "
@@ -189,14 +229,18 @@ def fetch_gate_results(
 
 
 def _budget_spent_with_counts(
-    row: Mapping[str, Any], counted_stages: int, counted_tool_calls: int
+    row: Mapping[str, Any],
+    counted_stages: int,
+    counted_tool_calls: int,
+    counted_tokens: int = 0,
+    counted_cost: float = 0.0,
 ) -> BudgetSpent:
     stored = row.get("budget_spent") or {}
     if not isinstance(stored, Mapping):
         stored = {}
     return BudgetSpent(
-        maxTokens=max(int(stored.get("maxTokens", 0)), 0),
-        maxCost=max(float(stored.get("maxCost", 0.0)), 0.0),
+        maxTokens=max(int(stored.get("maxTokens", 0)), counted_tokens, 0),
+        maxCost=max(float(stored.get("maxCost", 0.0)), counted_cost, 0.0),
         maxToolCalls=max(int(stored.get("maxToolCalls", 0)), counted_tool_calls),
         maxStages=max(int(stored.get("maxStages", 0)), counted_stages),
     )
@@ -205,17 +249,31 @@ def _budget_spent_with_counts(
 def compute_budget_spent(
     row: Mapping[str, Any], events: Sequence[Mapping[str, Any]]
 ) -> BudgetSpent:
-    counted_tool_calls = sum(
-        1
-        for event in events
-        if event.get("event_type") == "TOOL_DECISION"
-        and isinstance(event.get("payload"), Mapping)
-        and event["payload"].get("verdict") == "ALLOW"
-    )
+    counted_tool_calls = 0
+    counted_tokens = 0
+    counted_cost = 0.0
+    for event in events:
+        if event.get("event_type") != "TOOL_DECISION":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        verdict = payload.get("verdict")
+        if verdict == "ALLOW":
+            counted_tool_calls += 1
+        elif verdict == "USAGE":
+            raw_tokens = payload.get("tokens", 0)
+            raw_cost = payload.get("costEstimate", 0.0)
+            if isinstance(raw_tokens, int):
+                counted_tokens += max(raw_tokens, 0)
+            if isinstance(raw_cost, (int, float)):
+                counted_cost += max(float(raw_cost), 0.0)
     counted_stages = sum(
         1 for event in events if event.get("event_type") == "GATE_RESULT"
     )
-    return _budget_spent_with_counts(row, counted_stages, counted_tool_calls)
+    return _budget_spent_with_counts(
+        row, counted_stages, counted_tool_calls, counted_tokens, counted_cost
+    )
 
 
 def _run_view(
@@ -249,6 +307,8 @@ def run_view_from_list_row(row: Mapping[str, Any]) -> RunView:
             row,
             int(row.get("counted_stages", 0)),
             int(row.get("counted_tool_calls", 0)),
+            int(row.get("counted_tokens", 0)),
+            float(row.get("counted_cost", 0.0)),
         ),
     )
 
@@ -476,6 +536,8 @@ __all__ = [
     "READ_ROLES",
     "START_ROLES",
     "CreateRunOut",
+    "acquire_report_dedup_lock",
+    "acquire_run_advisory_lock",
     "artifact_view",
     "cancel_run",
     "compute_budget_spent",
@@ -490,8 +552,10 @@ __all__ = [
     "gate_result_view",
     "get_run",
     "list_runs",
+    "report_dedup_lock_key",
     "require_role",
     "require_tenant",
+    "run_lock_key",
     "run_view_from",
     "run_view_from_list_row",
     "timeline_for_run",

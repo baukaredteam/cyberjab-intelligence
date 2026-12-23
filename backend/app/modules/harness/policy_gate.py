@@ -32,7 +32,11 @@ from app.modules.harness.contracts import (
     assert_safe_value,
     sqlstate,
 )
-from app.modules.harness.run_service import compute_budget_spent, fetch_events
+from app.modules.harness.run_service import (
+    acquire_run_advisory_lock,
+    compute_budget_spent,
+    fetch_events,
+)
 
 ToolClass = Literal["READ", "GENERATE", "PROPOSE", "HUMAN_ONLY", "EXTERNAL_EXECUTE"]
 Verdict = Literal["ALLOW", "DENY", "STOP"]
@@ -429,9 +433,10 @@ class PolicyGate:
                 run_exists=False,
                 run_status=None,
             )
-        self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {"key": f"harness.policy:{request.customer_id}:{request.run_id}"},
+        acquire_run_advisory_lock(
+            self.session,
+            customer_id=request.customer_id,
+            run_id=request.run_id,
         )
         row = self.session.execute(
             text(
