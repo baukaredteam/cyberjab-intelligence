@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "description": "Structure-only Sigma/Splunk fragments and approved field inventories for M10-05. No log values, hosts, users, addresses or report text.",
+  "samples": [
+    {
+      "id": "powershell-process-creation",
+      "format": "sigma",
+      "techniqueId": "T1059.001",
+      "rule": "title: PowerShell process creation\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    CommandLine|contains: powershell\n    Image|endswith: svchost\n  filter:\n    User: SYSTEM\n  condition: selection and not filter\n",
+      "inventory": [
+        {"name": "CommandLine", "type": "keyword"},
+        {"name": "Image", "type": "keyword"},
+        {"name": "Username", "type": "keyword"}
+      ]
+    },
+    {
+      "id": "encoded-script-events",
+      "format": "sigma",
+      "techniqueId": "T1059.001",
+      "rule": "title: Encoded command line\ndetection:\n  selection:\n    CommandLine|contains:\n      - encodedcommand\n      - frombase64string\n    EventCode: 4688\n  condition: selection\n",
+      "inventory": [
+        {"name": "CommandLine", "type": "keyword"},
+        {"name": "EventID", "type": "int"}
+      ]
+    },
+    {
+      "id": "registry-run-key",
+      "format": "sigma",
+      "techniqueId": "T1547.001",
+      "rule": "title: Run key persistence\ndetection:\n  selection:\n    TargetObject|contains: currentversion\n  condition: selection\n",
+      "inventory": [
+        {"name": "RegistryKey", "type": "keyword"}
+      ]
+    },
+    {
+      "id": "splunk-process-events",
+      "format": "splunk",
+      "techniqueId": "T1059.001",
+      "rule": "index=main EventCode=4688 CommandLine=\"*powershell*\"",
+      "inventory": [
+        {"name": "EventID", "type": "int"},
+        {"name": "CommandLine", "type": "keyword"}
+      ]
+    }
+  ]
+}

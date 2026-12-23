@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import Final
 from urllib.parse import urlsplit
 
 from app.integrations.mcp_source.port import (
@@ -132,7 +134,57 @@ def validate_source_reliability(value: str) -> str:
     return value
 
 
+# Read-only Sigma/Splunk field vocabulary shared with the AQL draft transpiler.
+# Keys are compared case-insensitively; values are the canonical QRadar field
+# names checked against the approved customer inventory.
+KNOWN_SIGMA_TO_QRADAR_MAPPINGS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "CommandLine": "CommandLine",
+        "Image": "Image",
+        "ParentImage": "ParentImage",
+        "ParentCommandLine": "ParentCommandLine",
+        "ProcessId": "ProcessId",
+        "ProcessGuid": "ProcessGuid",
+        "ParentProcessId": "ParentProcessId",
+        "EventID": "EventID",
+        "EventCode": "EventID",
+        "User": "Username",
+        "Username": "Username",
+        "TargetUserName": "Username",
+        "SubjectUserName": "Username",
+        "AccountName": "Username",
+        "SourceIP": "SourceIP",
+        "src_ip": "SourceIP",
+        "DestinationIP": "DestinationIP",
+        "dest_ip": "DestinationIP",
+        "Computer": "Hostname",
+        "ComputerName": "Hostname",
+        "Hostname": "Hostname",
+        "WorkstationName": "Hostname",
+        "Domain": "Domain",
+        "AccountDomain": "Domain",
+        "DestinationPort": "DestinationPort",
+        "dest_port": "DestinationPort",
+        "SourcePort": "SourcePort",
+        "src_port": "SourcePort",
+        "Protocol": "Protocol",
+        "TargetObject": "RegistryKey",
+        "TargetObjectName": "RegistryKey",
+        "Details": "RegistryValue",
+        "QueryName": "DNSQuery",
+        "QueryType": "DNSQueryType",
+        "OriginalFileName": "OriginalFileName",
+        "CurrentDirectory": "CurrentDirectory",
+        "LogonType": "LogonType",
+        "TargetLogonId": "LogonId",
+        "SubjectLogonId": "LogonId",
+        "IntegrityLevel": "IntegrityLevel",
+    }
+)
+
+
 __all__ = [
+    "KNOWN_SIGMA_TO_QRADAR_MAPPINGS",
     "VAULT_PREFIX",
     "McpConfigError",
     "validate_auth_mode",

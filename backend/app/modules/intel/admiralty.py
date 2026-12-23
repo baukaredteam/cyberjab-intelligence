@@ -14,6 +14,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -101,6 +102,71 @@ class AdmiraltyRatingOut(BaseModel):
     decidedBy: uuid.UUID
     rationale: str
     createdAt: datetime
+
+
+ConfidenceLabel = Literal["LOW", "MODERATE", "HIGH"]
+
+_RELIABILITY_CONFIDENCE: dict[str, ConfidenceLabel] = {
+    "A": "HIGH",
+    "B": "HIGH",
+    "C": "MODERATE",
+    "D": "LOW",
+    "E": "LOW",
+    "F": "LOW",
+}
+_CREDIBILITY_CONFIDENCE: dict[str, ConfidenceLabel] = {
+    "1": "HIGH",
+    "2": "HIGH",
+    "3": "MODERATE",
+    "4": "LOW",
+    "5": "LOW",
+    "6": "LOW",
+}
+_CONFIDENCE_ORDER: dict[ConfidenceLabel, int] = {
+    "LOW": 0,
+    "MODERATE": 1,
+    "HIGH": 2,
+}
+
+
+@dataclass(frozen=True)
+class AdmiraltyWeakest:
+    """The two independent Admiralty codes and their weakest-confidence label."""
+
+    source_reliability: Reliability
+    information_credibility: Credibility
+    confidence: ConfidenceLabel
+
+
+def weakest_confidence(
+    source_reliability: Reliability, information_credibility: Credibility
+) -> ConfidenceLabel:
+    """Weakest evidence: the lower of the two independent code tiers.
+
+    ADR-009 forbids arithmetic on the codes, so no average or numeric score is
+    computed; the result is the weaker of the two discrete labels.
+    """
+    if source_reliability not in _RELIABILITY_CONFIDENCE:
+        raise ValueError("source reliability must be one of A-F")
+    if information_credibility not in _CREDIBILITY_CONFIDENCE:
+        raise ValueError("information credibility must be one of 1-6")
+    reliability_label = _RELIABILITY_CONFIDENCE[source_reliability]
+    credibility_label = _CREDIBILITY_CONFIDENCE[information_credibility]
+    return min(
+        (reliability_label, credibility_label),
+        key=lambda label: _CONFIDENCE_ORDER[label],
+    )
+
+
+def weakest_admiralty(
+    source_reliability: Reliability, information_credibility: Credibility
+) -> AdmiraltyWeakest:
+    """The validated pair plus its weakest-evidence confidence label."""
+    return AdmiraltyWeakest(
+        source_reliability=source_reliability,
+        information_credibility=information_credibility,
+        confidence=weakest_confidence(source_reliability, information_credibility),
+    )
 
 
 def deterministic_credibility(payload: Mapping[str, Any]) -> tuple[int, str]:
@@ -517,6 +583,52 @@ def list_ratings(
     ]
 
 
+def accepted_report_admiralty(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+) -> tuple[Reliability, Credibility] | None:
+    """Canonical ACCEPTED rating linked to an authorized report, else None.
+
+    Only a human ACCEPTED DECISION on this customer's feed item for the report
+    counts. Missing, proposed or rejected ratings return None so callers never
+    fabricate source reliability or information credibility.
+    """
+    require_customer_access(identity, customer_id)
+    row = (
+        session.execute(
+            text(
+                "SELECT r.source_reliability, r.credibility "
+                "FROM intel.authorized_feed_ratings("
+                ":scope_key, CAST(:ids AS uuid[])) r "
+                "JOIN intel.authorized_feed_items("
+                ":scope_key, CAST(:ids AS uuid[])) i ON i.id = r.item_id "
+                "WHERE i.report_id = CAST(:report_id AS uuid) "
+                "AND r.record_kind = 'DECISION' AND r.decision = 'ACCEPTED' "
+                "ORDER BY r.created_at DESC, r.id DESC LIMIT 1"
+            ),
+            {
+                "scope_key": scope_key(customer_id),
+                "ids": [str(customer_id)],
+                "report_id": report_id,
+            },
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    reliability = str(row["source_reliability"])
+    credibility = str(row["credibility"])
+    if reliability not in _RELIABILITY_CONFIDENCE:
+        return None
+    if credibility not in _CREDIBILITY_CONFIDENCE:
+        return None
+    return cast(Reliability, reliability), cast(Credibility, credibility)
+
+
 __all__ = [
     "ACCEPTED_ACTION",
     "DENIED_ACTION",
@@ -525,11 +637,16 @@ __all__ = [
     "AdmiraltyProposalIn",
     "AdmiraltyProposalOut",
     "AdmiraltyRatingOut",
+    "AdmiraltyWeakest",
+    "ConfidenceLabel",
     "RatingDecisionRequest",
     "SelfReviewDenied",
+    "accepted_report_admiralty",
     "decide",
     "deterministic_credibility",
     "list_ratings",
     "propose_ratings",
     "redacted_excerpt",
+    "weakest_admiralty",
+    "weakest_confidence",
 ]

@@ -920,6 +920,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Hunt Hypothesis Route */
+        post: operations["generate_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Hunt Queue */
+        get: operations["list_hunt_queue_api_analyst_v1_customers__customer_id__hunting_hypotheses_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Hunt Hypothesis */
+        get: operations["read_hunt_hypothesis_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/hypotheses/{hypothesis_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Hunt Hypothesis Route */
+        post: operations["decide_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Hunt Suggestion */
+        get: operations["get_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Hunt Suggestion */
+        post: operations["decide_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/suggestions/{suggestion_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Hunt Suggestion */
+        get: operations["preview_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Hunt Log */
+        post: operations["upload_hunt_log_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose Hunt Fields */
+        post: operations["propose_hunt_fields_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/redaction-confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Hunt Redaction */
+        post: operations["confirm_hunt_redaction_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__redaction_confirmations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyst/v1/customers/{customer_id}/hunting/log-onboarding/uploads/{upload_id}/structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Hunt Structure */
+        get: operations["get_hunt_structure_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__structure_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/hypothesis-generations": {
         parameters: {
             query?: never;
@@ -3129,6 +3316,18 @@ export interface components {
              */
             status: "DRAFT";
         };
+        /**
+         * FewShotExample
+         * @description Public feedback contract: one accepted precedent per (sector, technique).
+         */
+        FewShotExample: {
+            /** Sector */
+            sector: string;
+            /** Statement */
+            statement: string;
+            /** Techniqueid */
+            techniqueId: string;
+        };
         /** FieldCatalogEntryOut */
         FieldCatalogEntryOut: {
             /** Gap Reason */
@@ -3258,6 +3457,447 @@ export interface components {
             occurred_at: string;
             /** Revision Id */
             revision_id: string | null;
+        };
+        /**
+         * HuntAdmiralty
+         * @description Two independent Admiralty codes plus a bounded confidence label.
+         */
+        HuntAdmiralty: {
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "LOW" | "MODERATE" | "HIGH";
+            /** Informationcredibility */
+            informationCredibility: ("1" | "2" | "3" | "4" | "5" | "6") | null;
+            /** Sourcereliability */
+            sourceReliability: ("A" | "B" | "C" | "D" | "E" | "F") | null;
+        };
+        /**
+         * HuntAqlDraft
+         * @description Draft AQL query, sorted mapping rows and static-check result.
+         */
+        HuntAqlDraft: {
+            /** Mapping */
+            mapping?: components["schemas"]["HuntFieldMapping"][];
+            /** Note */
+            note: string;
+            /** Query */
+            query: string;
+            /**
+             * Staticcheck
+             * @enum {string}
+             */
+            staticCheck: "PASS" | "FAIL";
+        };
+        /**
+         * HuntDecisionRequest
+         * @description Strict human decision; only the four contract keys are accepted.
+         */
+        HuntDecisionRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /**
+             * Expectedrevisionid
+             * Format: uuid
+             */
+            expectedRevisionId: string;
+            linkedAsset?: components["schemas"]["HuntLinkedAsset"] | null;
+            /** Linkedcustomerid */
+            linkedCustomerId?: string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * HuntEvidenceQuote
+         * @description One verbatim report quote; unverified quotes are unrepresentable.
+         */
+        HuntEvidenceQuote: {
+            /** Quote */
+            quote: string;
+            /** Reportdigest */
+            reportDigest: string;
+            /**
+             * Reportrevisionid
+             * Format: uuid
+             */
+            reportRevisionId: string;
+            /**
+             * Verified
+             * @constant
+             */
+            verified: true;
+        };
+        /**
+         * HuntFieldMapping
+         * @description One Sigma-to-QRadar field mapping with its provenance.
+         */
+        HuntFieldMapping: {
+            /** Qradarfield */
+            qradarField: string;
+            /** Sigmafield */
+            sigmaField: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "DETERMINISTIC" | "LLM_PROPOSED";
+        };
+        /**
+         * HuntFieldOut
+         * @description One hunt-visible field: only the name, type, masked example and PII mark.
+         */
+        HuntFieldOut: {
+            /** Examples */
+            examples?: string[];
+            /** Name */
+            name: string;
+            /**
+             * Pii
+             * @default false
+             */
+            pii: boolean;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "ip" | "int" | "long" | "keyword" | "text" | "boolean" | "timestamp" | "enum";
+        };
+        /**
+         * HuntGenerateRequest
+         * @description Strict input for one card generation; clients cannot inject queries.
+         */
+        HuntGenerateRequest: {
+            /**
+             * Agentdefinitionid
+             * Format: uuid
+             */
+            agentDefinitionId: string;
+            /** Expectedreportdigest */
+            expectedReportDigest?: string | null;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /** Techniqueid */
+            techniqueId?: string | null;
+            /** Uploadid */
+            uploadId?: string | null;
+        };
+        /**
+         * HuntHypothesisCard
+         * @description The full review card returned for one hunt hypothesis.
+         */
+        HuntHypothesisCard: {
+            admiralty: components["schemas"]["HuntAdmiralty"];
+            aqlDraft: components["schemas"]["HuntAqlDraft"];
+            /** Contentdigest */
+            contentDigest: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Evidence */
+            evidence: components["schemas"]["HuntEvidenceQuote"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            linkedAsset?: components["schemas"]["HuntLinkedAsset"] | null;
+            /** Linkedcustomerid */
+            linkedCustomerId?: string | null;
+            /** Logsourcetype */
+            logSourceType: string;
+            /** Note */
+            note?: string | null;
+            /** Reportdigest */
+            reportDigest: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /** Statement */
+            statement: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "IN_REVIEW" | "ACCEPTED" | "REJECTED";
+            /** Techniqueid */
+            techniqueId: string;
+        };
+        /**
+         * HuntHypothesisView
+         * @description Queue/detail projection: the frozen card plus its CAS revision token.
+         *
+         *     ``HuntHypothesisCard`` itself stays unchanged (no extra keys); the UI needs
+         *     the current ``revision_id`` to echo it as ``expectedRevisionId`` on a
+         *     decision, so the published queue/detail endpoints return this superset.
+         */
+        HuntHypothesisView: {
+            admiralty: components["schemas"]["HuntAdmiralty"];
+            aqlDraft: components["schemas"]["HuntAqlDraft"];
+            /** Contentdigest */
+            contentDigest: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Evidence */
+            evidence: components["schemas"]["HuntEvidenceQuote"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            linkedAsset?: components["schemas"]["HuntLinkedAsset"] | null;
+            /** Linkedcustomerid */
+            linkedCustomerId?: string | null;
+            /** Logsourcetype */
+            logSourceType: string;
+            /** Note */
+            note?: string | null;
+            /** Reportdigest */
+            reportDigest: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /**
+             * Revisionid
+             * Format: uuid
+             */
+            revisionId: string;
+            /** Statement */
+            statement: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "IN_REVIEW" | "ACCEPTED" | "REJECTED";
+            /** Techniqueid */
+            techniqueId: string;
+        };
+        /**
+         * HuntLinkedAsset
+         * @description Inventory asset an analyst attached to an accepted hypothesis.
+         */
+        HuntLinkedAsset: {
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+        };
+        /**
+         * HuntLogStructureOut
+         * @description The only AI-visible / client-visible view of a hunt log upload.
+         */
+        HuntLogStructureOut: {
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Detectedformat */
+            detectedFormat: string;
+            /** Eventnames */
+            eventNames?: string[];
+            /** Fields */
+            fields: components["schemas"]["HuntFieldOut"][];
+            /** Logsourcetype */
+            logSourceType: string;
+            /** Product */
+            product: string;
+            /** Redactionconfirmed */
+            redactionConfirmed: boolean;
+            /** Sourcecategory */
+            sourceCategory: string;
+            /** Sourcedigest */
+            sourceDigest: string;
+            /**
+             * Status
+             * @default PROPOSED
+             * @enum {string}
+             */
+            status: "PROPOSED" | "ACCEPTED" | "REJECTED";
+            /**
+             * Threadid
+             * Format: uuid
+             */
+            threadId: string;
+            /**
+             * Uploadid
+             * Format: uuid
+             */
+            uploadId: string;
+        };
+        /**
+         * HuntLogUploadIn
+         * @description M7-B UploadIn plus the log source type the analyst selected.
+         */
+        HuntLogUploadIn: {
+            /** Contentbase64 */
+            contentBase64: string;
+            /** Contenttype */
+            contentType: string;
+            /** Filename */
+            filename: string;
+            /** Logsourcetype */
+            logSourceType: string;
+        };
+        /**
+         * HuntPreviewEntry
+         * @description One field diff: all four attributes are compared explicitly.
+         */
+        HuntPreviewEntry: {
+            /** After */
+            after: {
+                [key: string]: unknown;
+            };
+            /** Before */
+            before: {
+                [key: string]: unknown;
+            } | null;
+            /** Changes */
+            changes?: ("type" | "examples" | "aliases" | "pii")[];
+            /** Field */
+            field: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "added" | "changed" | "unchanged";
+        };
+        /**
+         * HuntReviewOut
+         * @description Decision result: updated card, audit/feedback ids and few-shot example.
+         */
+        HuntReviewOut: {
+            /**
+             * Auditid
+             * Format: uuid
+             */
+            auditId: string;
+            card: components["schemas"]["HuntHypothesisCard"];
+            /**
+             * Decidedat
+             * Format: date-time
+             */
+            decidedAt: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /**
+             * Feedbackid
+             * Format: uuid
+             */
+            feedbackId: string;
+            fewShotExample?: components["schemas"]["FewShotExample"] | null;
+            /**
+             * Hypothesisid
+             * Format: uuid
+             */
+            hypothesisId: string;
+            /**
+             * Reviewerid
+             * Format: uuid
+             */
+            reviewerId: string;
+            /**
+             * Revisionid
+             * Format: uuid
+             */
+            revisionId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ACCEPTED" | "REJECTED";
+        };
+        /**
+         * HuntSuggestionOut
+         * @description A field suggestion whose status follows the human decision.
+         */
+        HuntSuggestionOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Fields */
+            fields: components["schemas"]["SuggestedField"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Logsourcetype */
+            logSourceType: string;
+            /** Product */
+            product: string;
+            /** Rationale */
+            rationale?: string | null;
+            /** Reviewerid */
+            reviewerId?: string | null;
+            /** Sourcecategory */
+            sourceCategory: string;
+            /** Sourcedigest */
+            sourceDigest: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PROPOSED" | "ACCEPTED" | "REJECTED";
+            /**
+             * Uploadid
+             * Format: uuid
+             */
+            uploadId: string;
+        };
+        /**
+         * HuntSuggestionPreviewOut
+         * @description Preview a reviewer reads before accepting a hunt field suggestion.
+         */
+        HuntSuggestionPreviewOut: {
+            /** Entries */
+            entries: components["schemas"]["HuntPreviewEntry"][];
+            /** Inventoryrevisionid */
+            inventoryRevisionId?: string | null;
+            /** Inventoryrevisionno */
+            inventoryRevisionNo?: number | null;
+            /** Sourcedigest */
+            sourceDigest: string;
+            /**
+             * Suggestionid
+             * Format: uuid
+             */
+            suggestionId: string;
         };
         /** HypothesisBrief */
         HypothesisBrief: {
@@ -4386,6 +5026,24 @@ export interface components {
         ReassessRequest: {
             /** Expected Revision */
             expected_revision: number;
+        };
+        /**
+         * RedactionConfirmIn
+         * @description A reviewer's confirmation bound to the exact redacted source digest.
+         */
+        RedactionConfirmIn: {
+            /** Expectedsourcedigest */
+            expectedSourceDigest: string;
+            /**
+             * Rationale
+             * @default
+             */
+            rationale: string;
+            /**
+             * Reviewerid
+             * Format: uuid
+             */
+            reviewerId: string;
         };
         /**
          * ReportContextRef
@@ -9916,6 +10574,969 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerHistoryEntry"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generate_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntHypothesisView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_hunt_queue_api_analyst_v1_customers__customer_id__hunting_hypotheses_queue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntHypothesisView"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    read_hunt_hypothesis_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                hypothesis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntHypothesisView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_hunt_hypothesis_route_api_analyst_v1_customers__customer_id__hunting_hypotheses__hypothesis_id__decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                hypothesis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntReviewOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntSuggestionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionProposalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingDecisionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preview_hunt_suggestion_api_analyst_v1_customers__customer_id__hunting_log_onboarding_suggestions__suggestion_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntSuggestionPreviewOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    upload_hunt_log_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntLogUploadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntLogStructureOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    propose_hunt_fields_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntSuggestionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    confirm_hunt_redaction_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__redaction_confirmations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactionConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntLogStructureOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_hunt_structure_api_analyst_v1_customers__customer_id__hunting_log_onboarding_uploads__upload_id__structure_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntLogStructureOut"];
                 };
             };
             /** @description Unauthorized */

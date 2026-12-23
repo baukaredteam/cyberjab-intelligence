@@ -1,10 +1,12 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
-import { FieldOnboardingPanel } from "./features/customers/FieldOnboardingPanel";
 import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
+import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
 import { AgentStudioPage } from "./pages/AgentStudioPage";
 import { AgentsPage } from "./pages/AgentsPage";
+import { HuntHypothesisPage } from "./pages/HuntHypothesisPage";
+import { HuntReviewQueuePage } from "./pages/HuntReviewQueuePage";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
@@ -25,6 +27,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: "Лента фидов", path: "/feed", inM1: true },
   { label: "Гипотезы", path: "/hypotheses", inM1: true },
   { label: "На ревью", path: "/reviews", inM1: true },
+  { label: "Хант-гипотезы", path: "/hunt-hypotheses", inM1: true },
+  { label: "Хант: ревью", path: "/hunt-reviews", inM1: true },
   { label: "Организации", path: "/organizations", inM1: true },
   { label: "Онбординг логов", path: "/onboarding", inM1: true },
   { label: "Отчёты", path: "/reports", inM1: true },
@@ -126,7 +130,10 @@ export function App() {
           <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/intelligence/:reportId" element={<IntelligencePage />} />
           <Route path="/feed" element={<FeedTriagePanel />} />
-          <Route path="/onboarding" element={<FieldOnboardingPanel />} />
+          <Route path="/onboarding" element={<OnboardingPage />} />
+          <Route path="/hunt-hypotheses" element={<HuntHypothesisPage />} />
+          <Route path="/hunt-hypotheses/:hypothesisId" element={<HuntHypothesisPage />} />
+          <Route path="/hunt-reviews" element={<HuntReviewQueuePage />} />
           <Route path="/agents" element={<AgentStudioPage />} />
           <Route path="/agents-registry" element={<AgentsPage />} />
           <Route path="/sessions" element={<SessionsPage />} />

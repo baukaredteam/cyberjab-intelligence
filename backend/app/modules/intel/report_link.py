@@ -16,6 +16,7 @@ each resolution (`LINKED`/`NO_MATCH`) and is never the active pointer.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -323,16 +324,62 @@ def _scope(customer_id: uuid.UUID) -> str:
     return f"customer:{customer_id}"
 
 
+MAX_QUERY_CHARS = 20000
+MAX_QUERY_ITEMS = 20
+
+
+@dataclass(frozen=True)
+class ReportQueryAttachment:
+    """Read-only Sigma/Splunk attachments extracted from a report payload."""
+
+    sigma: tuple[str, ...] = ()
+    splunk: tuple[str, ...] = ()
+
+
+def _bounded_queries(payload: Mapping[str, Any], name: str) -> tuple[str, ...]:
+    value = payload.get(name)
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        raw_values: list[object] = [value]
+    elif isinstance(value, list):
+        raw_values = list(value)
+    else:
+        raise ReportLinkError(f"{name} must be a string or a list of strings")
+    if len(raw_values) > MAX_QUERY_ITEMS:
+        raise ReportLinkError(f"{name} exceeds {MAX_QUERY_ITEMS} entries")
+    queries: list[str] = []
+    for item in raw_values:
+        if not isinstance(item, str) or not item.strip():
+            raise ReportLinkError(f"{name} has a non-string or blank entry")
+        if len(item) > MAX_QUERY_CHARS:
+            raise ReportLinkError(f"{name} entry exceeds {MAX_QUERY_CHARS} characters")
+        queries.append(item)
+    return tuple(queries)
+
+
+def read_query_attachments(payload: Mapping[str, Any]) -> ReportQueryAttachment:
+    """Read attached Sigma/Splunk queries without mutating or executing them."""
+    return ReportQueryAttachment(
+        sigma=_bounded_queries(payload, "sigma"),
+        splunk=_bounded_queries(payload, "splunk"),
+    )
+
+
 __all__ = [
     "MAX_EVENTS",
+    "MAX_QUERY_CHARS",
+    "MAX_QUERY_ITEMS",
     "STATUS_LINKED",
     "STATUS_NO_MATCH",
     "FeedReportLinkEventOut",
     "FeedReportLinkOut",
     "ReportLink",
     "ReportLinkError",
+    "ReportQueryAttachment",
     "get_link",
     "list_events",
+    "read_query_attachments",
     "record_link_event",
     "report_id_for",
     "report_source_key",

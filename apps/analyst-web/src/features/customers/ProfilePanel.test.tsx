@@ -26,6 +26,8 @@ const PROFILE = {
       sector: "aviation",
       geo: ["Kazakhstan"],
       platforms: ["windows"],
+      technologies: ["exchange", "exim"],
+      website: "https://northwind.example",
       custom_extension: { retention_days: 30 },
     },
   },
@@ -46,6 +48,12 @@ describe("ProfilePanel", () => {
     });
     expect(html).toContain("Northwind Aviation");
     expect(html).toContain("неизвестно");
+    expect(html).toContain("Сайт");
+    expect(html).toContain("https://northwind.example");
+    expect(html).toContain("Технологии / вендоры");
+    expect(html).toContain("exchange, exim");
+    expect(html).not.toContain('<li class="mono">website</li>');
+    expect(html).not.toContain('<li class="mono">technologies</li>');
     expect(html).toContain("custom_extension");
     expect(html).toContain("Неизвестные ключи сохранены");
     expect(html).toContain("Одобрение неактивно");

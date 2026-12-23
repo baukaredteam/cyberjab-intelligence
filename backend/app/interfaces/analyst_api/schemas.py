@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.modules.customers.models import ProfileContent
+
 
 class MeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -339,6 +341,12 @@ class ProfileContentRequest(BaseModel):
 
     content: dict[str, Any]
     expected_revision: int = Field(ge=0)
+
+    @field_validator("content")
+    @classmethod
+    def _validated_profile_fields(cls, value: dict[str, Any]) -> dict[str, Any]:
+        ProfileContent.model_validate(value)
+        return value
 
 
 class ImportPreview(BaseModel):
