@@ -18,6 +18,8 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import csv
+import io
 import json
 import re
 import uuid
@@ -175,7 +177,9 @@ _PII_FIELDS = frozenset(
         "src_user",
         "dst_user",
         "sourceuser",
+        "source_user",
         "destinationuser",
+        "destination_user",
         "login",
         "account",
         "subject",
@@ -242,8 +246,8 @@ _IPV6 = re.compile(
     r"(?<![0-9A-Fa-f:\w])"
     r"(?:"
     rf"(?:{_IPV6_HEX}:){{6}}{_IPV4_EMBEDDED}"
-    rf"|(?:{_IPV6_HEX}:){{1,5}}:(?:{_IPV4_EMBEDDED})"
-    rf"|::(?:{_IPV6_HEX}:)?(?:{_IPV4_EMBEDDED})"
+    rf"|(?:{_IPV6_HEX}:){{1,5}}:(?:(?:{_IPV6_HEX}:){{0,4}}){_IPV4_EMBEDDED}"
+    rf"|::(?:(?:{_IPV6_HEX}:){{0,5}}){_IPV4_EMBEDDED}"
     rf"|(?:{_IPV6_HEX}:){{7}}{_IPV6_HEX}"
     rf"|(?:{_IPV6_HEX}:){{1,7}}:"
     rf"|(?:{_IPV6_HEX}:){{1,6}}:{_IPV6_HEX}"
@@ -267,48 +271,59 @@ _DOMAIN_KV = re.compile(
     r"(?i)\b(" + _DOMAIN_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _DOMAIN_JSON = re.compile(r'(?i)("(?:' + _DOMAIN_NAMES + r')"\s*:\s*)"[^"]*"')
-_DOMAIN_TLDS = (
-    r"com|net|org|edu|gov|mil|int|io|ai|co|dev|app|cloud|info|biz|me|tv|"
-    r"xyz|online|site|tech|ru|uk|de|fr|us|ca|au|jp|cn|in|kz|uz|by|ua|"
-    r"pl|nl|se|no|fi|ch|at|it|es|br|mx|tr|ae|il|sg|hk|kr|"
-    r"test|example|invalid|local|localhost|internal|corp|lan|home|arpa"
-)
 _DOMAIN_FREE = re.compile(
     r"(?i)(?<![A-Za-z0-9_.-])"
     r"(?>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)"
-    r"(?:" + _DOMAIN_TLDS + r")"
+    r"[A-Za-z][A-Za-z0-9-]{0,23}"
     r"(?![A-Za-z0-9_.-])"
+)
+_FILE_EXTENSIONS = frozenset(
+    {
+        "pdf", "md", "txt", "log", "json", "ndjson", "jsonl", "cef", "leef",
+        "kv", "py", "pyc", "exe", "dll", "so", "yml", "yaml", "xml", "html",
+        "htm", "css", "js", "ts", "tsx", "jsx", "csv", "zip", "tar", "gz",
+        "tgz", "bz2", "xz", "7z", "rar", "png", "jpg", "jpeg", "gif", "svg",
+        "ico", "bmp", "webp", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "ini", "cfg", "conf", "toml", "env", "bak", "tmp", "sh", "ps1",
+        "bat", "cmd", "java", "go", "rs", "c", "h", "cpp", "hpp", "rb",
+        "php", "sql", "db", "sqlite", "lock", "map", "pem", "crt", "key",
+        "bin", "dat", "out", "err",
+    }
 )
 _USER_COLON = re.compile(
     r'(?i)(?<![\"\w])(' + _USER_NAMES + r')\s*:\s*'
     r"(\"[^\"]*\"|'[^']*'|[^\s,;}\]]+)"
+)
+_EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
+_FREE_USER_NAMES = (
+    r"user(?:name|id|[_-](?:id|name))?|"
+    r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
+    r"account|subject|email|owner|login[ _-]name"
 )
 _FREE_STOPWORDS = (
     r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
     r"were|be|been|being|to|of|in|on|at|with|from|by|for|as|user|users|"
     r"account|login|success|failure|event|host|port|ssh2|invalid|"
     r"authentication|authorization|verification|validation|identification|"
-    r"access|denied|refused|failed|accepted|unknown|none"
+    r"access|denied|refused|failed|accepted|unknown|none|id|service|services"
 )
 _USER_FREE = re.compile(
-    r"(?i)\b(" + _USER_NAMES + r"|for|by|as)"
-    r"(\s+(?:(?:invalid\s+)?user\s+)?)"
+    r"(?i)\b(" + _FREE_USER_NAMES + r"|for|by|as)"
+    r"(\s+\(?(?:(?:invalid\s+)?(?:user\s+)?)?)"
     r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
+    r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
     r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
-    r"(?![A-Za-z0-9_=.:\\-])"
+    r"(?![A-Za-z0-9_.\\-])"
 )
-_EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
 _EVENT_NAME_LABEL = re.compile(r"^event-[1-9][0-9]*$")
-_EVENT_NAME_NEXT_KEY = (
-    r"\s+(?:[A-Za-z_][A-Za-z0-9_.-]*|[\"'][^\"'\r\n]{1,60}[\"'])\s*[=:]"
+_EVENT_KEY_BARE = re.compile(
+    r"(?i)" + _EVENT_NAME_KEY + r"[ \t]*[=:][ \t]*"
 )
-_EVENT_NAME_ASSIGN = re.compile(
-    r'(?i)(?P<keyq>["\']?)'
-    r"(?P<key>" + _EVENT_NAME_KEY + r")"
-    r"(?P=keyq)"
-    r"(?P<sep>\s*[=:]\s*)"
-    r"(?P<value>\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|"
-    r"[^\r\n,;&}]+?(?=" + _EVENT_NAME_NEXT_KEY + r"|[\r\n,;&}]|$))"
+_EVENT_KEY_QUOTED = re.compile(
+    r"(?i)([\"'])" + _EVENT_NAME_KEY + r"\1[ \t]*[=:][ \t]*"
+)
+_ANY_ASSIGN_KEY = re.compile(
+    r"(?i)(?:\"[^\"\r\n]{1,60}\"|'[^'\r\n]{1,60}'|[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*="
 )
 _EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _-]?name|qidname)$")
 _UUID = re.compile(
@@ -636,32 +651,146 @@ def _unquoted(raw_value: str) -> str:
 
 
 def _event_name_raw(raw_token: str) -> str:
-    return _unquoted(raw_token).strip()
+    if (
+        len(raw_token) >= 2
+        and raw_token[0] == raw_token[-1]
+        and raw_token[0] in "\"'"
+    ):
+        inner = raw_token[1:-1]
+        if raw_token[0] == '"':
+            try:
+                decoded = json.loads(raw_token)
+            except ValueError:
+                return inner.strip()
+            if isinstance(decoded, str):
+                return decoded.strip()
+        return inner.replace("\\'", "'").strip()
+    return raw_token.strip()
+
+
+def _quoted_end(text: str, start: int) -> int:
+    quote = text[start]
+    index = start + 1
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == quote:
+            return index + 1
+        if char in "\r\n":
+            return -1
+        index += 1
+    return -1
+
+
+def _unquoted_event_end(text: str, start: int) -> int:
+    length = len(text)
+    index = start
+    while index < length:
+        char = text[index]
+        if char in "\r\n,;&}\"'":
+            break
+        if char in " \t":
+            next_index = index
+            while next_index < length and text[next_index] in " \t":
+                next_index += 1
+            if _ANY_ASSIGN_KEY.match(text, next_index) is not None:
+                break
+            index = next_index
+            continue
+        index += 1
+    end = index
+    while end > start and text[end - 1] in " \t":
+        end -= 1
+    return end
+
+
+def _event_name_spans(text: str) -> list[tuple[int, int, str, str]]:
+    spans: list[tuple[int, int, str, str]] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in "\"'":
+            quoted_key = _EVENT_KEY_QUOTED.match(text, index)
+            if quoted_key is not None:
+                value_start = quoted_key.end()
+            elif index == 0 or not text[index - 1].isalnum():
+                end = _quoted_end(text, index)
+                if end != -1:
+                    index = end
+                    continue
+                index += 1
+                continue
+            else:
+                index += 1
+                continue
+        else:
+            quoted_key = None
+            value_start = index
+            if index > 0 and (text[index - 1].isalnum() or text[index - 1] == "_"):
+                index += 1
+                continue
+            bare_key = _EVENT_KEY_BARE.match(text, index)
+            if bare_key is None:
+                index += 1
+                continue
+            value_start = bare_key.end()
+        if value_start >= length or text[value_start] in "\r\n,;&}":
+            index = max(index + 1, value_start)
+            continue
+        if text[value_start] in "\"'":
+            end = _quoted_end(text, value_start)
+            if end != -1:
+                token = text[value_start:end]
+                raw = _event_name_raw(token)
+                if raw:
+                    spans.append((value_start, end, raw, token))
+                index = end
+                continue
+        else:
+            end = _unquoted_event_end(text, value_start)
+            if end > value_start:
+                token = text[value_start:end]
+                raw = token.strip()
+                if raw:
+                    spans.append((value_start, end, raw, token))
+                index = end
+                continue
+        index = max(index + 1, value_start)
+    return spans
 
 
 def _csv_event_cells(text: str) -> list[tuple[int, int, str]]:
-    """(line index, column index, raw value) for CSV blocks with an EVENT NAME header."""
     cells: list[tuple[int, int, str]] = []
     columns: list[int] = []
     for line_no, line in enumerate(text.splitlines()):
         if not line.strip():
             columns = []
             continue
-        header = line.split(",")
+        try:
+            header = next(csv.reader([line]))
+        except csv.Error:
+            continue
         header_columns = [
             index
             for index, cell in enumerate(header)
-            if _EVENT_NAME_HEADER.fullmatch(cell.strip().strip("\"'"))
+            if _EVENT_NAME_HEADER.fullmatch(cell.strip())
         ]
         if header_columns:
             columns = header_columns
             continue
         if not columns:
             continue
-        row = line.split(",")
+        try:
+            row = next(csv.reader([line]))
+        except csv.Error:
+            continue
         for column in columns:
             if column < len(row):
-                raw = row[column].strip().strip("\"'")
+                raw = row[column].strip()
                 if raw:
                     cells.append((line_no, column, raw))
     return cells
@@ -684,23 +813,27 @@ def _redact_csv_event_names(
         else:
             ending = ""
         body = line[: -len(ending)] if ending else line
-        parts = body.split(",")
-        if column >= len(parts):
+        try:
+            row = next(csv.reader([body]))
+        except csv.Error:
             continue
-        raw = parts[column].strip().strip("\"'")
-        label = labels.get(raw)
-        if label is not None:
-            parts[column] = label
-            lines[line_no] = ",".join(parts) + ending
+        if column >= len(row):
+            continue
+        label = labels.get(row[column].strip())
+        if label is None:
+            continue
+        row[column] = label
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="").writerow(row)
+        lines[line_no] = buffer.getvalue() + ending
     return "".join(lines)
 
 
 def _redact_event_names(text: str) -> str:
     """Replace each distinct EVENT NAME value with an opaque ``event-N`` label."""
-    raw_values: set[str] = set()
-    for match in _EVENT_NAME_ASSIGN.finditer(text):
-        raw_values.add(_event_name_raw(match.group("value")))
+    spans = _event_name_spans(text)
     csv_cells = _csv_event_cells(text)
+    raw_values = {raw for _, _, raw, _ in spans}
     raw_values.update(raw for _, _, raw in csv_cells)
     labels = {
         raw: f"event-{index}"
@@ -716,24 +849,26 @@ def _redact_event_names(text: str) -> str:
     if not labels:
         return text
 
-    def _assign_replace(match: re.Match[str]) -> str:
-        raw_token = match.group("value")
-        label = labels.get(_event_name_raw(raw_token))
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, raw, token in spans:
+        label = labels.get(raw)
         if label is None:
-            return match.group(0)
-        quote = raw_token[0] if raw_token[0] in "\"'" else ""
-        return (
-            match.group("keyq")
-            + match.group("key")
-            + match.group("keyq")
-            + match.group("sep")
-            + quote
-            + label
-            + quote
-        )
+            continue
+        pieces.append(text[cursor:start])
+        quote = token[0] if token[0] in "\"'" else ""
+        pieces.append(f"{quote}{label}{quote}")
+        cursor = end
+    pieces.append(text[cursor:])
+    replaced = "".join(pieces)
+    return _redact_csv_event_names(replaced, csv_cells, labels)
 
-    csv_redacted = _redact_csv_event_names(text, csv_cells, labels)
-    return _EVENT_NAME_ASSIGN.sub(_assign_replace, csv_redacted)
+
+def _redact_free_domain(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS:
+        return token
+    return "***"
 
 
 def redact_text(
@@ -767,7 +902,7 @@ def redact_text(
     if mask_domains:
         value = _DOMAIN_JSON.sub(r'\1"***"', value)
         value = _DOMAIN_KV.sub(r"\1=***", value)
-        value = _DOMAIN_FREE.sub("***", value)
+        value = _DOMAIN_FREE.sub(_redact_free_domain, value)
     if mask_usernames:
         value = _USER_JSON.sub(r'\1"***"', value)
         value = _USER_KV.sub(r"\1=***", value)

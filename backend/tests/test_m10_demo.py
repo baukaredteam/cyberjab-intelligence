@@ -1765,6 +1765,29 @@ def test_parallel_generation_calls_the_model_once_and_returns_one_existing_card(
 
 
 @db
+def test_generation_lock_restores_previous_lock_timeout(seeded: Engine) -> None:
+    session = Session(seeded)
+    try:
+        session.begin()
+        previous = str(
+            session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+        )
+        generation_service._lock_generation(
+            session,
+            customer_id=CUSTOMER_A,
+            report_id=REPORT_A,
+            technique_id=TECHNIQUE,
+        )
+        restored = str(
+            session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+        )
+        assert restored == previous
+        session.rollback()
+    finally:
+        session.close()
+
+
+@db
 def test_generation_lock_times_out_with_conflict(
     seeded: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

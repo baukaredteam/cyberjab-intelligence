@@ -537,6 +537,123 @@ def test_redact_text_does_not_over_redact_file_names_prose_or_cpp_tokens() -> No
     assert _hunt_redact(raw) == raw
 
 
+def test_redact_text_keeps_json_and_quoted_kv_valid_when_message_mentions_event_name() -> None:
+    from app.modules.customers.log_parsers import parse_log
+
+    raw_json = '{"message": "saw eventName=User Login today", "user": "alice"}'
+    out = _hunt_redact(raw_json)
+    parsed = json.loads(out)
+    assert parsed["message"] == "saw eventName=User Login today"
+    assert parsed["user"] == "***"
+    assert "alice" not in out
+
+    raw_json2 = '{"eventName": "User Login", "message": "eventName=Other"}'
+    out2 = _hunt_redact(raw_json2)
+    parsed2 = json.loads(out2)
+    assert parsed2["eventName"] == "event-1"
+    assert parsed2["message"] == "eventName=Other"
+
+    raw_ndjson = (
+        '{"eventName": "User Login", "message": "saw eventName=Other today", '
+        '"user": "alice"}\n'
+        '{"eventName": "Password Reset", "message": "ok", "user": "bob"}\n'
+    )
+    out_nd = _hunt_redact(raw_ndjson)
+    rows = [json.loads(line) for line in out_nd.splitlines() if line.strip()]
+    assert rows[0]["eventName"] == "event-2"
+    assert rows[0]["message"] == "saw eventName=Other today"
+    assert rows[0]["user"] == "***"
+    assert rows[1]["eventName"] == "event-1"
+    for raw_value in ("alice", "bob", "User Login", "Password Reset"):
+        assert raw_value not in out_nd
+
+    raw_kv = 'message="saw eventName=User Login today" srcuser=alice action=success'
+    out_kv = _hunt_redact(raw_kv)
+    assert out_kv == 'message="saw eventName=User Login today" srcuser=*** action=success'
+    assert "message" in parse_log(out_kv).field_names()
+
+
+def test_redact_text_masks_free_text_domains_without_whitelist_and_keeps_files() -> None:
+    domains = (
+        "web.company.ge",
+        "api.security",
+        "host.solutions",
+        "box.network",
+        "mail.company",
+        "dc.office",
+        "x.pro",
+        "y.cc",
+        "z.name",
+        "host.mobi",
+        "server.corp.company",
+    )
+    for domain in domains:
+        out = _hunt_redact(f"visited {domain} today")
+        assert out == "visited *** today", domain
+    for filename in (
+        "report.pdf",
+        "README.md",
+        "notes.txt",
+        "access.log",
+        "data.json",
+        "archive.zip",
+        "image.png",
+    ):
+        assert _hunt_redact(f"attached {filename}") == f"attached {filename}", filename
+
+
+def test_redact_text_masks_usernames_before_colon_paren_and_equals() -> None:
+    cases = (
+        ("user alice: logged in", "user ***: logged in"),
+        ("login for alice: ok", "login for ***: ok"),
+        ("Failed password for alice: bad", "Failed password for ***: bad"),
+        ("user (alice)", "user (***)"),
+        ("for invalid alice", "for invalid ***"),
+    )
+    for raw, expected in cases:
+        assert _hunt_redact(raw) == expected, raw
+    equals = _hunt_redact("user alice=admin")
+    assert "alice" not in equals
+    assert equals == "user ***=admin"
+    assert _hunt_redact("user id 123 by services") == "user id 123 by services"
+
+
+def test_redact_text_masks_compressed_ipv4_embedded_ipv6_with_many_hex_groups() -> None:
+    samples = (
+        "::1:2:192.0.2.1",
+        "::1:2:3:192.0.2.1",
+        "::1:2:3:4:5:192.0.2.1",
+        "::ffff:0:192.0.2.128",
+        "::ffff:0:0:192.0.2.128",
+        "1:2::3:4:192.0.2.1",
+        "1:2:3:4:5:6:192.0.2.1",
+        "1:2:3:4:5::192.0.2.1",
+        "2001:db8:0:0:0:0:192.0.2.33",
+        "2001:db8::192.0.2.33",
+        "::ffff:192.0.2.128",
+    )
+    for raw in samples:
+        out = _hunt_redact(f"ip={raw} x=1")
+        assert out == "ip=*** x=1", raw
+        assert ".0.2." not in out
+    assert _hunt_redact("std::vector C::foo") == "std::vector C::foo"
+
+
+def test_redact_text_handles_quoted_csv_event_name_cells_and_key_boundary() -> None:
+    raw = 'eventName,action\n"User, Login",success\n"Password Reset",failure\n'
+    out = _hunt_redact(raw)
+    assert "User, Login" not in out
+    assert "Password Reset" not in out
+    assert out.splitlines() == [
+        "eventName,action",
+        "event-2,success",
+        "event-1,failure",
+    ]
+    assert _hunt_redact("someeventName=Foo action=success") == (
+        "someeventName=Foo action=success"
+    )
+
+
 def test_redact_text_masks_ipv6_free_text_pii_and_event_names_only_in_hunt_profile() -> None:
     legacy = redact_text(RAW_LOG_EXTENDED)
     assert CANARY_IPV6 in legacy

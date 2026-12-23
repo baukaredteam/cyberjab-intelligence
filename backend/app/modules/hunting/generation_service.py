@@ -63,7 +63,7 @@ from app.modules.intel.report_link import (
 from app.modules.relevance.service import Applicability, gate_report
 
 _DIGEST_PATTERN = r"^[0-9a-f]{64}$"
-_GENERATION_LOCK_TIMEOUT = "65s"
+_GENERATION_LOCK_TIMEOUT = "70s"
 
 
 class HuntGenerateRequest(BaseModel):
@@ -230,6 +230,9 @@ def _lock_generation(
     without calling the model again. The wait is bounded by ``lock_timeout``;
     a busy generation returns 409 instead of holding the connection forever.
     """
+    previous_timeout = str(
+        session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+    )
     session.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"),
         {"timeout": _GENERATION_LOCK_TIMEOUT},
@@ -251,6 +254,10 @@ def _lock_generation(
         if sqlstate == "55P03":
             raise ConflictError("Hunt card generation is already in progress") from exc
         raise
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": previous_timeout},
+    )
 
 
 def _existing_card_id(
