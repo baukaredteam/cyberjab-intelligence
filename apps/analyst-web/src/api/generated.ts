@@ -972,6 +972,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/h1/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide H1 Route */
+        post: operations["decide_h1_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h1_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/timeline": {
         parameters: {
             query?: never;
@@ -3706,6 +3723,80 @@ export interface components {
             status: "requested" | "generated" | "paused" | "failed";
             /** Techniqueid */
             techniqueId: string;
+        };
+        /**
+         * H1DecisionOut
+         * @description Result of one H1 decision: run state, gate result and hypothesis binding.
+         */
+        H1DecisionOut: {
+            /** Artifactdigest */
+            artifactDigest: string;
+            /**
+             * Artifactid
+             * Format: uuid
+             */
+            artifactId: string;
+            /** Auditid */
+            auditId?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT" | "REQUEST_CHANGES";
+            /** Feedbackid */
+            feedbackId?: string | null;
+            gateResult: components["schemas"]["GateResultView"];
+            /**
+             * Hypothesisid
+             * Format: uuid
+             */
+            hypothesisId: string;
+            /**
+             * Hypothesisrevisionid
+             * Format: uuid
+             */
+            hypothesisRevisionId: string;
+            /**
+             * Hypothesisstatus
+             * @enum {string}
+             */
+            hypothesisStatus: "ACCEPTED" | "REJECTED" | "PROPOSED";
+            /** Round */
+            round: number;
+            run: components["schemas"]["RunView"];
+        };
+        /**
+         * H1DecisionRequest
+         * @description Reviewer decision bound to one card artifact and one hunt hypothesis revision.
+         */
+        H1DecisionRequest: {
+            /**
+             * Artifactid
+             * Format: uuid
+             */
+            artifactId: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT" | "REQUEST_CHANGES";
+            /** Expectedartifactdigest */
+            expectedArtifactDigest: string;
+            /**
+             * Expectedrevisionid
+             * Format: uuid
+             */
+            expectedRevisionId: string;
+            /**
+             * Hypothesisid
+             * Format: uuid
+             */
+            hypothesisId: string;
+            linkedAsset?: components["schemas"]["HuntLinkedAsset"] | null;
+            /** Linkedcustomerid */
+            linkedCustomerId?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -11348,6 +11439,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_h1_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h1_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["H1DecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["H1DecisionOut"];
                 };
             };
             /** @description Unauthorized */

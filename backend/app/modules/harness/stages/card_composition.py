@@ -29,11 +29,15 @@ from app.modules.hunting.hunt_card_generator import build_minimal_aql_draft
 
 
 def assert_not_self_review(
-    *, reviewer_id: uuid.UUID, author_id: uuid.UUID | None
+    *,
+    reviewer_id: uuid.UUID,
+    author_id: uuid.UUID | None,
+    customer_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> None:
     """Reject self-review with a 403-mapped error."""
     if author_id is not None and reviewer_id == author_id:
-        raise HarnessSelfReviewDenied()
+        raise HarnessSelfReviewDenied(customer_id=customer_id, run_id=run_id)
 
 
 def _card_content_digest(

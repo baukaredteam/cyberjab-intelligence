@@ -26,7 +26,10 @@ from app.integrations.model_port.cloud_model_adapter import (
     HypothesisModelPort,
     InContourHypothesisModel,
 )
-from app.modules.agents.hypothesis_bridge import SqlMetadataRegistry
+from app.modules.agents.hypothesis_bridge import (
+    SqlHuntCardStore,
+    SqlMetadataRegistry,
+)
 from app.modules.customers.approval_service import revision_state
 from app.modules.harness.artifact_store import (
     ArtifactStore,
@@ -37,12 +40,16 @@ from app.modules.harness.artifact_store import (
 from app.modules.harness.contracts import (
     AdvanceOut,
     AdvanceRequest,
+    ArtifactRef,
     BudgetSpec,
     HarnessAdvanceBlocked,
     HarnessArtifactForbidden,
     HarnessRunNotFound,
     HarnessTenantDenied,
+    HuntCardView,
+    HuntPlan,
     HypothesisProposalBatch,
+    QueryDraftBatch,
     RunContext,
     StageArtifactInvalid,
     assert_safe_value,
@@ -53,6 +60,10 @@ from app.modules.harness.gates import (
     evaluate_g0,
     evaluate_g1,
     evaluate_g2,
+    evaluate_g3,
+    evaluate_g4,
+    parse_card_view,
+    parse_hunt_plan,
     parse_hypothesis_batch,
     parse_run_context,
 )
@@ -83,9 +94,11 @@ from app.modules.harness.run_service import (
     require_tenant,
     run_view_from,
 )
+from app.modules.harness.stages.card_composition import compose_hunt_card
 from app.modules.harness.stages.common import StageBudgetStopped
 from app.modules.harness.stages.hypothesis import ModelUsage, build_hypothesis_batch
 from app.modules.harness.stages.intake import (
+    latest_artifact,
     load_intel_brief_artifact,
     load_pinned_report,
     load_run_context_artifact,
@@ -95,9 +108,20 @@ from app.modules.harness.stages.intel import (
     admiralty_from_codes,
     build_intel_brief,
 )
+from app.modules.harness.stages.planner import (
+    build_hunt_plan,
+    inventory_field_schema,
+)
+from app.modules.harness.stages.query import build_query_draft_batch
+from app.modules.hunting.contracts import HuntAqlDraft
 from app.modules.hunting.few_shot import SqlFewShotFeedback
+from app.modules.hunting.generation_service import read_report_attachments
 from app.modules.hunting.hunt_card_generator import MetadataSource
 from app.modules.hunting.relevance_gate import RelevanceGateOut, gate_relevance
+from app.modules.hunting.review_service import (
+    SqlHuntReviewStore,
+    record_generated_hypothesis_author,
+)
 from app.modules.identity.scope import apply_identity_scope
 from app.modules.intel.admiralty import accepted_report_admiralty
 from app.modules.relevance.engine import RULE_VERSION
@@ -430,6 +454,22 @@ class Orchestrator:
                     run_id=run_id,
                     run_row=run_row,
                     events=events,
+                    advance_key=advance_key,
+                )
+            if current_stage == "S3":
+                return self._advance_s3(
+                    identity=identity,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    run_row=run_row,
+                    advance_key=advance_key,
+                )
+            if current_stage == "S4":
+                return self._advance_s4(
+                    identity=identity,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    run_row=run_row,
                     advance_key=advance_key,
                 )
         except StageBudgetStopped:
@@ -900,6 +940,7 @@ class Orchestrator:
         artifact_id: uuid.UUID,
         artifact_digest: str,
         advance_key: str,
+        repair_limit: int = 2,
     ) -> AdvanceOut:
         prior_fail = sum(
             1
@@ -911,10 +952,10 @@ class Orchestrator:
         )
         details = dict(gate_eval.details)
         repair_round: int | None = None
-        if gate_eval.outcome == "FAIL" and prior_fail < 2:
+        if gate_eval.outcome == "FAIL" and prior_fail < repair_limit:
             repair_round = prior_fail + 1
             details["repairRound"] = repair_round
-            details["repairLimit"] = 2
+            details["repairLimit"] = repair_limit
         assert_safe_value(details)
         try:
             with self.session.begin_nested():
@@ -972,7 +1013,7 @@ class Orchestrator:
                     "gate": gate,
                     "reasonCode": gate_eval.reason_code,
                     "repairRound": repair_round,
-                    "repairLimit": 2,
+                    "repairLimit": repair_limit,
                     "willRetry": True,
                     "advanceKey": advance_key,
                 },
@@ -1219,6 +1260,19 @@ class Orchestrator:
         del events
         store = ArtifactStore(self.session)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        gates = fetch_gate_results(self.session, customer_id, run_id)
+        rework_round = sum(
+            1
+            for row in gates
+            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        )
+        prior = (
+            latest_artifact(
+                artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2"
+            )
+            if rework_round > 0
+            else None
+        )
         try:
             _context_row, context = load_run_context_artifact(artifacts)
             brief_row, brief = load_intel_brief_artifact(artifacts)
@@ -1324,13 +1378,18 @@ class Orchestrator:
             )
             not in existing_key_set
         )
-        if len(novel_proposals) != len(batch.proposals):
-            batch = HypothesisProposalBatch(
-                schemaVersion=batch.schemaVersion,
-                customerId=batch.customerId,
-                runId=batch.runId,
-                proposals=novel_proposals,
-            )
+        batch = HypothesisProposalBatch(
+            schemaVersion=batch.schemaVersion,
+            customerId=batch.customerId,
+            runId=batch.runId,
+            proposals=novel_proposals,
+            reworkRound=rework_round,
+        )
+        parent_id = (
+            uuid.UUID(str(prior["id"]))
+            if rework_round > 0 and prior is not None
+            else None
+        )
         validated = seal_stage_artifact(
             "HYPOTHESIS_PROPOSAL",
             "S2",
@@ -1340,6 +1399,7 @@ class Orchestrator:
             report_digest=context.reportDigest,
             profile_revision_id=context.profileRevisionId,
             inventory_revision_id=context.inventoryRevisionId,
+            parent_artifact_id=parent_id,
         )
         artifact_id, _ = store.append(
             customer_id=customer_id,
@@ -1347,6 +1407,12 @@ class Orchestrator:
             artifact=validated,
             created_by=identity.user_id,
         )
+        if prior is not None and str(prior["id"]) != str(artifact_id):
+            self._supersede_artifact(
+                customer_id=customer_id,
+                run_id=run_id,
+                artifact=prior,
+            )
         self._log_artifact_event(
             customer_id=customer_id,
             run_id=run_id,
@@ -1385,6 +1451,560 @@ class Orchestrator:
             artifact_digest=str(artifact_row["digest"]),
             advance_key=advance_key,
         )
+
+    def _supersede_artifact(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        artifact: Mapping[str, Any],
+    ) -> None:
+        try:
+            with self.session.begin_nested():
+                self.session.execute(
+                    text(
+                        "SELECT harness.cas_artifact_status("
+                        ":customer, :artifact, :expected, 'SUPERSEDED')"
+                    ),
+                    {
+                        "customer": customer_id,
+                        "artifact": artifact["id"],
+                        "expected": artifact["revision_id"],
+                    },
+                ).scalar_one()
+        except DBAPIError as exc:
+            raise HarnessAdvanceBlocked(
+                "STALE_ARTIFACT_REVISION",
+                customer_id=customer_id,
+                run_id=run_id,
+            ) from exc
+
+    def _pinned_inventory_content(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        context: RunContext,
+    ) -> Mapping[str, Any]:
+        """Read the inventory revision pinned at S0; it must be approved."""
+        try:
+            state = revision_state(
+                self.session,
+                identity,
+                customer_id,
+                "inventory",
+                context.inventoryRevisionId,
+            )
+        except NotFoundError as exc:
+            raise HarnessArtifactForbidden(
+                customer_id=customer_id, run_id=run_id
+            ) from exc
+        actual_digest = str(getattr(state.revision, "content_digest", ""))
+        if actual_digest != context.inventoryDigest:
+            raise HarnessAdvanceBlocked(
+                "INVENTORY_DIGEST_MISMATCH",
+                customer_id=customer_id,
+                run_id=run_id,
+            )
+        approval = state.approval
+        if approval is None or str(getattr(approval, "decision", "")) != "APPROVED":
+            raise HarnessAdvanceBlocked(
+                "INVENTORY_NOT_APPROVED",
+                customer_id=customer_id,
+                run_id=run_id,
+            )
+        raw_content = getattr(state.revision, "content", {})
+        return raw_content if isinstance(raw_content, Mapping) else {}
+
+    def _advance_s3(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        advance_key: str,
+    ) -> AdvanceOut:
+        store = ArtifactStore(self.session)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        gates = fetch_gate_results(self.session, customer_id, run_id)
+        rework_round = sum(
+            1
+            for row in gates
+            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        )
+        prior = (
+            latest_artifact(artifacts, artifact_type="HUNT_PLAN", stage="S3")
+            if rework_round > 0
+            else None
+        )
+        try:
+            _context_row, context = load_run_context_artifact(artifacts)
+            _brief_row, brief = load_intel_brief_artifact(artifacts)
+            batch_row = latest_artifact(
+                artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2"
+            )
+            if batch_row is None:
+                raise StageArtifactInvalid("HYPOTHESIS_PROPOSAL artifact is missing")
+            batch = parse_hypothesis_batch(batch_row)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            ) from exc
+        if (
+            context.customerId != customer_id
+            or context.runId != run_id
+            or brief.customerId != customer_id
+            or brief.runId != run_id
+            or batch.customerId != customer_id
+            or batch.runId != run_id
+        ):
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        inventory = self._pinned_inventory_content(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            context=context,
+        )
+
+        def authorize_planner(tool: str, arguments: Mapping[str, Any]) -> None:
+            self._authorize(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                role="HUNT_PLANNER",
+                tool=tool,
+                client="harness.hunt_planner",
+                stage="S3",
+                arguments=arguments,
+            )
+
+        authorize_planner(
+            "read_inventory",
+            {
+                "runId": str(run_id),
+                "inventoryRevisionId": str(context.inventoryRevisionId),
+            },
+        )
+        authorize_planner(
+            "read_technique_requirements",
+            {
+                "runId": str(run_id),
+                "techniqueIds": [p.techniqueId for p in batch.proposals],
+            },
+        )
+        plan = build_hunt_plan(
+            context,
+            batch_row,
+            batch,
+            inventory,
+            intel_question=brief.intelQuestion,
+            rework_round=rework_round,
+        )
+        authorize_planner(
+            "propose_hunt_plan",
+            {
+                "runId": str(run_id),
+                "feasibility": plan.feasibility,
+                "storyCount": len(plan.stories),
+            },
+        )
+        parent_id = (
+            uuid.UUID(str(prior["id"]))
+            if rework_round > 0 and prior is not None
+            else None
+        )
+        validated = seal_stage_artifact(
+            "HUNT_PLAN",
+            "S3",
+            plan,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+            parent_artifact_id=parent_id,
+        )
+        artifact_id, _ = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=validated,
+            created_by=identity.user_id,
+        )
+        if prior is not None and str(prior["id"]) != str(artifact_id):
+            self._supersede_artifact(
+                customer_id=customer_id, run_id=run_id, artifact=prior
+            )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=fetch_events(self.session, customer_id, run_id),
+            artifact_id=artifact_id,
+            validated=validated,
+            stage="S3",
+            advance_key=advance_key,
+        )
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        if artifact_row is None:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        gate_eval = evaluate_g3(
+            run_row,
+            artifact_row,
+            inventory_content=inventory,
+            inventory_revision_id=context.inventoryRevisionId,
+            customer_scope=context.scope,
+        )
+        return self._record_stage_gate(
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            events=fetch_events(self.session, customer_id, run_id),
+            stage="S3",
+            gate="G3",
+            gate_eval=gate_eval,
+            artifact_id=artifact_id,
+            artifact_digest=str(artifact_row["digest"]),
+            advance_key=advance_key,
+        )
+
+    def _advance_s4(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        advance_key: str,
+    ) -> AdvanceOut:
+        store = ArtifactStore(self.session)
+        artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        gates = fetch_gate_results(self.session, customer_id, run_id)
+        rework_round = sum(
+            1
+            for row in gates
+            if row.get("gate") == "H1" and row.get("outcome") == "REQUEST_CHANGES"
+        )
+        prior = (
+            latest_artifact(artifacts, artifact_type="QUERY_DRAFT", stage="S4")
+            if rework_round > 0
+            else None
+        )
+        prior_cards = (
+            [
+                row
+                for row in artifacts
+                if row.get("artifact_type") == "HUNT_HYPOTHESIS_CARD_VIEW"
+                and row.get("stage") == "S4_VIEW"
+            ]
+            if rework_round > 0
+            else []
+        )
+        try:
+            _context_row, context = load_run_context_artifact(artifacts)
+            plan_row = latest_artifact(artifacts, artifact_type="HUNT_PLAN", stage="S3")
+            batch_row = latest_artifact(
+                artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2"
+            )
+            if plan_row is None or batch_row is None:
+                raise StageArtifactInvalid("HUNT_PLAN or HYPOTHESIS_PROPOSAL is missing")
+            plan = parse_hunt_plan(plan_row)
+            batch = parse_hypothesis_batch(batch_row)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            ) from exc
+        if (
+            context.customerId != customer_id
+            or context.runId != run_id
+            or plan.customerId != customer_id
+            or plan.runId != run_id
+            or batch.customerId != customer_id
+            or batch.runId != run_id
+        ):
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        if (
+            str(plan.hypothesisRef.artifactId) != str(batch_row["id"])
+            or plan.hypothesisRef.digest != str(batch_row["digest"])
+        ):
+            raise HarnessAdvanceBlocked(
+                "PLAN_PROPOSAL_MISMATCH", customer_id=customer_id, run_id=run_id
+            )
+        if context.reportId is None:
+            raise HarnessAdvanceBlocked(
+                "REPORT_PIN_REQUIRED", customer_id=customer_id, run_id=run_id
+            )
+        inventory = self._pinned_inventory_content(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            context=context,
+        )
+        field_schema = inventory_field_schema(
+            inventory,
+            customer_id=customer_id,
+            inventory_revision_id=context.inventoryRevisionId,
+            inventory_digest=context.inventoryDigest,
+        )
+        attachments = read_report_attachments(
+            self.session,
+            customer_id=customer_id,
+            report_id=context.reportId,
+        )
+
+        def authorize_query_builder(tool: str, arguments: Mapping[str, Any]) -> None:
+            self._authorize(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                role="QUERY_BUILDER",
+                tool=tool,
+                client="harness.query_builder",
+                stage="S4",
+                arguments=arguments,
+            )
+
+        authorize_query_builder(
+            "read_inventory_fields",
+            {
+                "runId": str(run_id),
+                "inventoryRevisionId": str(context.inventoryRevisionId),
+                "fieldCount": len(field_schema.closed.names) if field_schema else 0,
+            },
+        )
+        authorize_query_builder(
+            "read_sigma_attachments",
+            {
+                "runId": str(run_id),
+                "reportRevisionId": str(context.reportRevisionId),
+                "sigmaCount": len(attachments.sigma),
+                "splunkCount": len(attachments.splunk),
+            },
+        )
+        authorize_query_builder(
+            "propose_field_mapping",
+            {"runId": str(run_id), "storyCount": len(plan.stories)},
+        )
+        query_batch = build_query_draft_batch(
+            context,
+            plan,
+            plan_artifact=dict(plan_row),
+            attachments=attachments,
+            field_schema=field_schema,
+            rework_round=rework_round,
+        )
+        authorize_query_builder(
+            "static_check_aql",
+            {
+                "runId": str(run_id),
+                "draftCount": len(query_batch.drafts),
+                "statuses": sorted({draft.staticCheck for draft in query_batch.drafts}),
+            },
+        )
+        parent_id = (
+            uuid.UUID(str(prior["id"]))
+            if rework_round > 0 and prior is not None
+            else None
+        )
+        validated = seal_stage_artifact(
+            "QUERY_DRAFT",
+            "S4",
+            query_batch,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+            parent_artifact_id=parent_id,
+        )
+        artifact_id, _ = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=validated,
+            created_by=identity.user_id,
+        )
+        if prior is not None and str(prior["id"]) != str(artifact_id):
+            self._supersede_artifact(
+                customer_id=customer_id, run_id=run_id, artifact=prior
+            )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=fetch_events(self.session, customer_id, run_id),
+            artifact_id=artifact_id,
+            validated=validated,
+            stage="S4",
+            advance_key=advance_key,
+        )
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        artifact_row = _find_artifact(fresh_artifacts, artifact_id)
+        if artifact_row is None:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            )
+        gate_eval = evaluate_g4(
+            run_row,
+            artifact_row,
+            field_schema=field_schema.closed if field_schema is not None else None,
+            inventory_revision_id=context.inventoryRevisionId,
+            expected_story_ids=tuple(story.id for story in plan.stories),
+        )
+        if gate_eval.outcome == "PASS":
+            self._persist_card_views(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                context=context,
+                plan=plan,
+                plan_row=plan_row,
+                batch=batch,
+                query_batch=query_batch,
+                query_row=artifact_row,
+                advance_key=advance_key,
+                prior_cards=prior_cards,
+            )
+        return self._record_stage_gate(
+            customer_id=customer_id,
+            run_id=run_id,
+            run_row=run_row,
+            events=fetch_events(self.session, customer_id, run_id),
+            stage="S4",
+            gate="G4",
+            gate_eval=gate_eval,
+            artifact_id=artifact_id,
+            artifact_digest=str(artifact_row["digest"]),
+            advance_key=advance_key,
+            repair_limit=1,
+        )
+
+    def _persist_card_views(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        context: RunContext,
+        plan: HuntPlan,
+        plan_row: Mapping[str, Any],
+        batch: HypothesisProposalBatch,
+        query_batch: QueryDraftBatch,
+        query_row: Mapping[str, Any],
+        advance_key: str,
+        prior_cards: list[dict[str, Any]],
+    ) -> None:
+        store = ArtifactStore(self.session)
+        stories_by_id = {story.id: story for story in plan.stories}
+        proposals = list(batch.proposals)
+        review_store = SqlHuntReviewStore(self.session)
+        card_store = SqlHuntCardStore(self.session)
+        prior_by_technique: dict[str, dict[str, Any]] = {}
+        for row in prior_cards:
+            try:
+                prior_by_technique[parse_card_view(row).card.techniqueId] = row
+            except StageArtifactInvalid:
+                continue
+        plan_ref = ArtifactRef(
+            artifactId=uuid.UUID(str(plan_row["id"])),
+            digest=str(plan_row["digest"]),
+        )
+        query_ref = ArtifactRef(
+            artifactId=uuid.UUID(str(query_row["id"])),
+            digest=str(query_row["digest"]),
+        )
+        for draft in query_batch.drafts:
+            if draft.staticCheck != "PASS":
+                continue
+            story = stories_by_id.get(draft.storyId)
+            if story is None:
+                raise HarnessAdvanceBlocked(
+                    "UNKNOWN_STORY", customer_id=customer_id, run_id=run_id
+                )
+            proposal = next(
+                (
+                    item
+                    for item in proposals
+                    if item.techniqueId == story.techniqueId
+                    and item.contentDigest == story.proposalContentDigest
+                ),
+                None,
+            )
+            if proposal is None:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                )
+            note = (
+                "Static check: PASS against pinned approved inventory "
+                f"{draft.inventoryRevisionId}; queryDigest {draft.queryDigest}. "
+                "No query was executed; this is a draft for analyst review only."
+            )[:4000]
+            aql = HuntAqlDraft(
+                query=draft.query,
+                mapping=list(draft.mapping),
+                staticCheck="PASS",
+                note=note,
+            )
+            card = compose_hunt_card(proposal, context=context, aql_draft=aql)
+            saved = card_store.save(card)
+            record_generated_hypothesis_author(
+                self.session,
+                customer_id=customer_id,
+                hypothesis_id=saved.id,
+                author_id=identity.user_id,
+                store=review_store,
+            )
+            previous = prior_by_technique.get(saved.techniqueId)
+            parent_id = (
+                uuid.UUID(str(previous["id"]))
+                if previous is not None
+                else uuid.UUID(str(query_row["id"]))
+            )
+            view = HuntCardView(
+                schemaVersion=1,
+                customerId=context.customerId,
+                runId=context.runId,
+                card=saved,
+                planRef=plan_ref,
+                queryRef=query_ref,
+                reworkRound=query_batch.reworkRound,
+            )
+            validated = seal_stage_artifact(
+                "HUNT_HYPOTHESIS_CARD_VIEW",
+                "S4_VIEW",
+                view,
+                report_id=context.reportId,
+                report_revision_id=context.reportRevisionId,
+                report_digest=context.reportDigest,
+                profile_revision_id=context.profileRevisionId,
+                inventory_revision_id=context.inventoryRevisionId,
+                parent_artifact_id=parent_id,
+            )
+            card_artifact_id, _ = store.append(
+                customer_id=customer_id,
+                run_id=run_id,
+                artifact=validated,
+                created_by=identity.user_id,
+            )
+            self._log_artifact_event(
+                customer_id=customer_id,
+                run_id=run_id,
+                events=fetch_events(self.session, customer_id, run_id),
+                artifact_id=card_artifact_id,
+                validated=validated,
+                stage="S4",
+                advance_key=advance_key,
+            )
+        for row in prior_cards:
+            if row.get("status") == "PROPOSED":
+                self._supersede_artifact(
+                    customer_id=customer_id, run_id=run_id, artifact=row
+                )
 
     def _advance_s0(
         self,
