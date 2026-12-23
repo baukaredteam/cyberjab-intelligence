@@ -294,28 +294,39 @@ _USER_COLON = re.compile(
     r'(?i)(?<![\"\w])(' + _USER_NAMES + r')\s*:\s*'
     r"(\"[^\"]*\"|'[^']*'|[^\s,;}\]]+)"
 )
-_EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
-_FREE_USER_NAMES = (
+_EVENT_NAME_KEY = r"(?:event[ _:.-]?name|qidname)"
+_NAMED_USER_FREE_KEYS = (
     r"user(?:name|id|[_-](?:id|name))?|"
     r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
-    r"account|subject|email|owner|login(?:[ _-]?name)?"
+    r"account|subject|email|owner"
 )
+_TRIGGER_USER_FREE_KEYS = r"login(?:[ _-]?name)?|for|by|as"
 _FREE_STOPWORDS = (
     r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
     r"were|be|been|being|to|of|in|on|at|with|from|by|for|as|user|users|"
     r"account|login|success|failure|event|host|port|ssh2|invalid|"
     r"authentication|authorization|verification|validation|identification|"
     r"access|denied|refused|failed|accepted|unknown|none|id|service|services|"
-    r"today|yesterday|tomorrow"
+    r"today|yesterday|tomorrow|successful|unsuccessful|completed"
 )
-_USER_FREE = re.compile(
-    r"(?i)\b(" + _FREE_USER_NAMES + r"|for|by|as)"
+_USER_FREE_NAMED = re.compile(
+    r"(?i)\b(" + _NAMED_USER_FREE_KEYS + r")"
     r"(\s+\(?(?:(?:invalid\s+)?(?:user\s+)?)?)"
     r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
     r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
     r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
     r"(?![A-Za-z0-9_.\\-])"
     r"(?:(?P<sep>[=/])(?P<pair>\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{0,63}))?"
+)
+_USER_FREE_TRIGGER = re.compile(
+    r"(?i)\b(" + _TRIGGER_USER_FREE_KEYS + r")"
+    r"(\s+\(?(?:(?:invalid\s+)?(?:user\s+)?)?)"
+    r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
+    r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
+    r"(?![A-Za-z_][A-Za-z0-9_.-]*[ \t]*=)"
+    r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
+    r"(?![A-Za-z0-9_.\\-])"
+    r"(?:(?P<sep>/)(?P<pair>\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{0,63}))?"
 )
 _EVENT_NAME_LABEL = re.compile(r"^event-[1-9][0-9]*$")
 _EVENT_KEY_BARE = re.compile(
@@ -331,12 +342,37 @@ _ANY_COLON_KEY = re.compile(
     r"(?i)[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:(?![:/])"
 )
 _AMBIGUOUS_FILE_EXTENSIONS = frozenset({"md", "sh", "so", "rs"})
+_FILE_BASENAMES = frozenset(
+    {
+        "report",
+        "readme",
+        "notes",
+        "file",
+        "doc",
+        "config",
+        "index",
+        "license",
+        "changelog",
+        "summary",
+        "draft",
+        "plan",
+        "spec",
+        "app",
+        "script",
+        "test",
+        "data",
+        "result",
+        "output",
+        "evidence",
+        "ticket",
+    }
+)
 _FILE_CONTEXT = re.compile(
     r"(?i)(?:attached|attachment|file|filename|path|document|doc|download|"
     r"upload|saved|opened|created|edited|src|source)[ \t]*[:=]?[ \t]*$"
 )
 _EVENT_NAME_NORMALIZED_KEYS = frozenset({"eventname", "qidname"})
-_EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _-]?name|qidname)$")
+_EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _:.-]?name|qidname)$")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -1003,13 +1039,21 @@ def _redact_event_names(text: str) -> str:
 
 def _redact_free_domain(match: re.Match[str]) -> str:
     token = match.group(0)
+    after = match.string[match.end() : match.end() + 8].lstrip(" \t")
+    if after.startswith("="):
+        return token
     extension = token.rsplit(".", 1)[-1].lower()
     if extension not in _FILE_EXTENSIONS:
         return "***"
     if extension in _AMBIGUOUS_FILE_EXTENSIONS:
         basename = token.rsplit(".", 1)[0]
         before = match.string[max(0, match.start() - 32) : match.start()]
-        if basename.isupper() or _FILE_CONTEXT.search(before) is not None:
+        if (
+            basename.isupper()
+            or basename[:1].isupper()
+            or basename.lower() in _FILE_BASENAMES
+            or _FILE_CONTEXT.search(before) is not None
+        ):
             return token
         return "***"
     return token
@@ -1020,6 +1064,13 @@ def _redact_user_free_match(match: re.Match[str]) -> str:
     separator = match.group("sep")
     if separator is not None:
         replacement += separator + "***"
+    return replacement
+
+
+def _redact_trigger_user_free_match(match: re.Match[str]) -> str:
+    replacement = match.group(1) + match.group(2) + "***"
+    if match.group("sep") is not None:
+        replacement += "/***"
     return replacement
 
 
@@ -1059,7 +1110,8 @@ def redact_text(
         value = _USER_JSON.sub(r'\1"***"', value)
         value = _USER_KV.sub(r"\1=***", value)
         value = _USER_COLON.sub(r"\1: ***", value)
-        value = _USER_FREE.sub(_redact_user_free_match, value)
+        value = _USER_FREE_NAMED.sub(_redact_user_free_match, value)
+        value = _USER_FREE_TRIGGER.sub(_redact_trigger_user_free_match, value)
     return value
 
 

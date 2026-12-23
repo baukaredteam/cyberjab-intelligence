@@ -720,6 +720,59 @@ def test_redact_text_p2_login_pairs_domain_collisions_and_numeric_colon_fields()
     assert _hunt_redact("README.md") == "README.md"
 
 
+def test_redact_text_keeps_kv_keys_after_login_triggers_and_p2_edges() -> None:
+    assert _hunt_redact("Failed login action=success srcip=10.0.0.1") == (
+        "Failed login action=success srcip=***"
+    )
+    assert _hunt_redact("login action=success") == "login action=success"
+    assert _hunt_redact("login status=failed") == "login status=failed"
+    assert _hunt_redact("login result=ok") == "login result=ok"
+    assert _hunt_redact("login msg=hello") == "login msg=hello"
+    assert _hunt_redact("login severity=high") == "login severity=high"
+    assert _hunt_redact("login srcip=10.0.0.1 dstip=10.0.0.2") == (
+        "login srcip=*** dstip=***"
+    )
+    assert _hunt_redact("someeventName=User Login action=success") == (
+        "someeventName=User Login action=success"
+    )
+    assert _hunt_redact("message=Failed login action=success srcip=10.0.0.1") == (
+        "message=Failed login action=success srcip=***"
+    )
+    assert _hunt_redact("login successful action=accept") == (
+        "login successful action=accept"
+    )
+    assert _hunt_redact("user alice=admin=root") == "user ***=***=root"
+    assert _hunt_redact("see report.md") == "see report.md"
+    assert _hunt_redact("Report.md") == "Report.md"
+    assert _hunt_redact("event:name=User Login action=success") == (
+        "event:name=event-1 action=success"
+    )
+    assert _hunt_redact("event.name=User Login action=success") == (
+        "event.name=event-1 action=success"
+    )
+    pretty = '{\n  "eventName": "User Login",\n  "user": "alice"\n}'
+    assert json.loads(_hunt_redact(pretty)) == {
+        "eventName": "event-1",
+        "user": "***",
+    }
+    duplicate = (
+        '{"eventName": "User Login", "eventName": "Password Reset", '
+        '"user": "alice"}'
+    )
+    duplicate_out = _hunt_redact(duplicate)
+    assert json.loads(duplicate_out)["user"] == "***"
+    assert "User Login" not in duplicate_out
+    assert "Password Reset" not in duplicate_out
+    assert _hunt_redact("login alice") == "login ***"
+    assert _hunt_redact("for invalid alice") == "for invalid ***"
+    assert _hunt_redact("user (alice)") == "user (***)"
+    assert _hunt_redact("Failed login srcuser=alice action=success") == (
+        "Failed login srcuser=*** action=success"
+    )
+    assert _hunt_redact("user alice=admin") == "user ***=***"
+    assert _hunt_redact("user alice/admin") == "user ***/***"
+
+
 def test_redact_text_masks_compressed_ipv4_embedded_ipv6_with_many_hex_groups() -> None:
     samples = (
         "::1:2:192.0.2.1",
