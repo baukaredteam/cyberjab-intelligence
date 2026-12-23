@@ -298,14 +298,15 @@ _EVENT_NAME_KEY = r"(?:event[ _-]?name|qidname)"
 _FREE_USER_NAMES = (
     r"user(?:name|id|[_-](?:id|name))?|"
     r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
-    r"account|subject|email|owner|login[ _-]name"
+    r"account|subject|email|owner|login(?:[ _-]?name)?"
 )
 _FREE_STOPWORDS = (
     r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
     r"were|be|been|being|to|of|in|on|at|with|from|by|for|as|user|users|"
     r"account|login|success|failure|event|host|port|ssh2|invalid|"
     r"authentication|authorization|verification|validation|identification|"
-    r"access|denied|refused|failed|accepted|unknown|none|id|service|services"
+    r"access|denied|refused|failed|accepted|unknown|none|id|service|services|"
+    r"today|yesterday|tomorrow"
 )
 _USER_FREE = re.compile(
     r"(?i)\b(" + _FREE_USER_NAMES + r"|for|by|as)"
@@ -314,6 +315,7 @@ _USER_FREE = re.compile(
     r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
     r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
     r"(?![A-Za-z0-9_.\\-])"
+    r"(?:(?P<sep>[=/])(?P<pair>\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{0,63}))?"
 )
 _EVENT_NAME_LABEL = re.compile(r"^event-[1-9][0-9]*$")
 _EVENT_KEY_BARE = re.compile(
@@ -326,8 +328,14 @@ _ANY_ASSIGN_KEY = re.compile(
     r"(?i)(?:\"[^\"\r\n]{1,60}\"|'[^'\r\n]{1,60}'|[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*="
 )
 _ANY_COLON_KEY = re.compile(
-    r"(?i)[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:(?![:\d/])"
+    r"(?i)[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:(?![:/])"
 )
+_AMBIGUOUS_FILE_EXTENSIONS = frozenset({"md", "sh", "so", "rs"})
+_FILE_CONTEXT = re.compile(
+    r"(?i)(?:attached|attachment|file|filename|path|document|doc|download|"
+    r"upload|saved|opened|created|edited|src|source)[ \t]*[:=]?[ \t]*$"
+)
+_EVENT_NAME_NORMALIZED_KEYS = frozenset({"eventname", "qidname"})
 _EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _-]?name|qidname)$")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -713,6 +721,136 @@ def _unquoted_event_end(text: str, start: int) -> int:
     return end
 
 
+def _is_event_name_key(key: str) -> bool:
+    return re.sub(r"[^a-z0-9]+", "", key.lower()) in _EVENT_NAME_NORMALIZED_KEYS
+
+
+def _event_name_labels(raw_values: set[str]) -> dict[str, str]:
+    return {
+        raw: f"event-{index}"
+        for index, raw in enumerate(
+            sorted(
+                raw
+                for raw in raw_values
+                if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw)
+            ),
+            start=1,
+        )
+    }
+
+
+def _json_event_values(
+    value: Any, raw_values: set[str], *, in_event: bool = False
+) -> None:
+    if isinstance(value, str):
+        if in_event:
+            raw = value.strip()
+            if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw):
+                raw_values.add(raw)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _json_event_values(
+                item,
+                raw_values,
+                in_event=in_event or _is_event_name_key(str(key)),
+            )
+        return
+    if isinstance(value, list):
+        for item in value:
+            _json_event_values(item, raw_values, in_event=in_event)
+
+
+def _json_apply_event_labels(
+    value: Any,
+    labels: Mapping[str, str],
+    *,
+    in_event: bool = False,
+) -> Any:
+    if isinstance(value, str):
+        if not in_event:
+            return value
+        label = labels.get(value.strip())
+        return label if label is not None else value
+    if isinstance(value, dict):
+        return {
+            key: _json_apply_event_labels(
+                item,
+                labels,
+                in_event=in_event or _is_event_name_key(str(key)),
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _json_apply_event_labels(item, labels, in_event=in_event)
+            for item in value
+        ]
+    return value
+
+
+_JSON_SKIP_LINE = object()
+
+
+def _redact_json_event_names(text: str) -> str | None:
+    if not text.strip():
+        return None
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        pass
+    else:
+        raw_values: set[str] = set()
+        _json_event_values(whole, raw_values)
+        labels = _event_name_labels(raw_values)
+        if not labels:
+            return text
+        return json.dumps(
+            _json_apply_event_labels(whole, labels), ensure_ascii=False
+        )
+    parsed_lines: list[tuple[str, str, object]] = []
+    found_json = False
+    for line in text.splitlines(keepends=True):
+        if line.endswith("\r\n"):
+            body, ending = line[:-2], "\r\n"
+        elif line.endswith("\n"):
+            body, ending = line[:-1], "\n"
+        elif line.endswith("\r"):
+            body, ending = line[:-1], "\r"
+        else:
+            body, ending = line, ""
+        if not body.strip():
+            parsed_lines.append((body, ending, _JSON_SKIP_LINE))
+            continue
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return None
+        parsed_lines.append((body, ending, parsed))
+        found_json = True
+    if not found_json:
+        return None
+    raw_values = set()
+    for _, _, parsed in parsed_lines:
+        if parsed is not _JSON_SKIP_LINE:
+            _json_event_values(parsed, raw_values)
+    labels = _event_name_labels(raw_values)
+    if not labels:
+        return text
+    output: list[str] = []
+    for body, ending, parsed in parsed_lines:
+        if parsed is _JSON_SKIP_LINE:
+            output.append(body + ending)
+        else:
+            output.append(
+                json.dumps(
+                    _json_apply_event_labels(parsed, labels), ensure_ascii=False
+                )
+                + ending
+            )
+    return "".join(output)
+
+
 def _event_name_spans(text: str) -> list[tuple[int, int, str, str]]:
     spans: list[tuple[int, int, str, str]] = []
     index = 0
@@ -837,21 +975,14 @@ def _redact_csv_event_names(
 
 def _redact_event_names(text: str) -> str:
     """Replace each distinct EVENT NAME value with an opaque ``event-N`` label."""
+    structured = _redact_json_event_names(text)
+    if structured is not None:
+        return structured
     spans = _event_name_spans(text)
     csv_cells = _csv_event_cells(text)
     raw_values = {raw for _, _, raw, _ in spans}
     raw_values.update(raw for _, _, raw in csv_cells)
-    labels = {
-        raw: f"event-{index}"
-        for index, raw in enumerate(
-            sorted(
-                raw
-                for raw in raw_values
-                if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw)
-            ),
-            start=1,
-        )
-    }
+    labels = _event_name_labels(raw_values)
     if not labels:
         return text
 
@@ -872,9 +1003,24 @@ def _redact_event_names(text: str) -> str:
 
 def _redact_free_domain(match: re.Match[str]) -> str:
     token = match.group(0)
-    if token.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS:
-        return token
-    return "***"
+    extension = token.rsplit(".", 1)[-1].lower()
+    if extension not in _FILE_EXTENSIONS:
+        return "***"
+    if extension in _AMBIGUOUS_FILE_EXTENSIONS:
+        basename = token.rsplit(".", 1)[0]
+        before = match.string[max(0, match.start() - 32) : match.start()]
+        if basename.isupper() or _FILE_CONTEXT.search(before) is not None:
+            return token
+        return "***"
+    return token
+
+
+def _redact_user_free_match(match: re.Match[str]) -> str:
+    replacement = match.group(1) + match.group(2) + "***"
+    separator = match.group("sep")
+    if separator is not None:
+        replacement += separator + "***"
+    return replacement
 
 
 def redact_text(
@@ -913,7 +1059,7 @@ def redact_text(
         value = _USER_JSON.sub(r'\1"***"', value)
         value = _USER_KV.sub(r"\1=***", value)
         value = _USER_COLON.sub(r"\1: ***", value)
-        value = _USER_FREE.sub(r"\1\2***", value)
+        value = _USER_FREE.sub(_redact_user_free_match, value)
     return value
 
 

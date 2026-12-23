@@ -638,8 +638,86 @@ def test_redact_text_masks_usernames_before_colon_paren_and_equals() -> None:
         assert _hunt_redact(raw) == expected, raw
     equals = _hunt_redact("user alice=admin")
     assert "alice" not in equals
-    assert equals == "user ***=admin"
+    assert equals == "user ***=***"
     assert _hunt_redact("user id 123 by services") == "user id 123 by services"
+
+
+def test_redact_text_preserves_json_for_non_string_event_name_values() -> None:
+    cases = (
+        ('{"eventName": null, "user": "alice"}', {"eventName": None, "user": "***"}),
+        (
+            '{"eventName": 12345, "user": "alice"}',
+            {"eventName": 12345, "user": "***"},
+        ),
+        (
+            '{"qidname": 4625, "srcip": "10.0.0.1"}',
+            {"qidname": 4625, "srcip": "***"},
+        ),
+        ('{"eventName": true}', {"eventName": True}),
+        ('{"eventName": [], "user": "alice"}', {"eventName": [], "user": "***"}),
+        ('{"eventName": {}, "user": "alice"}', {"eventName": {}, "user": "***"}),
+        (
+            '{"eventName": ["User Login"], "user": "alice"}',
+            {"eventName": ["event-1"], "user": "***"},
+        ),
+    )
+    for raw, expected in cases:
+        out = _hunt_redact(raw)
+        assert json.loads(out) == expected, (raw, out)
+        for canary in ("alice", "10.0.0.1", "User Login"):
+            assert canary not in out, (raw, out)
+
+    nested = '{"eventName": {"a": "User Login", "b": null, "c": 7}, "user": "alice"}'
+    assert json.loads(_hunt_redact(nested)) == {
+        "eventName": {"a": "event-1", "b": None, "c": 7},
+        "user": "***",
+    }
+
+    ndjson = (
+        '{"eventName": null, "user": "alice"}\n'
+        '{"eventName": ["User Login"], "user": "bob"}\n'
+    )
+    out_nd = _hunt_redact(ndjson)
+    rows = [json.loads(line) for line in out_nd.splitlines() if line.strip()]
+    assert rows == [
+        {"eventName": None, "user": "***"},
+        {"eventName": ["event-1"], "user": "***"},
+    ]
+    assert "alice" not in out_nd and "bob" not in out_nd
+
+
+def test_redact_text_p2_login_pairs_domain_collisions_and_numeric_colon_fields() -> None:
+    assert _hunt_redact("login alice") == "login ***"
+    assert _hunt_redact("login alice ok") == "login *** ok"
+    assert _hunt_redact("login name alice") == "login name ***"
+    assert _hunt_redact("login=alice action=success") == "login=*** action=success"
+    assert _hunt_redact("user alice=admin") == "user ***=***"
+    assert _hunt_redact("user alice/admin") == "user ***/***"
+    assert _hunt_redact("login alice/admin") == "login ***/***"
+    assert _hunt_redact("eventName: User Login srcport:443 action: success") == (
+        "eventName: event-1 srcport:443 action: success"
+    )
+    assert _hunt_redact("eventName: User Login id:42 action: success") == (
+        "eventName: event-1 id:42 action: success"
+    )
+    assert _hunt_redact("eventName: Login 10:00:00 action: success") == (
+        "eventName: event-1 action: success"
+    )
+    for domain in ("host.md", "api.sh", "svc.so", "host.rs"):
+        assert _hunt_redact(f"visited {domain} today") == "visited *** today", domain
+    for filename in (
+        "README.md",
+        "report.pdf",
+        "notes.txt",
+        "access.log",
+        "data.json",
+        "archive.zip",
+        "image.png",
+        "app.py",
+        "config.yaml",
+    ):
+        assert _hunt_redact(f"attached {filename}") == f"attached {filename}", filename
+    assert _hunt_redact("README.md") == "README.md"
 
 
 def test_redact_text_masks_compressed_ipv4_embedded_ipv6_with_many_hex_groups() -> None:
