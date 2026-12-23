@@ -1,9 +1,9 @@
-﻿"""M11 H-04 tests: S0-S2 RunContext, IntelBrief, HypothesisProposal[], card.
+﻿"""S0-S2 harness tests: RunContext, IntelBrief, HypothesisProposal[], card.
 
 Pure tests pin the deterministic S1/S2 stage contracts, G1/G2 gate refusals,
-tenant-scoped in-contour few-shot, the four-field cloud egress and the M10
-HuntHypothesisCard composition. Database/HTTP tests prove the vertical slice
-S0 -> S1 -> S2 over the 0045 definers on the disposable test database:
+tenant-scoped in-contour few-shot, the four-field cloud egress and the
+`HuntHypothesisCard` composition. Database/HTTP tests prove the vertical slice
+S0 -> S1 -> S2 over the harness definers on the disposable test database:
 repair <= 2 then NO_GO, UNKNOWN parks without a model call, token/cost budget,
 egress spy and unified advance/PolicyGate lock order. All data is synthetic.
 """
@@ -157,11 +157,6 @@ db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
     reason="TEST_DATABASE_URL(_MIGRATOR) are not set",
 )
-
-
-# ---------------------------------------------------------------------------
-# Pure helpers and fakes
-# ---------------------------------------------------------------------------
 
 
 def _report(**overrides: Any) -> HuntReportRevision:
@@ -408,11 +403,6 @@ class _CountingModel:
     ) -> CloudModelResponseRef:
         self.calls += 1
         raise AssertionError("model must not be called")
-
-
-# ---------------------------------------------------------------------------
-# Pure tests: G1, G2 and contracts
-# ---------------------------------------------------------------------------
 
 
 def test_intel_brief_is_deterministic_verified_and_frozen() -> None:
@@ -693,11 +683,6 @@ def test_self_review_guard_is_forbidden() -> None:
     assert_not_self_review(reviewer_id=REVIEWER_A, author_id=None)
 
 
-# ---------------------------------------------------------------------------
-# Pure tests: S2 stage egress, few-shot, budgets and determinism
-# ---------------------------------------------------------------------------
-
-
 def test_hypothesis_stage_verifies_before_model_uses_tenant_few_shot_and_composes_card() -> None:
     context = _context()
     report = _report()
@@ -886,11 +871,6 @@ def test_hypothesis_stage_refuses_to_call_model_without_verified_quote() -> None
     )
     assert batch.proposals == () and usages == ()
     assert spy.attempts == 0
-
-
-# ---------------------------------------------------------------------------
-# Database/HTTP tests
-# ---------------------------------------------------------------------------
 
 
 def _alembic_upgrade() -> None:
@@ -1555,7 +1535,6 @@ def test_db_s0_s1_s2_vertical_slice_collects_artifacts_gates_and_composes_card(
         assert s2_body["gateResult"]["outcome"] == "PASS"
         run = s2_body["run"]
 
-        # Idempotent replay of S2 creates no extra artifacts or gate rows.
         replay = _advance(
             client,
             analyst,

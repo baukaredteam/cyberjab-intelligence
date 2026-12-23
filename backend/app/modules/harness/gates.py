@@ -5,7 +5,7 @@ relevance and digest claims are only checked for consistency, never trusted.
 G1 verifies every IntelBrief quote against the pinned report text and refuses
 integrity defects; G2 enforces the hypothesis rubric, alternatives, benign and
 disproof, verified evidence, Admiralty ceiling, dedup and the three-proposal
-limit. G3-G5 are typed skeletons for later stages.
+limit. G3-G5 are typed skeletons; their evaluators are not implemented.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ _MAX_PROPOSALS = 3
 
 
 class GateNotImplementedError(NotImplementedError):
-    """G3-G5 are declared skeletons until their stage tickets land."""
+    """G3-G5 are typed skeletons; their evaluators are not implemented."""
 
 
 @dataclass(frozen=True)

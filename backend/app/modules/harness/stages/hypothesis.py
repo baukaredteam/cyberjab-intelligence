@@ -4,7 +4,7 @@ For every technique candidate the code locates and verifies verbatim quotes
 against the pinned report body *before* any model call. Few-shot examples are
 read only for the run's own customer and stay in-contour (they are never part
 of the four-field cloud request). The model sees only the frozen
-`CloudHypothesisRequest` built by the existing M10 helper; with no cloud model
+`CloudHypothesisRequest` built by the hunt-card generator; with no cloud model
 configured the in-contour metadata stub is used.
 """
 

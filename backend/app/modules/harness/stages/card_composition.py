@@ -1,8 +1,9 @@
-"""Code-only composition of the unchanged M10 `HuntHypothesisCard`.
+"""Code-only composition of the unchanged `HuntHypothesisCard`.
 
-H-04 composes the card from a verified `HypothesisProposal`; H-05 passes the
-real HuntPlan/QueryDraft AQL draft. The card is a review view (PROPOSED), never
-a new hypothesis lifecycle, and the author may never review it (HTTP 403).
+The card is composed from a verified `HypothesisProposal`; `HuntPlan` and the
+real `QueryDraft` AQL draft are outside this stage. The card is a review view
+(PROPOSED), never a new hypothesis lifecycle, and the author may never review
+it (HTTP 403).
 """
 
 from __future__ import annotations
@@ -87,7 +88,7 @@ def compose_hunt_card(
     card_id: uuid.UUID | None = None,
     created_at: datetime | None = None,
 ) -> HuntHypothesisCard:
-    """Compose the M10 card contract from one verified S2 proposal."""
+    """Compose the card contract from one verified S2 proposal."""
     if (
         proposal.customerId != context.customerId
         or proposal.reportId != context.reportId
