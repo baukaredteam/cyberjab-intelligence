@@ -231,7 +231,6 @@ BEGIN
   EXCEPTION WHEN unique_violation THEN
     NULL;
   END;
-  -- A child revision with a parent is allowed alongside the active proposal.
   v_returned := harness.append_artifact(
     v_child, v_customer, v_run, 'S0', 'RUN_CONTEXT', 1, v_artifact1,
     '{"schemaVersion":1,"note":"revision"}'::jsonb, repeat('e', 64),
@@ -247,7 +246,6 @@ BEGIN
     RAISE EXCEPTION '0045 second artifact type was refused';
   END IF;
 
-  -- Non-human gate and forbidden details.
   PERFORM harness.append_gate_result(
     '00000000-0000-4000-8000-000000105901', v_customer, v_run, v_artifact1,
     'G0', 'PASS', 'PROVENANCE_OK', '{}'::jsonb, NULL);
@@ -260,7 +258,6 @@ BEGIN
     NULL;
   END;
 
-  -- Artifact CAS: stale, valid transition, accepted -> superseded with child.
   SELECT revision_id INTO v_artifact_rev
   FROM harness.authorized_artifact(v_artifact1, ARRAY[v_customer]::uuid[]);
   BEGIN
@@ -283,7 +280,6 @@ BEGIN
     RAISE EXCEPTION '0045 artifact CAS did not persist SUPERSEDED';
   END IF;
 
-  -- Human gate: self-review refused, stale digest refused, final decision once.
   SELECT revision_id INTO v_artifact_rev
   FROM harness.authorized_artifact(v_artifact3, ARRAY[v_customer]::uuid[]);
   BEGIN
@@ -337,7 +333,6 @@ BEGIN
     v_reviewer);
   PERFORM set_config('app.user_id', v_analyst::text, true);
 
-  -- Run CAS: stale revision, monotone stage, status matrix.
   SELECT revision_id INTO v_rev
   FROM harness.authorized_run(v_run, ARRAY[v_customer]::uuid[]);
   BEGIN
@@ -367,7 +362,6 @@ BEGIN
   END;
   v_next := harness.cas_run_state(v_customer, v_run, v_next, 'RUNNING', 'S3');
 
-  -- Cancellation: terminal state, next gapless event and audit mirror.
   v_next := harness.cancel_run(v_customer, v_run, v_analyst, 'USER_CANCELLED');
   IF (SELECT count(*) FROM harness.authorized_run(v_run, ARRAY[v_customer]::uuid[])
       WHERE status = 'CANCELLED' AND current_stage = 'DONE'
@@ -489,7 +483,6 @@ BEGIN
     '{"query":"SELECT * FROM events","mapping":[],"staticCheck":"PASS"}'::jsonb,
     repeat('8', 64));
 
-  -- 1. Fabricated quote with verified=true is refused and leaves no row.
   BEGIN
     PERFORM hunting.insert_hunt_hypothesis_evidence(
       gen_random_uuid(), v_customer, v_hypothesis,
@@ -503,7 +496,6 @@ BEGIN
     RAISE EXCEPTION '0045 P3-01 left a row after a fabricated quote';
   END IF;
 
-  -- 2. Case change or extra whitespace is refused.
   BEGIN
     PERFORM hunting.insert_hunt_hypothesis_evidence(
       gen_random_uuid(), v_customer, v_hypothesis,
@@ -521,7 +513,6 @@ BEGIN
     NULL;
   END;
 
-  -- 3. Blank quote is refused.
   BEGIN
     PERFORM hunting.insert_hunt_hypothesis_evidence(
       gen_random_uuid(), v_customer, v_hypothesis,
@@ -531,7 +522,6 @@ BEGIN
     NULL;
   END;
 
-  -- 4. Exact substring is accepted and visible in the projection.
   PERFORM hunting.insert_hunt_hypothesis_evidence(
     '00000000-0000-4000-8000-000000105501', v_customer, v_hypothesis,
     v_quote, v_revision, 0, true);
@@ -541,7 +531,6 @@ BEGIN
     RAISE EXCEPTION '0045 P3-01 exact substring was not projected';
   END IF;
 
-  -- 5. Exact substring with verified=false/NULL is stored but hidden.
   PERFORM hunting.insert_hunt_hypothesis_evidence(
     gen_random_uuid(), v_customer, v_hypothesis, v_quote, v_revision, 1, false);
   PERFORM hunting.insert_hunt_hypothesis_evidence(
@@ -551,7 +540,6 @@ BEGIN
     RAISE EXCEPTION '0045 P3-01 unverified evidence leaked into the projection';
   END IF;
 
-  -- 6. Foreign revision is still refused (0044 regression).
   BEGIN
     PERFORM hunting.insert_hunt_hypothesis_evidence(
       gen_random_uuid(), v_customer, v_hypothesis,

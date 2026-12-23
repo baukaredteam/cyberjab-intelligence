@@ -116,9 +116,6 @@ db = pytest.mark.skipif(
 )
 
 
-# --- pure: migration contract and head pins ---------------------------------
-
-
 def test_migration_chain_is_additive() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
     assert 'revision = "0045"' in source
@@ -223,9 +220,6 @@ def test_application_schemas_cover_all_nineteen_schemas() -> None:
     source = (BACKEND_DIR / "app" / "core" / "db.py").read_text(encoding="utf-8")
     assert "APPLICATION_SCHEMAS" in source
     assert "n.nspname IN :schemas" in source
-
-
-# --- database harness -------------------------------------------------------
 
 
 def _alembic_environment() -> dict[str, str]:
@@ -808,8 +802,6 @@ def test_run_events_artifacts_guards_and_idempotency(
                 ).scalar_one()
                 == 1
             )
-        # A second active proposal of the same type is refused; a child
-        # revision with parent_artifact_id is allowed.
         with pytest.raises(DBAPIError) as active, runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(
@@ -831,9 +823,6 @@ def test_run_events_artifacts_guards_and_idempotency(
         )
         assert child == CHILD
 
-        # Append-only tables reject UPDATE/DELETE even for the migrator; the
-        # runs/artifacts guards reject mutations without the CAS flag and
-        # refuse immutable columns even with it.
         with pytest.raises(DBAPIError), migrator.begin() as connection:
             connection.execute(text("UPDATE harness.run_events SET payload = '{}'"))
         with pytest.raises(DBAPIError), migrator.begin() as connection:
@@ -869,7 +858,6 @@ def test_run_events_artifacts_guards_and_idempotency(
                 {"a": ARTIFACT},
             )
 
-        # Invalid budget and malformed digest are refused.
         with pytest.raises(DBAPIError) as budget_error, runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(
@@ -921,7 +909,6 @@ def test_human_gate_self_review_digest_and_duplicate_final_decision(
             digest=DIGEST_C,
         )
         assert artifact == ARTIFACT
-        # Self-review is refused with 42501 before any row is written.
         with pytest.raises(DBAPIError) as self_review, runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(
@@ -1145,7 +1132,6 @@ def test_cas_run_artifact_cancel_and_tenant_isolation(
         assert _sqlstate(matrix) == "23514"
         revision = cas_run(revision, "RUNNING", "S3")
 
-        # Artifact CAS: stale token, allowed transitions only.
         art_revision = artifact_revision(ARTIFACT)
         with pytest.raises(DBAPIError) as stale_artifact, runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
@@ -1173,7 +1159,6 @@ def test_cas_run_artifact_cancel_and_tenant_isolation(
                 )
             )
 
-        # Tenant B sees nothing and cannot mutate tenant A's run/artifacts.
         with runtime.begin() as connection:
             _scope(connection, CUSTOMER_B, USER_B)
             for statement, params in (
@@ -1215,7 +1200,6 @@ def test_cas_run_artifact_cancel_and_tenant_isolation(
             )
         assert _sqlstate(foreign_cancel) == "42501"
 
-        # Cancel: terminal state, gapless CANCELLED event, audit mirror.
         with runtime.begin() as connection:
             _scope(connection, CUSTOMER_A, USER_A)
             connection.execute(

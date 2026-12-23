@@ -21,10 +21,9 @@ functions with `SET search_path = pg_catalog` and tenant guards.
 
 The migration also adds the two composite UNIQUE constraints needed by the
 artifact revision pins and replaces `hunting.insert_hunt_hypothesis_evidence`
-with the P3-01 substring check (0044 itself is not edited). The downgrade guard
-is the first statement of `downgrade()`: it requires `app.allow_m11_drop=true`
-while any harness row exists, then drops only the 0045 objects and restores the
-0044 evidence function.
+with the exact-substring evidence check. The downgrade guard requires
+`app.allow_m11_drop=true` while any harness row exists, then drops only the
+0045 objects and restores the previous evidence function.
 """
 
 from __future__ import annotations
@@ -1141,7 +1140,7 @@ def _hunting_evidence_function(with_substring_check: bool) -> None:
             "of the authorized report revision"
         )
         check = f"""
-          -- P3-01 / M-1: a verified quote must be a non-blank exact substring
+          -- A verified quote must be a non-blank exact substring
           -- (position() is case-sensitive and does not normalise whitespace).
           IF coalesce(p_verified, false) THEN
             IF p_quote IS NULL OR btrim(p_quote) = '' THEN

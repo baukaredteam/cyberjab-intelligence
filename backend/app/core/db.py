@@ -16,8 +16,7 @@ from sqlalchemy.pool import NullPool
 
 _ALLOWED_URL_PREFIX = "postgresql+psycopg://"
 
-# Every schema created by the application migrations (19 at head 0045). The
-# runtime role must not own any object in any of them.
+# The runtime role must not own any object in any application schema.
 APPLICATION_SCHEMAS: tuple[str, ...] = (
     "app",
     "identity",
