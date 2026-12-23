@@ -81,6 +81,8 @@ FEED_ITEM_B = uuid.UUID("00000000-0000-4000-8000-0000000f9a04")
 DEF_A = uuid.UUID("00000000-0000-4000-8000-0000000fca01")
 DEF_A_DISABLED = uuid.UUID("00000000-0000-4000-8000-0000000fca02")
 DEF_A_UNTOGGLED = uuid.UUID("00000000-0000-4000-8000-0000000fca03")
+DEF_A_UNAPPROVED = uuid.UUID("00000000-0000-4000-8000-0000000fca04")
+DEF_A_WRONG_ROLE = uuid.UUID("00000000-0000-4000-8000-0000000fca05")
 DEF_B = uuid.UUID("00000000-0000-4000-8000-0000000fcb01")
 ANALYST_KEY_REF_A = (
     f"vault://cyberjab/customers/{CUSTOMER_A}/analysts/{ANALYST_A}/cloud-model-key"
@@ -795,6 +797,7 @@ def _seed(engine: Engine) -> None:
             (DEF_A, CUSTOMER_A, ANALYST_A),
             (DEF_A_DISABLED, CUSTOMER_A, ANALYST_A),
             (DEF_A_UNTOGGLED, CUSTOMER_A, ANALYST_A),
+            (DEF_A_UNAPPROVED, CUSTOMER_A, ANALYST_A),
             (DEF_B, CUSTOMER_B, REVIEWER_B),
         ):
             connection.execute(
@@ -819,9 +822,56 @@ def _seed(engine: Engine) -> None:
                     ),
                 },
             )
+        connection.execute(
+            text(
+                "INSERT INTO agents.agent_definitions ("
+                "customer_id, definition_id, version, name, role, "
+                "system_prompt, skills, model, tool_allowlist, customer_scope, "
+                "guardrails, output_schema, created_by) VALUES ("
+                ":customer, :definition, 1, 'M10-08 wrong role', 'log_parser', "
+                "'M10-08 synthetic definition', '[]'::jsonb, "
+                "'neutral-cloud-hypothesis', ARRAY['read_raw_log'], "
+                ":customer, '{}'::jsonb, CAST(:output_schema AS jsonb), :creator)"
+            ),
+            {
+                "customer": CUSTOMER_A,
+                "definition": DEF_A_WRONG_ROLE,
+                "creator": ANALYST_A,
+                "output_schema": (
+                    '{"type":"object","additionalProperties":false,'
+                    '"properties":{}}'
+                ),
+            },
+        )
+        for definition_id in (DEF_A, DEF_A_DISABLED, DEF_A_UNTOGGLED, DEF_A_WRONG_ROLE):
+            connection.execute(
+                text(
+                    "INSERT INTO governance.audit_events "
+                    "(id, actor_id, action, object_type, object_id, customer_id, "
+                    "correlation_id, payload) VALUES "
+                    "(:id, :actor, 'AGENT_DEFINITION_APPROVED', 'agent_definition', "
+                    ":definition, :customer, '-', CAST(:payload AS jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "actor": REVIEWER_A,
+                    "definition": definition_id,
+                    "customer": CUSTOMER_A,
+                    "payload": json.dumps(
+                        {
+                            "version": 1,
+                            "decision": "ACCEPT",
+                            "rationale": "M11 P3-06 synthetic approval",
+                            "authorId": str(ANALYST_A),
+                        }
+                    ),
+                },
+            )
         for definition_id, customer_id, enabled in (
             (DEF_A, CUSTOMER_A, True),
             (DEF_A_DISABLED, CUSTOMER_A, False),
+            (DEF_A_UNAPPROVED, CUSTOMER_A, True),
+            (DEF_A_WRONG_ROLE, CUSTOMER_A, True),
             (DEF_B, CUSTOMER_B, True),
         ):
             connection.execute(
@@ -1030,7 +1080,7 @@ def test_http_demo_flow_generates_reviews_and_reuses_few_shot(
                 headers=analyst,
             )
             assert refused_def.status_code == 404, refused_def.text
-        for disabled_def in (DEF_A_DISABLED, DEF_A_UNTOGGLED):
+        for disabled_def in (DEF_A_DISABLED, DEF_A_UNAPPROVED, DEF_A_WRONG_ROLE):
             refused_enabled = client.post(
                 gen_url,
                 json={**base_body, "agentDefinitionId": str(disabled_def)},
@@ -1452,6 +1502,121 @@ def test_http_ambiguous_mapping_uses_no_llm_and_returns_422(
     assert spy.attempts == 0
     assert spy.resolves == 0
     with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_B},
+        ).scalar_one() == 0
+
+
+@db
+def test_http_definition_gate_is_fail_closed_and_matches_ui_toggle(
+    seeded: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {
+        "CLOUD_MODEL_ALIAS": "openai",
+        "CLOUD_MODEL_REF": "neutral-cloud-hypothesis",
+        "CLOUD_MODEL_API_KEY_REF": "vault://synthetic/m10-08/server-provider-key",
+        "CLOUD_MODEL_ENDPOINT_REF": "https://provider.invalid/v1/hypothesis",
+        "MODEL_ENDPOINT_HOST_ALLOWLIST": "provider.invalid",
+        "CLOUD_MODEL_ENABLED": "true",
+        "CLOUD_MODEL_EGRESS_ENABLED": "true",
+    }
+    for name in (*env, "MODEL_EGRESS_KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    spy = _RefSpy(
+        response={
+            "text": "Synthetic approved-definition hypothesis paragraph.",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+        }
+    )
+    app = create_app(
+        build_settings(
+            app_env=AppEnv.DEVELOPMENT,
+            enable_dev_identity=True,
+            database_url=RUNTIME_URL,
+        )
+    )
+    app.state.cloud_transport = spy
+    app.state.cloud_secret_resolver = spy
+    path = f"/api/analyst/v1/customers/{CUSTOMER_A}"
+    gen_url = f"{path}/hunting/hypotheses/generate"
+    analyst = {"X-Dev-User": _user_email(ANALYST_A)}
+    reviewer = {"X-Dev-User": _user_email(REVIEWER_A)}
+    steward = {"X-Dev-User": _user_email(STEWARD_A)}
+    with TestClient(app) as client:
+        upload_id = _approve_profile_and_log(client, path, analyst, reviewer, steward)
+        toggle_url = f"{path}/agents/definitions/{DEF_A_UNTOGGLED}/enabled"
+        default_toggle = client.get(toggle_url, headers=reviewer)
+        assert default_toggle.status_code == 200, default_toggle.text
+        assert default_toggle.json()["enabled"] is True
+
+        for refused_def, expected in (
+            (uuid.uuid4(), 404),
+            (DEF_B, 404),
+            (DEF_A_UNAPPROVED, 403),
+            (DEF_A_WRONG_ROLE, 403),
+            (DEF_A_DISABLED, 403),
+        ):
+            refused = client.post(
+                gen_url,
+                json={
+                    "reportId": str(REPORT_A),
+                    "uploadId": upload_id,
+                    "agentDefinitionId": str(refused_def),
+                },
+                headers=analyst,
+            )
+            assert refused.status_code == expected, (refused_def, refused.text)
+        assert spy.attempts == 0
+        assert spy.resolves == 0
+        with seeded.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM hunting.hunt_hypotheses "
+                    "WHERE customer_id = :c"
+                ),
+                {"c": CUSTOMER_A},
+            ).scalar_one() == 0
+
+        first = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_A),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A_UNTOGGLED),
+            },
+            headers=analyst,
+        )
+        assert first.status_code == 201, first.text
+        assert spy.attempts == 1
+
+        disabled = client.post(toggle_url, json={"enabled": False}, headers=reviewer)
+        assert disabled.status_code == 200, disabled.text
+        assert disabled.json()["enabled"] is False
+        refused_after_toggle = client.post(
+            gen_url,
+            json={
+                "reportId": str(REPORT_B),
+                "uploadId": upload_id,
+                "agentDefinitionId": str(DEF_A_UNTOGGLED),
+            },
+            headers=analyst,
+        )
+        assert refused_after_toggle.status_code == 403, refused_after_toggle.text
+        assert spy.attempts == 1
+    with seeded.connect() as connection:
+        assert connection.execute(
+            text(
+                "SELECT count(*) FROM hunting.hunt_hypotheses "
+                "WHERE customer_id = :c AND report_id = :r"
+            ),
+            {"c": CUSTOMER_A, "r": REPORT_A},
+        ).scalar_one() == 1
         assert connection.execute(
             text(
                 "SELECT count(*) FROM hunting.hunt_hypotheses "

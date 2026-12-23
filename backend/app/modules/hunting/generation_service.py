@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Identity
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import HypothesisModelPort
+from app.modules.agents import definitions
 from app.modules.agents.hypothesis_bridge import (
     HUNT_CARD_AGENT_ROLE,
     HUNT_CARD_TOOL,
@@ -99,36 +100,40 @@ def _latest_report_digest(
 
 
 def _require_definition_enabled(
-    session: Session, *, customer_id: uuid.UUID, definition_id: uuid.UUID
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
 ) -> None:
-    """Fail closed unless the definition belongs to the tenant and is enabled."""
-    definition = (
-        session.execute(
-            text(
-                "SELECT definition_id FROM agents.authorized_definitions("
-                "CAST(:ids AS uuid[])) "
-                "WHERE definition_id = CAST(:definition_id AS uuid) LIMIT 1"
-            ),
-            {"ids": [str(customer_id)], "definition_id": definition_id},
-        )
-        .mappings()
-        .first()
+    """Fail closed before any report/profile read or model call (P3-06/P2).
+
+    Reuses the tenant-scoped ``agents.authorized_definitions`` projection and
+    the same append-only approval + toggle semantics as the Agents UI:
+    unknown/foreign definition -> 404; not APPROVED, wrong role/tool or
+    disabled -> 403; an absent toggle row means enabled, exactly like
+    ``definitions.definition_enabled``.
+    """
+    definition = definitions.get_definition(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
     )
-    if definition is None:
-        raise NotFoundError("Agent definition not found")
-    toggle = (
-        session.execute(
-            text(
-                "SELECT enabled FROM agents.authorized_agent_enabled("
-                "CAST(:ids AS uuid[])) "
-                "WHERE definition_id = CAST(:definition_id AS uuid)"
-            ),
-            {"ids": [str(customer_id)], "definition_id": definition_id},
-        )
-        .mappings()
-        .first()
+    if definition.status != "APPROVED":
+        raise ForbiddenError("Agent definition is not approved")
+    if (
+        definition.role != HUNT_CARD_AGENT_ROLE
+        or HUNT_CARD_TOOL not in definition.toolAllowlist
+    ):
+        raise ForbiddenError("Agent definition is not a hunt hypothesis generator")
+    toggle = definitions.definition_enabled(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
     )
-    if toggle is None or not bool(toggle["enabled"]):
+    if not toggle.enabled:
         raise ForbiddenError("Agent is disabled")
 
 
@@ -292,7 +297,10 @@ def generate_hunt_hypothesis(
         tool_allowlist=tool_allowlist,
     )
     _require_definition_enabled(
-        session, customer_id=customer_id, definition_id=request.agentDefinitionId
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=request.agentDefinitionId,
     )
 
     review_store = SqlHuntReviewStore(session)
