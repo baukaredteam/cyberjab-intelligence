@@ -4,7 +4,9 @@ Scenarios 14-20, 22-26 and the schema/audit half of 37 from
 docs/cyberjab/spec-m4-assessment.md. Provider traffic never leaves fixtures.
 """
 import json
+from contextlib import closing
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -18,7 +20,7 @@ from shared_intel import (
 
 FIXTURES = Path(__file__).resolve().parent / "test_data" / "threadlinqs"
 FIXED_NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
-FORBIDDEN = ("score", "average", "percent", "probability", "combined", "rating_value")
+FORBIDDEN = re.compile(r"score|average|percent|probability|combined|rating_value")
 
 
 def review_body(subject_type, subject_id, decision, reason_code=None, note=None):
@@ -185,7 +187,7 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.assertEqual(len(denied), 3)
         self.assertTrue(all(row["entity_type"] == "REVIEW" for row in denied))
         self.assertTrue(all(row["detail_code"] == "SEPARATION_OF_DUTIES" for row in denied))
-        self.assertTrue(all(row["entity_id"] for row in denied))
+        self.assertTrue(all(row["entity_id"] == rating["id"] for row in denied))
 
         accepted = self.review("second", "ADMIRALTY", rating["id"], "ACCEPT")
         self.assertEqual(accepted["from_state"], "PROPOSED")
@@ -237,8 +239,9 @@ class AdmiraltyStoreTests(unittest.TestCase):
             self.create()
         self.assertEqual((refused.exception.status, refused.exception.reason),
                          (409, "SUBJECT_NOT_CURRENT"))
-        self.assertEqual(self.audit_rows("admiralty.create", "deny")[0]["detail_code"],
-                         "SUBJECT_NOT_CURRENT")
+        denied_locked = self.audit_rows("admiralty.create", "deny")[0]
+        self.assertEqual(denied_locked["detail_code"], "SUBJECT_NOT_CURRENT")
+        self.assertEqual(denied_locked["entity_id"], locked)
 
         self.path = Path(self.temp.name) / "second.db"
         self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
@@ -382,6 +385,7 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.store = SharedIntel(self.path, fixture_dir=self.fixtures)
         self.import_fixture()
         with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER evidence_origins_delete")
             db.execute("DELETE FROM evidence_origins")
         with self.assertRaises(SharedIntelError) as missing:
             self.create()
@@ -406,6 +410,7 @@ class AdmiraltyStoreTests(unittest.TestCase):
         before = snapshot()
         with sqlite3.connect(self.path) as db:
             db.execute("DROP TABLE reviews")
+            db.execute("DROP TABLE evidence_origin_assignments")
             db.execute("DROP TABLE admiralty_assessments")
             db.execute("DROP TABLE evidence_origins")
         reopened = SharedIntel(self.path, fixture_dir=self.fixtures)
@@ -419,11 +424,18 @@ class AdmiraltyStoreTests(unittest.TestCase):
                 "SELECT type, name FROM sqlite_master")}
             self.assertTrue({("table", "admiralty_assessments"), ("table", "reviews"),
                              ("table", "evidence_origins"),
+                             ("table", "evidence_origin_assignments"),
                              ("index", "admiralty_assessments_evidence_version"),
                              ("index", "admiralty_assessments_claim_version"),
+                             ("index", "evidence_origin_assignments_identity"),
                              ("trigger", "admiralty_assessments_update"),
                              ("trigger", "reviews_update"),
-                             ("trigger", "reviews_same_state")} <= objects)
+                             ("trigger", "evidence_origins_update"),
+                             ("trigger", "evidence_origins_delete"),
+                             ("trigger", "evidence_origin_assignments_update"),
+                             ("trigger", "evidence_origin_assignments_delete"),
+                             ("trigger", "evidence_origin_assignments_supersedes")} <= objects)
+            self.assertNotIn(("trigger", "reviews_same_state"), objects)
             self.assertEqual(db.execute(
                 "SELECT origin_key FROM evidence_origins").fetchone()[0], PROVIDER_ORIGIN_KEY)
         self.assertIsNotNone(reopened.evidence_provenance(before["evidence_records"][0][0]))
@@ -443,16 +455,74 @@ class AdmiraltyStoreTests(unittest.TestCase):
         self.import_fixture()
         with sqlite3.connect(self.path) as db:
             db.row_factory = sqlite3.Row
-            for table in ("admiralty_assessments", "reviews"):
+            for table in ("evidence_origins", "evidence_origin_assignments",
+                          "admiralty_assessments", "reviews"):
                 columns = [dict(row) for row in db.execute("PRAGMA table_info(" + table + ")")]
                 names = {column["name"] for column in columns}
-                for forbidden in FORBIDDEN:
-                    self.assertFalse([name for name in names if forbidden in name], table)
+                self.assertFalse([name for name in names if FORBIDDEN.search(name)], table)
                 self.assertFalse({"title", "summary", "body", "fields_json"} & names, table)
             credibility = [column for column in db.execute(
                 "PRAGMA table_info(admiralty_assessments)")
                 if column["name"] == "information_credibility"][0]
             self.assertEqual(credibility["type"], "TEXT")
+
+    def test_evidence_origins_are_immutable_and_origin_key_is_validated(self):
+        self.import_fixture()
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            before = dict(db.execute("SELECT * FROM evidence_origins").fetchone())
+        for statement in ("UPDATE evidence_origins SET label='renamed'",
+                          "UPDATE evidence_origins SET id='00000000-0000-4000-8000-000000000000'",
+                          "DELETE FROM evidence_origins"):
+            with closing(sqlite3.connect(self.path)) as db:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            after = dict(db.execute("SELECT * FROM evidence_origins").fetchone())
+            for bad_key in ("Provider:threadlinqs", "ab", "bad key", "-leading", "a" * 201):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(
+                        "INSERT INTO evidence_origins(id,origin_key,origin_kind,label,"
+                        "created_at,created_by) VALUES(?,?,?,?,?,?)",
+                        (str(uuid4()), bad_key, "VENDOR_REPORT", "label",
+                         FIXED_NOW.isoformat(), "analyst"))
+        self.assertEqual(after, before)
+
+    def test_origin_assignments_are_append_only_and_identity_scoped(self):
+        self.import_fixture()
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            origin = db.execute("SELECT id FROM evidence_origins WHERE origin_key=?",
+                                (PROVIDER_ORIGIN_KEY,)).fetchone()[0]
+            first = str(uuid4())
+            insert = ("INSERT INTO evidence_origin_assignments(id,provider_id,object_type,"
+                      "external_id,origin_id,note,supersedes_id,created_at,created_by) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)")
+            db.execute(insert, (first, "threadlinqs", "THREAT", "TL-2026-0001", origin,
+                                "first note", None, FIXED_NOW.isoformat(), "author"))
+            db.commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, (str(uuid4()), "threadlinqs", "THREAT", "TL-2026-0002",
+                                    origin, "other identity", first,
+                                    FIXED_NOW.isoformat(), "author"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE evidence_origin_assignments SET note='edited'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM evidence_origin_assignments")
+            second = str(uuid4())
+            db.execute(insert, (second, "threadlinqs", "THREAT", "TL-2026-0001", origin,
+                                "second note", first, FIXED_NOW.isoformat(), "author"))
+            db.execute("INSERT INTO reviews(id,assignment_id,from_state,to_state,actor_id,"
+                       "request_id,created_at) VALUES(?,?,?,?,?,?,?)",
+                       (str(uuid4()), second, "PROPOSED", "ACCEPTED", "reviewer", "req-1",
+                        FIXED_NOW.isoformat()))
+            db.commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO reviews(id,assignment_id,from_state,to_state,"
+                           "actor_id,request_id,created_at) VALUES(?,?,?,?,?,?,?)",
+                           (str(uuid4()), str(uuid4()), "PROPOSED", "ACCEPTED", "reviewer",
+                            "req-2", FIXED_NOW.isoformat()))
 
     def test_audit_never_contains_rationale_or_note_text(self):
         self.import_fixture()

@@ -5,8 +5,11 @@ docs/cyberjab/spec-m4-assessment.md. The concurrency test runs a real uvicorn
 server, not only the in-process TestClient.
 """
 import json
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sqlite3
@@ -27,6 +30,18 @@ from shared_intel import SharedIntel
 from shared_intel_routes import build_router
 
 FIXTURES = Path(__file__).resolve().parent / "test_data" / "threadlinqs"
+FIXED_NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+FORBIDDEN_KEY = re.compile(r"score|average|percent|probability|combined|rating_value")
+
+
+def response_keys(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from response_keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from response_keys(item)
 
 
 def get_user(request: Request):
@@ -81,16 +96,23 @@ class AdmiraltyHttpTests(unittest.TestCase):
     def import_fixture(self, name="threat-minimal"):
         self.store.import_run("admin", "FIXTURE", {"fixture": name})
 
-    def evidence_id(self):
-        return self.store.list_evidence("analyst")["items"][0]["id"]
+    def change_summary(self, summary):
+        path = self.fixtures / "threat-minimal.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["responses"]["get_threat"][0]["structuredContent"]["threats"][0]["summary"] = summary
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def evidence_id(self, index=0):
+        return self.store.list_evidence("analyst")["items"][index]["id"]
 
     def claim_id(self):
         evidence = self.store.get_evidence("analyst", self.evidence_id())
         return evidence["claims"][0]["id"]
 
     def post_rating(self, headers=None, **kwargs):
+        evidence_id = kwargs.pop("evidence_id", self.evidence_id())
         return self.client.post("/api/mssp/intel/assessments", headers=headers or self.author,
-                                json=rating_body(self.evidence_id(), **kwargs))
+                                json=rating_body(evidence_id, **kwargs))
 
     def post_review(self, subject_type, subject_id, decision, headers=None, **kwargs):
         body = {"subject_type": subject_type, "subject_id": subject_id, "decision": decision}
@@ -428,19 +450,55 @@ class AdmiraltyHttpTests(unittest.TestCase):
             "/api/mssp/intel/reviews?state=PROPOSED&origin=vendor-report:acme",
             headers=self.author).json()
         self.assertEqual((no_origin["total"], no_origin["has_more"]), (0, False))
+        utc_today = datetime.now(timezone.utc).date()
         today = self.client.get(
-            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-29&until=2026-11-29"
-            "&limit=100", headers=self.author).json()
+            "/api/mssp/intel/reviews?state=PROPOSED&since={0}&until={0}"
+            "&limit=100".format(utc_today), headers=self.author).json()
         self.assertEqual((today["total"], today["has_more"]), (7, False))
         future = self.client.get(
-            "/api/mssp/intel/reviews?state=PROPOSED&since=2026-11-30",
-            headers=self.author).json()
+            "/api/mssp/intel/reviews?state=PROPOSED&since={0}".format(
+                utc_today + timedelta(days=1)), headers=self.author).json()
         self.assertEqual((future["total"], future["has_more"]), (0, False))
+
+    def test_queue_orders_equal_timestamps_by_id(self):
+        self.import_fixture("threat-minimal")
+        self.import_fixture("threat-techniques-iocs")
+        self.store._now = lambda: FIXED_NOW
+        first_id = self.post_rating(evidence_id=self.evidence_id(0)).json()["id"]
+        second_id = self.post_rating(evidence_id=self.evidence_id(1)).json()["id"]
+        queue = self.client.get(
+            "/api/mssp/intel/reviews?subject_type=ADMIRALTY&state=PROPOSED",
+            headers=self.author)
+        self.assertEqual(queue.status_code, 200, queue.text)
+        items = queue.json()["items"]
+        self.assertEqual([item["subject_id"] for item in items], sorted([first_id, second_id]))
+        self.assertEqual({item["created_at"] for item in items}, {FIXED_NOW.isoformat()})
+
+    def test_superseded_rating_leaves_the_queue(self):
+        self.import_fixture()
+        old_evidence = self.evidence_id()
+        rating = self.post_rating().json()
+        queue = self.client.get(
+            "/api/mssp/intel/reviews?subject_type=ADMIRALTY&state=PROPOSED",
+            headers=self.author)
+        self.assertEqual(queue.json()["total"], 1)
+        self.change_summary("Changed synthetic summary for a new version.")
+        self.import_fixture()
+        self.assertNotEqual(self.evidence_id(), old_evidence)
+        after = self.client.get(
+            "/api/mssp/intel/reviews?subject_type=ADMIRALTY&state=PROPOSED",
+            headers=self.author)
+        self.assertEqual((after.json()["total"], after.json()["items"]), (0, []))
+        kept = self.client.get("/api/mssp/intel/assessments/" + rating["id"],
+                               headers=self.author)
+        self.assertEqual(kept.status_code, 200)
+        self.assertFalse(kept.json()["evidence_current"])
 
     # -- scenario 37: response keys and provider text ---------------------
 
     def test_responses_carry_no_score_keys_and_no_provider_text(self):
         self.import_fixture()
+        self.store._now = lambda: FIXED_NOW
         rating = self.post_rating().json()
         title = "Synthetic ransomware intrusion"
         summary = "Synthetic summary used to verify bounded ingestion and provenance."
@@ -450,6 +508,8 @@ class AdmiraltyHttpTests(unittest.TestCase):
                   self.client.get("/api/mssp/intel/assessments?evidence_id=" +
                                   self.evidence_id(), headers=self.author).json(),
                   self.client.get("/api/mssp/intel/reviews", headers=self.author).json()]
+        keys = list(response_keys(bodies))
+        self.assertFalse([key for key in keys if FORBIDDEN_KEY.search(key)], keys)
         rendered = json.dumps(bodies)
         for forbidden in ("score", "average", "percent", "probability", "combined",
                           "rating_value", "title", "summary", "body"):
@@ -494,6 +554,11 @@ class AdmiraltyHttpTests(unittest.TestCase):
         self.assertEqual(listing.status_code, 404)
         self.assertEqual(after_delete.json(), expected)
         self.assertEqual(listing.json(), expected)
+        queue = self.client.get(
+            "/api/mssp/intel/reviews?subject_type=ADMIRALTY&state=PROPOSED",
+            headers=self.author)
+        self.assertEqual(queue.status_code, 200, queue.text)
+        self.assertEqual((queue.json()["total"], queue.json()["items"]), (0, []))
 
         denied_create = self.client.post("/api/mssp/intel/assessments",
                                          headers=self.author,
@@ -506,6 +571,50 @@ class AdmiraltyHttpTests(unittest.TestCase):
                 "AND decision='deny' ORDER BY sequence DESC LIMIT 1").fetchone()
         self.assertEqual(denied[0], evidence_id)
         self.assertEqual(denied[1], "NOT_FOUND")
+
+    def test_refusal_audit_entity_id_is_valid_subject_or_null_never_caller_text(self):
+        self.import_fixture()
+        probe = "<img src=x onerror=alert(1)>"
+        rating = self.post_rating().json()
+        refused = self.post_review("ADMIRALTY", rating["id"], "ACCEPT",
+                                   headers=self.author)
+        self.assertEqual(refused.status_code, 403)
+        with closing(sqlite3.connect(self.path)) as db:
+            denied = db.execute(
+                "SELECT entity_id, detail_code FROM shared_audit WHERE "
+                "action='admiralty.review' AND decision='deny' "
+                "ORDER BY sequence DESC LIMIT 1").fetchone()
+        self.assertEqual(denied, (rating["id"], "SEPARATION_OF_DUTIES"))
+
+        for body in ({"subject_type": "ADMIRALTY", "subject_id": probe,
+                      "decision": "ACCEPT"},
+                     rating_body(evidence_id=probe),
+                     rating_body(claim_id=probe)):
+            path = ("/api/mssp/intel/reviews" if "subject_type" in body
+                    else "/api/mssp/intel/assessments")
+            response = self.client.post(path, headers=self.author, json=body)
+            self.assertEqual(response.status_code, 404, response.text)
+            self.assertEqual(response.json(),
+                             {"detail": "NOT_FOUND", "reason_code": "NOT_FOUND"})
+            with closing(sqlite3.connect(self.path)) as db:
+                entity_id, detail_code = db.execute(
+                    "SELECT entity_id, detail_code FROM shared_audit WHERE "
+                    "decision='deny' ORDER BY sequence DESC LIMIT 1").fetchone()
+                audit_dump = json.dumps(db.execute(
+                    "SELECT * FROM shared_audit").fetchall())
+            self.assertIsNone(entity_id)
+            self.assertEqual(detail_code, "NOT_FOUND")
+            self.assertNotIn(probe, audit_dump)
+
+        missing = str(uuid4())
+        unknown = self.post_review("ADMIRALTY", missing, "ACCEPT")
+        self.assertEqual(unknown.status_code, 404)
+        with closing(sqlite3.connect(self.path)) as db:
+            denied = db.execute(
+                "SELECT entity_id, detail_code FROM shared_audit WHERE "
+                "action='admiralty.review' AND decision='deny' "
+                "ORDER BY sequence DESC LIMIT 1").fetchone()
+        self.assertEqual(denied, (missing, "NOT_FOUND"))
 
     # -- scenario 21: real server concurrency -----------------------------
 

@@ -213,7 +213,9 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS shared_audit_sequence ON shared_audit(sequence DESC)",
     "CREATE TRIGGER IF NOT EXISTS shared_audit_update BEFORE UPDATE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS shared_audit_delete BEFORE DELETE ON shared_audit BEGIN SELECT RAISE(ABORT,'Shared audit is append-only'); END",
-    "CREATE TABLE IF NOT EXISTS evidence_origins (id TEXT PRIMARY KEY, origin_key TEXT NOT NULL UNIQUE CHECK(length(origin_key) BETWEEN 3 AND 200), origin_kind TEXT NOT NULL CHECK(origin_kind IN ('PROVIDER','PRIMARY_SOURCE','VENDOR_REPORT','COMMUNITY','UNKNOWN')), label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 300), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS evidence_origins (id TEXT PRIMARY KEY, origin_key TEXT NOT NULL UNIQUE CHECK(length(origin_key) BETWEEN 3 AND 200 AND origin_key GLOB '[a-z0-9]*' AND origin_key NOT GLOB '*[^a-z0-9._:-]*'), origin_kind TEXT NOT NULL CHECK(origin_kind IN ('PROVIDER','PRIMARY_SOURCE','VENDOR_REPORT','COMMUNITY','UNKNOWN')), label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 300), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origins_update BEFORE UPDATE ON evidence_origins BEGIN SELECT RAISE(ABORT,'Evidence origins are immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origins_delete BEFORE DELETE ON evidence_origins BEGIN SELECT RAISE(ABORT,'Evidence origins are immutable'); END",
     "CREATE TABLE IF NOT EXISTS admiralty_assessments (id TEXT PRIMARY KEY, evidence_record_id TEXT REFERENCES evidence_records(id), claim_id TEXT, origin_id TEXT NOT NULL REFERENCES evidence_origins(id), version INTEGER NOT NULL CHECK(version >= 1), source_reliability TEXT NOT NULL CHECK(source_reliability IN ('A','B','C','D','E','F')), information_credibility TEXT NOT NULL CHECK(information_credibility IN ('1','2','3','4','5','6')), analyst_confidence TEXT NOT NULL CHECK(analyst_confidence IN ('LOW','MODERATE','HIGH')), rationale TEXT NOT NULL CHECK(length(rationale) BETWEEN 1 AND 2000), author_kind TEXT NOT NULL DEFAULT 'ANALYST' CHECK(author_kind IN ('ANALYST','AUTOMATION')), supersedes_id TEXT REFERENCES admiralty_assessments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL, CHECK((evidence_record_id IS NULL) != (claim_id IS NULL)))",
     "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_evidence_version ON admiralty_assessments(evidence_record_id, version) WHERE evidence_record_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS admiralty_assessments_claim_version ON admiralty_assessments(claim_id, version) WHERE claim_id IS NOT NULL",
@@ -223,13 +225,17 @@ SCHEMA = [
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_delete BEFORE DELETE ON admiralty_assessments BEGIN SELECT RAISE(ABORT,'Admiralty assessments are append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_duplicate BEFORE INSERT ON admiralty_assessments WHEN EXISTS(SELECT 1 FROM admiralty_assessments WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'Duplicate assessment id'); END",
     "CREATE TRIGGER IF NOT EXISTS admiralty_assessments_supersedes BEFORE INSERT ON admiralty_assessments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM admiralty_assessments s WHERE s.id=NEW.supersedes_id AND ((NEW.evidence_record_id IS NOT NULL AND s.evidence_record_id=NEW.evidence_record_id) OR (NEW.claim_id IS NOT NULL AND s.claim_id=NEW.claim_id))) BEGIN SELECT RAISE(ABORT,'Assessment supersedes another target'); END",
-    "CREATE TABLE IF NOT EXISTS reviews (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, assessment_id TEXT REFERENCES admiralty_assessments(id), claim_id TEXT, assignment_id TEXT, from_state TEXT NOT NULL CHECK(from_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), to_state TEXT NOT NULL CHECK(to_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), reason_code TEXT CHECK(reason_code IS NULL OR reason_code IN ('INSUFFICIENT_SOURCE','SINGLE_ORIGIN','CONTRADICTED','OUTDATED','NOT_RELEVANT')), note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 2000), actor_id TEXT NOT NULL, request_id TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((assessment_id IS NOT NULL) + (claim_id IS NOT NULL) + (assignment_id IS NOT NULL) = 1), CHECK(from_state != to_state))",
+    "CREATE TABLE IF NOT EXISTS evidence_origin_assignments (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, provider_id TEXT NOT NULL, object_type TEXT NOT NULL, external_id TEXT NOT NULL, origin_id TEXT NOT NULL REFERENCES evidence_origins(id), note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 1000), supersedes_id TEXT REFERENCES evidence_origin_assignments(id), created_at TEXT NOT NULL, created_by TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS evidence_origin_assignments_identity ON evidence_origin_assignments(provider_id, object_type, external_id, created_at DESC, id)",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_update BEFORE UPDATE ON evidence_origin_assignments BEGIN SELECT RAISE(ABORT,'Origin assignments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_delete BEFORE DELETE ON evidence_origin_assignments BEGIN SELECT RAISE(ABORT,'Origin assignments are append-only'); END",
+    "CREATE TRIGGER IF NOT EXISTS evidence_origin_assignments_supersedes BEFORE INSERT ON evidence_origin_assignments WHEN NEW.supersedes_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM evidence_origin_assignments s WHERE s.id=NEW.supersedes_id AND s.provider_id=NEW.provider_id AND s.object_type=NEW.object_type AND s.external_id=NEW.external_id) BEGIN SELECT RAISE(ABORT,'Origin assignment supersedes another identity'); END",
+    "CREATE TABLE IF NOT EXISTS reviews (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, assessment_id TEXT REFERENCES admiralty_assessments(id), claim_id TEXT, assignment_id TEXT REFERENCES evidence_origin_assignments(id), from_state TEXT NOT NULL CHECK(from_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), to_state TEXT NOT NULL CHECK(to_state IN ('PROPOSED','ACCEPTED','REJECTED','NEEDS_EVIDENCE')), reason_code TEXT CHECK(reason_code IS NULL OR reason_code IN ('INSUFFICIENT_SOURCE','SINGLE_ORIGIN','CONTRADICTED','OUTDATED','NOT_RELEVANT')), note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 2000), actor_id TEXT NOT NULL, request_id TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((assessment_id IS NOT NULL) + (claim_id IS NOT NULL) + (assignment_id IS NOT NULL) = 1), CHECK(from_state != to_state))",
     "CREATE INDEX IF NOT EXISTS reviews_assessment ON reviews(assessment_id)",
     "CREATE INDEX IF NOT EXISTS reviews_claim ON reviews(claim_id)",
     "CREATE INDEX IF NOT EXISTS reviews_assignment ON reviews(assignment_id)",
     "CREATE TRIGGER IF NOT EXISTS reviews_update BEFORE UPDATE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
     "CREATE TRIGGER IF NOT EXISTS reviews_delete BEFORE DELETE ON reviews BEGIN SELECT RAISE(ABORT,'Reviews are append-only'); END",
-    "CREATE TRIGGER IF NOT EXISTS reviews_same_state BEFORE INSERT ON reviews WHEN NEW.from_state = NEW.to_state BEGIN SELECT RAISE(ABORT,'Review state must change'); END",
 ]
 
 
@@ -1539,6 +1545,7 @@ class SharedIntel:
     def _assessment_dict(self, db, row, target):
         origin = db.execute("SELECT origin_key FROM evidence_origins WHERE id=?",
                             (row["origin_id"],)).fetchone()
+        # shortcut: only the seed origin exists until M4.2 assignments, replace when assignments land
         current = self._origin_seed(db)
         item = {
             "id": row["id"], "version": row["version"],
@@ -1570,10 +1577,8 @@ class SharedIntel:
                 and row["analyst_confidence"] == data["analyst_confidence"]
                 and row["rationale"] == data["rationale"])
 
-    def _audit_denial(self, actor, action, entity_type, entity_id, error, request_id,
-                      not_found_id=None):
-        if error.status == 404 and not_found_id is not None:
-            entity_id = not_found_id
+    def _audit_denial(self, actor, action, entity_type, entity_id, error, request_id):
+        entity_id = self._uuid(entity_id)
         code = error.reason if error.reason in REFUSAL_CODES else None
         try:
             with self.connect() as db:
@@ -1604,6 +1609,7 @@ class SharedIntel:
                     if newest["version"] >= 100:
                         raise SharedIntelError(409, "Version limit reached", "VERSION_LIMIT")
                     version = newest["version"] + 1
+                # shortcut: only the seed origin exists until M4.2 assignments, replace when assignments land
                 origin = self._origin_seed(db)
                 assessment_id = str(uuid4())
                 db.execute(
@@ -1622,9 +1628,9 @@ class SharedIntel:
                                  (assessment_id,)).fetchone()
                 return self._assessment_dict(db, row, target), True
         except SharedIntelError as error:
-            self._audit_denial(actor, "admiralty.create", "ADMIRALTY_ASSESSMENT", None,
-                               error, request_id,
-                               data.get("evidence_record_id") or data.get("claim_id"))
+            self._audit_denial(actor, "admiralty.create", "ADMIRALTY_ASSESSMENT",
+                               data.get("evidence_record_id") or data.get("claim_id"),
+                               error, request_id)
             raise
 
     def list_assessments(self, actor, filters, request_id=None):
@@ -1750,8 +1756,7 @@ class SharedIntel:
                     result["recorded_review_state"] = current["row"]["recorded_review_state"]
                 return result
         except SharedIntelError as error:
-            self._audit_denial(actor, action, "REVIEW", review_id, error, request_id,
-                               data["subject_id"])
+            self._audit_denial(actor, action, "REVIEW", data["subject_id"], error, request_id)
             raise
 
     def _assessment_queue(self, db):
@@ -1767,6 +1772,9 @@ class SharedIntel:
                                                  write=False)
             except SharedIntelError:
                 continue
+            if target["record"]["state"] != "ACTIVE" or not target["record"]["is_current"]:
+                continue
+            # shortcut: only the seed origin exists until M4.2 assignments, replace when assignments land
             origin = self._origin_seed(db)
             item = {
                 "subject_type": "ADMIRALTY", "subject_id": row["id"],
@@ -1796,6 +1804,7 @@ class SharedIntel:
             "FROM evidence_claims c JOIN evidence_records e ON e.id=c.evidence_id "
             "WHERE e.provider_id=? AND e.state='ACTIVE' AND e.is_current=1",
             (PROVIDER_ID,)).fetchall()
+        # shortcut: only the seed origin exists until M4.2 assignments, replace when assignments land
         origin = self._origin_seed(db)
         items = []
         for row in rows:
