@@ -56,8 +56,7 @@ _DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IN_CONTOUR_MARKER = "in-contour-metadata-only:"
 MAX_STATEMENT = 2000
 MAX_PRECEDENT = 600
-# P3-04 / M-5 decision (b): the HTTP generation path never asks a model to
-# map ambiguous Sigma/Splunk fields. See docs/evidence/M11-P3-mapping.md.
+# The HTTP generation path never asks a model to map ambiguous fields.
 LLM_MAPPING_ENABLED_IN_HTTP: Final[bool] = False
 DEFAULT_BUDGET = BudgetLimits(
     maxTokens=2000, maxCost=1.0, maxToolCalls=2, maxDurationSeconds=60

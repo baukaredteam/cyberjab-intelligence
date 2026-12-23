@@ -106,7 +106,7 @@ def _require_definition_enabled(
     customer_id: uuid.UUID,
     definition_id: uuid.UUID,
 ) -> None:
-    """Fail closed before any report/profile read or model call (P3-06/P2).
+    """Fail closed before any report/profile read or model call.
 
     Reuses the tenant-scoped ``agents.authorized_definitions`` projection and
     the same append-only approval + toggle semantics as the Agents UI:
@@ -220,7 +220,7 @@ def _lock_generation(
     report_id: uuid.UUID,
     technique_id: str,
 ) -> None:
-    """Serialize one card generation until commit (P3-05/M-7).
+    """Serialize one card generation until commit.
 
     The transaction-scoped advisory lock is taken per
     ``(customer_id, report_id, technique_id)`` before any model call, so a
@@ -347,10 +347,9 @@ def generate_hunt_hypothesis(
     if not log_structure.redactionConfirmed:
         raise CardRefused("the hunt log redaction is not confirmed")
 
-    # P3-04 (M-5, decision b): attachments are mapped deterministically only.
-    # No MappingContext or mapping model is built here; ambiguous fields fall
-    # back to the deterministic name and fail the static check (422 via
-    # require_passing_aql), with zero extra outbound fields or sockets.
+    # Attachments are mapped deterministically only: ambiguous fields keep the
+    # deterministic name, fail the static check and return 422, with no extra
+    # outbound fields or sockets.
     attachments = read_report_attachments(
         session, customer_id=customer_id, report_id=request.reportId
     )

@@ -649,9 +649,9 @@ def redact_text(
     """Mask secrets always; identifiers only when configured.
 
     Secrets are removed before storage and before any port call. Identifier
-    masking stays configurable so M7-B keeps its defaults while the M10 hunt
-    profile can mask IPs (v4/v6), usernames (key/value and free text), emails,
-    domains, UUIDs and EVENT NAME values before storage.
+    masking stays configurable so legacy onboarding keeps its defaults while
+    the hunt profile can mask IPs (v4/v6), usernames (key/value and free text),
+    emails, domains, UUIDs and EVENT NAME values before storage.
     """
     value = _SECRET_JSON.sub(r'\1"***"', text)
     value = _SECRET_KV.sub(r"\1=***", value)
