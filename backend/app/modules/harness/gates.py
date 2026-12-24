@@ -27,9 +27,11 @@ from app.modules.harness.contracts import (
     HuntCardView,
     HuntOutcome,
     HuntPlan,
+    HuntReportDraft,
     HypothesisProposal,
     HypothesisProposalBatch,
     IntelBrief,
+    MemoryCandidateBatch,
     QueryDraftBatch,
     RunContext,
     Scope,
@@ -178,6 +180,26 @@ def parse_hunt_outcome(artifact: Mapping[str, Any]) -> HuntOutcome:
     except PydanticValidationError as exc:
         raise StageArtifactInvalid(
             "artifact body failed the HuntOutcome contract"
+        ) from exc
+
+
+def parse_hunt_report_draft(artifact: Mapping[str, Any]) -> HuntReportDraft:
+    body = _parse_body(artifact)
+    try:
+        return HuntReportDraft.model_validate(body)
+    except PydanticValidationError as exc:
+        raise StageArtifactInvalid(
+            "artifact body failed the HuntReportDraft contract"
+        ) from exc
+
+
+def parse_memory_candidate_batch(artifact: Mapping[str, Any]) -> MemoryCandidateBatch:
+    body = _parse_body(artifact)
+    try:
+        return MemoryCandidateBatch.model_validate(body)
+    except PydanticValidationError as exc:
+        raise StageArtifactInvalid(
+            "artifact body failed the MemoryCandidate contract"
         ) from exc
 
 
@@ -913,8 +935,10 @@ __all__ = [
     "parse_card_view",
     "parse_hunt_outcome",
     "parse_hunt_plan",
+    "parse_hunt_report_draft",
     "parse_hypothesis_batch",
     "parse_intel_brief",
+    "parse_memory_candidate_batch",
     "parse_query_draft_batch",
     "parse_run_context",
 ]

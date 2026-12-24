@@ -112,6 +112,12 @@ def _transition(
         }
         target = transitions.get(key)
         return RunTransition(*target) if target is not None else None
+    if status == "RUNNING" and stage == "S7":
+        transitions = {
+            ("S7", "PROPOSED"): ("WAITING_HUMAN", "H3"),
+        }
+        target = transitions.get(key)
+        return RunTransition(*target) if target is not None else None
     if status == "WAITING_HUMAN" and stage == "H3":
         transitions = {
             ("H3", "ACCEPT"): ("COMPLETED", "DONE"),

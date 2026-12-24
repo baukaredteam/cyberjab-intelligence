@@ -43,7 +43,7 @@ def latest_artifact(
     *,
     artifact_type: str,
     stage: str,
-    status: str = "PROPOSED",
+    status: str | None = "PROPOSED",
 ) -> dict[str, Any] | None:
     candidates = [
         dict(row)

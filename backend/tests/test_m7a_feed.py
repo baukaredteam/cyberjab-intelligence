@@ -52,7 +52,7 @@ FIXTURES = REPO_ROOT / "fixtures" / "organizations"
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0045"
+HEAD_REVISION = "0046"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000007a0a1")
@@ -644,7 +644,7 @@ def _count(engine: Engine, table: str) -> int:
 
 @db
 def test_migration_head_is_the_current_chain(harness: dict[str, Any]) -> None:
-    assert _version(harness["migrator"]) == "0045"
+    assert _version(harness["migrator"]) == "0046"
 
 
 @db
