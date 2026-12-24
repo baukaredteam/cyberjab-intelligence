@@ -999,6 +999,17 @@ class HarnessRunNotFound(NotFoundError):
         self.run_id: uuid.UUID | None = run_id
 
 
+class HarnessMemoryRevisionDenied(NotFoundError):
+    audit_action = "HARNESS_ACCESS_DENIED"
+    reason_code = "MEMORY_REVISION_SCOPE"
+
+    def __init__(self, *, customer_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        super().__init__("Memory revision not found")
+        self.attempted_customer_id: uuid.UUID | None = None
+        self.audit_customer_id: uuid.UUID | None = customer_id
+        self.run_id: uuid.UUID | None = run_id
+
+
 class HarnessRoleDenied(ForbiddenError):
     audit_action = "HARNESS_ACCESS_DENIED"
     reason_code = "ROLE_DENIED"
@@ -1101,6 +1112,7 @@ __all__ = [
     "H3DecisionRequest",
     "HarnessAdvanceBlocked",
     "HarnessArtifactForbidden",
+    "HarnessMemoryRevisionDenied",
     "HarnessModel",
     "HarnessRoleDenied",
     "HarnessRunNotFound",

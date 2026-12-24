@@ -240,7 +240,11 @@ def publish_hunt_report(
 
 def get_product(session: Session, identity: Identity, product_id: uuid.UUID) -> dict[str, Any]:
     product = session.get(Product, product_id)
-    if product is None or product.customer_id not in identity.customer_ids:
+    if (
+        product is None
+        or product.customer_id not in identity.customer_ids
+        or product.product_type != "ANALYSIS_BRIEF"
+    ):
         raise NotFoundError("Product not found")
     revision = (
         session.get(ProductRevision, product.current_revision_id)
@@ -254,7 +258,10 @@ def get_product(session: Session, identity: Identity, product_id: uuid.UUID) -> 
 
 def list_products(session: Session, identity: Identity) -> list[dict[str, Any]]:
     products = session.execute(
-        select(Product).where(Product.customer_id.in_(identity.customer_ids))
+        select(Product).where(
+            Product.customer_id.in_(identity.customer_ids),
+            Product.product_type == "ANALYSIS_BRIEF",
+        )
     ).scalars()
     return [
         {

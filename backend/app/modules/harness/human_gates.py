@@ -28,7 +28,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ForbiddenError, NotFoundError
+from app.core.errors import ForbiddenError
 from app.modules.harness.artifact_store import ArtifactStore, seal_stage_artifact
 from app.modules.harness.contracts import (
     H1DecisionOut,
@@ -38,6 +38,7 @@ from app.modules.harness.contracts import (
     H3DecisionOut,
     H3DecisionRequest,
     HarnessAdvanceBlocked,
+    HarnessMemoryRevisionDenied,
     HarnessRunNotFound,
     HarnessSelfReviewDenied,
     HuntOutcome,
@@ -1188,7 +1189,7 @@ def _resolve_promoted_revision(
         .first()
     )
     if row is None or row.get("customer_id") != customer_id:
-        raise NotFoundError("Memory revision not found")
+        raise HarnessMemoryRevisionDenied(customer_id=customer_id, run_id=run_id)
     if row.get("author_id") is not None and str(row["author_id"]) == str(reviewer_id):
         raise HarnessSelfReviewDenied(customer_id=customer_id, run_id=run_id)
     if not bool(row.get("is_head")):

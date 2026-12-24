@@ -32,6 +32,7 @@ from app.modules.harness.contracts import (
     H3DecisionRequest,
     HarnessAdvanceBlocked,
     HarnessArtifactForbidden,
+    HarnessMemoryRevisionDenied,
     HarnessRoleDenied,
     HarnessRunNotFound,
     HarnessSelfReviewDenied,
@@ -70,6 +71,7 @@ _DENIED = (
     HarnessRoleDenied,
     HarnessArtifactForbidden,
     HarnessAdvanceBlocked,
+    HarnessMemoryRevisionDenied,
     HarnessSelfReviewDenied,
 )
 
