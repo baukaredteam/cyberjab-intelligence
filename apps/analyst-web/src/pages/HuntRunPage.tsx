@@ -25,7 +25,6 @@ import { HarnessRunSummary, HarnessTimeline } from "../features/harness/HarnessT
 import {
   latestArtifact,
   parseHuntOutcome,
-  runStageLabel,
   shortId,
 } from "../features/harness/mappers";
 import { useWorkspace } from "../workspace";
@@ -405,8 +404,7 @@ export function HuntRunPage() {
                   {cancelRun.isPending ? "Отмена…" : "Отменить run"}
                 </button>
                 <small className="muted">
-                  Текущая стадия: {selectedRun.currentStage} ·{" "}
-                  {runStageLabel(selectedRun.currentStage)}
+                  Текущая стадия: {selectedRun.currentStage}
                 </small>
               </div>
 

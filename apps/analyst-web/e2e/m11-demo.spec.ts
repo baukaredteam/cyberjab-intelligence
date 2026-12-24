@@ -18,11 +18,12 @@ import {
 import { startAll, stopAll } from "./support/servers";
 
 /**
- * M11-08 end-to-end demo on MINIMAL SYNTHETIC TEST DATA.
+ * End-to-end demo on MINIMAL SYNTHETIC TEST DATA.
  *
- * The owner's live SIEM logs, feed token and cloud LLM key are not used. Every report, profile, inventory revision and canary below is
- * synthetic. The harness executes no SIEM query: the analyst copies the AQL
- * draft and enters manual hunt results through the Run sheet.
+ * The owner's live SIEM logs, feed token and cloud LLM key are not used. Every
+ * report, profile, inventory revision and canary below is synthetic. The
+ * harness executes no SIEM query: the analyst copies the AQL draft and enters
+ * manual hunt results through the Run sheet.
  */
 
 const API = "/api/analyst/v1";

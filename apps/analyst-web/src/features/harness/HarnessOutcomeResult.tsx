@@ -3,7 +3,6 @@ import { TYPED_OUTCOME_LABELS, VERDICT_LABELS } from "./labels";
 
 export function HarnessOutcomeResult({ outcome }: { readonly outcome: HuntOutcome }) {
   const counts = outcome.validation.dispositionCounts;
-  const firstOutcome = outcome.typedOutcomes[0];
   return (
     <section className="harness-outcome-result" data-testid="harness-outcome-result">
       {outcome.escalate ? (
@@ -74,7 +73,7 @@ export function HarnessOutcomeResult({ outcome }: { readonly outcome: HuntOutcom
               <li key={item} data-testid="harness-typed-outcome-item">
                 <code>{item}</code>
                 <span>{TYPED_OUTCOME_LABELS[item]}</span>
-                {index === 0 && outcome.escalate && item === firstOutcome ? (
+                {index === 0 && outcome.escalate ? (
                   <span className="pill pill--no_match">первая строка</span>
                 ) : null}
               </li>

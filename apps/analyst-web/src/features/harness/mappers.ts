@@ -10,7 +10,7 @@ import type {
   RunTimelineView,
   RunView,
 } from "./api";
-import { HUNT_STATUS_LABELS, VERDICT_LABELS } from "./labels";
+import { HUNT_STATUS_LABELS } from "./labels";
 
 export type HarnessCardBinding = {
   readonly runId: string;
@@ -303,12 +303,4 @@ export function allowlistedEventDetails(
     }
   }
   return details;
-}
-
-export function verdictLabel(verdict: string): string {
-  return VERDICT_LABELS[verdict] ?? verdict;
-}
-
-export function runStageLabel(stage: string): string {
-  return stage;
 }

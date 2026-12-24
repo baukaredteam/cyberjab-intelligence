@@ -1209,8 +1209,8 @@ def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
             and row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
         ]
         assert len(scope_denials) == 2
-        # P3-6: the denial audit is visible to the runtime role for this tenant
-        # only, with customer_id/correlation_id/object_id all bound to the run.
+        # The denial audit is visible to the runtime role for this tenant only,
+        # with customer_id/correlation_id/object_id all bound to the run.
         visible_to_a = _runtime_denial_audits(
             runtime,
             customer_ids=(CUSTOMER_A,),
@@ -1309,7 +1309,7 @@ def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
         )
         assert hunt_get.status_code == 404, hunt_get.text
 
-        # P3-5: the legacy export path rejects HUNT_REPORT before touching the
+        # The legacy export path rejects HUNT_REPORT before touching the
         # nullable hypothesis pointer; no SAWarning for a NULL primary key.
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")

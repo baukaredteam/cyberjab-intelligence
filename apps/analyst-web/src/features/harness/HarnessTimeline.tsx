@@ -12,7 +12,6 @@ import {
 import {
   allowlistedEventDetails,
   artifactSummary,
-  latestArtifact,
   sortArtifacts,
   sortedEvents,
   sortedGates,
@@ -228,8 +227,4 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
       </section>
     </div>
   );
-}
-
-export function latestOutcomeArtifact(timeline: RunTimelineView) {
-  return latestArtifact(timeline.artifacts, "HUNT_OUTCOME", "S6");
 }
