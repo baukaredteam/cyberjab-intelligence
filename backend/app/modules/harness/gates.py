@@ -20,10 +20,12 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
+from app.core.errors import ValidationError
 from app.modules.harness.contracts import (
     STAGE_SET_VERSION,
     BudgetSpec,
     HuntCardView,
+    HuntOutcome,
     HuntPlan,
     HypothesisProposal,
     HypothesisProposalBatch,
@@ -33,8 +35,10 @@ from app.modules.harness.contracts import (
     Scope,
     StageArtifactInvalid,
     TriggerRef,
+    assert_safe_value,
     digest_body,
 )
+from app.modules.harness.stages.outcome import recompute_outcome_validation
 from app.modules.harness.stages.planner import (
     component_available,
     inventory_retention_days,
@@ -164,6 +168,16 @@ def parse_card_view(artifact: Mapping[str, Any]) -> HuntCardView:
     except PydanticValidationError as exc:
         raise StageArtifactInvalid(
             "artifact body failed the HuntCardView contract"
+        ) from exc
+
+
+def parse_hunt_outcome(artifact: Mapping[str, Any]) -> HuntOutcome:
+    body = _parse_body(artifact)
+    try:
+        return HuntOutcome.model_validate(body)
+    except PydanticValidationError as exc:
+        raise StageArtifactInvalid(
+            "artifact body failed the HuntOutcome contract"
         ) from exc
 
 
@@ -712,6 +726,72 @@ def evaluate_g4(
     )
 
 
+def evaluate_g5(
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    *,
+    plan: HuntPlan,
+    query_batch: QueryDraftBatch,
+    accepted_card_digests: Sequence[str],
+) -> GateEvaluation:
+    _check_artifact_binding(
+        run, artifact, artifact_type=GATE_ARTIFACT_TYPE["G5"], stage="S6"
+    )
+    outcome = parse_hunt_outcome(artifact)
+    if outcome.customerId != run.get("customer_id") or outcome.runId != run.get("id"):
+        raise StageArtifactInvalid("HuntOutcome tenant/run does not match the run")
+    if plan.customerId != outcome.customerId or plan.runId != outcome.runId:
+        raise StageArtifactInvalid("pinned plan does not belong to the outcome")
+    if query_batch.customerId != outcome.customerId or query_batch.runId != outcome.runId:
+        raise StageArtifactInvalid("pinned query batch does not belong to the outcome")
+    if outcome.hypothesisRef != plan.hypothesisRef:
+        raise StageArtifactInvalid("HuntOutcome hypothesisRef does not match the pinned plan")
+    if outcome.cardDigest not in set(accepted_card_digests):
+        raise StageArtifactInvalid("HuntOutcome cardDigest is not an accepted harness card")
+    try:
+        computed = recompute_outcome_validation(
+            outcome, plan=plan, query_batch=query_batch
+        )
+    except ValidationError as exc:
+        raise StageArtifactInvalid(
+            "HuntOutcome does not validate against the pinned plan"
+        ) from exc
+    if (
+        outcome.verdict != computed.verdict
+        or outcome.escalate != computed.escalate
+        or outcome.validation != computed.validation
+    ):
+        raise StageArtifactInvalid(
+            "HuntOutcome verdict does not match the coverage rule"
+        )
+    if outcome.escalate and (
+        not outcome.typedOutcomes
+        or outcome.typedOutcomes[0] != "SUSPICIOUS_SECURITY_EVENT"
+    ):
+        raise StageArtifactInvalid(
+            "escalating HuntOutcome must list SUSPICIOUS_SECURITY_EVENT first"
+        )
+    details: dict[str, Any] = {
+        "artifactId": str(artifact.get("id")),
+        "artifactDigest": str(artifact.get("digest")),
+        "verdict": outcome.verdict,
+        "escalate": outcome.escalate,
+        "typedOutcomes": list(outcome.typedOutcomes),
+        "coverageConfirmed": outcome.coverageConfirmed,
+        "allStoriesExecuted": outcome.validation.allStoriesExecuted,
+        "plannedWindowCovered": outcome.validation.plannedWindowCovered,
+        "dispositionCounts": outcome.validation.dispositionCounts.model_dump(mode="json"),
+        "reasonCodes": list(outcome.validation.reasonCodes),
+    }
+    assert_safe_value(details)
+    return GateEvaluation(
+        gate="G5",
+        outcome=computed.g5_outcome,
+        reason_code=computed.reason_code,
+        details=details,
+    )
+
+
 def evaluate_gate(
     gate: str,
     run: Mapping[str, Any],
@@ -733,8 +813,11 @@ def evaluate_gate(
     customer_scope: Scope | None = None,
     field_schema: ClosedFieldSchema | None = None,
     expected_story_ids: Sequence[str] | None = None,
+    plan: HuntPlan | None = None,
+    query_batch: QueryDraftBatch | None = None,
+    accepted_card_digests: Sequence[str] | None = None,
 ) -> GateEvaluation:
-    """Dispatch a quality gate; G0-G4 are implemented."""
+    """Dispatch a quality gate; G0-G5 are implemented."""
     if gate == "G0":
         if (
             authoritative_outcome is None
@@ -798,6 +881,18 @@ def evaluate_gate(
             inventory_revision_id=inventory_revision_id,
             expected_story_ids=expected_story_ids,
         )
+    if gate == "G5":
+        if plan is None or query_batch is None or accepted_card_digests is None:
+            raise StageArtifactInvalid(
+                "G5 requires the pinned plan, query batch and accepted card digest"
+            )
+        return evaluate_g5(
+            run,
+            artifact,
+            plan=plan,
+            query_batch=query_batch,
+            accepted_card_digests=accepted_card_digests,
+        )
     if gate in GATE_OUTCOMES:
         raise GateNotImplementedError(f"{gate} evaluator lands with its stage ticket")
     raise GateNotImplementedError(f"unknown gate {gate!r}")
@@ -813,8 +908,10 @@ __all__ = [
     "evaluate_g2",
     "evaluate_g3",
     "evaluate_g4",
+    "evaluate_g5",
     "evaluate_gate",
     "parse_card_view",
+    "parse_hunt_outcome",
     "parse_hunt_plan",
     "parse_hypothesis_batch",
     "parse_intel_brief",
