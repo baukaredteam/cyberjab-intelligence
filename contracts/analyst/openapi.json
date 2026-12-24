@@ -1004,6 +1004,30 @@
         "title": "ApproveRequest",
         "type": "object"
       },
+      "ArtifactRef": {
+        "additionalProperties": false,
+        "description": "Address of one immutable artifact by id and canonical body digest.",
+        "properties": {
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifactId",
+          "digest"
+        ],
+        "title": "ArtifactRef",
+        "type": "object"
+      },
       "ArtifactView": {
         "additionalProperties": false,
         "properties": {
@@ -2600,6 +2624,43 @@
         "title": "DiffResponse",
         "type": "object"
       },
+      "DispositionCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "BENIGN": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Benign",
+            "type": "integer"
+          },
+          "FP": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Fp",
+            "type": "integer"
+          },
+          "TP": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Tp",
+            "type": "integer"
+          },
+          "UNDETERMINED": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Undetermined",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "TP",
+          "FP",
+          "BENIGN",
+          "UNDETERMINED"
+        ],
+        "title": "DispositionCounts",
+        "type": "object"
+      },
       "EditHypothesisRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4176,6 +4237,116 @@
         "title": "H1DecisionRequest",
         "type": "object"
       },
+      "H2DecisionOut": {
+        "additionalProperties": false,
+        "description": "Result of one H2 decision: run state, gate result and outcome verdict.",
+        "properties": {
+          "artifactDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Artifactdigest",
+            "type": "string"
+          },
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_CHANGES"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "escalate": {
+            "title": "Escalate",
+            "type": "boolean"
+          },
+          "gateResult": {
+            "$ref": "#/components/schemas/GateResultView"
+          },
+          "round": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Round",
+            "type": "integer"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "verdict": {
+            "enum": [
+              "SUPPORTED",
+              "REFUTED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "gateResult",
+          "decision",
+          "artifactId",
+          "artifactDigest",
+          "verdict",
+          "escalate",
+          "round"
+        ],
+        "title": "H2DecisionOut",
+        "type": "object"
+      },
+      "H2DecisionRequest": {
+        "additionalProperties": false,
+        "description": "Reviewer decision bound to one HuntOutcome artifact id and digest.",
+        "properties": {
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT",
+              "REQUEST_CHANGES"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expectedArtifactDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expectedartifactdigest",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "artifactId",
+          "expectedArtifactDigest",
+          "decision"
+        ],
+        "title": "H2DecisionRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -5015,6 +5186,245 @@
           "logSourceType"
         ],
         "title": "HuntLogUploadIn",
+        "type": "object"
+      },
+      "HuntOutcome": {
+        "additionalProperties": false,
+        "description": "S6 immutable outcome: coverage-bounded verdict, escalation, typed outcomes.",
+        "properties": {
+          "cardDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Carddigest",
+            "type": "string"
+          },
+          "coverageConfirmed": {
+            "title": "Coverageconfirmed",
+            "type": "boolean"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "dataActuallyQueried": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Dataactuallyqueried",
+            "type": "array"
+          },
+          "escalate": {
+            "title": "Escalate",
+            "type": "boolean"
+          },
+          "exclusions": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Exclusions",
+            "type": "array"
+          },
+          "hits": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OutcomeHit"
+            },
+            "maxItems": 500,
+            "title": "Hits",
+            "type": "array"
+          },
+          "hypothesisRef": {
+            "$ref": "#/components/schemas/ArtifactRef"
+          },
+          "notesDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notesdigest"
+          },
+          "queriesRun": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Queriesrun",
+            "type": "array"
+          },
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "typedOutcomes": {
+            "default": [],
+            "items": {
+              "enum": [
+                "VISIBILITY_GAP",
+                "DETECTION_OPPORTUNITY",
+                "SUSPICIOUS_SECURITY_EVENT",
+                "HUNT_OPPORTUNITY"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Typedoutcomes",
+            "type": "array"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/ValidationReport"
+          },
+          "verdict": {
+            "enum": [
+              "SUPPORTED",
+              "REFUTED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/OutcomeWindow"
+          }
+        },
+        "required": [
+          "customerId",
+          "runId",
+          "hypothesisRef",
+          "cardDigest",
+          "window",
+          "coverageConfirmed",
+          "verdict",
+          "escalate",
+          "validation"
+        ],
+        "title": "HuntOutcome",
+        "type": "object"
+      },
+      "HuntOutcomeIntake": {
+        "additionalProperties": false,
+        "description": "Manual S6 input from an ANALYST; verdict and escalation are derived.",
+        "properties": {
+          "cardDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Carddigest",
+            "type": "string"
+          },
+          "coverageConfirmed": {
+            "default": false,
+            "title": "Coverageconfirmed",
+            "type": "boolean"
+          },
+          "dataActuallyQueried": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Dataactuallyqueried",
+            "type": "array"
+          },
+          "exclusions": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Exclusions",
+            "type": "array"
+          },
+          "hits": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OutcomeHitInput"
+            },
+            "maxItems": 500,
+            "title": "Hits",
+            "type": "array"
+          },
+          "hypothesisRef": {
+            "$ref": "#/components/schemas/ArtifactRef"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "queriesRun": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Queriesrun",
+            "type": "array"
+          },
+          "typedOutcomes": {
+            "default": [],
+            "items": {
+              "enum": [
+                "VISIBILITY_GAP",
+                "DETECTION_OPPORTUNITY",
+                "SUSPICIOUS_SECURITY_EVENT",
+                "HUNT_OPPORTUNITY"
+              ],
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Typedoutcomes",
+            "type": "array"
+          },
+          "window": {
+            "$ref": "#/components/schemas/OutcomeWindow"
+          }
+        },
+        "required": [
+          "hypothesisRef",
+          "cardDigest",
+          "window"
+        ],
+        "title": "HuntOutcomeIntake",
         "type": "object"
       },
       "HuntPreviewEntry": {
@@ -7213,6 +7623,142 @@
           "decidedAt"
         ],
         "title": "OnboardingDecisionOut",
+        "type": "object"
+      },
+      "OutcomeHit": {
+        "additionalProperties": false,
+        "description": "Canonical hit stored inside HuntOutcome: disposition set, note digested.",
+        "properties": {
+          "disposition": {
+            "enum": [
+              "TP",
+              "FP",
+              "BENIGN",
+              "UNDETERMINED"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "noteDigest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notedigest"
+          },
+          "queryId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Queryid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "disposition"
+        ],
+        "title": "OutcomeHit",
+        "type": "object"
+      },
+      "OutcomeHitInput": {
+        "additionalProperties": false,
+        "description": "One manual hit; an untriaged hit has no disposition and is normalized.",
+        "properties": {
+          "disposition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "TP",
+                  "FP",
+                  "BENIGN",
+                  "UNDETERMINED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "queryId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Queryid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId"
+        ],
+        "title": "OutcomeHitInput",
+        "type": "object"
+      },
+      "OutcomeRecordOut": {
+        "additionalProperties": false,
+        "description": "S6 intake result: run state, appended outcome artifact and G5 result.",
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactView"
+          },
+          "gateResult": {
+            "$ref": "#/components/schemas/GateResultView"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/HuntOutcome"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          }
+        },
+        "required": [
+          "run",
+          "artifact",
+          "gateResult",
+          "outcome"
+        ],
+        "title": "OutcomeRecordOut",
+        "type": "object"
+      },
+      "OutcomeWindow": {
+        "additionalProperties": false,
+        "description": "Hunt window actually covered by the manual hunt; timezone is mandatory.",
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "OutcomeWindow",
         "type": "object"
       },
       "OverrideRequest": {
@@ -9615,6 +10161,117 @@
           "rationale"
         ],
         "title": "ValidationOutcomeRequest",
+        "type": "object"
+      },
+      "ValidationReport": {
+        "additionalProperties": false,
+        "description": "Nested, code-computed validation report of coverage and dispositions.",
+        "properties": {
+          "allStoriesExecuted": {
+            "title": "Allstoriesexecuted",
+            "type": "boolean"
+          },
+          "computedBy": {
+            "const": "CODE",
+            "default": "CODE",
+            "title": "Computedby",
+            "type": "string"
+          },
+          "coverageConfirmed": {
+            "title": "Coverageconfirmed",
+            "type": "boolean"
+          },
+          "dispositionCounts": {
+            "$ref": "#/components/schemas/DispositionCounts"
+          },
+          "escalate": {
+            "title": "Escalate",
+            "type": "boolean"
+          },
+          "executedStoryIds": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Executedstoryids",
+            "type": "array"
+          },
+          "hasTruePositive": {
+            "title": "Hastruepositive",
+            "type": "boolean"
+          },
+          "hasUndetermined": {
+            "title": "Hasundetermined",
+            "type": "boolean"
+          },
+          "plannedStoryIds": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Plannedstoryids",
+            "type": "array"
+          },
+          "plannedWindowCovered": {
+            "title": "Plannedwindowcovered",
+            "type": "boolean"
+          },
+          "reasonCodes": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "untriagedHits": {
+            "default": 0,
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Untriagedhits",
+            "type": "integer"
+          },
+          "verdict": {
+            "enum": [
+              "SUPPORTED",
+              "REFUTED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "windowWithinRetention": {
+            "title": "Windowwithinretention",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allStoriesExecuted",
+          "plannedWindowCovered",
+          "windowWithinRetention",
+          "coverageConfirmed",
+          "hasTruePositive",
+          "hasUndetermined",
+          "dispositionCounts",
+          "verdict",
+          "escalate"
+        ],
+        "title": "ValidationReport",
         "type": "object"
       },
       "WorkerIn": {
@@ -16822,6 +17479,254 @@
           }
         },
         "summary": "Decide H1 Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/h2/decisions": {
+      "post": {
+        "operationId": "decide_h2_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h2_decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/H2DecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/H2DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide H2 Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/outcome": {
+      "post": {
+        "operationId": "record_outcome_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HuntOutcomeIntake"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutcomeRecordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record Outcome Route",
         "tags": [
           "analyst",
           "harness"

@@ -16,7 +16,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-import os
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -418,7 +417,8 @@ def test_outcome_contract_nests_validation_and_binds_refs() -> None:
     assert body["hypothesisRef"]["artifactId"] == str(PLAN_ARTIFACT_ID)
     assert body["cardDigest"] == CARD_DIGEST
     assert body["queriesRun"] == ["story-1", "story-2"]
-    assert body["window"]["start"] == PLANNED_START.isoformat()
+    assert datetime.fromisoformat(body["window"]["start"]) == PLANNED_START
+    assert datetime.fromisoformat(body["window"]["end"]) == PLANNED_END
     assert body["dataActuallyQueried"] == ["windows_sysmon"]
     assert body["validation"]["schemaVersion"] == 1
     assert body["validation"]["computedBy"] == "CODE"
@@ -570,14 +570,16 @@ def test_outcome_modules_have_no_network_or_siem_imports() -> None:
 
 
 def test_h2_pure_helpers_and_request_contract() -> None:
-    assert h2_transition("ACCEPT") == ("RUNNING", "S7")
-    assert h2_transition("REJECT") == ("RUNNING", "S6")
-    assert h2_transition("REQUEST_CHANGES") == ("RUNNING", "S6")
+    accept = h2_transition("ACCEPT")
+    assert (accept.status, accept.current_stage) == ("RUNNING", "S7")
+    reject = h2_transition("REJECT")
+    assert (reject.status, reject.current_stage) == ("RUNNING", "S6")
+    changes = h2_transition("REQUEST_CHANGES")
+    assert (changes.status, changes.current_stage) == ("RUNNING", "S6")
     details = h2_gate_details(
         artifact_id=OUTCOME_ARTIFACT_ID,
         artifact_digest="a" * 64,
         expected_revision_id=uuid.uuid4(),
-        new_revision_id=uuid.uuid4(),
         decision="ACCEPT",
         round_number=1,
         verdict="REFUTED",
@@ -669,14 +671,14 @@ def seeded(outcome_migrator: Engine) -> Iterator[tuple[Engine, Engine]]:
         runtime.dispose()
 
 
-def _accept_all_cards(
+def _accept_existing_run(
     client: TestClient,
     migrator: Engine,
+    run: Mapping[str, Any],
     *,
     analyst: Mapping[str, str],
     reviewer: Mapping[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    run, _s4_body = _to_h1(client, analyst)
     timeline = _timeline(client, analyst, run["id"])
     cards = [
         artifact
@@ -720,6 +722,19 @@ def _accept_all_cards(
         if artifact["artifactType"] == "QUERY_DRAFT"
     )
     return last["run"], accepted[0], plan, queries
+
+
+def _accept_all_cards(
+    client: TestClient,
+    migrator: Engine,
+    *,
+    analyst: Mapping[str, str],
+    reviewer: Mapping[str, str],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    run, _s4_body = _to_h1(client, analyst)
+    return _accept_existing_run(
+        client, migrator, run, analyst=analyst, reviewer=reviewer
+    )
 
 
 def _outcome_payload(
@@ -804,10 +819,10 @@ def test_db_outcome_refuted_h2_accept_full_flow_and_hypothesis_untouched(
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        before_hypotheses = _hypotheses(migrator)
         run, card, plan, _queries = _accept_all_cards(
             client, migrator, analyst=analyst, reviewer=reviewer
         )
+        before_hypotheses = _hypotheses(migrator)
         body = _outcome_payload(
             card,
             plan,
@@ -946,10 +961,10 @@ def test_db_outcome_tp_escalates_and_untriaged_hit_is_undetermined_after_reject(
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        before = _hypotheses(migrator)
         run, card, plan, _queries = _accept_all_cards(
             client, migrator, analyst=analyst, reviewer=reviewer
         )
+        before = _hypotheses(migrator)
         tp_body = _outcome_payload(
             card,
             plan,
@@ -1017,10 +1032,10 @@ def test_db_outcome_inconclusive_never_refutes_and_revisions_keep_hypothesis(
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        before = _hypotheses(migrator)
         run, card, plan, _queries = _accept_all_cards(
             client, migrator, analyst=analyst, reviewer=reviewer
         )
+        before = _hypotheses(migrator)
         plan_window = plan["body"]["window"]
         plan_start = datetime.fromisoformat(plan_window["start"])
         short_start = (plan_start + timedelta(days=2)).isoformat()
@@ -1151,8 +1166,12 @@ def test_db_outcome_authorization_binding_and_stage_checks(
             if a["artifactType"] == "HUNT_OUTCOME"
         ] == []
 
-        run, card, plan, _queries = _accept_all_cards(
-            client, migrator, analyst=analyst, reviewer=reviewer
+        run, card, plan, _queries = _accept_existing_run(
+            client,
+            migrator,
+            run_at_h1,
+            analyst=analyst,
+            reviewer=reviewer,
         )
         valid = _outcome_payload(card, plan, hits=[])
 
@@ -1166,11 +1185,19 @@ def test_db_outcome_authorization_binding_and_stage_checks(
 
         foreign = _post_outcome(client, other_analyst, run["id"], valid)
         assert foreign.status_code == 404, foreign.text
-        assert any(
-            row["action"] == "HARNESS_ACCESS_DENIED"
-            and row["attempted_customer_id"] == CUSTOMER_A
-            for row in _audits(migrator, customer=CUSTOMER_A)
-        )
+        with migrator.connect() as connection:
+            foreign_denials = list(
+                connection.execute(
+                    text(
+                        "SELECT actor_id, action, attempted_customer_id, payload "
+                        "FROM governance.audit_events "
+                        "WHERE action = 'HARNESS_ACCESS_DENIED' "
+                        "AND attempted_customer_id = :customer"
+                    ),
+                    {"customer": CUSTOMER_A},
+                ).mappings()
+            )
+        assert any(row["actor_id"] == ANALYST_B for row in foreign_denials)
 
         bad_card = _outcome_payload(card, plan, hits=[], card_digest="f" * 64)
         bad_card_response = _post_outcome(client, analyst, run["id"], bad_card)

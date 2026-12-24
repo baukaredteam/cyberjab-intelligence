@@ -44,6 +44,14 @@ TlpLabel = Literal["UNKNOWN", "CLEAR", "GREEN", "AMBER", "AMBER_STRICT", "RED"]
 
 TriggerKind = Literal["REPORT_REVISION", "ANALYST_QUESTION", "PRIOR_OUTCOME"]
 RelevanceOutcome = Literal["MATCH", "UNKNOWN", "NO_MATCH"]
+HuntVerdict = Literal["SUPPORTED", "REFUTED", "INCONCLUSIVE"]
+HitDisposition = Literal["TP", "FP", "BENIGN", "UNDETERMINED"]
+HuntOutcomeType = Literal[
+    "VISIBILITY_GAP",
+    "DETECTION_OPPORTUNITY",
+    "SUSPICIOUS_SECURITY_EVENT",
+    "HUNT_OPPORTUNITY",
+]
 RunStatus = Literal[
     "RUNNING", "WAITING_HUMAN", "COMPLETED", "CANCELLED", "FAILED", "NO_GO"
 ]
@@ -511,6 +519,99 @@ class HuntCardView(HarnessModel):
     reviewNote: ReviewNoteStr | None = None
 
 
+class OutcomeWindow(HarnessModel):
+    """Hunt window actually covered by the manual hunt; timezone is mandatory."""
+
+    start: datetime
+    end: datetime
+
+    @field_validator("start", "end", mode="after")
+    @classmethod
+    def _require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("outcome window must carry a timezone")
+        return value
+
+
+class OutcomeHitInput(HarnessModel):
+    """One manual hit; an untriaged hit has no disposition and is normalized."""
+
+    queryId: BoundedText
+    disposition: HitDisposition | None = None
+    note: Annotated[str, Field(max_length=2000)] | None = None
+
+
+class OutcomeHit(HarnessModel):
+    """Canonical hit stored inside HuntOutcome: disposition set, note digested."""
+
+    queryId: BoundedText
+    disposition: HitDisposition
+    noteDigest: DigestStr | None = None
+
+
+class DispositionCounts(HarnessModel):
+    TP: NonNegativeInt
+    FP: NonNegativeInt
+    BENIGN: NonNegativeInt
+    UNDETERMINED: NonNegativeInt
+
+
+class ValidationReport(HarnessModel):
+    """Nested, code-computed validation report of coverage and dispositions."""
+
+    schemaVersion: Literal[1] = 1
+    computedBy: Literal["CODE"] = "CODE"
+    plannedStoryIds: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    executedStoryIds: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    allStoriesExecuted: bool
+    plannedWindowCovered: bool
+    windowWithinRetention: bool
+    coverageConfirmed: bool
+    hasTruePositive: bool
+    hasUndetermined: bool
+    untriagedHits: NonNegativeInt = 0
+    dispositionCounts: DispositionCounts
+    verdict: HuntVerdict
+    escalate: bool
+    reasonCodes: tuple[BoundedText, ...] = Field(default=(), max_length=20)
+
+
+class HuntOutcomeIntake(HarnessModel):
+    """Manual S6 input from an ANALYST; verdict and escalation are derived."""
+
+    hypothesisRef: ArtifactRef
+    cardDigest: DigestStr
+    queriesRun: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    window: OutcomeWindow
+    dataActuallyQueried: tuple[BoundedText, ...] = Field(default=(), max_length=100)
+    coverageConfirmed: bool = False
+    hits: tuple[OutcomeHitInput, ...] = Field(default=(), max_length=500)
+    exclusions: tuple[BoundedText, ...] = Field(default=(), max_length=100)
+    notes: Annotated[str, Field(max_length=4000)] | None = None
+    typedOutcomes: tuple[HuntOutcomeType, ...] = Field(default=(), max_length=10)
+
+
+class HuntOutcome(HarnessModel):
+    """S6 immutable outcome: coverage-bounded verdict, escalation, typed outcomes."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    hypothesisRef: ArtifactRef
+    cardDigest: DigestStr
+    queriesRun: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    window: OutcomeWindow
+    dataActuallyQueried: tuple[BoundedText, ...] = Field(default=(), max_length=100)
+    coverageConfirmed: bool
+    hits: tuple[OutcomeHit, ...] = Field(default=(), max_length=500)
+    exclusions: tuple[BoundedText, ...] = Field(default=(), max_length=100)
+    verdict: HuntVerdict
+    escalate: bool
+    typedOutcomes: tuple[HuntOutcomeType, ...] = Field(default=(), max_length=4)
+    validation: ValidationReport
+    notesDigest: DigestStr | None = None
+
+
 def _jsonable(value: object) -> object:
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json")
@@ -692,6 +793,45 @@ class H1DecisionOut(HarnessModel):
     round: NonNegativeInt
 
 
+class OutcomeRecordOut(HarnessModel):
+    """S6 intake result: run state, appended outcome artifact and G5 result."""
+
+    run: RunView
+    artifact: ArtifactView
+    gateResult: GateResultView
+    outcome: HuntOutcome
+
+
+class H2DecisionRequest(HarnessModel):
+    """Reviewer decision bound to one HuntOutcome artifact id and digest."""
+
+    artifactId: uuid.UUID
+    expectedArtifactDigest: DigestStr
+    decision: Literal["ACCEPT", "REJECT", "REQUEST_CHANGES"]
+    note: Annotated[str, Field(max_length=4000)] | None = None
+
+    @field_validator("note", mode="after")
+    @classmethod
+    def _normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed or None
+
+
+class H2DecisionOut(HarnessModel):
+    """Result of one H2 decision: run state, gate result and outcome verdict."""
+
+    run: RunView
+    gateResult: GateResultView
+    decision: Literal["ACCEPT", "REJECT", "REQUEST_CHANGES"]
+    artifactId: uuid.UUID
+    artifactDigest: DigestStr
+    verdict: HuntVerdict
+    escalate: bool
+    round: NonNegativeInt
+
+
 class HarnessTenantDenied(NotFoundError):
     """Foreign tenant: 404 before reading anything; denial audit is separate."""
 
@@ -802,6 +942,7 @@ __all__ = [
     "CancelRunRequest",
     "ConfidenceLabel",
     "DigestStr",
+    "DispositionCounts",
     "EventStage",
     "EventType",
     "GateName",
@@ -809,6 +950,8 @@ __all__ = [
     "GateResultView",
     "H1DecisionOut",
     "H1DecisionRequest",
+    "H2DecisionOut",
+    "H2DecisionRequest",
     "HarnessAdvanceBlocked",
     "HarnessArtifactForbidden",
     "HarnessModel",
@@ -816,8 +959,13 @@ __all__ = [
     "HarnessRunNotFound",
     "HarnessSelfReviewDenied",
     "HarnessTenantDenied",
+    "HitDisposition",
     "HuntCardView",
+    "HuntOutcome",
+    "HuntOutcomeIntake",
+    "HuntOutcomeType",
     "HuntPlan",
+    "HuntVerdict",
     "HypothesisProposal",
     "HypothesisProposalBatch",
     "HypothesisRubric",
@@ -827,6 +975,10 @@ __all__ = [
     "IntelSource",
     "IntelTechnique",
     "IocLabel",
+    "OutcomeHit",
+    "OutcomeHitInput",
+    "OutcomeRecordOut",
+    "OutcomeWindow",
     "PlanRequirement",
     "PlanStory",
     "PlanWindow",
@@ -851,6 +1003,7 @@ __all__ = [
     "TlpLabel",
     "TriggerKind",
     "TriggerRef",
+    "ValidationReport",
     "assert_safe_value",
     "canonical_body",
     "digest_body",

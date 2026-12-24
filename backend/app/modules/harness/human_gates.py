@@ -1,19 +1,25 @@
-"""Human gate H1: REVIEWER-only decision bound to artifact digest and hypothesis card.
+"""Harness gates: S6 outcome intake, human gates H1/H2.
 
-ACCEPT/REJECT delegate to the existing ``decide_hunt_hypothesis`` service
+H1 delegates ACCEPT/REJECT to the existing ``decide_hunt_hypothesis`` service
 and its append-only CAS, feedback, audit and few-shot definers; the harness
 then mirrors the decision as an append-only H1 gate result, run events and the
-run-state CAS. REQUEST_CHANGES never touches ``hunting.*``: the hunting
-hypothesis stays PROPOSED with its revision unchanged, the reviewed card
-artifact is superseded and the run returns to S2 for a bounded new round.
-Self-review is refused before any write (HTTP 403 + denial audit).
+run-state CAS. H1 REQUEST_CHANGES never touches ``hunting.*``.
+
+S6 outcome intake validates manual ANALYST input against the pinned accepted
+card, HuntPlan and QueryDraft batch, derives the coverage-bounded HuntOutcome,
+appends it as an immutable artifact, evaluates G5 and parks the run at H2.
+H2 is a REVIEWER-only per-artifact decision bound to ``(artifact.id, digest)``:
+ACCEPT moves to S7, REJECT/REQUEST_CHANGES return to S6 for a new revision.
+Self-review is refused before any write (HTTP 403 + denial audit); a repeat
+final decision is refused with 409. Neither path mutates
+``hunting.hunt_hypotheses`` status and neither performs a network call.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from sqlalchemy import text
@@ -22,20 +28,40 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ForbiddenError
+from app.modules.harness.artifact_store import ArtifactStore, seal_stage_artifact
 from app.modules.harness.contracts import (
     H1DecisionOut,
     H1DecisionRequest,
+    H2DecisionOut,
+    H2DecisionRequest,
     HarnessAdvanceBlocked,
     HarnessRunNotFound,
     HarnessSelfReviewDenied,
+    HuntOutcome,
+    HuntOutcomeIntake,
+    OutcomeRecordOut,
+    RunContext,
     StageArtifactInvalid,
     assert_safe_value,
     sqlstate,
 )
-from app.modules.harness.gates import parse_card_view
-from app.modules.harness.registry import InvalidTransition
+from app.modules.harness.gates import (
+    evaluate_g5,
+    parse_card_view,
+    parse_hunt_outcome,
+    parse_hunt_plan,
+    parse_query_draft_batch,
+    parse_run_context,
+)
+from app.modules.harness.registry import (
+    GateResult,
+    InvalidTransition,
+    RunState,
+    StageRegistry,
+)
 from app.modules.harness.run_service import (
     acquire_run_advisory_lock,
+    artifact_view,
     fetch_artifacts,
     fetch_events,
     fetch_gate_results,
@@ -54,6 +80,12 @@ from app.modules.harness.stages.h1 import (
     h1_transition,
     request_changes_count,
 )
+from app.modules.harness.stages.outcome import (
+    build_hunt_outcome,
+    h2_gate_details,
+    h2_reason_code,
+    h2_transition,
+)
 from app.modules.hunting.review_service import (
     HuntDecisionRequest,
     SqlHuntReviewStore,
@@ -64,6 +96,7 @@ from app.modules.identity.scope import apply_identity_scope
 _TERMINAL_STATUSES = frozenset({"COMPLETED", "CANCELLED", "FAILED", "NO_GO"})
 _FINAL_DECISIONS = frozenset({"ACCEPT", "REJECT"})
 _REVIEW_ROLES: tuple[str, ...] = ("REVIEWER",)
+_INTAKE_ROLES: tuple[str, ...] = ("ANALYST",)
 ACTION_CARD_VIEW_PUBLISHED = "HARNESS_CARD_VIEW_PUBLISHED"
 ACTION_M10_ROUTE_DENIED = "HUNT_HYPOTHESIS_HARNESS_ROUTE_DENIED"
 
@@ -149,6 +182,7 @@ def _append_human_event(
     payload: Mapping[str, Any],
     actor_id: uuid.UUID,
     artifact_id: uuid.UUID | None = None,
+    stage: str = "H1",
 ) -> uuid.UUID:
     assert_safe_value(payload)
     try:
@@ -162,7 +196,7 @@ def _append_human_event(
             returned = session.execute(
                 text(
                     "SELECT harness.append_run_event("
-                    ":id, :customer, :run, :seq, 'H1', :event_type, :artifact, "
+                    ":id, :customer, :run, :seq, :stage, :event_type, :artifact, "
                     ":actor, 'USER', CAST(:payload AS jsonb))"
                 ),
                 {
@@ -170,6 +204,7 @@ def _append_human_event(
                     "customer": customer_id,
                     "run": run_id,
                     "seq": seq,
+                    "stage": stage,
                     "event_type": event_type,
                     "artifact": artifact_id,
                     "actor": actor_id,
@@ -185,7 +220,7 @@ def _append_human_event(
     return uuid.UUID(str(returned))
 
 
-def _append_h1_gate_result(
+def _append_gate_result(
     session: Session,
     *,
     customer_id: uuid.UUID,
@@ -194,7 +229,8 @@ def _append_h1_gate_result(
     outcome: str,
     reason_code: str,
     details: Mapping[str, Any],
-    decided_by: uuid.UUID,
+    decided_by: uuid.UUID | None,
+    gate: str = "H1",
 ) -> uuid.UUID:
     assert_safe_value(details)
     try:
@@ -202,7 +238,7 @@ def _append_h1_gate_result(
             returned = session.execute(
                 text(
                     "SELECT harness.append_gate_result("
-                    ":id, :customer, :run, :artifact, 'H1', :outcome, "
+                    ":id, :customer, :run, :artifact, :gate, :outcome, "
                     ":reason, CAST(:details AS jsonb), :decided_by)"
                 ),
                 {
@@ -210,6 +246,7 @@ def _append_h1_gate_result(
                     "customer": customer_id,
                     "run": run_id,
                     "artifact": artifact_id,
+                    "gate": gate,
                     "outcome": outcome,
                     "reason": reason_code,
                     "details": json.dumps(
@@ -228,21 +265,21 @@ def _append_h1_gate_result(
         if state == "40001":
             if "final human decision" in message:
                 raise HarnessAdvanceBlocked(
-                    "H1_ALREADY_DECIDED", customer_id=customer_id, run_id=run_id
+                    f"{gate}_ALREADY_DECIDED", customer_id=customer_id, run_id=run_id
                 ) from exc
             if "stale artifact" in message:
                 raise HarnessAdvanceBlocked(
                     "STALE_ARTIFACT_DIGEST", customer_id=customer_id, run_id=run_id
                 ) from exc
             raise HarnessAdvanceBlocked(
-                "H1_DECISION_CONFLICT", customer_id=customer_id, run_id=run_id
+                f"{gate}_DECISION_CONFLICT", customer_id=customer_id, run_id=run_id
             ) from exc
         if state == "42501":
             raise HarnessAdvanceBlocked(
-                "H1_DECISION_DENIED", customer_id=customer_id, run_id=run_id
+                f"{gate}_DECISION_DENIED", customer_id=customer_id, run_id=run_id
             ) from exc
         raise HarnessAdvanceBlocked(
-            "H1_DECISION_REJECTED", customer_id=customer_id, run_id=run_id
+            f"{gate}_DECISION_REJECTED", customer_id=customer_id, run_id=run_id
         ) from exc
     return uuid.UUID(str(returned))
 
@@ -255,10 +292,10 @@ def _cas_artifact_status(
     artifact_id: uuid.UUID,
     expected_revision_id: uuid.UUID,
     status: str,
-) -> None:
+) -> uuid.UUID:
     try:
         with session.begin_nested():
-            session.execute(
+            returned = session.execute(
                 text(
                     "SELECT harness.cas_artifact_status(:customer, :artifact, "
                     ":expected, :status)"
@@ -278,6 +315,7 @@ def _cas_artifact_status(
         raise HarnessAdvanceBlocked(
             "INVALID_ARTIFACT_TRANSITION", customer_id=customer_id, run_id=run_id
         ) from exc
+    return uuid.UUID(str(returned))
 
 
 def _cas_run_state(
@@ -481,7 +519,7 @@ def decide_h1(
         technique_id=view.card.techniqueId,
         note=request.note,
     )
-    gate_result_id = _append_h1_gate_result(
+    gate_result_id = _append_gate_result(
         session,
         customer_id=customer_id,
         run_id=run_id,
@@ -620,11 +658,494 @@ def decide_h1(
     )
 
 
+def _lock_run_for_decision(
+    session: Session, *, customer_id: uuid.UUID, run_id: uuid.UUID
+) -> dict[str, Any]:
+    run_row = fetch_run_row(session, customer_id, run_id)
+    if run_row is None:
+        raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+    acquire_run_advisory_lock(session, customer_id=customer_id, run_id=run_id)
+    try:
+        with session.begin_nested():
+            session.execute(
+                text("SELECT harness.next_run_event_seq(:customer, :run)"),
+                {"customer": customer_id, "run": run_id},
+            ).scalar_one()
+    except DBAPIError as exc:
+        if sqlstate(exc) == "42501":
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id) from exc
+        raise
+    locked = fetch_run_row(session, customer_id, run_id)
+    if locked is None:
+        raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+    return locked
+
+
+def _pinned_artifact(
+    artifacts: Sequence[Mapping[str, Any]],
+    *,
+    artifact_id: uuid.UUID,
+    digest: str,
+    artifact_type: str,
+    stage: str,
+) -> Mapping[str, Any] | None:
+    for row in artifacts:
+        if (
+            str(row.get("id")) == str(artifact_id)
+            and str(row.get("digest")) == digest
+            and row.get("artifact_type") == artifact_type
+            and row.get("stage") == stage
+        ):
+            return row
+    return None
+
+
+def record_outcome(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    intake: HuntOutcomeIntake,
+) -> OutcomeRecordOut:
+    """S6 summary of manual outcome intake: validate, derive, append, G5, park at H2."""
+    apply_identity_scope(session, identity)
+    require_tenant(identity, customer_id)
+    require_role(identity, _INTAKE_ROLES, customer_id=customer_id, run_id=run_id)
+    run_row = _lock_run_for_decision(session, customer_id=customer_id, run_id=run_id)
+    if (
+        str(run_row["status"]) != "RUNNING"
+        or str(run_row["current_stage"]) != "S6"
+    ):
+        raise HarnessAdvanceBlocked(
+            "RUN_NOT_AT_S6", customer_id=customer_id, run_id=run_id
+        )
+    artifacts = fetch_artifacts(session, customer_id, run_id)
+    accepted_cards = [
+        row
+        for row in artifacts
+        if row.get("artifact_type") == "HUNT_HYPOTHESIS_CARD_VIEW"
+        and row.get("stage") == "S4_VIEW"
+        and row.get("status") == "ACCEPTED"
+    ]
+    card_row = next(
+        (row for row in accepted_cards if str(row.get("digest")) == intake.cardDigest),
+        None,
+    )
+    if card_row is None:
+        raise HarnessAdvanceBlocked(
+            "CARD_NOT_ACCEPTED", customer_id=customer_id, run_id=run_id
+        )
+    try:
+        view = parse_card_view(card_row)
+    except StageArtifactInvalid as exc:
+        raise HarnessAdvanceBlocked(
+            "CARD_BINDING_MISMATCH", customer_id=customer_id, run_id=run_id
+        ) from exc
+    if view.customerId != customer_id or view.runId != run_id:
+        raise HarnessAdvanceBlocked(
+            "CARD_BINDING_MISMATCH", customer_id=customer_id, run_id=run_id
+        )
+    plan_row = _pinned_artifact(
+        artifacts,
+        artifact_id=view.planRef.artifactId,
+        digest=view.planRef.digest,
+        artifact_type="HUNT_PLAN",
+        stage="S3",
+    )
+    query_row = _pinned_artifact(
+        artifacts,
+        artifact_id=view.queryRef.artifactId,
+        digest=view.queryRef.digest,
+        artifact_type="QUERY_DRAFT",
+        stage="S4",
+    )
+    if plan_row is None or query_row is None:
+        raise HarnessAdvanceBlocked(
+            "PINNED_ARTIFACT_MISSING", customer_id=customer_id, run_id=run_id
+        )
+    try:
+        plan = parse_hunt_plan(plan_row)
+        query_batch = parse_query_draft_batch(query_row)
+    except StageArtifactInvalid as exc:
+        raise HarnessAdvanceBlocked(
+            "PINNED_ARTIFACT_INVALID", customer_id=customer_id, run_id=run_id
+        ) from exc
+    if plan.customerId != customer_id or plan.runId != run_id:
+        raise HarnessAdvanceBlocked(
+            "PLAN_BINDING_MISMATCH", customer_id=customer_id, run_id=run_id
+        )
+    if query_batch.planRef.artifactId != uuid.UUID(str(plan_row["id"])) or (
+        query_batch.planRef.digest != str(plan_row["digest"])
+    ):
+        raise HarnessAdvanceBlocked(
+            "QUERY_PLAN_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+        )
+    if intake.hypothesisRef != plan.hypothesisRef:
+        raise HarnessAdvanceBlocked(
+            "HYPOTHESIS_PIN_MISMATCH", customer_id=customer_id, run_id=run_id
+        )
+    outcome = build_hunt_outcome(
+        intake,
+        customer_id=customer_id,
+        run_id=run_id,
+        plan=plan,
+        query_batch=query_batch,
+    )
+
+    context_rows = [
+        row
+        for row in artifacts
+        if row.get("artifact_type") == "RUN_CONTEXT" and row.get("stage") == "S0"
+    ]
+    if not context_rows:
+        raise HarnessAdvanceBlocked(
+            "RUN_CONTEXT_MISSING", customer_id=customer_id, run_id=run_id
+        )
+    try:
+        context: RunContext = parse_run_context(context_rows[-1])
+    except StageArtifactInvalid as exc:
+        raise HarnessAdvanceBlocked(
+            "RUN_CONTEXT_INVALID", customer_id=customer_id, run_id=run_id
+        ) from exc
+    prior_outcomes = [
+        row
+        for row in artifacts
+        if row.get("artifact_type") == "HUNT_OUTCOME" and row.get("stage") == "S6"
+    ]
+    parent_id = (
+        uuid.UUID(str(prior_outcomes[-1]["id"])) if prior_outcomes else None
+    )
+    sealed = seal_stage_artifact(
+        "HUNT_OUTCOME",
+        "S6",
+        outcome,
+        report_id=context.reportId,
+        report_revision_id=context.reportRevisionId,
+        report_digest=context.reportDigest,
+        profile_revision_id=context.profileRevisionId,
+        inventory_revision_id=context.inventoryRevisionId,
+        parent_artifact_id=parent_id,
+    )
+    artifact_id, created = ArtifactStore(session).append(
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact=sealed,
+        created_by=identity.user_id,
+    )
+    if not created:
+        raise HarnessAdvanceBlocked(
+            "OUTCOME_UNCHANGED", customer_id=customer_id, run_id=run_id
+        )
+    artifacts = fetch_artifacts(session, customer_id, run_id)
+    artifact_row = next(
+        (row for row in artifacts if str(row.get("id")) == str(artifact_id)), None
+    )
+    if artifact_row is None:
+        raise HarnessAdvanceBlocked(
+            "ARTIFACT_NOT_FOUND", customer_id=customer_id, run_id=run_id
+        )
+    try:
+        gate_eval = evaluate_g5(
+            run_row,
+            artifact_row,
+            plan=plan,
+            query_batch=query_batch,
+            accepted_card_digests=(intake.cardDigest,),
+        )
+    except StageArtifactInvalid as exc:
+        raise HarnessAdvanceBlocked(
+            "OUTCOME_INTEGRITY_FAILED", customer_id=customer_id, run_id=run_id
+        ) from exc
+    gate_result_id = _append_gate_result(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact_id=artifact_id,
+        gate="G5",
+        outcome=gate_eval.outcome,
+        reason_code=gate_eval.reason_code,
+        details=gate_eval.details,
+        decided_by=None,
+    )
+    _append_human_event(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        stage="S6",
+        event_type="ARTIFACT_APPENDED",
+        payload={
+            "artifactId": str(artifact_id),
+            "digest": sealed.digest,
+            "artifactType": "HUNT_OUTCOME",
+            "stage": "S6",
+            "verdict": outcome.verdict,
+            "escalate": outcome.escalate,
+            "gateResultId": str(gate_result_id),
+        },
+        actor_id=identity.user_id,
+        artifact_id=artifact_id,
+    )
+    _append_human_event(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        stage="S6",
+        event_type="GATE_RESULT",
+        payload={
+            "gate": "G5",
+            "outcome": gate_eval.outcome,
+            "reasonCode": gate_eval.reason_code,
+            "artifactId": str(artifact_id),
+            "artifactDigest": sealed.digest,
+            "gateResultId": str(gate_result_id),
+            "verdict": outcome.verdict,
+            "escalate": outcome.escalate,
+        },
+        actor_id=identity.user_id,
+        artifact_id=artifact_id,
+    )
+    try:
+        transition = StageRegistry.next(
+            RunState(
+                status=str(run_row["status"]),
+                current_stage=str(run_row["current_stage"]),
+            ),
+            GateResult(gate="G5", outcome=gate_eval.outcome),
+        )
+    except InvalidTransition as exc:
+        raise HarnessAdvanceBlocked(
+            "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
+        ) from exc
+    _cas_run_state(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        expected_revision_id=cast(uuid.UUID, run_row["revision_id"]),
+        status=transition.status,
+        stage=transition.current_stage,
+    )
+    updated = fetch_run_row(session, customer_id, run_id)
+    if updated is None:
+        raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+    events = fetch_events(session, customer_id, run_id)
+    gates = fetch_gate_results(session, customer_id, run_id)
+    gate_row = next(
+        (row for row in gates if str(row.get("id")) == str(gate_result_id)), None
+    )
+    if gate_row is None:
+        raise HarnessAdvanceBlocked(
+            "GATE_RESULT_MISSING", customer_id=customer_id, run_id=run_id
+        )
+    return OutcomeRecordOut(
+        run=run_view_from(updated, events),
+        artifact=artifact_view(artifact_row),
+        gateResult=gate_result_view(gate_row),
+        outcome=outcome,
+    )
+
+
+def decide_h2(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: H2DecisionRequest,
+) -> H2DecisionOut:
+    """Record one REVIEWER H2 decision bound to outcome artifact id and digest."""
+    apply_identity_scope(session, identity)
+    require_tenant(identity, customer_id)
+    require_role(identity, _REVIEW_ROLES, customer_id=customer_id, run_id=run_id)
+    run_row = _lock_run_for_decision(session, customer_id=customer_id, run_id=run_id)
+    if (
+        str(run_row["status"]) != "WAITING_HUMAN"
+        or str(run_row["current_stage"]) != "H2"
+    ):
+        raise HarnessAdvanceBlocked(
+            "RUN_NOT_AT_H2", customer_id=customer_id, run_id=run_id
+        )
+    artifacts = fetch_artifacts(session, customer_id, run_id)
+    artifact = next(
+        (
+            row
+            for row in artifacts
+            if str(row.get("id")) == str(request.artifactId)
+            and row.get("artifact_type") == "HUNT_OUTCOME"
+            and row.get("stage") == "S6"
+        ),
+        None,
+    )
+    if artifact is None:
+        raise HarnessAdvanceBlocked(
+            "OUTCOME_ARTIFACT_NOT_FOUND", customer_id=customer_id, run_id=run_id
+        )
+    if str(artifact["digest"]) != request.expectedArtifactDigest:
+        raise HarnessAdvanceBlocked(
+            "STALE_ARTIFACT_DIGEST", customer_id=customer_id, run_id=run_id
+        )
+    if artifact["status"] != "PROPOSED":
+        raise HarnessAdvanceBlocked(
+            "H2_ALREADY_DECIDED", customer_id=customer_id, run_id=run_id
+        )
+    try:
+        outcome: HuntOutcome = parse_hunt_outcome(artifact)
+    except StageArtifactInvalid as exc:
+        raise HarnessAdvanceBlocked(
+            "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+        ) from exc
+
+    author_id = cast(uuid.UUID | None, artifact.get("created_by"))
+    if author_id is None:
+        raise ForbiddenError("The outcome author is unknown; review is denied")
+    assert_not_self_review(
+        reviewer_id=identity.user_id,
+        author_id=author_id,
+        customer_id=customer_id,
+        run_id=run_id,
+    )
+    requester_id = cast(uuid.UUID | None, run_row.get("requested_by"))
+    if requester_id is not None and identity.user_id == requester_id:
+        raise HarnessSelfReviewDenied(customer_id=customer_id, run_id=run_id)
+
+    gate_rows = fetch_gate_results(session, customer_id, run_id)
+    artifact_id = cast(uuid.UUID, artifact["id"])
+    artifact_digest = str(artifact["digest"])
+    artifact_revision = cast(uuid.UUID, artifact["revision_id"])
+    if any(
+        str(row.get("artifact_id")) == str(artifact_id)
+        and row.get("gate") == "H2"
+        and row.get("outcome") in _FINAL_DECISIONS
+        for row in gate_rows
+    ):
+        raise HarnessAdvanceBlocked(
+            "H2_ALREADY_DECIDED", customer_id=customer_id, run_id=run_id
+        )
+    round_number = (
+        sum(
+            1
+            for row in gate_rows
+            if row.get("gate") == "H2" and str(row.get("artifact_id")) == str(artifact_id)
+        )
+        + 1
+    )
+    details = h2_gate_details(
+        artifact_id=artifact_id,
+        artifact_digest=artifact_digest,
+        expected_revision_id=artifact_revision,
+        decision=request.decision,
+        round_number=round_number,
+        verdict=outcome.verdict,
+        escalate=outcome.escalate,
+        note=request.note,
+    )
+    gate_result_id = _append_gate_result(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact_id=artifact_id,
+        gate="H2",
+        outcome=request.decision,
+        reason_code=h2_reason_code(request.decision),
+        details=details,
+        decided_by=identity.user_id,
+    )
+    new_revision_id = _cas_artifact_status(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact_id=artifact_id,
+        expected_revision_id=artifact_revision,
+        status=(
+            "ACCEPTED"
+            if request.decision == "ACCEPT"
+            else "REJECTED"
+            if request.decision == "REJECT"
+            else "SUPERSEDED"
+        ),
+    )
+    event_payload = {
+        "decision": request.decision,
+        "artifactId": str(artifact_id),
+        "artifactDigest": artifact_digest,
+        "verdict": outcome.verdict,
+        "escalate": outcome.escalate,
+        "gateResultId": str(gate_result_id),
+        "round": round_number,
+        "newRevisionId": str(new_revision_id),
+    }
+    _append_human_event(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        stage="H2",
+        event_type="HUMAN_DECISION",
+        payload=event_payload,
+        actor_id=identity.user_id,
+        artifact_id=artifact_id,
+    )
+    _append_human_event(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        stage="H2",
+        event_type="GATE_RESULT",
+        payload={
+            "gate": "H2",
+            "outcome": request.decision,
+            "reasonCode": h2_reason_code(request.decision),
+            "artifactId": str(artifact_id),
+            "artifactDigest": artifact_digest,
+            "gateResultId": str(gate_result_id),
+        },
+        actor_id=identity.user_id,
+        artifact_id=artifact_id,
+    )
+    try:
+        transition = h2_transition(request.decision)
+    except InvalidTransition as exc:
+        raise HarnessAdvanceBlocked(
+            "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
+        ) from exc
+    _cas_run_state(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        expected_revision_id=cast(uuid.UUID, run_row["revision_id"]),
+        status=transition.status,
+        stage=transition.current_stage,
+    )
+    updated = fetch_run_row(session, customer_id, run_id)
+    if updated is None:
+        raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+    events = fetch_events(session, customer_id, run_id)
+    gates = fetch_gate_results(session, customer_id, run_id)
+    gate_row = next(
+        (row for row in gates if str(row.get("id")) == str(gate_result_id)), None
+    )
+    if gate_row is None:
+        raise HarnessAdvanceBlocked(
+            "GATE_RESULT_MISSING", customer_id=customer_id, run_id=run_id
+        )
+    return H2DecisionOut(
+        run=run_view_from(updated, events),
+        gateResult=gate_result_view(gate_row),
+        decision=request.decision,
+        artifactId=artifact_id,
+        artifactDigest=artifact_digest,
+        verdict=outcome.verdict,
+        escalate=outcome.escalate,
+        round=round_number,
+    )
+
+
 __all__ = [
     "ACTION_CARD_VIEW_PUBLISHED",
     "ACTION_M10_ROUTE_DENIED",
     "assert_not_self_review",
     "decide_h1",
+    "decide_h2",
     "is_harness_origin_hypothesis",
     "record_harness_card_published",
+    "record_outcome",
 ]

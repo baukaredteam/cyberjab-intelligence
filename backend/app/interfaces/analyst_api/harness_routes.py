@@ -26,17 +26,21 @@ from app.modules.harness.contracts import (
     CancelRunRequest,
     H1DecisionOut,
     H1DecisionRequest,
+    H2DecisionOut,
+    H2DecisionRequest,
     HarnessAdvanceBlocked,
     HarnessArtifactForbidden,
     HarnessRoleDenied,
     HarnessRunNotFound,
     HarnessSelfReviewDenied,
     HarnessTenantDenied,
+    HuntOutcomeIntake,
+    OutcomeRecordOut,
     RunCreateRequest,
     RunTimelineView,
     RunView,
 )
-from app.modules.harness.human_gates import decide_h1
+from app.modules.harness.human_gates import decide_h1, decide_h2, record_outcome
 from app.modules.harness.orchestrator import Orchestrator
 from app.modules.harness.run_service import (
     cancel_run,
@@ -257,6 +261,62 @@ def decide_h1_route(
 ) -> H1DecisionOut:
     try:
         out = decide_h1(
+            session,
+            identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            request=body,
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs/{run_id}/outcome",
+    response_model=OutcomeRecordOut,
+    responses=RESPONSES,
+)
+def record_outcome_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: HuntOutcomeIntake,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> OutcomeRecordOut:
+    try:
+        out = record_outcome(
+            session,
+            identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            intake=body,
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs/{run_id}/h2/decisions",
+    response_model=H2DecisionOut,
+    responses=RESPONSES,
+)
+def decide_h2_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: H2DecisionRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> H2DecisionOut:
+    try:
+        out = decide_h2(
             session,
             identity,
             customer_id=customer_id,
