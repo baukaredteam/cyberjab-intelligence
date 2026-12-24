@@ -81,4 +81,15 @@ describe("HuntReviewDetail", () => {
     const html = render({ busy: true });
     expect(html.match(/data-testid="hunt-review-(accept|reject)"[^>]*disabled=""/g)?.length).toBe(2);
   });
+
+  it("shows REQUEST_CHANGES only for harness cards when the callback is supplied", () => {
+    const withoutHarness = render();
+    expect(withoutHarness).not.toContain('data-testid="hunt-review-request-changes"');
+    const harness = render({
+      showRequestChanges: true,
+      onRequestChanges: () => undefined,
+    });
+    expect(harness).toContain('data-testid="hunt-review-request-changes"');
+    expect(harness).toContain("На доработку");
+  });
 });

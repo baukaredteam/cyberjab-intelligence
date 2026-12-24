@@ -20,8 +20,7 @@ import { startAll, stopAll } from "./support/servers";
 /**
  * M11-08 end-to-end demo on MINIMAL SYNTHETIC TEST DATA.
  *
- * The owner's live QRadar logs, Threadlinqs token and cloud LLM key are not
- * used. Every report, profile, inventory revision and canary below is
+ * The owner's live SIEM logs, feed token and cloud LLM key are not used. Every report, profile, inventory revision and canary below is
  * synthetic. The harness executes no SIEM query: the analyst copies the AQL
  * draft and enters manual hunt results through the Run sheet.
  */
@@ -81,7 +80,6 @@ const INVENTORY_DIGEST = createHash("sha256")
 
 type Customer = { id: string; name: string };
 type Me = { id: string; email: string; roles: string[] };
-type FeedItem = { report_id: string; title: string; outcome: string };
 
 let analystCtx: APIRequestContext;
 let reviewerCtx: APIRequestContext;
@@ -91,6 +89,7 @@ let foreignCustomerId = "";
 let analystId = "";
 let reviewerId = "";
 let demoRunId = "";
+let cancelRunId = "";
 
 function sqlText(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
@@ -182,6 +181,17 @@ BEGIN
      ${sqlText(INVENTORY_DIGEST)}, 'APPROVED',
      CAST(${sqlText(reviewerId)} AS uuid), 'm11-08 synthetic approval',
      ${sqlText(`m11-08-inventory-${runTag}`)});
+  INSERT INTO customers.field_catalog_entries
+    (id, customer_id, inventory_revision_id, name, scope, source, status_code)
+  VALUES
+    ${["CommandLine", "Image", "ParentImage"]
+      .map(
+        (name) =>
+          `(CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid), ` +
+          `CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid), ${sqlText(name)}, ` +
+          `'customer', '${LOG_SOURCE_TYPE}', 'verified')`,
+      )
+      .join(",\n    ")};
 
   INSERT INTO intelligence.reports (id, source_key)
   VALUES
@@ -240,7 +250,7 @@ BEGIN
   VALUES
     (CAST(${sqlText(MCP_SOURCE_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
      ${sqlText(`customer:${customerId}`)},
-     ${sqlText(`https://intel.threadlinqs.example/mcp/m11-08-${runTag}`)},
+     ${sqlText(`https://intel.feed.example/mcp/m11-08-${runTag}`)},
      'token_header', 'vault://m11-08/synthetic/demo-ref',
      ARRAY['get_report'], 'interval:15m', false, 'B', 'ACTIVE');
 
@@ -299,10 +309,22 @@ END $$;
   executeSql(sql);
 }
 
-async function runIdFromPage(page: Page): Promise<string> {
-  const summary = page.getByTestId("harness-run-summary");
-  await expect(summary).toBeVisible();
-  const id = await summary.getAttribute("data-run-id");
+async function clickStart(page: Page, previousId: string): Promise<string> {
+  await page.getByTestId("harness-start-run").click();
+  await expect
+    .poll(
+      async () => {
+        const summary = page.getByTestId("harness-run-summary");
+        if ((await summary.count()) === 0) {
+          return "";
+        }
+        const id = await summary.getAttribute("data-run-id");
+        return id && id !== previousId ? id : "";
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBe("");
+  const id = await page.getByTestId("harness-run-summary").getAttribute("data-run-id");
   expect(id).toBeTruthy();
   return id ?? "";
 }
@@ -405,6 +427,9 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     );
     const reportSelect = page.getByTestId("harness-report-select");
     await expect(reportSelect).toBeVisible();
+    await expect
+      .poll(async () => reportSelect.locator("option").allTextContents())
+      .toContain(TITLE);
     const options = await reportSelect.locator("option").allTextContents();
     expect(options).toContain(TITLE);
     expect(options).toContain(CANCEL_TITLE);
@@ -415,8 +440,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
 
   await runStep("Cancel path: a second report run can be cancelled from the Run sheet", async () => {
     await page.getByTestId("harness-report-select").selectOption({ label: CANCEL_TITLE });
-    await page.getByTestId("harness-start-run").click();
-    const cancelRunId = await runIdFromPage(page);
+    cancelRunId = await clickStart(page, "");
     await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
     await page.getByTestId("harness-cancel-run").click();
     await expect(page.getByTestId("harness-run-status")).toContainText("CANCELLED");
@@ -425,10 +449,9 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await screenshot(page, "m11-08-run-cancelled");
   });
 
-  await runStep("Launch run for the Threadlinqs report; S0 pins context and G0 PASS", async () => {
+  await runStep("Launch run for the external report; S0 pins context and G0 PASS", async () => {
     await page.getByTestId("harness-report-select").selectOption({ label: TITLE });
-    await page.getByTestId("harness-start-run").click();
-    demoRunId = await runIdFromPage(page);
+    demoRunId = await clickStart(page, cancelRunId);
     await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
     await expect(page.getByTestId("harness-run-stage")).toContainText("S0");
     await expect(page.getByTestId("harness-context-pins")).toContainText("MATCH");
@@ -568,7 +591,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(h2Panel.getByTestId("harness-h2-author")).not.toContainText(reviewerId);
     await h2Panel.getByTestId("harness-h2-note").fill("M11-08 synthetic: H2 accepted.");
     await h2Panel.getByTestId("harness-h2-accept").click();
-    await expect(page.getByTestId("harness-review-notice")).toContainText(/H2|итог/i);
+    await expect(page.getByTestId("hunt-review-notice")).toContainText(/H2|итог/i);
     await expect(page.getByTestId("harness-h2-panel")).toHaveCount(0);
     await assertNoSensitiveDom(page);
     await screenshot(page, "m11-08-review-h2");
@@ -633,11 +656,38 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await screenshot(page, "m11-08-report-h3-accepted");
   });
 
+  await runStep("360px viewport: Run and review queue have no horizontal scroll", async () => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-report-draft")).toBeVisible();
+    let metrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    writeArtifact("sql/m11-mobile-run.txt", JSON.stringify(metrics));
+    expect(metrics.doc).toBeLessThanOrEqual(metrics.client + 1);
+    expect(metrics.body).toBeLessThanOrEqual(metrics.client + 1);
+    await screenshot(page, "m11-08-run-360");
+
+    await page.goto("/hunt-reviews");
+    await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
+    metrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    writeArtifact("sql/m11-mobile-review.txt", JSON.stringify(metrics));
+    expect(metrics.doc).toBeLessThanOrEqual(metrics.client + 1);
+    expect(metrics.body).toBeLessThanOrEqual(metrics.client + 1);
+    await screenshot(page, "m11-08-review-360");
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
   await runStep("Repeat launch of the same report returns the same run; SQL shows no duplicates", async () => {
     await page.goto("/run");
     await page.getByTestId("harness-report-select").selectOption({ label: TITLE });
-    await page.getByTestId("harness-start-run").click();
-    const repeatedId = await runIdFromPage(page);
+    const repeatedId = await clickStart(page, "");
     expect(repeatedId).toBe(demoRunId);
     const demoRuns = page
       .getByTestId("harness-run-item")

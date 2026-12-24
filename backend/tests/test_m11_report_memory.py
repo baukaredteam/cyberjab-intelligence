@@ -18,6 +18,7 @@ import ast
 import hashlib
 import json
 import uuid
+import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -27,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SAWarning
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -1114,11 +1116,42 @@ def test_db_h3_before_s7_is_409(
         assert early.status_code == 409, early.text
 
 
+def _runtime_denial_audits(
+    engine: Engine,
+    *,
+    customer_ids: tuple[uuid.UUID, ...],
+    run_id: uuid.UUID,
+) -> list[Mapping[str, Any]]:
+    identity = Identity(
+        user_id=REVIEWER_A,
+        email="h07-runtime-audit@example.test",
+        display_name="h07 runtime audit",
+        roles=("REVIEWER",),
+        customer_ids=customer_ids,
+    )
+    with Session(engine) as session, session.begin():
+        apply_identity_scope(session, identity)
+        rows = session.execute(
+            text(
+                "SELECT actor_id, action, object_type, object_id, customer_id, "
+                "attempted_customer_id, correlation_id, payload "
+                "FROM governance.audit_events "
+                "WHERE action = 'HARNESS_ACCESS_DENIED' AND correlation_id = :corr"
+            ),
+            {"corr": str(run_id)},
+        ).mappings()
+        return [
+            dict(row)
+            for row in rows
+            if row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
+        ]
+
+
 @db
 def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
     seeded: tuple[Engine, Engine],
 ) -> None:
-    migrator, _ = seeded
+    migrator, runtime = seeded
     _seed_promoted_revision(
         migrator,
         customer_id=CUSTOMER_B,
@@ -1176,6 +1209,29 @@ def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
             and row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
         ]
         assert len(scope_denials) == 2
+        # P3-6: the denial audit is visible to the runtime role for this tenant
+        # only, with customer_id/correlation_id/object_id all bound to the run.
+        visible_to_a = _runtime_denial_audits(
+            runtime,
+            customer_ids=(CUSTOMER_A,),
+            run_id=uuid.UUID(str(run["id"])),
+        )
+        assert len(visible_to_a) == 2
+        for row in visible_to_a:
+            assert str(row["actor_id"]) == str(REVIEWER_A)
+            assert str(row["customer_id"]) == str(CUSTOMER_A)
+            assert str(row["object_id"]) == str(run["id"])
+            assert str(row["correlation_id"]) == str(run["id"])
+            assert row["attempted_customer_id"] is None
+            assert row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
+        assert (
+            _runtime_denial_audits(
+                runtime,
+                customer_ids=(CUSTOMER_B,),
+                run_id=uuid.UUID(str(run["id"])),
+            )
+            == []
+        )
         # A failed decision rolls back the product and memory writes.
         assert _product_rows(migrator, CUSTOMER_A) == []
         assert _memory_rows(migrator, CUSTOMER_A) == []
@@ -1234,7 +1290,9 @@ def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
         accepted = _h3(client, reviewer, run["id"], report, "ACCEPT")
         assert accepted.status_code == 200, accepted.text
         hunt_product_id = accepted.json()["productId"]
+        hunt_revision_id = accepted.json()["productRevisionId"]
         assert hunt_product_id is not None
+        assert hunt_revision_id is not None
 
         listing = client.get("/api/analyst/v1/products", headers=analyst)
         assert listing.status_code == 200, listing.text
@@ -1250,6 +1308,28 @@ def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
             f"/api/analyst/v1/products/{hunt_product_id}", headers=analyst
         )
         assert hunt_get.status_code == 404, hunt_get.text
+
+        # P3-5: the legacy export path rejects HUNT_REPORT before touching the
+        # nullable hypothesis pointer; no SAWarning for a NULL primary key.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            hunt_export = client.post(
+                f"/api/analyst/v1/products/{hunt_product_id}/exports",
+                headers=analyst,
+                json={
+                    "revision_id": hunt_revision_id,
+                    "expected_revision_id": hunt_revision_id,
+                    "format": "md",
+                },
+            )
+        assert hunt_export.status_code == 409, hunt_export.text
+        assert hunt_export.json()["code"] == "CONFLICT"
+        assert not [item for item in caught if issubclass(item.category, SAWarning)]
+        hunt_exports = client.get(
+            f"/api/analyst/v1/products/{hunt_product_id}/exports", headers=analyst
+        )
+        assert hunt_exports.status_code == 200
+        assert hunt_exports.json() == []
 
 
 @db

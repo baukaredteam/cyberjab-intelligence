@@ -98,6 +98,8 @@ def create_export(
         raise ConflictError("The requested revision is not head", message="STALE_REVISION")
     if expected_revision_id != revision_id:
         raise ConflictError("Expected revision does not match head", message="STALE_REVISION")
+    if product.product_type != "ANALYSIS_BRIEF" or product.hypothesis_id is None:
+        raise ConflictError("The head revision is not human-approved", message="NOT_APPROVED")
 
     hypothesis = session.get(Hypothesis, product.hypothesis_id)
     refs = _exact_source_refs(revision)

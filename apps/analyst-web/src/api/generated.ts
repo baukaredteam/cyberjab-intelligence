@@ -903,6 +903,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/harness/report-run-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report Run Context
+         * @description Compute S0 pins and relevance without writing a run or an artifact.
+         *
+         *     The analyst still posts the returned pins as the S0 RUN_CONTEXT artifact;
+         *     G0 recomputes the same authority server-side before accepting them.
+         */
+        get: operations["report_run_context_api_analyst_v1_customers__customer_id__harness_report_run_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/harness/runs": {
         parameters: {
             query?: never;
@@ -5769,6 +5792,21 @@ export interface components {
              */
             reviewerId: string;
         };
+        /** RelevanceAssessment */
+        RelevanceAssessment: {
+            /**
+             * Factors
+             * @default []
+             */
+            factors: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "MATCH" | "UNKNOWN" | "NO_MATCH";
+            /** Ruleversion */
+            ruleVersion: string;
+        };
         /**
          * ReportContextRef
          * @description Pointers to the in-contour report; no title, body or digest text.
@@ -5941,6 +5979,54 @@ export interface components {
              */
             suggestionId: string;
         };
+        /**
+         * RunContextDraft
+         * @description Server-computed pins for the S0 RUN_CONTEXT artifact of a report run.
+         */
+        RunContextDraft: {
+            /** Inventorydigest */
+            inventoryDigest: string;
+            /**
+             * Inventoryrevisionid
+             * Format: uuid
+             */
+            inventoryRevisionId: string;
+            /** Profiledigest */
+            profileDigest: string;
+            /**
+             * Profilerevisionid
+             * Format: uuid
+             */
+            profileRevisionId: string;
+            relevance: components["schemas"]["RelevanceAssessment"];
+            /** Reportdigest */
+            reportDigest: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /**
+             * Reportrevisionid
+             * Format: uuid
+             */
+            reportRevisionId: string;
+            scope: components["schemas"]["Scope"];
+            /** Stagesetversion */
+            stageSetVersion: string;
+            trigger: components["schemas"]["RunContextTrigger"];
+        };
+        /** RunContextTrigger */
+        RunContextTrigger: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "REPORT_REVISION" | "ANALYST_QUESTION" | "PRIOR_OUTCOME";
+            ref: components["schemas"]["TriggerRef"];
+            /** Triggerdigest */
+            triggerDigest: string;
+        };
         /** RunCreateRequest */
         RunCreateRequest: {
             budgetLimits?: components["schemas"]["BudgetSpec"];
@@ -6073,6 +6159,24 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+        };
+        /** Scope */
+        Scope: {
+            /**
+             * Assets
+             * @default []
+             */
+            assets: string[];
+            /**
+             * Exclusions
+             * @default []
+             */
+            exclusions: string[];
+            /**
+             * Segments
+             * @default []
+             */
+            segments: string[];
         };
         /**
          * SearchHit
@@ -11450,6 +11554,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    report_run_context_api_analyst_v1_customers__customer_id__harness_report_run_context_get: {
+        parameters: {
+            query: {
+                report_id: string;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunContextDraft"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Internal Server Error */

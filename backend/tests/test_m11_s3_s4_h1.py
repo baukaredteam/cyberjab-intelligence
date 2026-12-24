@@ -3162,3 +3162,66 @@ def test_db_g3_no_go_emits_visibility_gap_and_no_queries_or_cards(
         )
         assert after.status_code == 409, after.text
         assert after.json()["code"] == "CONFLICT"
+
+@db
+def test_db_report_run_context_draft_matches_s0_pins_and_is_tenant_scoped(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        url = (
+            f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+            f"report-run-context?report_id={REPORT_A}"
+        )
+        response = client.get(url, headers=analyst)
+        assert response.status_code == 200, response.text
+        draft = response.json()
+        expected = _context_body(
+            {
+                "customerId": str(CUSTOMER_A),
+                "id": str(RUN_ID),
+                "triggerRef": REPORT_REF,
+                "budgetLimits": BUDGET,
+            }
+        )
+        for key in (
+            "reportId",
+            "reportRevisionId",
+            "reportDigest",
+            "profileRevisionId",
+            "profileDigest",
+            "inventoryRevisionId",
+            "inventoryDigest",
+            "relevance",
+            "stageSetVersion",
+        ):
+            assert draft[key] == expected[key], key
+        assert draft["scope"] == {"assets": [], "segments": [], "exclusions": []}
+        assert draft["trigger"]["kind"] == "REPORT_REVISION"
+        assert draft["trigger"]["triggerDigest"] == expected["trigger"]["triggerDigest"]
+        assert {
+            key: value
+            for key, value in draft["trigger"]["ref"].items()
+            if value is not None
+        } == REPORT_REF
+        assert draft["relevance"]["outcome"] == "MATCH"
+
+        reviewer = client.get(url, headers=_headers(REVIEWER_A))
+        assert reviewer.status_code == 200, reviewer.text
+        foreign = client.get(url, headers=_headers(REVIEWER_B))
+        assert foreign.status_code == 404, foreign.text
+        analyst_b = _headers(ANALYST_B)
+        assert (
+            client.get(
+                f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+                f"report-run-context?report_id={REPORT_A}",
+                headers=analyst_b,
+            ).status_code
+            == 404
+        )
+        missing = client.get(
+            f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+            f"report-run-context?report_id={uuid.uuid4()}",
+            headers=analyst,
+        )
+        assert missing.status_code == 404, missing.text
