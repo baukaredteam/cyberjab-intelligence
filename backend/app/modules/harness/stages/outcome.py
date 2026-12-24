@@ -95,7 +95,6 @@ def bounded_note(note: str | None) -> str | None:
 def canonical_typed_outcomes(
     selected: Sequence[HuntOutcomeType], *, escalate: bool
 ) -> tuple[HuntOutcomeType, ...]:
-    """Keep only the 4 MVP categories, deduplicated, SUSPICIOUS first on escalation."""
     chosen = set(selected)
     if escalate:
         chosen.add("SUSPICIOUS_SECURITY_EVENT")
@@ -104,8 +103,6 @@ def canonical_typed_outcomes(
 
 @dataclass(frozen=True)
 class VerdictComputation:
-    """Pure outcome of the coverage-bounded verdict rule."""
-
     verdict: HuntVerdict
     escalate: bool
     g5_outcome: G5Outcome
@@ -126,7 +123,6 @@ def compute_verdict(
     untriaged: bool = False,
     untriaged_hits: int | None = None,
 ) -> VerdictComputation:
-    """Deterministic coverage-bounded verdict over the planned stories/window."""
     planned = tuple(sorted({item.strip() for item in planned_story_ids if item.strip()}))
     executed = tuple(sorted({item.strip() for item in queries_run if item.strip()}))
     unknown = sorted(set(executed) - set(planned))
@@ -253,7 +249,6 @@ def build_hunt_outcome(
     plan: HuntPlan,
     query_batch: QueryDraftBatch,
 ) -> HuntOutcome:
-    """Validate manual intake against the pinned plan and derive the outcome."""
     if plan.customerId != customer_id or plan.runId != run_id:
         raise ValidationError("pinned plan does not belong to this run")
     if query_batch.customerId != customer_id or query_batch.runId != run_id:
@@ -342,7 +337,6 @@ def recompute_outcome_validation(
     plan: HuntPlan,
     query_batch: QueryDraftBatch,
 ) -> VerdictComputation:
-    """Re-derive the verdict and nested validation report from the stored body."""
     planned = _planned_ids(plan, query_batch)
     executed = set(outcome.queriesRun)
     if any(hit.queryId not in executed for hit in outcome.hits):

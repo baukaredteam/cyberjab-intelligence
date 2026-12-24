@@ -1,4 +1,4 @@
-"""H-06 (M11): S6 outcome intake, HuntOutcome, G5 and human gate H2.
+"""S6 outcome intake, HuntOutcome, G5 and human gate H2.
 
 The outcome contract is deterministic code: verdict is computed only by the
 coverage rule (SUPPORTED on a confirmed TP; REFUTED only when all planned
@@ -640,11 +640,6 @@ def _artifact_from_body(
     }
     run = {"id": RUN_ID, "customer_id": CUSTOMER_ID}
     return artifact, run
-
-
-# ---------------------------------------------------------------------------
-# DB tests (cyberjab_test @ 0045)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")

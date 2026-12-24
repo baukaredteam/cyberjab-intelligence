@@ -734,7 +734,6 @@ def evaluate_g5(
     query_batch: QueryDraftBatch,
     accepted_card_digests: Sequence[str],
 ) -> GateEvaluation:
-    """G5 Outcome integrity: recompute the coverage-bounded verdict and escalation."""
     _check_artifact_binding(
         run, artifact, artifact_type=GATE_ARTIFACT_TYPE["G5"], stage="S6"
     )

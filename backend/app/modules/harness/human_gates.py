@@ -708,7 +708,6 @@ def record_outcome(
     run_id: uuid.UUID,
     intake: HuntOutcomeIntake,
 ) -> OutcomeRecordOut:
-    """S6 summary of manual outcome intake: validate, derive, append, G5, park at H2."""
     apply_identity_scope(session, identity)
     require_tenant(identity, customer_id)
     require_role(identity, _INTAKE_ROLES, customer_id=customer_id, run_id=run_id)
@@ -953,7 +952,6 @@ def decide_h2(
     run_id: uuid.UUID,
     request: H2DecisionRequest,
 ) -> H2DecisionOut:
-    """Record one REVIEWER H2 decision bound to outcome artifact id and digest."""
     apply_identity_scope(session, identity)
     require_tenant(identity, customer_id)
     require_role(identity, _REVIEW_ROLES, customer_id=customer_id, run_id=run_id)
