@@ -27,6 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ValidationError
@@ -54,6 +55,7 @@ from app.modules.harness.stages.report import (
 from app.modules.hunting.few_shot import SqlFewShotFeedback
 from app.modules.identity.scope import apply_identity_scope
 from app.modules.memory.service import history as memory_history
+from app.modules.products import service as products_service
 from tests.m8_llm_spy import socket_guard
 from tests.test_m11_outcome import (
     _accept_all_cards,
@@ -1149,7 +1151,31 @@ def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
             "ACCEPT",
             memory_revision_id=_PROMOTED_B["revision"],
         )
-        assert foreign_memory.status_code in (404, 409), foreign_memory.text
+        assert foreign_memory.status_code == 404, foreign_memory.text
+        scope_denials = [
+            row
+            for row in _audits(migrator, run_id=run["id"])
+            if row["action"] == "HARNESS_ACCESS_DENIED"
+            and row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
+        ]
+        assert len(scope_denials) == 1
+        assert scope_denials[0]["actor_id"] == REVIEWER_A
+        missing_memory = _h3(
+            client,
+            reviewer,
+            run["id"],
+            report,
+            "ACCEPT",
+            memory_revision_id=uuid.uuid4(),
+        )
+        assert missing_memory.status_code == 404, missing_memory.text
+        scope_denials = [
+            row
+            for row in _audits(migrator, run_id=run["id"])
+            if row["action"] == "HARNESS_ACCESS_DENIED"
+            and row["payload"].get("reason") == "MEMORY_REVISION_SCOPE"
+        ]
+        assert len(scope_denials) == 2
         # A failed decision rolls back the product and memory writes.
         assert _product_rows(migrator, CUSTOMER_A) == []
         assert _memory_rows(migrator, CUSTOMER_A) == []
@@ -1170,6 +1196,60 @@ def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
         assert len(_product_rows(migrator, CUSTOMER_A)) == 1
         assert _memory_rows(migrator, CUSTOMER_B) == []
         assert _product_rows(migrator, CUSTOMER_B) == []
+
+
+@db
+def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = seeded
+    _seed_promoted_a(migrator)
+    analyst_identity = Identity(
+        user_id=ANALYST_A,
+        email="h07-brief@example.test",
+        display_name="analyst a",
+        roles=("ANALYST",),
+        customer_ids=(CUSTOMER_A,),
+    )
+    with Session(runtime) as session, session.begin():
+        apply_identity_scope(session, analyst_identity)
+        legacy_revision = products_service.create_draft(
+            session,
+            analyst_identity,
+            analysis_id=_PROMOTED["analysis"],
+            title="Legacy analysis brief",
+            body="Legacy analysis brief body.",
+        )
+        legacy_product_id = legacy_revision.product_id
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        before = client.get("/api/analyst/v1/products", headers=analyst)
+        assert before.status_code == 200, before.text
+        assert [item["id"] for item in before.json()] == [str(legacy_product_id)]
+
+        run, report, _candidates, _outcome = _to_h3(
+            client, migrator, analyst=analyst, reviewer=reviewer
+        )
+        accepted = _h3(client, reviewer, run["id"], report, "ACCEPT")
+        assert accepted.status_code == 200, accepted.text
+        hunt_product_id = accepted.json()["productId"]
+        assert hunt_product_id is not None
+
+        listing = client.get("/api/analyst/v1/products", headers=analyst)
+        assert listing.status_code == 200, listing.text
+        listed_ids = [item["id"] for item in listing.json()]
+        assert listed_ids == [str(legacy_product_id)]
+        assert str(hunt_product_id) not in listed_ids
+
+        legacy_get = client.get(
+            f"/api/analyst/v1/products/{legacy_product_id}", headers=analyst
+        )
+        assert legacy_get.status_code == 200, legacy_get.text
+        hunt_get = client.get(
+            f"/api/analyst/v1/products/{hunt_product_id}", headers=analyst
+        )
+        assert hunt_get.status_code == 404, hunt_get.text
 
 
 @db
