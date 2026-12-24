@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
   type UseMutationResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -56,23 +57,29 @@ export const harnessKeys = {
   ) => ["harness-report-context", context.identity, customerId, reportId] as const,
 };
 
+export function harnessInvalidationKeys(
+  context: HarnessQueryContext,
+  customerId: string,
+  runId?: string,
+): readonly QueryKey[] {
+  const keys: QueryKey[] = [["harness-runs", context.identity, customerId]];
+  if (runId !== undefined) {
+    keys.push(harnessKeys.timeline(context, customerId, runId));
+  }
+  keys.push(["hunt-queue", context.identity, customerId]);
+  keys.push(["hunt-hypothesis", context.identity, customerId]);
+  return keys;
+}
+
 function invalidateHarness(
   queryClient: QueryClient,
   context: HarnessQueryContext,
   customerId: string,
+  runId?: string,
 ): void {
-  void queryClient.invalidateQueries({
-    queryKey: ["harness-runs", context.identity, customerId],
-  });
-  void queryClient.invalidateQueries({
-    queryKey: ["harness-timeline", context.identity, customerId],
-  });
-  void queryClient.invalidateQueries({
-    queryKey: ["hunt-queue", context.identity, customerId],
-  });
-  void queryClient.invalidateQueries({
-    queryKey: ["hunt-hypothesis", context.identity, customerId],
-  });
+  for (const queryKey of harnessInvalidationKeys(context, customerId, runId)) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
 }
 
 export function useHarnessRuns(
@@ -100,11 +107,18 @@ export function useHarnessTimeline(
   });
 }
 
+export type HarnessTimelinesState = {
+  readonly timelines: Map<string, RunTimelineView>;
+  readonly pendingRunIds: readonly string[];
+  readonly failedRunIds: readonly string[];
+  readonly retry: () => void;
+};
+
 export function useHarnessTimelines(
   customerId: string | null,
   runIds: readonly string[],
   context: HarnessQueryContext,
-): Map<string, RunTimelineView> {
+): HarnessTimelinesState {
   const results = useQueries({
     queries: runIds.map((runId) => ({
       queryKey: harnessKeys.timeline(context, customerId, runId),
@@ -114,13 +128,26 @@ export function useHarnessTimelines(
     })),
   });
   const timelines = new Map<string, RunTimelineView>();
+  const pendingRunIds: string[] = [];
+  const failedRunIds: string[] = [];
+  const failedQueries: UseQueryResult<RunTimelineView, Error>[] = [];
   runIds.forEach((runId, index) => {
-    const data = results[index]?.data;
-    if (data) {
-      timelines.set(runId, data);
+    const result = results[index];
+    if (result?.data) {
+      timelines.set(runId, result.data);
+    } else if (result?.isError) {
+      failedRunIds.push(runId);
+      failedQueries.push(result);
+    } else {
+      pendingRunIds.push(runId);
     }
   });
-  return timelines;
+  const retry = () => {
+    for (const query of failedQueries) {
+      void query.refetch();
+    }
+  };
+  return { timelines, pendingRunIds, failedRunIds, retry };
 }
 
 export function useReportRunContext(
@@ -166,7 +193,7 @@ export function useAdvanceHarnessRun(
     mutationFn: (variables) =>
       advanceHarnessRun(variables.customerId, variables.runId, variables.body, context),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });
@@ -189,7 +216,7 @@ export function useCancelHarnessRun(
         context,
       ),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });
@@ -207,7 +234,7 @@ export function useRecordHarnessOutcome(
     mutationFn: (variables) =>
       recordHarnessOutcome(variables.customerId, variables.runId, variables.body, context),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });
@@ -229,10 +256,7 @@ export function useDecideHarnessH1(
     mutationFn: (variables) =>
       decideHarnessH1(variables.customerId, variables.runId, variables.body, context),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
-      void queryClient.invalidateQueries({
-        queryKey: ["hunt-hypothesis", context.identity, variables.customerId],
-      });
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });
@@ -250,7 +274,7 @@ export function useDecideHarnessH2(
     mutationFn: (variables) =>
       decideHarnessH2(variables.customerId, variables.runId, variables.body, context),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });
@@ -268,7 +292,7 @@ export function useDecideHarnessH3(
     mutationFn: (variables) =>
       decideHarnessH3(variables.customerId, variables.runId, variables.body, context),
     onSuccess: (_data, variables) => {
-      invalidateHarness(queryClient, context, variables.customerId);
+      invalidateHarness(queryClient, context, variables.customerId, variables.runId);
     },
     retry: false,
   });

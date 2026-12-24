@@ -46,10 +46,13 @@ from app.modules.harness.contracts import (
 from app.modules.harness.human_gates import decide_h1, decide_h2, decide_h3, record_outcome
 from app.modules.harness.orchestrator import Orchestrator
 from app.modules.harness.run_service import (
+    READ_ROLES,
     cancel_run,
     create_run,
     get_run,
     list_runs,
+    require_role,
+    require_tenant,
     timeline_for_run,
 )
 
@@ -129,6 +132,18 @@ def _record_denial(request: Request, identity: Identity, exc: Exception) -> None
                 "payload": payload,
             },
         )
+
+
+def enforce_harness_read_scope(
+    request: Request, identity: Identity, customer_id: uuid.UUID
+) -> None:
+    """Tenant and read-role checks that persist their denial audit before raising."""
+    try:
+        require_tenant(identity, customer_id)
+        require_role(identity, READ_ROLES, customer_id=customer_id)
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
 
 
 @router.post(

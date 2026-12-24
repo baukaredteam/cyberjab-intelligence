@@ -9,7 +9,10 @@ import {
   useHarnessRuns,
   useHarnessTimelines,
 } from "../features/harness/hooks";
-import { HarnessReviewPanels } from "../features/harness/HarnessReviewPanels";
+import {
+  HarnessReviewPanels,
+  HarnessTimelineError,
+} from "../features/harness/HarnessReviewPanels";
 import { buildCardBindings, shortId } from "../features/harness/mappers";
 import type { HuntDecisionRequest } from "../features/hunt-hypotheses/api";
 import { HuntReviewDetail } from "../features/hunt-hypotheses/HuntReviewDetail";
@@ -28,6 +31,24 @@ const REVIEW_TABS: readonly { key: ReviewTab; label: string; testId: string }[] 
   { key: "h3", label: "Черновик отчёта · H3", testId: "harness-review-tab-h3" },
 ];
 
+export function huntReviewControls({
+  binding,
+  harnessSettled,
+  canDecide,
+  pending,
+}: {
+  readonly binding: boolean;
+  readonly harnessSettled: boolean;
+  readonly canDecide: boolean;
+  readonly pending: boolean;
+}): { canDecide: boolean; busy: boolean } {
+  const harnessBlocks = !binding && !harnessSettled;
+  return {
+    canDecide: canDecide && !harnessBlocks,
+    busy: pending || harnessBlocks,
+  };
+}
+
 export function HuntReviewQueuePage() {
   const { customerId, identity, devEmail, roles, customers } = useWorkspace();
   const context = { identity, devEmail };
@@ -37,16 +58,28 @@ export function HuntReviewQueuePage() {
   const harnessRunsQuery = useHarnessRuns(customerId, context);
   const harnessRuns = harnessRunsQuery.data ?? [];
   const runIds = useMemo(() => harnessRuns.map((run) => run.id), [harnessRuns]);
-  const timelines = useHarnessTimelines(customerId, runIds, context);
+  const {
+    timelines,
+    pendingRunIds,
+    failedRunIds,
+    retry: retryTimelines,
+  } = useHarnessTimelines(customerId, runIds, context);
   const bindings = useMemo(
     () => buildCardBindings(harnessRuns, timelines),
     [harnessRuns, timelines],
   );
   const meQuery = useMe(context);
   const currentUserId = meQuery.data?.id ?? null;
-  const harnessReady =
-    harnessRunsQuery.status !== "pending" &&
-    runIds.every((runId) => timelines.has(runId));
+  const harnessSettled =
+    harnessRunsQuery.status !== "pending" && pendingRunIds.length === 0;
+  const harnessFailed =
+    harnessRunsQuery.status === "error" || failedRunIds.length > 0;
+  const retryHarness = () => {
+    if (harnessRunsQuery.status === "error") {
+      void harnessRunsQuery.refetch();
+    }
+    retryTimelines();
+  };
 
   const [tab, setTab] = useState<ReviewTab>("h1");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -62,6 +95,12 @@ export function HuntReviewQueuePage() {
   const binding = selected ? (bindings.get(selected.id) ?? null) : null;
   const canDecide = roles.includes("REVIEWER");
   const busy = binding ? decideH1.isPending : decide.isPending;
+  const controls = huntReviewControls({
+    binding: binding !== null,
+    harnessSettled,
+    canDecide,
+    pending: busy,
+  });
 
   const select = (id: string) => {
     setSelectedId(id);
@@ -212,6 +251,8 @@ export function HuntReviewQueuePage() {
       {decide.error && !formError ? <ErrorBanner error={decide.error} /> : null}
       {decideH1.error && !formError ? <ErrorBanner error={decideH1.error} /> : null}
 
+      {tab === "h1" && harnessFailed ? <HarnessTimelineError onRetry={retryHarness} /> : null}
+
       {tab === "h1" ? (
         <div
           className="harness-layout"
@@ -338,8 +379,8 @@ export function HuntReviewQueuePage() {
                   onAssetNameChange={setAssetName}
                   assetScope={assetScope}
                   onAssetScopeChange={setAssetScope}
-                  canDecide={canDecide && (!binding || harnessReady)}
-                  busy={busy || (!binding && !harnessReady)}
+                  canDecide={controls.canDecide}
+                  busy={controls.busy}
                   onDecide={submit}
                   showRequestChanges={Boolean(binding)}
                   onRequestChanges={
@@ -375,6 +416,9 @@ export function HuntReviewQueuePage() {
             timelines={timelines}
             currentUserId={currentUserId}
             canReview={canDecide}
+            pendingRunIds={pendingRunIds}
+            failedRunIds={failedRunIds}
+            onRetry={retryHarness}
             onNotice={(message: string) => {
               setNotice(message);
             }}
@@ -400,6 +444,9 @@ export function HuntReviewQueuePage() {
             timelines={timelines}
             currentUserId={currentUserId}
             canReview={canDecide}
+            pendingRunIds={pendingRunIds}
+            failedRunIds={failedRunIds}
+            onRetry={retryHarness}
             onNotice={(message: string) => {
               setNotice(message);
             }}

@@ -1,8 +1,40 @@
-import { EmptyState, LoadingState } from "../../components/states";
+import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import type { H2DecisionOut, H3DecisionOut, RunTimelineView, RunView } from "./api";
+import { h3QueueNotice } from "./h3Notices";
 import type { HarnessQueryContext } from "./hooks";
 import { HarnessH2Panel } from "./HarnessH2Panel";
 import { HarnessReportDraftPanel } from "./HarnessReportDraftPanel";
+
+export { h3QueueNotice } from "./h3Notices";
+
+export function HarnessTimelineError({
+  message,
+  onRetry,
+}: {
+  readonly message?: string;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <div className="harness-timeline-error" data-testid="harness-timeline-error" role="alert">
+      <ErrorBanner
+        error={
+          new Error(
+            message ??
+              "Не удалось загрузить harness timeline. Решения по M10-гипотезам доступны; повторите загрузку harness.",
+          )
+        }
+      />
+      <button
+        type="button"
+        className="primary"
+        data-testid="harness-timeline-retry"
+        onClick={onRetry}
+      >
+        Повторить загрузку harness
+      </button>
+    </div>
+  );
+}
 
 export function HarnessReviewPanels({
   tab,
@@ -12,6 +44,9 @@ export function HarnessReviewPanels({
   timelines,
   currentUserId,
   canReview,
+  pendingRunIds,
+  failedRunIds,
+  onRetry,
   onNotice,
 }: {
   readonly tab: "h2" | "h3";
@@ -21,6 +56,9 @@ export function HarnessReviewPanels({
   readonly timelines: ReadonlyMap<string, RunTimelineView>;
   readonly currentUserId: string | null;
   readonly canReview: boolean;
+  readonly pendingRunIds: readonly string[];
+  readonly failedRunIds: readonly string[];
+  readonly onRetry: () => void;
   readonly onNotice: (message: string) => void;
 }) {
   const stage = tab === "h2" ? "H2" : "H3";
@@ -28,11 +66,27 @@ export function HarnessReviewPanels({
     (run) => run.status === "WAITING_HUMAN" && run.currentStage === stage,
   );
   const waitingWithTimeline = waiting.filter((run) => timelines.has(run.id));
+  const waitingFailed = waiting.filter(
+    (run) => !timelines.has(run.id) && failedRunIds.includes(run.id),
+  );
+  const waitingPending = waiting.filter(
+    (run) => !timelines.has(run.id) && pendingRunIds.includes(run.id),
+  );
+  const errorBlock =
+    waitingFailed.length > 0 ? (
+      <HarnessTimelineError
+        message={`Не удалось загрузить harness timeline (${waitingFailed.length} run). Решения по M10-гипотезам доступны; повторите загрузку harness.`}
+        onRetry={onRetry}
+      />
+    ) : null;
 
-  if (waiting.length > 0 && waitingWithTimeline.length === 0) {
-    return <LoadingState label={`Загрузка ${stage}…`} />;
-  }
   if (waitingWithTimeline.length === 0) {
+    if (errorBlock) {
+      return errorBlock;
+    }
+    if (waiting.length > 0) {
+      return <LoadingState label={`Загрузка ${stage}…`} />;
+    }
     return (
       <div data-testid={`harness-${tab}-empty`}>
         <EmptyState
@@ -49,6 +103,8 @@ export function HarnessReviewPanels({
 
   return (
     <div className="harness-review-stack" data-testid={`harness-${tab}-panels`}>
+      {errorBlock}
+      {waitingPending.length > 0 ? <LoadingState label={`Загрузка ${stage}…`} /> : null}
       {waitingWithTimeline.map((run) => {
         const timeline = timelines.get(run.id);
         if (!timeline) {
@@ -78,13 +134,7 @@ export function HarnessReviewPanels({
             timeline={timeline}
             currentUserId={currentUserId}
             canReview={canReview}
-            onDecided={(out: H3DecisionOut) =>
-              onNotice(
-                out.memoryDeferred
-                  ? `H3 ${out.decision}: MEMORY_CANDIDATE_DEFERRED · отчёт DRAFT · 0 доставок.`
-                  : `H3 ${out.decision}: HUNT_REPORT DRAFT · memory.accept ${out.memoryRecordIds.length} · 0 доставок.`,
-              )
-            }
+            onDecided={(out: H3DecisionOut) => onNotice(h3QueueNotice(out))}
           />
         );
       })}

@@ -5,11 +5,13 @@ import type { H3DecisionOut, RunTimelineView, RunView } from "./api";
 import type { HarnessQueryContext } from "./hooks";
 import { useDecideHarnessH3 } from "./hooks";
 import { HarnessH3Result } from "./HarnessH3Result";
+import { h3PanelNotice } from "./h3Notices";
 import { VERDICT_LABELS } from "./labels";
 import {
   latestArtifact,
   parseCandidateBatch,
   parseReportDraft,
+  sortedGates,
 } from "./mappers";
 
 export function HarnessReportDraftPanel({
@@ -50,6 +52,9 @@ export function HarnessReportDraftPanel({
     reportArtifact.status === "PROPOSED";
   const busy = decide.isPending;
   const result = decide.data;
+  const h3Gates = sortedGates(timeline.gateResults).filter((gate) => gate.gate === "H3");
+  const lastH3Gate = h3Gates.length > 0 ? h3Gates[h3Gates.length - 1] : null;
+  const rejected = reportArtifact.status === "REJECTED";
 
   const submit = (decision: "ACCEPT" | "REJECT") => {
     setFormError(null);
@@ -72,11 +77,7 @@ export function HarnessReportDraftPanel({
       { customerId, runId: run.id, body },
       {
         onSuccess: (out) => {
-          setNotice(
-            out.memoryDeferred
-              ? "H3 ACCEPT · MEMORY_CANDIDATE_DEFERRED: память не записана без ручной ревизии."
-              : `H3 ACCEPT · HUNT_REPORT DRAFT создан · memory.accept записей ${out.memoryRecordIds.length}.`,
-          );
+          setNotice(h3PanelNotice(out));
           setNote("");
           onDecided?.(out);
         },
@@ -86,6 +87,34 @@ export function HarnessReportDraftPanel({
       },
     );
   };
+
+  if (rejected) {
+    return (
+      <article className="harness-panel harness-report" data-testid="harness-report-draft">
+        <header className="harness-report__head">
+          <div>
+            <p className="eyebrow">S7 · отчёт охоты</p>
+            <h3>{report.title}</h3>
+          </div>
+          <div className="harness-report__pills">
+            <span className="pill pill--no_match" data-testid="harness-report-draft-label">
+              REJECTED · 0 доставок
+            </span>
+            <span className="pill pill--not_applicable">{reportArtifact.status}</span>
+          </div>
+        </header>
+        <p className="notice" data-testid="harness-h3-status">
+          H3 REJECT: продукт не публиковался, память не записывалась, 0 доставок. Run:{" "}
+          {run.status} / {run.currentStage}
+          {lastH3Gate
+            ? ` · гейт H3 ${lastH3Gate.outcome} / ${lastH3Gate.reasonCode ?? "—"}`
+            : ""}
+          .
+        </p>
+        {result ? <HarnessH3Result result={result} /> : null}
+      </article>
+    );
+  }
 
   return (
     <article className="harness-panel harness-report" data-testid="harness-report-draft">

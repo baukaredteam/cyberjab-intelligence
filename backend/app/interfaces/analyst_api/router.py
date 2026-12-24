@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
@@ -20,7 +20,10 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
-from app.interfaces.analyst_api.harness_routes import router as harness_router
+from app.interfaces.analyst_api.harness_routes import enforce_harness_read_scope
+from app.interfaces.analyst_api.harness_routes import (
+    router as harness_router,
+)
 from app.interfaces.analyst_api.hunt_generation_routes import (
     router as hunt_generation_router,
 )
@@ -53,7 +56,6 @@ from app.modules.harness.contracts import (
     TriggerRef,
     trigger_digest,
 )
-from app.modules.harness.run_service import READ_ROLES, require_role, require_tenant
 from app.modules.hunting.relevance_gate import gate_relevance
 from app.modules.identity.scope import apply_identity_scope
 from app.modules.relevance.engine import RULE_VERSION
@@ -272,6 +274,7 @@ class RunContextDraft(BaseModel):
 def report_run_context(
     customer_id: uuid.UUID,
     report_id: uuid.UUID,
+    request: Request,
     identity: IdentityDep,
     session: SessionDep,
 ) -> RunContextDraft:
@@ -281,8 +284,7 @@ def report_run_context(
     G0 recomputes the same authority server-side before accepting them.
     """
     apply_identity_scope(session, identity)
-    require_tenant(identity, customer_id)
-    require_role(identity, READ_ROLES, customer_id=customer_id)
+    enforce_harness_read_scope(request, identity, customer_id)
     row = (
         session.execute(
             text(

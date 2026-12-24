@@ -3266,6 +3266,9 @@ def test_db_report_run_context_denials_are_audited_and_tenant_scoped(
         f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
         f"report-run-context?report_id={REPORT_A}"
     )
+    endpoint = (
+        f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/report-run-context"
+    )
     with migrator.begin() as connection:
         connection.execute(
             text(
@@ -3326,7 +3329,7 @@ def test_db_report_run_context_denials_are_audited_and_tenant_scoped(
         assert tenant["attempted_customer_id"] == CUSTOMER_A
         assert tenant["payload"] == {
             "reason": "TENANT_SCOPE",
-            "endpoint": url,
+            "endpoint": endpoint,
             "method": "GET",
         }
         role = rows[ROLELESS_A]
@@ -3337,7 +3340,7 @@ def test_db_report_run_context_denials_are_audited_and_tenant_scoped(
         assert role["attempted_customer_id"] is None
         assert role["payload"] == {
             "reason": "ROLE_DENIED",
-            "endpoint": url,
+            "endpoint": endpoint,
             "method": "GET",
         }
         # RLS: the role denial belongs to tenant A and is visible only there;
@@ -3382,6 +3385,20 @@ def test_db_report_run_context_denials_are_audited_and_tenant_scoped(
         }
     finally:
         with migrator.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE governance.audit_events DISABLE TRIGGER USER")
+            )
+            connection.execute(
+                text(
+                    "DELETE FROM governance.audit_events "
+                    "WHERE action = 'HARNESS_ACCESS_DENIED' "
+                    "AND actor_id IN (:analyst_b, :roleless)"
+                ),
+                {"analyst_b": ANALYST_B, "roleless": ROLELESS_A},
+            )
+            connection.execute(
+                text("ALTER TABLE governance.audit_events ENABLE TRIGGER USER")
+            )
             connection.execute(
                 text("DELETE FROM identity.customer_access WHERE user_id = :id"),
                 {"id": ROLELESS_A},

@@ -535,6 +535,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
       page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B }),
     ).toHaveCount(0);
     await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-review-h1");
   });
 
@@ -589,6 +590,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
     await expect(page.getByTestId("harness-run-stage")).toContainText("H2");
     await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-outcome-escalate");
   });
 
@@ -608,6 +610,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/H2|итог/i);
     await expect(page.getByTestId("harness-h2-panel")).toHaveCount(0);
     await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-review-h2");
   });
 
@@ -667,6 +670,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
       page.getByTestId("harness-artifact-item").filter({ hasText: "HUNT_REPORT_DRAFT" }),
     ).toContainText("ACCEPTED");
     await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-report-h3-accepted");
   });
 
@@ -695,6 +699,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     expect(metrics.doc).toBeLessThanOrEqual(metrics.client + 1);
     expect(metrics.body).toBeLessThanOrEqual(metrics.client + 1);
     await screenshot(page, "m11-08-review-360");
+    await page.waitForLoadState("networkidle");
     await page.setViewportSize({ width: 1280, height: 720 });
   });
 
