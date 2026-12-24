@@ -8777,6 +8777,43 @@
         "title": "RedactionConfirmIn",
         "type": "object"
       },
+      "RelevanceAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "factors": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "MATCH",
+              "UNKNOWN",
+              "NO_MATCH"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "ruleVersion": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "title": "Ruleversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "ruleVersion"
+        ],
+        "title": "RelevanceAssessment",
+        "type": "object"
+      },
       "ReportContextRef": {
         "additionalProperties": false,
         "description": "Pointers to the in-contour report; no title, body or digest text.",
@@ -9124,6 +9161,112 @@
         "title": "RevisionProposalRequest",
         "type": "object"
       },
+      "RunContextDraft": {
+        "additionalProperties": false,
+        "description": "Server-computed pins for the S0 RUN_CONTEXT artifact of a report run.",
+        "properties": {
+          "inventoryDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Inventorydigest",
+            "type": "string"
+          },
+          "inventoryRevisionId": {
+            "format": "uuid",
+            "title": "Inventoryrevisionid",
+            "type": "string"
+          },
+          "profileDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Profiledigest",
+            "type": "string"
+          },
+          "profileRevisionId": {
+            "format": "uuid",
+            "title": "Profilerevisionid",
+            "type": "string"
+          },
+          "relevance": {
+            "$ref": "#/components/schemas/RelevanceAssessment"
+          },
+          "reportDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reportdigest",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "reportRevisionId": {
+            "format": "uuid",
+            "title": "Reportrevisionid",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "stageSetVersion": {
+            "title": "Stagesetversion",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/RunContextTrigger"
+          }
+        },
+        "required": [
+          "trigger",
+          "reportId",
+          "reportRevisionId",
+          "reportDigest",
+          "profileRevisionId",
+          "profileDigest",
+          "inventoryRevisionId",
+          "inventoryDigest",
+          "relevance",
+          "scope",
+          "stageSetVersion"
+        ],
+        "title": "RunContextDraft",
+        "type": "object"
+      },
+      "RunContextTrigger": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "REPORT_REVISION",
+              "ANALYST_QUESTION",
+              "PRIOR_OUTCOME"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/TriggerRef"
+          },
+          "triggerDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Triggerdigest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "triggerDigest"
+        ],
+        "title": "RunContextTrigger",
+        "type": "object"
+      },
       "RunCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9445,6 +9588,43 @@
           "updatedAt"
         ],
         "title": "RunView",
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "assets": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "exclusions": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Exclusions",
+            "type": "array"
+          },
+          "segments": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "title": "Scope",
         "type": "object"
       },
       "SearchHit": {
@@ -16925,6 +17105,100 @@
         "tags": [
           "analyst",
           "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/report-run-context": {
+      "get": {
+        "description": "Compute S0 pins and relevance without writing a run or an artifact.\n\nThe analyst still posts the returned pins as the S0 RUN_CONTEXT artifact;\nG0 recomputes the same authority server-side before accepting them.",
+        "operationId": "report_run_context_api_analyst_v1_customers__customer_id__harness_report_run_context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunContextDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Report Run Context",
+        "tags": [
+          "analyst"
         ]
       }
     },

@@ -25,7 +25,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.core.config import AppEnv
 from app.main import create_app
 from app.modules.harness.contracts import (
@@ -73,6 +75,7 @@ from app.modules.harness.stages.planner import (
 from app.modules.harness.stages.query import build_query_draft_batch, query_digest
 from app.modules.hunting.aql_static_check import static_check_aql
 from app.modules.hunting.contracts import HuntAqlDraft, HuntFieldMapping
+from app.modules.identity.scope import apply_identity_scope
 from app.modules.intel.report_link import ReportQueryAttachment
 from tests.conftest import build_settings
 from tests.m8_llm_spy import socket_guard
@@ -88,6 +91,7 @@ REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-0000115c0012")
 SELF_A = uuid.UUID("00000000-0000-4000-8000-0000115c0013")
 ANALYST_B = uuid.UUID("00000000-0000-4000-8000-0000115c0014")
 REVIEWER_B = uuid.UUID("00000000-0000-4000-8000-0000115c0015")
+ROLELESS_A = uuid.UUID("00000000-0000-4000-8000-0000115c0016")
 REPORT_A = uuid.UUID("00000000-0000-4000-8000-0000115c0021")
 REVISION_A = uuid.UUID("00000000-0000-4000-8000-0000115c0022")
 REPORT_B = uuid.UUID("00000000-0000-4000-8000-0000115c0023")
@@ -3162,3 +3166,244 @@ def test_db_g3_no_go_emits_visibility_gap_and_no_queries_or_cards(
         )
         assert after.status_code == 409, after.text
         assert after.json()["code"] == "CONFLICT"
+
+@db
+def test_db_report_run_context_draft_matches_s0_pins_and_is_tenant_scoped(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        url = (
+            f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+            f"report-run-context?report_id={REPORT_A}"
+        )
+        response = client.get(url, headers=analyst)
+        assert response.status_code == 200, response.text
+        draft = response.json()
+        expected = _context_body(
+            {
+                "customerId": str(CUSTOMER_A),
+                "id": str(RUN_ID),
+                "triggerRef": REPORT_REF,
+                "budgetLimits": BUDGET,
+            }
+        )
+        for key in (
+            "reportId",
+            "reportRevisionId",
+            "reportDigest",
+            "profileRevisionId",
+            "profileDigest",
+            "inventoryRevisionId",
+            "inventoryDigest",
+            "relevance",
+            "stageSetVersion",
+        ):
+            assert draft[key] == expected[key], key
+        assert draft["scope"] == {"assets": [], "segments": [], "exclusions": []}
+        assert draft["trigger"]["kind"] == "REPORT_REVISION"
+        assert draft["trigger"]["triggerDigest"] == expected["trigger"]["triggerDigest"]
+        assert {
+            key: value
+            for key, value in draft["trigger"]["ref"].items()
+            if value is not None
+        } == REPORT_REF
+        assert draft["relevance"]["outcome"] == "MATCH"
+
+        reviewer = client.get(url, headers=_headers(REVIEWER_A))
+        assert reviewer.status_code == 200, reviewer.text
+        foreign = client.get(url, headers=_headers(REVIEWER_B))
+        assert foreign.status_code == 404, foreign.text
+        analyst_b = _headers(ANALYST_B)
+        assert (
+            client.get(
+                f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+                f"report-run-context?report_id={REPORT_A}",
+                headers=analyst_b,
+            ).status_code
+            == 404
+        )
+        missing = client.get(
+            f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+            f"report-run-context?report_id={uuid.uuid4()}",
+            headers=analyst,
+        )
+        assert missing.status_code == 404, missing.text
+
+
+def _runtime_access_denials(
+    engine: Engine,
+    *,
+    actor_id: uuid.UUID,
+    customer_ids: tuple[uuid.UUID, ...],
+) -> list[Mapping[str, Any]]:
+    identity = Identity(
+        user_id=actor_id,
+        email=_user_email(actor_id),
+        display_name="h08 runtime audit",
+        roles=(),
+        customer_ids=customer_ids,
+    )
+    with Session(engine) as session, session.begin():
+        apply_identity_scope(session, identity)
+        rows = session.execute(
+            text(
+                "SELECT actor_id, action, customer_id, object_id, payload "
+                "FROM governance.audit_events "
+                "WHERE action = 'HARNESS_ACCESS_DENIED' AND actor_id = :actor"
+            ),
+            {"actor": actor_id},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+
+@db
+def test_db_report_run_context_denials_are_audited_and_tenant_scoped(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = seeded
+    url = (
+        f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/"
+        f"report-run-context?report_id={REPORT_A}"
+    )
+    endpoint = (
+        f"/api/analyst/v1/customers/{CUSTOMER_A}/harness/report-run-context"
+    )
+    with migrator.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO identity.users (id, email, display_name, is_synthetic) "
+                "VALUES (:id, :email, 'h08 roleless', true) ON CONFLICT DO NOTHING"
+            ),
+            {"id": ROLELESS_A, "email": _user_email(ROLELESS_A)},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO identity.customer_access "
+                "(user_id, customer_id, access_level) VALUES (:id, :customer, 'write') "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {"id": ROLELESS_A, "customer": CUSTOMER_A},
+        )
+    try:
+        with _client() as client:
+            for headers in (_headers(ANALYST_A), _headers(REVIEWER_A)):
+                ok = client.get(url, headers=headers)
+                assert ok.status_code == 200, ok.text
+            with migrator.connect() as connection:
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT count(*) FROM governance.audit_events "
+                            "WHERE action = 'HARNESS_ACCESS_DENIED' "
+                            "AND actor_id IN (:u1, :u2)"
+                        ),
+                        {"u1": ANALYST_A, "u2": REVIEWER_A},
+                    ).scalar_one()
+                    == 0
+                )
+            foreign = client.get(url, headers=_headers(ANALYST_B))
+            assert foreign.status_code == 404, foreign.text
+            roleless = client.get(url, headers=_headers(ROLELESS_A))
+            assert roleless.status_code == 403, roleless.text
+        with migrator.connect() as connection:
+            rows = {
+                row["actor_id"]: row
+                for row in connection.execute(
+                    text(
+                        "SELECT actor_id, action, object_type, object_id, customer_id, "
+                        "attempted_customer_id, correlation_id, payload "
+                        "FROM governance.audit_events "
+                        "WHERE action = 'HARNESS_ACCESS_DENIED' "
+                        "AND actor_id IN (:analyst_b, :roleless)"
+                    ),
+                    {"analyst_b": ANALYST_B, "roleless": ROLELESS_A},
+                ).mappings()
+            }
+        assert set(rows) == {ANALYST_B, ROLELESS_A}
+        tenant = rows[ANALYST_B]
+        assert tenant["action"] == "HARNESS_ACCESS_DENIED"
+        assert tenant["object_type"] == "harness_runs"
+        assert tenant["object_id"] == CUSTOMER_A
+        assert tenant["customer_id"] is None
+        assert tenant["attempted_customer_id"] == CUSTOMER_A
+        assert tenant["payload"] == {
+            "reason": "TENANT_SCOPE",
+            "endpoint": endpoint,
+            "method": "GET",
+        }
+        role = rows[ROLELESS_A]
+        assert role["action"] == "HARNESS_ACCESS_DENIED"
+        assert role["object_type"] == "harness_runs"
+        assert role["object_id"] == CUSTOMER_A
+        assert role["customer_id"] == CUSTOMER_A
+        assert role["attempted_customer_id"] is None
+        assert role["payload"] == {
+            "reason": "ROLE_DENIED",
+            "endpoint": endpoint,
+            "method": "GET",
+        }
+        # RLS: the role denial belongs to tenant A and is visible only there;
+        # the tenant-scope denial has no customer and stays hidden from runtime.
+        role_visible = _runtime_access_denials(
+            runtime, actor_id=ROLELESS_A, customer_ids=(CUSTOMER_A,)
+        )
+        assert len(role_visible) == 1
+        assert role_visible[0]["payload"]["reason"] == "ROLE_DENIED"
+        assert role_visible[0]["customer_id"] == CUSTOMER_A
+        assert (
+            _runtime_access_denials(
+                runtime, actor_id=ROLELESS_A, customer_ids=(CUSTOMER_B,)
+            )
+            == []
+        )
+        assert (
+            _runtime_access_denials(
+                runtime, actor_id=ANALYST_B, customer_ids=(CUSTOMER_B,)
+            )
+            == []
+        )
+        with migrator.connect() as connection:
+            counts = connection.execute(
+                text(
+                    "SELECT "
+                    "(SELECT count(*) FROM harness.runs WHERE customer_id = :a) AS runs, "
+                    "(SELECT count(*) FROM harness.artifacts WHERE customer_id = :a) AS artifacts, "
+                    "(SELECT count(*) FROM hunting.hunt_hypotheses "
+                    "WHERE customer_id = :a) AS hypotheses, "
+                    "(SELECT count(*) FROM products.products WHERE customer_id = :a) AS products, "
+                    "(SELECT count(*) FROM memory.records WHERE customer_id = :a) AS memory"
+                ),
+                {"a": CUSTOMER_A},
+            ).mappings().one()
+        assert dict(counts) == {
+            "runs": 0,
+            "artifacts": 0,
+            "hypotheses": 0,
+            "products": 0,
+            "memory": 0,
+        }
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE governance.audit_events DISABLE TRIGGER USER")
+            )
+            connection.execute(
+                text(
+                    "DELETE FROM governance.audit_events "
+                    "WHERE action = 'HARNESS_ACCESS_DENIED' "
+                    "AND actor_id IN (:analyst_b, :roleless)"
+                ),
+                {"analyst_b": ANALYST_B, "roleless": ROLELESS_A},
+            )
+            connection.execute(
+                text("ALTER TABLE governance.audit_events ENABLE TRIGGER USER")
+            )
+            connection.execute(
+                text("DELETE FROM identity.customer_access WHERE user_id = :id"),
+                {"id": ROLELESS_A},
+            )
+            connection.execute(
+                text("DELETE FROM identity.users WHERE id = :id"),
+                {"id": ROLELESS_A},
+            )

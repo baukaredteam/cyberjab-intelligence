@@ -1,0 +1,814 @@
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+import { apiCall, apiContext } from "./support/api";
+import { ensureArtifacts, identities, repoRoot } from "./support/env";
+import {
+  executeSql,
+  finalizeEvidence,
+  runStep,
+  screenshot,
+  watchPage,
+  writeArtifact,
+} from "./support/evidence";
+import { startAll, stopAll } from "./support/servers";
+
+/**
+ * End-to-end demo on MINIMAL SYNTHETIC TEST DATA.
+ *
+ * The owner's live SIEM logs, feed token and cloud LLM key are not used. Every
+ * report, profile, inventory revision and canary below is synthetic. The
+ * harness executes no SIEM query: the analyst copies the AQL draft and enters
+ * manual hunt results through the Run sheet.
+ */
+
+const API = "/api/analyst/v1";
+const ORG_NAME = "Meridian Fintech";
+
+const QUOTE_A =
+  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.";
+const QUOTE_B =
+  "Persistence uses a scheduled task via technique T1053.005 on Windows hosts.";
+const CANARY_PII = "CANARY_M11_PII_198.51.100.77";
+const CANARY_SECRET = "CANARY_M11_SECRET_sk-do-not-render";
+const REPORT_BODY =
+  "SYNTHETIC TEST DATA ONLY. " +
+  `${QUOTE_A} ${QUOTE_B} ` +
+  `Unrelated raw log canary ${CANARY_PII} ${CANARY_SECRET} must never reach the DOM.`;
+const TITLE = "M11-08 SYNTHETIC demo report";
+const CANCEL_TITLE = "M11-08 SYNTHETIC cancel report";
+const SIGMA_RULE =
+  "title: PowerShell process creation\n" +
+  "detection:\n" +
+  "  selection:\n" +
+  "    CommandLine|contains: powershell\n" +
+  "    Image|endswith: svchost\n" +
+  "  condition: selection\n";
+const SPLUNK_QUERY = 'index=main CommandLine="*powershell*"';
+const LOG_SOURCE_TYPE = "windows_sysmon";
+
+const runTag = randomUUID().slice(0, 8);
+const REPORT_ID = randomUUID();
+const REPORT_REVISION_ID = randomUUID();
+const CANCEL_REPORT_ID = randomUUID();
+const CANCEL_REPORT_REVISION_ID = randomUUID();
+const MATCH_ID = randomUUID();
+const MATCH_REVISION_ID = randomUUID();
+const CANCEL_MATCH_ID = randomUUID();
+const CANCEL_MATCH_REVISION_ID = randomUUID();
+const PROFILE_REVISION_ID = randomUUID();
+const INVENTORY_REVISION_ID = randomUUID();
+const MCP_SOURCE_ID = randomUUID();
+const FEED_SOURCE_ID = randomUUID();
+const FEED_ITEM_ID = randomUUID();
+const PROMOTED_ANALYSIS_ID = randomUUID();
+const PROMOTED_HYPOTHESIS_ID = randomUUID();
+const PROMOTED_REVISION_ID = randomUUID();
+const DEMO_DIGEST = createHash("sha256").update(REPORT_BODY, "utf8").digest("hex");
+const CANCEL_DIGEST = createHash("sha256")
+  .update(`${REPORT_BODY} cancel ${runTag}`, "utf8")
+  .digest("hex");
+const PROFILE_DIGEST = createHash("sha256")
+  .update(`m11-profile-${runTag}`, "utf8")
+  .digest("hex");
+const INVENTORY_DIGEST = createHash("sha256")
+  .update(`m11-inventory-${runTag}`, "utf8")
+  .digest("hex");
+
+type Customer = { id: string; name: string };
+type Me = { id: string; email: string; roles: string[] };
+
+let analystCtx: APIRequestContext;
+let reviewerCtx: APIRequestContext;
+let limitedCtx: APIRequestContext;
+let customerId = "";
+let foreignCustomerId = "";
+let analystId = "";
+let reviewerId = "";
+let demoRunId = "";
+let cancelRunId = "";
+
+function sqlText(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function parseRow(output: string): number[] {
+  const line = output
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter((row) => /^\d+(\s*\|\s*\d+)+$/.test(row))
+    .pop();
+  return line ? line.split("|").map((value) => Number(value.trim())) : [];
+}
+
+function seedDatabase(): void {
+  const profileContent = {
+    sector: "finance",
+    geo: ["Singapore"],
+    platforms: [LOG_SOURCE_TYPE],
+    technologies: [LOG_SOURCE_TYPE, "website"],
+    website: "https://meridian.example",
+  };
+  const inventoryContent = {
+    siem: [
+      {
+        name: "qradar",
+        scope: "customer",
+        source: "qradar",
+        status_code: "verified",
+      },
+    ],
+    log_sources: [
+      {
+        name: LOG_SOURCE_TYPE,
+        scope: "customer",
+        source: "synthetic-vpn",
+        status_code: "verified",
+      },
+    ],
+    fields: ["CommandLine", "Image", "ParentImage"].map((name) => ({
+      name,
+      scope: "customer",
+      source: "synthetic-vpn",
+      status_code: "verified",
+      gap_reason: null,
+      last_validated_at: "2026-12-01T00:00:00+00:00",
+    })),
+    retentionDays: 90,
+  };
+  const rawFeed = {
+    title: TITLE,
+    summary: REPORT_BODY,
+    sigma: [SIGMA_RULE],
+    splunk: [SPLUNK_QUERY],
+  };
+  const sql = `
+DO $$
+DECLARE
+  v_profile_revision_no integer;
+  v_inventory_revision_no integer;
+BEGIN
+  SELECT COALESCE(MAX(revision_no), 0) + 1
+    INTO v_profile_revision_no
+  FROM customers.profile_revisions
+  WHERE customer_id = CAST(${sqlText(customerId)} AS uuid);
+
+  INSERT INTO customers.profile_revisions
+    (id, customer_id, revision_no, content, content_digest)
+  VALUES
+    (CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid),
+     CAST(${sqlText(customerId)} AS uuid), v_profile_revision_no,
+     CAST(${sqlText(JSON.stringify(profileContent))} AS jsonb),
+     ${sqlText(PROFILE_DIGEST)});
+  INSERT INTO customers.revision_approvals
+    (id, customer_id, entity_type, revision_id, revision_no, content_digest,
+     decision, approver_id, rationale, correlation_id)
+  VALUES
+    (CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     'profile', CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), v_profile_revision_no,
+     ${sqlText(PROFILE_DIGEST)}, 'APPROVED',
+     CAST(${sqlText(reviewerId)} AS uuid), 'm11-08 synthetic approval',
+     ${sqlText(`m11-08-profile-${runTag}`)});
+
+  SELECT COALESCE(MAX(revision_no), 0) + 1
+    INTO v_inventory_revision_no
+  FROM customers.inventory_revisions
+  WHERE customer_id = CAST(${sqlText(customerId)} AS uuid);
+
+  INSERT INTO customers.inventory_revisions
+    (id, customer_id, revision_no, content, content_digest, schema_marker, created_by)
+  VALUES
+    (CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid),
+     CAST(${sqlText(customerId)} AS uuid), v_inventory_revision_no,
+     CAST(${sqlText(JSON.stringify(inventoryContent))} AS jsonb),
+     ${sqlText(INVENTORY_DIGEST)}, 'm11-08-v1', CAST(${sqlText(analystId)} AS uuid));
+  INSERT INTO customers.revision_approvals
+    (id, customer_id, entity_type, revision_id, revision_no, content_digest,
+     decision, approver_id, rationale, correlation_id)
+  VALUES
+    (CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     'inventory', CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid), v_inventory_revision_no,
+     ${sqlText(INVENTORY_DIGEST)}, 'APPROVED',
+     CAST(${sqlText(reviewerId)} AS uuid), 'm11-08 synthetic approval',
+     ${sqlText(`m11-08-inventory-${runTag}`)});
+  INSERT INTO customers.field_catalog_entries
+    (id, customer_id, inventory_revision_id, name, scope, source, status_code)
+  VALUES
+    ${["CommandLine", "Image", "ParentImage"]
+      .map(
+        (name) =>
+          `(CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid), ` +
+          `CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid), ${sqlText(name)}, ` +
+          `'customer', '${LOG_SOURCE_TYPE}', 'verified')`,
+      )
+      .join(",\n    ")};
+
+  INSERT INTO intelligence.reports (id, source_key)
+  VALUES
+    (CAST(${sqlText(REPORT_ID)} AS uuid), ${sqlText(`feed:m11-08-demo-${runTag}`)}),
+    (CAST(${sqlText(CANCEL_REPORT_ID)} AS uuid), ${sqlText(`feed:m11-08-cancel-${runTag}`)});
+
+  INSERT INTO intelligence.report_revisions
+    (id, report_id, revision_no, title, summary, affected_platforms,
+     applicability, sectors, geography, content_digest)
+  VALUES
+    (CAST(${sqlText(REPORT_REVISION_ID)} AS uuid), CAST(${sqlText(REPORT_ID)} AS uuid),
+     1, ${sqlText(TITLE)}, ${sqlText(REPORT_BODY)}, ARRAY['${LOG_SOURCE_TYPE}'],
+     'exhaustive', ARRAY['finance'], ARRAY['Singapore'], ${sqlText(DEMO_DIGEST)}),
+    (CAST(${sqlText(CANCEL_REPORT_REVISION_ID)} AS uuid),
+     CAST(${sqlText(CANCEL_REPORT_ID)} AS uuid),
+     1, ${sqlText(CANCEL_TITLE)}, ${sqlText(`${REPORT_BODY} cancel ${runTag}`)},
+     ARRAY['${LOG_SOURCE_TYPE}'], 'exhaustive', ARRAY['finance'],
+     ARRAY['Singapore'], ${sqlText(CANCEL_DIGEST)});
+
+  INSERT INTO relevance.matches (id, customer_id, report_id)
+  VALUES
+    (CAST(${sqlText(MATCH_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     CAST(${sqlText(REPORT_ID)} AS uuid)),
+    (CAST(${sqlText(CANCEL_MATCH_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     CAST(${sqlText(CANCEL_REPORT_ID)} AS uuid));
+
+  INSERT INTO relevance.match_revisions
+    (id, match_id, customer_id, report_id, report_revision_id,
+     profile_revision_id, revision_no, rule_version, outcome, rationale,
+     factors, content_digest, actor)
+  VALUES
+    (CAST(${sqlText(MATCH_REVISION_ID)} AS uuid), CAST(${sqlText(MATCH_ID)} AS uuid),
+     CAST(${sqlText(customerId)} AS uuid), CAST(${sqlText(REPORT_ID)} AS uuid),
+     CAST(${sqlText(REPORT_REVISION_ID)} AS uuid),
+     CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), 1, 'relevance-v1', 'MATCH',
+     'm11-08 synthetic demo match', '[]'::jsonb, ${sqlText(DEMO_DIGEST)}, 'system'),
+    (CAST(${sqlText(CANCEL_MATCH_REVISION_ID)} AS uuid),
+     CAST(${sqlText(CANCEL_MATCH_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     CAST(${sqlText(CANCEL_REPORT_ID)} AS uuid),
+     CAST(${sqlText(CANCEL_REPORT_REVISION_ID)} AS uuid),
+     CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), 1, 'relevance-v1', 'MATCH',
+     'm11-08 synthetic cancel match', '[]'::jsonb, ${sqlText(CANCEL_DIGEST)}, 'system');
+
+  UPDATE relevance.matches
+  SET current_revision_id = CAST(${sqlText(MATCH_REVISION_ID)} AS uuid),
+      effective_revision_id = CAST(${sqlText(MATCH_REVISION_ID)} AS uuid)
+  WHERE id = CAST(${sqlText(MATCH_ID)} AS uuid);
+  UPDATE relevance.matches
+  SET current_revision_id = CAST(${sqlText(CANCEL_MATCH_REVISION_ID)} AS uuid),
+      effective_revision_id = CAST(${sqlText(CANCEL_MATCH_REVISION_ID)} AS uuid)
+  WHERE id = CAST(${sqlText(CANCEL_MATCH_ID)} AS uuid);
+
+  INSERT INTO intel.mcp_sources
+    (id, customer_id, scope_key, url, auth_mode, auth_secret_ref,
+     tool_allowlist, sync_schedule, enabled, source_reliability, status)
+  VALUES
+    (CAST(${sqlText(MCP_SOURCE_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     ${sqlText(`customer:${customerId}`)},
+     ${sqlText(`https://intel.feed.example/mcp/m11-08-${runTag}`)},
+     'token_header', 'vault://m11-08/synthetic/demo-ref',
+     ARRAY['get_report'], 'interval:15m', false, 'B', 'ACTIVE');
+
+  INSERT INTO intel.feed_sources
+    (id, customer_id, scope_key, mcp_source_id, channel_key,
+     source_reliability, status)
+  VALUES
+    (CAST(${sqlText(FEED_SOURCE_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     ${sqlText(`customer:${customerId}`)}, CAST(${sqlText(MCP_SOURCE_ID)} AS uuid),
+     ${sqlText(`m11-08-${runTag}`)}, 'B', 'ACTIVE');
+
+  INSERT INTO intel.feed_items
+    (id, customer_id, scope_key, source_id, external_id, content_digest,
+     raw, tlp, report_id)
+  VALUES
+    (CAST(${sqlText(FEED_ITEM_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     ${sqlText(`customer:${customerId}`)}, CAST(${sqlText(FEED_SOURCE_ID)} AS uuid),
+     ${sqlText(`m11-08-demo-${runTag}`)}, ${sqlText(DEMO_DIGEST)},
+     CAST(${sqlText(JSON.stringify(rawFeed))} AS jsonb), 'CLEAR',
+     CAST(${sqlText(REPORT_ID)} AS uuid));
+
+  INSERT INTO analysis.analyses
+    (id, customer_id, report_id, match_revision_id, profile_revision_id,
+     title, created_by)
+  VALUES
+    (CAST(${sqlText(PROMOTED_ANALYSIS_ID)} AS uuid), CAST(${sqlText(customerId)} AS uuid),
+     CAST(${sqlText(REPORT_ID)} AS uuid), CAST(${sqlText(MATCH_REVISION_ID)} AS uuid),
+     CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), 'M11-08 promoted analysis',
+     CAST(${sqlText(analystId)} AS uuid));
+
+  INSERT INTO analysis.hypotheses
+    (id, analysis_id, customer_id, author_id, status, current_revision_id)
+  VALUES
+    (CAST(${sqlText(PROMOTED_HYPOTHESIS_ID)} AS uuid),
+     CAST(${sqlText(PROMOTED_ANALYSIS_ID)} AS uuid),
+     CAST(${sqlText(customerId)} AS uuid), CAST(${sqlText(analystId)} AS uuid),
+     'APPROVED', NULL);
+
+  INSERT INTO analysis.hypothesis_revisions
+    (id, hypothesis_id, customer_id, revision_no, statement, rationale,
+     alternatives, criteria, content_digest, author_id)
+  VALUES
+    (CAST(${sqlText(PROMOTED_REVISION_ID)} AS uuid),
+     CAST(${sqlText(PROMOTED_HYPOTHESIS_ID)} AS uuid),
+     CAST(${sqlText(customerId)} AS uuid), 1,
+     'Manually promoted analysis hypothesis for harness memory.',
+     'synthetic rationale', 'none', 'scope',
+     ${sqlText(createHash("sha256").update("Manually promoted analysis hypothesis for harness memory.", "utf8").digest("hex"))},
+     CAST(${sqlText(analystId)} AS uuid));
+
+  UPDATE analysis.hypotheses
+  SET current_revision_id = CAST(${sqlText(PROMOTED_REVISION_ID)} AS uuid)
+  WHERE id = CAST(${sqlText(PROMOTED_HYPOTHESIS_ID)} AS uuid);
+END $$;
+`;
+  executeSql(sql);
+}
+
+async function clickStart(page: Page, previousId: string): Promise<string> {
+  await page.getByTestId("harness-start-run").click();
+  await expect
+    .poll(
+      async () => {
+        const summary = page.getByTestId("harness-run-summary");
+        if ((await summary.count()) === 0) {
+          return "";
+        }
+        const id = await summary.getAttribute("data-run-id");
+        return id && id !== previousId ? id : "";
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBe("");
+  const id = await page.getByTestId("harness-run-summary").getAttribute("data-run-id");
+  expect(id).toBeTruthy();
+  return id ?? "";
+}
+
+async function assertNoSensitiveDom(page: Page): Promise<void> {
+  const dom = await page.evaluate(
+    () =>
+      document.body.innerHTML +
+      "|" +
+      Array.from(document.querySelectorAll("textarea,input"))
+        .map((element) => (element as HTMLInputElement).value)
+        .join("|"),
+  );
+  expect(dom).not.toContain("Run in QRadar");
+  expect(dom).not.toContain(CANARY_PII);
+  expect(dom).not.toContain(CANARY_SECRET);
+  expect(dom).not.toContain("vault://");
+}
+
+function removedCount(base: unknown, current: unknown, pointer = ""): string[] {
+  if (base === null || typeof base !== "object") {
+    return current === undefined ? [pointer || "$"] : [];
+  }
+  if (current === null || typeof current !== "object") {
+    return [pointer || "$"];
+  }
+  if (Array.isArray(base)) {
+    if (!Array.isArray(current)) {
+      return [pointer || "$"];
+    }
+    return base.flatMap((item, index) =>
+      removedCount(item, current[index], `${pointer}[${index}]`),
+    );
+  }
+  const baseRecord = base as Record<string, unknown>;
+  const currentRecord = current as Record<string, unknown>;
+  return Object.keys(baseRecord).flatMap((key) => {
+    if (!(key in currentRecord)) {
+      return [`${pointer}/${key}`];
+    }
+    return removedCount(baseRecord[key], currentRecord[key], `${pointer}/${key}`);
+  });
+}
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  ensureArtifacts();
+  await startAll();
+  analystCtx = await apiContext(identities.analyst);
+  reviewerCtx = await apiContext(identities.reviewer);
+  limitedCtx = await apiContext(identities.limited);
+  const analystMe = (await apiCall(analystCtx, "m11-08-me-analyst", "GET", `${API}/me`))
+    .body as Me;
+  const reviewerMe = (await apiCall(reviewerCtx, "m11-08-me-reviewer", "GET", `${API}/me`))
+    .body as Me;
+  analystId = analystMe.id;
+  reviewerId = reviewerMe.id;
+  expect(analystId).not.toBe(reviewerId);
+  const customers = (
+    await apiCall(analystCtx, "m11-08-customers", "GET", `${API}/customers`)
+  ).body as Customer[];
+  const chosen = customers.find((row) => row.name === ORG_NAME) ?? customers[0];
+  const foreign = customers.find((row) => row.id !== chosen?.id);
+  expect(chosen, "seeded synthetic organization").toBeTruthy();
+  expect(foreign, "a second seeded organization exists").toBeTruthy();
+  customerId = chosen!.id;
+  foreignCustomerId = foreign!.id;
+  seedDatabase();
+});
+
+test.afterAll(async () => {
+  const { summary } = finalizeEvidence({ ticket: "M11-08", candidateId: customerId });
+  await analystCtx?.dispose();
+  await reviewerCtx?.dispose();
+  await limitedCtx?.dispose();
+  await stopAll();
+  if (summary.verdict !== "PASS") {
+    throw new Error(`Evidence gate FAIL: ${summary.gate_failures.join("; ")}`);
+  }
+});
+
+test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no SIEM execution", async ({
+  page,
+}) => {
+  watchPage(page);
+
+  await runStep("Run page: terms, report picker, launch and cancel controls", async () => {
+    await page.goto("/run");
+    await expect(page.getByTestId("hunt-run-page")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Run охоты", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("harness-terminology")).toContainText(
+      /аналитическая гипотеза/i,
+    );
+    await expect(page.getByTestId("harness-terminology")).toContainText(
+      /хант-гипотеза/i,
+    );
+    await expect(page.getByTestId("harness-terminology")).toContainText(
+      "Принята к охоте",
+    );
+    const reportSelect = page.getByTestId("harness-report-select");
+    await expect(reportSelect).toBeVisible();
+    await expect
+      .poll(async () => reportSelect.locator("option").allTextContents())
+      .toContain(TITLE);
+    const options = await reportSelect.locator("option").allTextContents();
+    expect(options).toContain(TITLE);
+    expect(options).toContain(CANCEL_TITLE);
+    await expect(page.getByTestId("harness-start-run")).toBeVisible();
+    await assertNoSensitiveDom(page);
+    await screenshot(page, "m11-08-run-empty");
+  });
+
+  await runStep("Cancel path: a second report run can be cancelled from the Run sheet", async () => {
+    await page.getByTestId("harness-report-select").selectOption({ label: CANCEL_TITLE });
+    cancelRunId = await clickStart(page, "");
+    await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
+    await page.getByTestId("harness-cancel-run").click();
+    await expect(page.getByTestId("harness-run-status")).toContainText("CANCELLED");
+    await expect(page.getByTestId("harness-run-notice")).toContainText(/отмен/i);
+    expect(cancelRunId).not.toBe("");
+    await screenshot(page, "m11-08-run-cancelled");
+  });
+
+  await runStep("Launch run for the external report; S0 pins context and G0 PASS", async () => {
+    await page.getByTestId("harness-report-select").selectOption({ label: TITLE });
+    demoRunId = await clickStart(page, cancelRunId);
+    await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S0");
+    await expect(page.getByTestId("harness-context-pins")).toContainText("MATCH");
+    await page.getByTestId("harness-advance-run").click();
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S1");
+    await expect(
+      page.getByTestId("harness-gate-item").filter({ hasText: "G0" }),
+    ).toContainText("PASS");
+    await expect(page.getByTestId("harness-stage-item").filter({ hasText: "S0" })).toBeVisible();
+    await assertNoSensitiveDom(page);
+    await screenshot(page, "m11-08-run-s1");
+  });
+
+  await runStep("S1–S4: analyst advances through G1-G4 PASS to the H1 human gate", async () => {
+    const advance = page.getByTestId("harness-advance-run");
+    await advance.click();
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S2");
+    await advance.click();
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S3");
+    await advance.click();
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S4");
+    await advance.click();
+    await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
+    for (const gate of ["G0", "G1", "G2", "G3", "G4"]) {
+      await expect(
+        page.getByTestId("harness-gate-item").filter({ hasText: gate }).first(),
+      ).toContainText(/PASS|GO/);
+    }
+    await expect(page.getByTestId("harness-artifact-item")).toHaveCount(7);
+    await expect(page.getByTestId("harness-timeline")).toContainText("QUERY_DRAFT");
+    await expect(page.getByTestId("harness-timeline")).toContainText("HUNT_PLAN");
+    await assertNoSensitiveDom(page);
+    await screenshot(page, "m11-08-run-h1");
+  });
+
+  await runStep("H1 queue: reviewer accepts one harness card and rejects the other with a note", async () => {
+    await page.goto("/hunt-reviews");
+    await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
+    await page.getByTestId("auth-switch-reviewer").click();
+    const cardA = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_A });
+    await expect(cardA).toHaveCount(1);
+    await cardA.click();
+    await expect(page.getByTestId("harness-origin-note")).toBeVisible();
+    await expect(page.getByTestId("harness-origin-note")).toContainText(analystId);
+    await expect(page.getByTestId("harness-origin-note")).toContainText(reviewerId);
+    await expect(page.getByTestId("harness-origin-note")).toContainText(/self-review|403/i);
+    await expect(page.getByTestId("harness-origin-run-link")).toHaveAttribute(
+      "href",
+      `/run?run=${demoRunId}`,
+    );
+    await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
+    await page.getByTestId("hunt-review-accept").click();
+    await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);
+    await expect(
+      page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_A }),
+    ).toHaveCount(0);
+
+    const cardB = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B });
+    await expect(cardB).toHaveCount(1);
+    await cardB.click();
+    await expect(page.getByTestId("harness-origin-note")).toBeVisible();
+    await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: duplicate narrative.");
+    await page.getByTestId("hunt-review-reject").click();
+    await expect(page.getByTestId("hunt-review-notice")).toContainText(/отклон/i);
+    await expect(
+      page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B }),
+    ).toHaveCount(0);
+    await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
+    await screenshot(page, "m11-08-review-h1");
+  });
+
+  await runStep("Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology", async () => {
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S6");
+    const h1Gates = page.getByTestId("harness-gate-item").filter({ hasText: "H1" });
+    await expect(h1Gates.filter({ hasText: "ACCEPT" })).toHaveCount(1);
+    await expect(h1Gates.filter({ hasText: "REJECT" })).toHaveCount(1);
+    await expect(
+      page
+        .getByTestId("harness-artifact-item")
+        .filter({ hasText: "Хант-гипотеза" })
+        .filter({ hasText: "Принята к охоте" }),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("harness-run-stage")).not.toContainText("H1");
+    await assertNoSensitiveDom(page);
+  });
+
+  await runStep("Outcome form: copy AQL, enter hits/dispositions, first line is escalation row", async () => {
+    const form = page.getByTestId("harness-outcome-form");
+    await expect(form).toBeVisible();
+    await expect(form).toContainText("Копировать AQL");
+    await expect(form).not.toContainText("Run in QRadar");
+    const copyButtons = form.getByTestId("harness-copy-aql");
+    await expect(copyButtons).toHaveCount(2);
+    await copyButtons.first().click();
+    await expect(form.getByTestId("harness-copy-status").first()).toContainText(/скопирован/i);
+
+    const rows = form.getByTestId("harness-hit-row");
+    await expect(rows).toHaveCount(2);
+    const rowOne = rows.filter({ hasText: "story-1" });
+    const rowTwo = rows.filter({ hasText: "story-2" });
+    await rowOne.getByTestId("harness-hit-enabled").check();
+    await rowOne.getByTestId("harness-hit-disposition").selectOption("TP");
+    await rowTwo.getByTestId("harness-hit-enabled").check();
+    await rowTwo.getByTestId("harness-hit-disposition").selectOption("UNDETERMINED");
+    await form.getByTestId("harness-typed-outcome-DETECTION_OPPORTUNITY").check();
+    await form.getByTestId("harness-outcome-submit").click();
+
+    const result = page.getByTestId("harness-outcome-result");
+    await expect(result).toBeVisible();
+    await expect(result).toContainText("SUPPORTED");
+    const escalation = result.getByTestId("harness-outcome-escalation");
+    await expect(escalation).toBeVisible();
+    await expect(escalation).toContainText("SUSPICIOUS_SECURITY_EVENT");
+    const typed = result.getByTestId("harness-typed-outcome-item");
+    await expect(typed.first()).toContainText("SUSPICIOUS_SECURITY_EVENT");
+    await expect(typed.nth(1)).toContainText("DETECTION_OPPORTUNITY");
+    await expect(result).toContainText("TP");
+    await expect(result).toContainText("UNDETERMINED");
+    await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    await expect(page.getByTestId("harness-run-stage")).toContainText("H2");
+    await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
+    await screenshot(page, "m11-08-outcome-escalate");
+  });
+
+  await runStep("H2 queue tab: a different reviewer accepts the outcome", async () => {
+    await page.goto("/hunt-reviews");
+    await expect(page.getByTestId("harness-review-tab-h2")).toBeVisible();
+    await expect(page.getByTestId("harness-review-tab-h3")).toBeVisible();
+    await page.getByTestId("auth-switch-reviewer").click();
+    await page.getByTestId("harness-review-tab-h2").click();
+    const h2Panel = page.getByTestId("harness-h2-panel");
+    await expect(h2Panel).toBeVisible();
+    await expect(h2Panel).toContainText("SUPPORTED");
+    await expect(h2Panel.getByTestId("harness-h2-author")).toContainText(analystId);
+    await expect(h2Panel.getByTestId("harness-h2-author")).not.toContainText(reviewerId);
+    await h2Panel.getByTestId("harness-h2-note").fill("M11-08 synthetic: H2 accepted.");
+    await h2Panel.getByTestId("harness-h2-accept").click();
+    await expect(page.getByTestId("hunt-review-notice")).toContainText(/H2|итог/i);
+    await expect(page.getByTestId("harness-h2-panel")).toHaveCount(0);
+    await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
+    await screenshot(page, "m11-08-review-h2");
+  });
+
+  await runStep("S7 draft: analyst generates report with artifactRefs, disclaimer and memory candidates", async () => {
+    await page.getByTestId("auth-switch-analyst").click();
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-run-stage")).toContainText("S7");
+    await page.getByTestId("harness-advance-run").click();
+    await expect(page.getByTestId("harness-run-stage")).toContainText("H3");
+    await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    const draft = page.getByTestId("harness-report-draft");
+    await expect(draft).toBeVisible();
+    await expect(draft.getByTestId("harness-report-draft-label")).toContainText(
+      "Черновик · 0 доставок",
+    );
+    await expect(draft.getByTestId("harness-report-memory-policy")).toContainText(
+      "Память — только после ручного H3",
+    );
+    await expect(draft.getByTestId("harness-report-disclaimer")).toContainText(
+      "внешний отчёт ≠ локальная валидация",
+    );
+    await expect(draft.getByTestId("harness-report-section").first()).toContainText(
+      "ESCALATION",
+    );
+    const refs = draft.getByTestId("harness-report-ref");
+    expect(await refs.count()).toBeGreaterThanOrEqual(2);
+    await expect(refs.first()).toContainText(/[0-9a-f]{8}-/);
+    await expect(draft.getByTestId("harness-memory-candidate")).toHaveCount(2);
+    await expect(draft.getByTestId("harness-memory-candidate").first()).toContainText(
+      /OBSERVATION|DECISION/,
+    );
+    await expect(draft.getByTestId("harness-h3-form")).toContainText(
+      /только REVIEWER/i,
+    );
+    await assertNoSensitiveDom(page);
+    await screenshot(page, "m11-08-report-draft");
+  });
+
+  await runStep("H3 report draft: reviewer publishes with manual memory revision, 0 deliveries", async () => {
+    await page.getByTestId("auth-switch-reviewer").click();
+    await expect(page.getByTestId("harness-h3-form")).toBeVisible();
+    await expect(page.getByTestId("harness-h3-author")).toContainText(analystId);
+    await expect(page.getByTestId("harness-h3-author")).not.toContainText(reviewerId);
+    await page.getByTestId("harness-h3-note").fill("M11-08 synthetic: report accepted at H3.");
+    await page
+      .getByTestId("harness-h3-memory-revision")
+      .fill(PROMOTED_REVISION_ID);
+    await page.getByTestId("harness-h3-accept").click();
+    const result = page.getByTestId("harness-h3-result");
+    await expect(result).toBeVisible();
+    await expect(result).toContainText(/DRAFT/);
+    await expect(result).toContainText(/0 доставок/);
+    await expect(result).toContainText(/memory|памят/i);
+    await expect(page.getByTestId("harness-run-status")).toContainText("COMPLETED");
+    await expect(page.getByTestId("harness-run-stage")).toContainText("DONE");
+    await expect(
+      page.getByTestId("harness-artifact-item").filter({ hasText: "HUNT_REPORT_DRAFT" }),
+    ).toContainText("ACCEPTED");
+    await assertNoSensitiveDom(page);
+    await page.waitForLoadState("networkidle");
+    await screenshot(page, "m11-08-report-h3-accepted");
+  });
+
+  await runStep("360px viewport: Run and review queue have no horizontal scroll", async () => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-report-draft")).toBeVisible();
+    let metrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    writeArtifact("sql/m11-mobile-run.txt", JSON.stringify(metrics));
+    expect(metrics.doc).toBeLessThanOrEqual(metrics.client + 1);
+    expect(metrics.body).toBeLessThanOrEqual(metrics.client + 1);
+    await screenshot(page, "m11-08-run-360");
+
+    await page.goto("/hunt-reviews");
+    await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
+    metrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    writeArtifact("sql/m11-mobile-review.txt", JSON.stringify(metrics));
+    expect(metrics.doc).toBeLessThanOrEqual(metrics.client + 1);
+    expect(metrics.body).toBeLessThanOrEqual(metrics.client + 1);
+    await screenshot(page, "m11-08-review-360");
+    await page.waitForLoadState("networkidle");
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  await runStep("Repeat launch of the same report returns the same run; SQL shows no duplicates", async () => {
+    await page.goto("/run");
+    await page.getByTestId("harness-report-select").selectOption({ label: TITLE });
+    const repeatedId = await clickStart(page, "");
+    expect(repeatedId).toBe(demoRunId);
+    const demoRuns = page
+      .getByTestId("harness-run-item")
+      .filter({ hasText: TITLE });
+    await expect(demoRuns).toHaveCount(1);
+    await expect(page.getByTestId("harness-run-status")).toContainText("COMPLETED");
+    const sql = executeSql(
+      `SELECT
+         (SELECT count(*) FROM harness.runs
+           WHERE customer_id = '${customerId}'
+             AND trigger_ref->>'reportId' = '${REPORT_ID}') AS demo_runs,
+         (SELECT count(*) FROM harness.runs
+           WHERE customer_id = '${customerId}'
+             AND trigger_ref->>'reportId' = '${CANCEL_REPORT_ID}'
+             AND status = 'CANCELLED') AS cancelled_runs,
+         (SELECT count(*) FROM products.products
+           WHERE customer_id = '${customerId}' AND product_type = 'HUNT_REPORT') AS hunt_products,
+         (SELECT count(*) FROM products.deliveries
+           WHERE customer_id = '${customerId}') AS deliveries,
+         (SELECT count(*) FROM products.export_artifacts
+           WHERE customer_id = '${customerId}') AS exports,
+         (SELECT count(*) FROM memory.records
+           WHERE customer_id = '${customerId}') AS memory_records,
+         (SELECT count(*) FROM harness.gate_results
+           WHERE run_id = '${demoRunId}' AND gate = 'H1' AND outcome = 'ACCEPT') AS h1_accepts,
+         (SELECT count(*) FROM harness.gate_results
+           WHERE run_id = '${demoRunId}' AND gate = 'H1' AND outcome = 'REJECT') AS h1_rejects,
+         (SELECT count(*) FROM harness.gate_results
+           WHERE run_id = '${demoRunId}' AND gate = 'H4') AS invalid_gates`,
+    );
+    writeArtifact("sql/m11-demo-final.txt", sql);
+    expect(parseRow(sql)).toEqual([1, 1, 1, 0, 0, 2, 1, 1, 0]);
+    const gates = executeSql(
+      `SELECT
+         (SELECT count(*) FROM harness.gate_results
+           WHERE run_id = '${demoRunId}' AND gate = 'G5' AND outcome = 'ESCALATE') AS g5_escalate,
+         (SELECT count(*) FROM harness.gate_results
+           WHERE run_id = '${demoRunId}' AND gate = 'H3' AND outcome = 'ACCEPT'
+             AND reason_code = 'HUNT_PUBLISHED') AS h3_accepted,
+         (SELECT count(*) FROM harness.artifacts
+           WHERE run_id = '${demoRunId}' AND artifact_type = 'HUNT_REPORT_DRAFT') AS report_artifacts,
+         (SELECT count(*) FROM harness.artifacts
+           WHERE run_id = '${demoRunId}' AND artifact_type = 'MEMORY_CANDIDATE') AS candidate_artifacts,
+         (SELECT count(*) FROM relevance.matches
+           WHERE id = '${MATCH_ID}' AND report_id = '${REPORT_ID}') AS match_rows`,
+    );
+    writeArtifact("sql/m11-demo-gates.txt", gates);
+    expect(parseRow(gates)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  await runStep("Tenant isolation: foreign customer timeline is 404 with no data", async () => {
+    const foreign = await apiCall(
+      limitedCtx,
+      "m11-08-foreign-timeline",
+      "GET",
+      `${API}/customers/${customerId}/harness/runs/${demoRunId}/timeline`,
+    );
+    expect(foreign.status, JSON.stringify(foreign.body)).toBe(404);
+    const own = await apiCall(
+      analystCtx,
+      "m11-08-own-timeline",
+      "GET",
+      `${API}/customers/${customerId}/harness/runs/${demoRunId}/timeline`,
+    );
+    expect(own.status).toBe(200);
+    const ownBody = own.body as { run: { id: string }; artifacts: unknown[] };
+    expect(ownBody.run.id).toBe(demoRunId);
+    expect(ownBody.artifacts.length).toBeGreaterThan(0);
+    expect(foreignCustomerId).not.toBe(customerId);
+    await assertNoSensitiveDom(page);
+  });
+});
+
+test("M11-08: OpenAPI is additive and generated.ts is byte-stable", async () => {
+  const base = spawnSync("git", ["show", "786a689:contracts/analyst/openapi.json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  expect(base.status, base.stderr).toBe(0);
+  const current = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "contracts", "analyst", "openapi.json"), "utf8"),
+  ) as Record<string, unknown>;
+  expect(current.paths).toHaveProperty(
+    "/api/analyst/v1/customers/{customer_id}/harness/report-run-context",
+  );
+  const removed = removedCount(JSON.parse(base.stdout), current);
+  writeArtifact("contracts/openapi-removed.txt", `${removed.length}\n${removed.join("\n")}\n`);
+  expect(removed).toEqual([]);
+
+  const generated = spawnSync("pnpm", ["--dir", "apps/analyst-web", "generate:api"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+    shell: process.platform === "win32",
+  });
+  expect(generated.status, `${generated.stdout}\n${generated.stderr}`).toBe(0);
+  const diff = spawnSync(
+    "git",
+    ["diff", "--exit-code", "--", "apps/analyst-web/src/api/generated.ts"],
+    { cwd: repoRoot, encoding: "utf8", windowsHide: true },
+  );
+  expect(diff.status, `${diff.stdout}\n${diff.stderr}`).toBe(0);
+});
