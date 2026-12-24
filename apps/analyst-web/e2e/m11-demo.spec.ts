@@ -148,12 +148,20 @@ function seedDatabase(): void {
   };
   const sql = `
 DO $$
+DECLARE
+  v_profile_revision_no integer;
+  v_inventory_revision_no integer;
 BEGIN
+  SELECT COALESCE(MAX(revision_no), 0) + 1
+    INTO v_profile_revision_no
+  FROM customers.profile_revisions
+  WHERE customer_id = CAST(${sqlText(customerId)} AS uuid);
+
   INSERT INTO customers.profile_revisions
     (id, customer_id, revision_no, content, content_digest)
   VALUES
     (CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid),
-     CAST(${sqlText(customerId)} AS uuid), 2,
+     CAST(${sqlText(customerId)} AS uuid), v_profile_revision_no,
      CAST(${sqlText(JSON.stringify(profileContent))} AS jsonb),
      ${sqlText(PROFILE_DIGEST)});
   INSERT INTO customers.revision_approvals
@@ -161,16 +169,21 @@ BEGIN
      decision, approver_id, rationale, correlation_id)
   VALUES
     (CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid),
-     'profile', CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), 2,
+     'profile', CAST(${sqlText(PROFILE_REVISION_ID)} AS uuid), v_profile_revision_no,
      ${sqlText(PROFILE_DIGEST)}, 'APPROVED',
      CAST(${sqlText(reviewerId)} AS uuid), 'm11-08 synthetic approval',
      ${sqlText(`m11-08-profile-${runTag}`)});
+
+  SELECT COALESCE(MAX(revision_no), 0) + 1
+    INTO v_inventory_revision_no
+  FROM customers.inventory_revisions
+  WHERE customer_id = CAST(${sqlText(customerId)} AS uuid);
 
   INSERT INTO customers.inventory_revisions
     (id, customer_id, revision_no, content, content_digest, schema_marker, created_by)
   VALUES
     (CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid),
-     CAST(${sqlText(customerId)} AS uuid), 1,
+     CAST(${sqlText(customerId)} AS uuid), v_inventory_revision_no,
      CAST(${sqlText(JSON.stringify(inventoryContent))} AS jsonb),
      ${sqlText(INVENTORY_DIGEST)}, 'm11-08-v1', CAST(${sqlText(analystId)} AS uuid));
   INSERT INTO customers.revision_approvals
@@ -178,7 +191,7 @@ BEGIN
      decision, approver_id, rationale, correlation_id)
   VALUES
     (CAST(${sqlText(randomUUID())} AS uuid), CAST(${sqlText(customerId)} AS uuid),
-     'inventory', CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid), 1,
+     'inventory', CAST(${sqlText(INVENTORY_REVISION_ID)} AS uuid), v_inventory_revision_no,
      ${sqlText(INVENTORY_DIGEST)}, 'APPROVED',
      CAST(${sqlText(reviewerId)} AS uuid), 'm11-08 synthetic approval',
      ${sqlText(`m11-08-inventory-${runTag}`)});
