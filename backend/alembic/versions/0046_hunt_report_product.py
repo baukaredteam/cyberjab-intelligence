@@ -1,4 +1,4 @@
-"""HUNT_REPORT product type for the M11 harness report draft (H-07).
+"""HUNT_REPORT product type for the harness report draft.
 
 Revision ID: 0046
 Revises: 0045

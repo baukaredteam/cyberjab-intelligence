@@ -134,8 +134,6 @@ def create_draft(
 
 @dataclass(frozen=True)
 class PublishedHuntReportProduct:
-    """Draft product created by H3 from an accepted harness report."""
-
     product_id: uuid.UUID
     revision_id: uuid.UUID
     created: bool

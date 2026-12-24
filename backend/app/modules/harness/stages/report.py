@@ -64,8 +64,6 @@ H3Decision = Literal["ACCEPT", "REJECT"]
 
 @dataclass(frozen=True)
 class ReportCard:
-    """One pinned HuntHypothesisCard view referenced by the report."""
-
     ref: ArtifactRef
     techniqueId: str
     statement: str
@@ -75,8 +73,6 @@ class ReportCard:
 
 @dataclass(frozen=True)
 class S7Evidence:
-    """Artifacts already parsed by the orchestrator, addressed by ref."""
-
     context_ref: ArtifactRef | None
     outcome: HuntOutcome | None
     outcome_ref: ArtifactRef | None
@@ -336,7 +332,6 @@ def _outcome_open_questions(outcome: HuntOutcome) -> tuple[str, ...]:
 def build_hunt_report_draft(
     *, customer_id: uuid.UUID, run_id: uuid.UUID, evidence: S7Evidence
 ) -> HuntReportDraft:
-    """Build the deterministic DRAFT report from pinned evidence."""
     if evidence.outcome is not None:
         outcome = evidence.outcome
         if outcome.customerId != customer_id or outcome.runId != run_id:
@@ -404,7 +399,6 @@ def build_hunt_report_draft(
 def build_memory_candidates(
     *, customer_id: uuid.UUID, run_id: uuid.UUID, evidence: S7Evidence
 ) -> MemoryCandidateBatch:
-    """Build memory proposals; nothing here writes memory.*."""
     if evidence.outcome is not None:
         outcome = evidence.outcome
         outcome_ref = evidence.outcome_ref
@@ -496,7 +490,6 @@ def build_memory_candidates(
 def build_s7_documents(
     *, customer_id: uuid.UUID, run_id: uuid.UUID, evidence: S7Evidence
 ) -> S7Documents:
-    """Pure S7 builder used by the orchestrator and by unit tests."""
     try:
         return S7Documents(
             report=build_hunt_report_draft(
@@ -536,7 +529,6 @@ def validate_candidate_refs(
 
 
 def render_report_body(report: HuntReportDraft) -> str:
-    """Deterministic text body for the draft product revision."""
     lines: list[str] = []
     if report.escalation:
         lines.extend([report.sections[0].body.splitlines()[0], ""])
@@ -579,7 +571,6 @@ def publish_hunt_report(
     run_id: uuid.UUID,
     report: HuntReportDraft,
 ) -> PublishedHuntReport:
-    """Publish the accepted report as a DRAFT HUNT_REPORT product (0 deliveries)."""
     seen: set[tuple[str, str]] = set()
     refs: list[dict[str, str]] = []
     for section in report.sections:
@@ -618,7 +609,6 @@ def memory_proposal(
     revision_digest: str,
     run_id: uuid.UUID,
 ) -> MemoryProposal:
-    """Map one MemoryCandidate onto the unchanged memory.accept proposal."""
     statement = candidate.statement
     rationale = (
         f"Harness H3 accepted report memory candidate for run {run_id}; "

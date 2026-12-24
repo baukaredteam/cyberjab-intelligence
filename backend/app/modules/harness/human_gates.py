@@ -1206,7 +1206,6 @@ def decide_h3(
     run_id: uuid.UUID,
     request: H3DecisionRequest,
 ) -> H3DecisionOut:
-    """Record one REVIEWER H3 decision on a HuntReportDraft artifact."""
     apply_identity_scope(session, identity)
     require_tenant(identity, customer_id)
     require_role(identity, _REVIEW_ROLES, customer_id=customer_id, run_id=run_id)

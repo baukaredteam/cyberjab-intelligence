@@ -407,8 +407,6 @@ def test_report_memory_modules_are_socket_free_and_parse_contract() -> None:
         assert docs.report.verdict == "REFUTED"
 
 
-# ---------------------------------------------------------------- DB helpers
-
 _PROMOTED = {
     "match_revision": uuid.UUID("00000000-0000-4000-8000-0000117f0001"),
     "analysis": uuid.UUID("00000000-0000-4000-8000-0000117f0002"),
