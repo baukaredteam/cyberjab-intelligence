@@ -24,15 +24,19 @@ from app.modules.harness.contracts import (
     AdvanceOut,
     AdvanceRequest,
     CancelRunRequest,
+    H1DecisionOut,
+    H1DecisionRequest,
     HarnessAdvanceBlocked,
     HarnessArtifactForbidden,
     HarnessRoleDenied,
     HarnessRunNotFound,
+    HarnessSelfReviewDenied,
     HarnessTenantDenied,
     RunCreateRequest,
     RunTimelineView,
     RunView,
 )
+from app.modules.harness.human_gates import decide_h1
 from app.modules.harness.orchestrator import Orchestrator
 from app.modules.harness.run_service import (
     cancel_run,
@@ -60,6 +64,7 @@ _DENIED = (
     HarnessRoleDenied,
     HarnessArtifactForbidden,
     HarnessAdvanceBlocked,
+    HarnessSelfReviewDenied,
 )
 
 
@@ -229,6 +234,34 @@ def advance_run_route(
     try:
         out = Orchestrator(session).advance(
             identity, customer_id=customer_id, run_id=run_id, request=body
+        )
+    except _DENIED as exc:
+        _record_denial(request, identity, exc)
+        raise
+    session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/harness/runs/{run_id}/h1/decisions",
+    response_model=H1DecisionOut,
+    responses=RESPONSES,
+)
+def decide_h1_route(
+    customer_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: H1DecisionRequest,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> H1DecisionOut:
+    try:
+        out = decide_h1(
+            session,
+            identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            request=body,
         )
     except _DENIED as exc:
         _record_denial(request, identity, exc)

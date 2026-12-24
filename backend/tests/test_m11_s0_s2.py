@@ -2194,7 +2194,9 @@ def test_db_five_mixed_advance_and_authorize_rounds_never_deadlock(
 
     assert policy_verdicts and all(v == ("ALLOW", "ALLOWED") for v in policy_verdicts)
     assert advance_results[:3] == ["RUNNING:S1", "RUNNING:S2", "RUNNING:S3"]
-    assert advance_results[3:] == ["BLOCKED:STAGE_NOT_IMPLEMENTED"] * 2
+    # The seed inventory has no matching log source, so G3 is an honest NO-GO
+    # -> S7; S7 is not implemented yet.
+    assert advance_results[3:] == ["RUNNING:S7", "BLOCKED:STAGE_NOT_IMPLEMENTED"]
     assert not any("40P01" in item or "deadlock" in item for item in errors)
     with migrator.connect() as connection:
         advisory = connection.execute(
@@ -2211,7 +2213,7 @@ def test_db_five_mixed_advance_and_authorize_rounds_never_deadlock(
             {"r": run.id},
         ).scalar_one()
     assert advisory == 0
-    assert (persisted["status"], persisted["current_stage"]) == ("RUNNING", "S3")
+    assert (persisted["status"], persisted["current_stage"]) == ("RUNNING", "S7")
     assert event_count >= 10
 
 

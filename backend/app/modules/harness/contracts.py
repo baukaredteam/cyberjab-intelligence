@@ -22,6 +22,9 @@ from app.modules.hunting.contracts import (
     TECHNIQUE_ID_PATTERN,
     HuntAdmiralty,
     HuntEvidenceQuote,
+    HuntFieldMapping,
+    HuntHypothesisCard,
+    HuntLinkedAsset,
 )
 
 SCHEMA_VERSION = 1
@@ -32,6 +35,7 @@ DigestStr = Annotated[str, Field(min_length=64, max_length=64, pattern=DIGEST_PA
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
 BoundedText = Annotated[str, Field(min_length=1, max_length=200)]
 StageText = Annotated[str, Field(min_length=1, max_length=2000)]
+ReviewNoteStr = Annotated[str, Field(min_length=1, max_length=500)]
 TechniqueIdStr = Annotated[str, Field(pattern=TECHNIQUE_ID_PATTERN)]
 ConfidenceLabel = Literal["LOW", "MODERATE", "HIGH"]
 TechniqueMode = Literal["OBSERVED", "INFERRED"]
@@ -398,6 +402,8 @@ class HypothesisProposalBatch(HarnessModel):
     customerId: uuid.UUID
     runId: uuid.UUID
     proposals: tuple[HypothesisProposal, ...] = Field(default=(), max_length=10)
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
     @model_validator(mode="after")
     def _check_binding(self) -> Self:
@@ -405,6 +411,104 @@ class HypothesisProposalBatch(HarnessModel):
             if proposal.customerId != self.customerId or proposal.runId != self.runId:
                 raise ValueError("proposal tenant/run does not match its batch")
         return self
+
+
+class ArtifactRef(HarnessModel):
+    """Address of one immutable artifact by id and canonical body digest."""
+
+    artifactId: uuid.UUID
+    digest: DigestStr
+
+
+class PlanWindow(HarnessModel):
+    """Hunting window with the retention bound inherited from the pinned inventory."""
+
+    start: datetime
+    end: datetime
+    retentionBound: datetime
+
+
+class PlanRequirement(HarnessModel):
+    """One required data component compared with the pinned approved inventory."""
+
+    dataComponent: BoundedText
+    available: bool
+    source: BoundedText
+
+
+class PlanStory(HarnessModel):
+    """One hunt story tied to a verified S2 proposal."""
+
+    id: BoundedText
+    techniqueId: TechniqueIdStr
+    proposalContentDigest: DigestStr
+    methodology: StageText
+    expectedMalicious: Annotated[str, Field(max_length=2000)] = ""
+    expectedBenign: Annotated[str, Field(max_length=2000)] = ""
+
+
+class HuntPlan(HarnessModel):
+    """S3 artifact: deterministic feasibility over the pinned approved inventory."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    hypothesisRef: ArtifactRef
+    inventoryRevisionId: uuid.UUID
+    scope: Scope
+    window: PlanWindow
+    requirements: tuple[PlanRequirement, ...] = Field(default=(), max_length=50)
+    telemetryGaps: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    feasibility: Literal["GO", "CONDITIONAL", "NO-GO"]
+    conditions: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    stories: tuple[PlanStory, ...] = Field(default=(), max_length=10)
+    validationPlan: StageText
+    intelQuestion: StageText
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
+
+
+class QueryDraft(HarnessModel):
+    """S4 artifact item: one statically checked AQL draft for one story."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    storyId: BoundedText
+    dialect: Literal["AQL"] = "AQL"
+    query: Annotated[str, Field(min_length=1, max_length=20000)]
+    mapping: tuple[HuntFieldMapping, ...] = Field(default=(), max_length=200)
+    staticCheck: Literal["PASS", "FAIL"]
+    checkDetails: tuple[Annotated[str, Field(max_length=500)], ...] = Field(
+        default=(), max_length=50
+    )
+    inventoryRevisionId: uuid.UUID
+    queryDigest: DigestStr
+
+
+class QueryDraftBatch(HarnessModel):
+    """S4 artifact body: all query drafts of the run for the active rework round."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    planRef: ArtifactRef
+    drafts: tuple[QueryDraft, ...] = Field(default=(), max_length=20)
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
+
+
+class HuntCardView(HarnessModel):
+    """S4_VIEW artifact body wrapping the unchanged M10 card contract."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    card: HuntHypothesisCard
+    planRef: ArtifactRef
+    queryRef: ArtifactRef
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
 
 
 def _jsonable(value: object) -> object:
@@ -551,6 +655,43 @@ class AdvanceOut(HarnessModel):
     gateResult: GateResultView | None = None
 
 
+class H1DecisionRequest(HarnessModel):
+    """Reviewer decision bound to one card artifact and one hunt hypothesis revision."""
+
+    artifactId: uuid.UUID
+    expectedArtifactDigest: DigestStr
+    hypothesisId: uuid.UUID
+    expectedRevisionId: uuid.UUID
+    decision: Literal["ACCEPT", "REJECT", "REQUEST_CHANGES"]
+    note: Annotated[str, Field(max_length=4000)] | None = None
+    linkedCustomerId: uuid.UUID | None = None
+    linkedAsset: HuntLinkedAsset | None = None
+
+    @field_validator("note", mode="after")
+    @classmethod
+    def _normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed or None
+
+
+class H1DecisionOut(HarnessModel):
+    """Result of one H1 decision: run state, gate result and hypothesis binding."""
+
+    run: RunView
+    gateResult: GateResultView
+    decision: Literal["ACCEPT", "REJECT", "REQUEST_CHANGES"]
+    artifactId: uuid.UUID
+    artifactDigest: DigestStr
+    hypothesisId: uuid.UUID
+    hypothesisStatus: Literal["ACCEPTED", "REJECTED", "PROPOSED"]
+    hypothesisRevisionId: uuid.UUID
+    feedbackId: uuid.UUID | None = None
+    auditId: uuid.UUID | None = None
+    round: NonNegativeInt
+
+
 class HarnessTenantDenied(NotFoundError):
     """Foreign tenant: 404 before reading anything; denial audit is separate."""
 
@@ -630,8 +771,16 @@ class HarnessSelfReviewDenied(ForbiddenError):
     audit_action = "HARNESS_SELF_REVIEW_DENIED"
     reason_code = "SELF_REVIEW"
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        customer_id: uuid.UUID | None = None,
+        run_id: uuid.UUID | None = None,
+    ) -> None:
         super().__init__("The author cannot review their own artifact")
+        self.attempted_customer_id: uuid.UUID | None = None
+        self.audit_customer_id: uuid.UUID | None = customer_id
+        self.run_id: uuid.UUID | None = run_id
 
 
 __all__ = [
@@ -642,6 +791,7 @@ __all__ = [
     "AdvanceArtifact",
     "AdvanceOut",
     "AdvanceRequest",
+    "ArtifactRef",
     "ArtifactStage",
     "ArtifactStatus",
     "ArtifactType",
@@ -657,6 +807,8 @@ __all__ = [
     "GateName",
     "GateOutcome",
     "GateResultView",
+    "H1DecisionOut",
+    "H1DecisionRequest",
     "HarnessAdvanceBlocked",
     "HarnessArtifactForbidden",
     "HarnessModel",
@@ -664,6 +816,8 @@ __all__ = [
     "HarnessRunNotFound",
     "HarnessSelfReviewDenied",
     "HarnessTenantDenied",
+    "HuntCardView",
+    "HuntPlan",
     "HypothesisProposal",
     "HypothesisProposalBatch",
     "HypothesisRubric",
@@ -673,6 +827,11 @@ __all__ = [
     "IntelSource",
     "IntelTechnique",
     "IocLabel",
+    "PlanRequirement",
+    "PlanStory",
+    "PlanWindow",
+    "QueryDraft",
+    "QueryDraftBatch",
     "RelevanceAssessment",
     "RelevanceOutcome",
     "RubricDimensions",

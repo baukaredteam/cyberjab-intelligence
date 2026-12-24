@@ -1,4 +1,4 @@
-"""Analyst API routes (M1 subset). Thin routes; policy and queries are bounded."""
+"""Analyst API routes: thin handlers; policy and queries are bounded."""
 
 from __future__ import annotations
 
@@ -56,17 +56,17 @@ router.include_router(assessment_router)
 router.include_router(search_router)
 router.include_router(memory_router)
 router.include_router(hunting_router)
-# M7 join: the three M7 routers carry absolute customer paths and no prefix, so
-# this router applies `/api/analyst/v1` exactly once. They stay additive: no
-# operator path, verb or payload field enters the analyst contract here.
+# These routers carry absolute customer paths and no prefix, so this router
+# applies `/api/analyst/v1` exactly once. They stay additive: no operator path,
+# verb or payload field enters the analyst contract here.
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
 router.include_router(hunt_router)
 # Registered before the {hypothesis_id} routes so "generate" is not read as an id.
 router.include_router(hunt_generation_router)
-# M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
-# prefix, so the shared router applies `/api/analyst/v1` exactly once.
+# These routers carry absolute customer paths and no prefix, so the shared
+# router applies `/api/analyst/v1` exactly once.
 router.include_router(egress_router)
 router.include_router(report_link_router)
 router.include_router(cloud_router)
