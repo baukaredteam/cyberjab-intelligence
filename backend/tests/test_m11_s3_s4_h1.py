@@ -1,4 +1,4 @@
-﻿"""S3 HuntPlan, S4 QueryDraft, G3/G4 and the H1 human gate.
+"""S3 HuntPlan, S4 QueryDraft, G3/G4 and the H1 human gate.
 
 Feasibility is computed only from the pinned approved inventory, and every AQL
 draft is statically checked only against the closed schema built from that
@@ -79,7 +79,7 @@ from tests.m8_llm_spy import socket_guard
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0045"
+HEAD_REVISION = "0046"
 
 CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-0000115c0001")
 CUSTOMER_B = uuid.UUID("00000000-0000-4000-8000-0000115c0002")
@@ -3149,5 +3149,16 @@ def test_db_g3_no_go_emits_visibility_gap_and_no_queries_or_cards(
         s4 = _advance(
             client, analyst, body["run"], key="s4", customer=CUSTOMER_B
         )
-        assert s4.status_code == 409, s4.text
-        assert s4.json()["code"] == "CONFLICT"
+        assert s4.status_code == 200, s4.text
+        s4_body = s4.json()
+        assert s4_body["artifact"]["artifactType"] == "HUNT_REPORT_DRAFT"
+        assert s4_body["artifact"]["body"]["typedOutcomes"] == ["VISIBILITY_GAP"]
+        assert (s4_body["run"]["status"], s4_body["run"]["currentStage"]) == (
+            "WAITING_HUMAN",
+            "H3",
+        )
+        after = _advance(
+            client, analyst, s4_body["run"], key="s5", customer=CUSTOMER_B
+        )
+        assert after.status_code == 409, after.text
+        assert after.json()["code"] == "CONFLICT"

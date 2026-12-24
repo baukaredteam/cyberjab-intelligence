@@ -1006,6 +1006,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/h3/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide H3 Route */
+        post: operations["decide_h3_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h3_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/outcome": {
         parameters: {
             query?: never;
@@ -3902,6 +3919,75 @@ export interface components {
             decision: "ACCEPT" | "REJECT" | "REQUEST_CHANGES";
             /** Expectedartifactdigest */
             expectedArtifactDigest: string;
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * H3DecisionOut
+         * @description Result of one H3 decision: run state, gate result, product and memory ids.
+         */
+        H3DecisionOut: {
+            /** Artifactdigest */
+            artifactDigest: string;
+            /**
+             * Artifactid
+             * Format: uuid
+             */
+            artifactId: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /** Escalation */
+            escalation: boolean;
+            /**
+             * Feedbackids
+             * @default []
+             */
+            feedbackIds: string[];
+            gateResult: components["schemas"]["GateResultView"];
+            /** Memorydeferred */
+            memoryDeferred: boolean;
+            /**
+             * Memoryrecordids
+             * @default []
+             */
+            memoryRecordIds: string[];
+            /** Productid */
+            productId?: string | null;
+            /** Productrevisionid */
+            productRevisionId?: string | null;
+            /** Round */
+            round: number;
+            run: components["schemas"]["RunView"];
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "SUPPORTED" | "REFUTED" | "INCONCLUSIVE";
+        };
+        /**
+         * H3DecisionRequest
+         * @description Reviewer H3 decision bound to one HuntReportDraft artifact digest.
+         */
+        H3DecisionRequest: {
+            /**
+             * Artifactid
+             * Format: uuid
+             */
+            artifactId: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "ACCEPT" | "REJECT";
+            /** Editedstatement */
+            editedStatement?: string | null;
+            /** Expectedartifactdigest */
+            expectedArtifactDigest: string;
+            /** Memoryrevisionid */
+            memoryRevisionId?: string | null;
             /** Note */
             note?: string | null;
         };
@@ -11942,6 +12028,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["H2DecisionOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_h3_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h3_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["H3DecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["H3DecisionOut"];
                 };
             };
             /** @description Unauthorized */

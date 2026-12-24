@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,10 +26,19 @@ class Product(Base):
         ForeignKey("customers.organizations.id", name="fk_products_customer"),
         nullable=False,
     )
-    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("analysis.hypotheses.id", name="fk_products_hypothesis"),
+        nullable=True,
+    )
+    product_type: Mapped[str] = mapped_column(
+        String(20),
         nullable=False,
+        default="ANALYSIS_BRIEF",
+        server_default=text("'ANALYSIS_BRIEF'"),
+    )
+    harness_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
     )
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("identity.users.id", name="fk_products_author")

@@ -1,4 +1,4 @@
-﻿"""S0-S2 harness tests: RunContext, IntelBrief, HypothesisProposal[], card.
+"""S0-S2 harness tests: RunContext, IntelBrief, HypothesisProposal[], card.
 
 Pure tests pin the deterministic S1/S2 stage contracts, G1/G2 gate refusals,
 tenant-scoped in-contour few-shot, the four-field cloud egress and the
@@ -88,7 +88,7 @@ from tests.m8_llm_spy import LLMSpy, detect_forbidden, socket_guard
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0045"
+HEAD_REVISION = "0046"
 
 CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-000000115a00")
 CUSTOMER_B = uuid.UUID("00000000-0000-4000-8000-000000115b00")
@@ -2195,8 +2195,8 @@ def test_db_five_mixed_advance_and_authorize_rounds_never_deadlock(
     assert policy_verdicts and all(v == ("ALLOW", "ALLOWED") for v in policy_verdicts)
     assert advance_results[:3] == ["RUNNING:S1", "RUNNING:S2", "RUNNING:S3"]
     # The seed inventory has no matching log source, so G3 is an honest NO-GO
-    # -> S7; S7 is not implemented yet.
-    assert advance_results[3:] == ["RUNNING:S7", "BLOCKED:STAGE_NOT_IMPLEMENTED"]
+    # -> S7; S7 builds the Visibility Gap draft and parks at H3.
+    assert advance_results[3:] == ["RUNNING:S7", "WAITING_HUMAN:H3"]
     assert not any("40P01" in item or "deadlock" in item for item in errors)
     with migrator.connect() as connection:
         advisory = connection.execute(
@@ -2213,7 +2213,7 @@ def test_db_five_mixed_advance_and_authorize_rounds_never_deadlock(
             {"r": run.id},
         ).scalar_one()
     assert advisory == 0
-    assert (persisted["status"], persisted["current_stage"]) == ("RUNNING", "S7")
+    assert (persisted["status"], persisted["current_stage"]) == ("WAITING_HUMAN", "H3")
     assert event_count >= 10
 
 

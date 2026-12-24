@@ -4347,6 +4347,185 @@
         "title": "H2DecisionRequest",
         "type": "object"
       },
+      "H3DecisionOut": {
+        "additionalProperties": false,
+        "description": "Result of one H3 decision: run state, gate result, product and memory ids.",
+        "properties": {
+          "artifactDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Artifactdigest",
+            "type": "string"
+          },
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "escalation": {
+            "title": "Escalation",
+            "type": "boolean"
+          },
+          "feedbackIds": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Feedbackids",
+            "type": "array"
+          },
+          "gateResult": {
+            "$ref": "#/components/schemas/GateResultView"
+          },
+          "memoryDeferred": {
+            "title": "Memorydeferred",
+            "type": "boolean"
+          },
+          "memoryRecordIds": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Memoryrecordids",
+            "type": "array"
+          },
+          "productId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Productid"
+          },
+          "productRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Productrevisionid"
+          },
+          "round": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Round",
+            "type": "integer"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "verdict": {
+            "enum": [
+              "SUPPORTED",
+              "REFUTED",
+              "INCONCLUSIVE"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "gateResult",
+          "decision",
+          "artifactId",
+          "artifactDigest",
+          "verdict",
+          "escalation",
+          "memoryDeferred",
+          "round"
+        ],
+        "title": "H3DecisionOut",
+        "type": "object"
+      },
+      "H3DecisionRequest": {
+        "additionalProperties": false,
+        "description": "Reviewer H3 decision bound to one HuntReportDraft artifact digest.",
+        "properties": {
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "editedStatement": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Editedstatement"
+          },
+          "expectedArtifactDigest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expectedartifactdigest",
+            "type": "string"
+          },
+          "memoryRevisionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memoryrevisionid"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "artifactId",
+          "expectedArtifactDigest",
+          "decision"
+        ],
+        "title": "H3DecisionRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -17603,6 +17782,130 @@
           }
         },
         "summary": "Decide H2 Route",
+        "tags": [
+          "analyst",
+          "harness"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/harness/runs/{run_id}/h3/decisions": {
+      "post": {
+        "operationId": "decide_h3_route_api_analyst_v1_customers__customer_id__harness_runs__run_id__h3_decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/H3DecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/H3DecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide H3 Route",
         "tags": [
           "analyst",
           "harness"

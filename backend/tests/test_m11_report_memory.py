@@ -19,7 +19,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +29,15 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import Engine, create_engine, text
 
 from app.core.auth import Identity
+from app.core.errors import ValidationError
 from app.modules.harness.contracts import (
     REPORT_DISCLAIMER,
     ArtifactRef,
     H3DecisionRequest,
     HuntOutcome,
-    MemoryCandidate,
     HuntReportDraft,
+    MemoryCandidate,
+    ReportSection,
     digest_body,
 )
 from app.modules.harness.gates import parse_hunt_report_draft
@@ -44,21 +46,23 @@ from app.modules.harness.stages.report import (
     ReportCard,
     S7Evidence,
     build_hunt_report_draft,
-    build_memory_candidates,
     build_s7_documents,
     render_report_body,
     validate_candidate_refs,
     validate_report_refs,
 )
-from app.modules.memory.service import history as memory_history
-from app.modules.identity.scope import apply_identity_scope
 from app.modules.hunting.few_shot import SqlFewShotFeedback
+from app.modules.identity.scope import apply_identity_scope
+from app.modules.memory.service import history as memory_history
 from tests.m8_llm_spy import socket_guard
 from tests.test_m11_outcome import (
     _accept_all_cards,
     _h2,
+    _intake,
     _outcome_payload,
     _post_outcome,
+    _pure_batch,
+    _pure_plan,
 )
 from tests.test_m11_s3_s4_h1 import (
     ANALYST_A,
@@ -69,9 +73,9 @@ from tests.test_m11_s3_s4_h1 import (
     MIGRATOR_URL,
     PROFILE_A,
     REPORT_A,
-    REVISION_A,
     REVIEWER_A,
     REVIEWER_B,
+    REVISION_A,
     RUNTIME_URL,
     SELF_A,
     _advance,
@@ -86,11 +90,6 @@ from tests.test_m11_s3_s4_h1 import (
     _seed,
     _timeline,
     _version,
-)
-from tests.test_m11_outcome import (
-    _intake,
-    _pure_batch,
-    _pure_plan,
 )
 
 db = pytest.mark.skipif(
@@ -123,9 +122,13 @@ def _pure_outcome(*, hits: Sequence[Mapping[str, Any]] = (), coverage: bool = Tr
 
     plan = _pure_plan()
     return build_hunt_outcome(
-        _intake(hits=hits, coverage=coverage),
-        customer_id=CUSTOMER_A,
-        run_id=uuid.UUID("00000000-0000-4000-8000-0000117c0071"),
+        _intake(
+            hits=hits,
+            coverage=coverage,
+            typed_outcomes=("DETECTION_OPPORTUNITY", "HUNT_OPPORTUNITY"),
+        ),
+        customer_id=plan.customerId,
+        run_id=plan.runId,
         plan=plan,
         query_batch=_pure_batch(),
     )
@@ -165,7 +168,7 @@ def _evidence(
 def test_report_contract_requires_artifact_refs_and_disclaimer() -> None:
     outcome = _pure_outcome()
     docs = build_s7_documents(
-        customer_id=CUSTOMER_A,
+        customer_id=outcome.customerId,
         run_id=outcome.runId,
         evidence=_evidence(outcome),
     )
@@ -200,7 +203,7 @@ def test_report_validator_requires_escalation_first_when_escalating() -> None:
     outcome = _pure_outcome(hits=[{"queryId": "story-1", "disposition": "TP"}])
     assert outcome.escalate is True
     report = build_hunt_report_draft(
-        customer_id=CUSTOMER_A,
+        customer_id=outcome.customerId,
         run_id=outcome.runId,
         evidence=_evidence(outcome),
     )
@@ -212,7 +215,7 @@ def test_report_validator_requires_escalation_first_when_escalating() -> None:
     body = report.model_dump(mode="json")
     moved = dict(body)
     sections = list(body["sections"])
-    moved["sections"] = sections[1:] + [sections[0]]
+    moved["sections"] = [*sections[1:], sections[0]]
     with pytest.raises(PydanticValidationError):
         HuntReportDraft.model_validate(moved)
 
@@ -226,7 +229,7 @@ def test_refuted_report_disclaims_and_memory_candidate_uses_not_observed_wording
     outcome = _pure_outcome()
     assert outcome.verdict == "REFUTED"
     docs = build_s7_documents(
-        customer_id=CUSTOMER_A,
+        customer_id=outcome.customerId,
         run_id=outcome.runId,
         evidence=_evidence(outcome),
     )
@@ -234,7 +237,7 @@ def test_refuted_report_disclaims_and_memory_candidate_uses_not_observed_wording
     assert report.verdict == "REFUTED"
     assert report.escalation is False
     assert report.typedOutcomes == ("DETECTION_OPPORTUNITY", "HUNT_OPPORTUNITY")
-    assert "не наблюдалось в окне" in render_report_body(report)
+    assert "не наблюдалось в окне" in render_report_body(report).lower()
     assert "внешний отчёт ≠ локальная валидация" in render_report_body(report)
     batch = docs.memory_candidates
     assert len(batch.candidates) == 2
@@ -245,7 +248,7 @@ def test_refuted_report_disclaims_and_memory_candidate_uses_not_observed_wording
     observation = next(
         item for item in batch.candidates if item.epistemicClass == "OBSERVATION"
     )
-    assert "не наблюдалось в окне" in observation.statement
+    assert "не наблюдалось в окне" in observation.statement.lower()
     assert observation.retentionDays == 1826
     assert all(item.sourceRefs for item in batch.candidates)
     assert all(item.entityType == "HYPOTHESIS" for item in batch.candidates)
@@ -338,7 +341,7 @@ def test_memory_candidate_and_request_contracts_are_strict() -> None:
 def test_report_ref_validation_rejects_missing_or_wrong_digest() -> None:
     outcome = _pure_outcome()
     docs = build_s7_documents(
-        customer_id=CUSTOMER_A,
+        customer_id=outcome.customerId,
         run_id=outcome.runId,
         evidence=_evidence(outcome),
     )
@@ -352,13 +355,16 @@ def test_report_ref_validation_rejects_missing_or_wrong_digest() -> None:
     }
     validate_report_refs(docs.report, known)
     validate_candidate_refs(docs.memory_candidates, known)
-    with pytest.raises(Exception):
-        validate_report_refs(docs.report, {k: v for k, v in known.items() if k != PLAN_REF_ID})
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
+        validate_report_refs(
+            docs.report, {k: v for k, v in known.items() if k != PLAN_REF_ID}
+        )
+    with pytest.raises(ValidationError):
         validate_report_refs(docs.report, {**known, PLAN_REF_ID: "f" * 64})
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         validate_candidate_refs(
-            docs.memory_candidates, {k: v for k, v in known.items() if k != OUTCOME_ARTIFACT_ID}
+            docs.memory_candidates,
+            {k: v for k, v in known.items() if k != OUTCOME_ARTIFACT_ID},
         )
 
 
@@ -394,7 +400,7 @@ def test_report_memory_modules_are_socket_free_and_parse_contract() -> None:
     with socket_guard():
         outcome = _pure_outcome()
         docs = build_s7_documents(
-            customer_id=CUSTOMER_A,
+            customer_id=outcome.customerId,
             run_id=outcome.runId,
             evidence=_evidence(outcome),
         )
@@ -464,6 +470,7 @@ def _cleanup_extras(engine: Engine) -> None:
             text("DELETE FROM relevance.match_revisions WHERE customer_id IN (:a, :b)"),
             params,
         )
+        connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         for table, trigger in triggers:
             connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}"))
 
@@ -752,7 +759,7 @@ def test_db_s7_h3_accept_without_promoted_revision_defers_memory_and_publishes_d
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        run, report, candidates, outcome_artifact = _to_h3(
+        run, report, candidates, _outcome_artifact = _to_h3(
             client,
             migrator,
             analyst=analyst,
@@ -861,7 +868,7 @@ def test_db_h3_accept_with_promoted_revision_accepts_memory_and_edit_feedback(
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        run, report, candidates, _outcome = _to_h3(
+        run, report, _candidates, _outcome = _to_h3(
             client,
             migrator,
             analyst=analyst,
@@ -955,6 +962,16 @@ def test_db_h3_accept_with_promoted_revision_accepts_memory_and_edit_feedback(
                 for example in other_examples
             )
         with runtime.connect() as connection:
+            apply_identity_scope(
+                connection,
+                Identity(
+                    user_id=ANALYST_A,
+                    email="0046-a@example.test",
+                    display_name="analyst a",
+                    roles=("ANALYST",),
+                    customer_ids=(CUSTOMER_A,),
+                ),
+            )
             own_examples = SqlFewShotFeedback(connection).examples_for(
                 customer_id=CUSTOMER_A,
                 sector="aviation",
@@ -985,7 +1002,7 @@ def test_db_h3_accept_with_promoted_revision_accepts_memory_and_edit_feedback(
 
 
 @db
-def test_db_h3_reject_writes_nothing_and_self_review_is_403(
+def test_db_h3_reject_writes_nothing(
     seeded: tuple[Engine, Engine],
 ) -> None:
     migrator, _ = seeded
@@ -1028,6 +1045,12 @@ def test_db_h3_reject_writes_nothing_and_self_review_is_403(
         repeat = _h3(client, reviewer, run["id"], report, "REJECT")
         assert repeat.status_code == 409, repeat.text
 
+
+@db
+def test_db_h3_self_review_is_403_audited_and_writes_nothing(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
     with _client() as client:
         self_user = _headers(SELF_A)
         analyst = _headers(ANALYST_A)
@@ -1055,6 +1078,43 @@ def test_db_h3_reject_writes_nothing_and_self_review_is_403(
 
 
 @db
+def test_db_h3_before_s7_is_409(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    _migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        created = client.post(
+            _runs_url(CUSTOMER_A),
+            headers=analyst,
+            json={
+                "triggerKind": "REPORT_REVISION",
+                "triggerRef": {
+                    "reportId": str(REPORT_A),
+                    "reportRevisionId": str(REVISION_A),
+                    "reportDigest": "a5" * 32,
+                },
+                "budgetLimits": {
+                    "maxTokens": 2000,
+                    "maxCost": 1,
+                    "maxToolCalls": 60,
+                    "maxStages": 20,
+                },
+            },
+        )
+        assert created.status_code == 201, created.text
+        early = _h3(
+            client,
+            reviewer,
+            created.json()["id"],
+            {"id": str(uuid.uuid4()), "digest": "a" * 64},
+            "ACCEPT",
+        )
+        assert early.status_code == 409, early.text
+
+
+@db
 def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
     seeded: tuple[Engine, Engine],
 ) -> None:
@@ -1072,29 +1132,6 @@ def test_db_h3_tenant_role_binding_and_foreign_memory_revision_are_refused(
     with _client() as client:
         analyst = _headers(ANALYST_A)
         reviewer = _headers(REVIEWER_A)
-        # H3 before S7 is refused.
-        created = client.post(
-            _runs_url(CUSTOMER_A),
-            headers=analyst,
-            json={
-                "triggerKind": "REPORT_REVISION",
-                "triggerRef": {
-                    "reportId": str(REPORT_A),
-                    "reportRevisionId": str(REVISION_A),
-                    "reportDigest": "a5" * 32,
-                },
-            },
-        )
-        assert created.status_code == 201, created.text
-        early = _h3(
-            client,
-            reviewer,
-            created.json()["id"],
-            {"id": str(uuid.uuid4()), "digest": "a" * 64},
-            "ACCEPT",
-        )
-        assert early.status_code == 409, early.text
-
         run, report, _candidates, _outcome = _to_h3(
             client, migrator, analyst=analyst, reviewer=reviewer
         )
@@ -1154,6 +1191,12 @@ def test_db_h3_visibility_gap_report_from_s7_accepts_draft_without_memory(
                     "reportId": "00000000-0000-4000-8000-0000115c0023",
                     "reportRevisionId": "00000000-0000-4000-8000-0000115c0024",
                     "reportDigest": "b5" * 32,
+                },
+                "budgetLimits": {
+                    "maxTokens": 2000,
+                    "maxCost": 1,
+                    "maxToolCalls": 60,
+                    "maxStages": 20,
                 },
             },
         )

@@ -53,7 +53,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0045"
+HEAD_REVISION = "0046"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-0000000a0a01")
@@ -486,7 +486,7 @@ def _purge(engine: Engine) -> None:
 def harness() -> Iterator[dict[str, Any]]:
     assert RUNTIME_URL and MIGRATOR_URL
     migrator = create_engine(MIGRATOR_URL)
-    assert _version(migrator) == HEAD_REVISION, "0045 must be the head"
+    assert _version(migrator) == HEAD_REVISION, "0046 must be the head"
     _purge(migrator)
     with migrator.begin() as connection:
         connection.execute(

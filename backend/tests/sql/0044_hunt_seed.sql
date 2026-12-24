@@ -74,7 +74,7 @@ BEGIN
      AND (SELECT count(*) FROM relevance.matches
           WHERE id IN ('00000000-0000-4000-8000-000000104301',
                        '00000000-0000-4000-8000-000000104302')) = 2
-     AND (SELECT version_num FROM public.alembic_version) IN ('0044', '0045') THEN
+     AND (SELECT version_num FROM public.alembic_version) IN ('0044', '0045', '0046') THEN
     RAISE NOTICE '0044 seed: rows and head are in place';
   ELSE
     RAISE EXCEPTION '0044 seed: fixtures or the 0044 schema are missing';

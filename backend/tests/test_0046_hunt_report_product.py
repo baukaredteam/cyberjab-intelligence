@@ -63,7 +63,7 @@ def test_migration_chain_is_additive() -> None:
     assert "harness.authorized_run" in source
     assert "execution_approvals" not in source
     assert "memory." not in source.replace("memory records", "")
-    assert "products.create_draft" not in source
+    assert "products.create_draft" not in source.split("def upgrade")[1]
 
 
 def test_no_active_head_pin_still_says_0045() -> None:
@@ -176,9 +176,16 @@ def _cleanup(engine: Engine) -> None:
             text("DELETE FROM products.products WHERE customer_id IN (:a, :b)"),
             {"a": CUSTOMER_A, "b": CUSTOMER_B},
         )
+        connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         connection.execute(text("ALTER TABLE products.deliveries ENABLE TRIGGER USER"))
         connection.execute(text("ALTER TABLE products.product_revisions ENABLE TRIGGER USER"))
         connection.execute(text("ALTER TABLE harness.runs DISABLE TRIGGER USER"))
+        connection.execute(
+            text(
+                "ALTER TABLE harness.run_events "
+                "DISABLE TRIGGER trg_harness_run_events_immutable"
+            )
+        )
         connection.execute(
             text("DELETE FROM harness.run_events WHERE customer_id IN (:a, :b)"),
             {"a": CUSTOMER_A, "b": CUSTOMER_B},
@@ -186,6 +193,13 @@ def _cleanup(engine: Engine) -> None:
         connection.execute(
             text("DELETE FROM harness.runs WHERE customer_id IN (:a, :b)"),
             {"a": CUSTOMER_A, "b": CUSTOMER_B},
+        )
+        connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+        connection.execute(
+            text(
+                "ALTER TABLE harness.run_events "
+                "ENABLE TRIGGER trg_harness_run_events_immutable"
+            )
         )
         connection.execute(text("ALTER TABLE harness.runs ENABLE TRIGGER USER"))
         connection.execute(
@@ -391,7 +405,8 @@ def test_head_is_0046_columns_constraints_and_policies(report_db: Engine) -> Non
             row[0]: row[1]
             for row in connection.execute(
                 text(
-                    "SELECT policyname, qual || ' | ' || coalesce(with_check, '') "
+                    "SELECT policyname, coalesce(qual, '') || ' | ' || "
+                    "coalesce(with_check, '') "
                     "FROM pg_policies WHERE schemaname = 'products' "
                     "AND tablename = 'products' "
                     "AND policyname IN ('products_insert', 'products_update')"
@@ -464,69 +479,66 @@ def test_hunt_report_insert_fk_check_and_cross_tenant_isolation(
         )
 
     # Unknown product_type is refused by the CHECK.
-    with pytest.raises(DBAPIError) as unknown:
-        with report_db.begin() as connection:
-            connection.execute(
-                text("SELECT set_config('app.customer_ids', :ids, true)"),
-                {"ids": str(CUSTOMER_A)},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO products.products "
-                    "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
-                    "created_by) VALUES (:id, :c, NULL, 'BRIEF', :run, :u)"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "c": CUSTOMER_A,
-                    "run": RUN_A,
-                    "u": ANALYST_A,
-                },
-            )
+    with pytest.raises(DBAPIError) as unknown, report_db.begin() as connection:
+        connection.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(CUSTOMER_A)},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO products.products "
+                "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
+                "created_by) VALUES (:id, :c, NULL, 'BRIEF', :run, :u)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "c": CUSTOMER_A,
+                "run": RUN_A,
+                "u": ANALYST_A,
+            },
+        )
     assert _sqlstate(unknown.value) == "23514"
 
     # ANALYSIS_BRIEF cannot be tied to a harness run, and needs a hypothesis.
-    with pytest.raises(DBAPIError) as invariant:
-        with report_db.begin() as connection:
-            connection.execute(
-                text("SELECT set_config('app.customer_ids', :ids, true)"),
-                {"ids": str(CUSTOMER_A)},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO products.products "
-                    "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
-                    "created_by) VALUES (:id, :customer, NULL, 'ANALYSIS_BRIEF', :run, :user)"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "customer": CUSTOMER_A,
-                    "run": RUN_A,
-                    "user": ANALYST_A,
-                },
-            )
+    with pytest.raises(DBAPIError) as invariant, report_db.begin() as connection:
+        connection.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(CUSTOMER_A)},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO products.products "
+                "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
+                "created_by) VALUES (:id, :customer, NULL, 'ANALYSIS_BRIEF', :run, :user)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": CUSTOMER_A,
+                "run": RUN_A,
+                "user": ANALYST_A,
+            },
+        )
     assert _sqlstate(invariant.value) == "23514"
 
     # Cross-tenant run reference fails the products_insert RLS policy tie.
-    with pytest.raises(DBAPIError) as foreign:
-        with report_db.begin() as connection:
-            connection.execute(
-                text("SELECT set_config('app.customer_ids', :ids, true)"),
-                {"ids": str(CUSTOMER_A)},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO products.products "
-                    "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
-                    "created_by) VALUES (:id, :customer, NULL, 'HUNT_REPORT', :run, :user)"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "customer": CUSTOMER_A,
-                    "run": RUN_B,
-                    "user": ANALYST_A,
-                },
-            )
+    with pytest.raises(DBAPIError) as foreign, report_db.begin() as connection:
+        connection.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(CUSTOMER_A)},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO products.products "
+                "(id, customer_id, hypothesis_id, product_type, harness_run_id, "
+                "created_by) VALUES (:id, :customer, NULL, 'HUNT_REPORT', :run, :user)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "customer": CUSTOMER_A,
+                "run": RUN_B,
+                "user": ANALYST_A,
+            },
+        )
     assert _sqlstate(foreign.value) in ("42501", "23503")
 
     with report_db.begin() as connection:

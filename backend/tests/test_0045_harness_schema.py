@@ -29,7 +29,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0045_harness_schema.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0045"
+HEAD_REVISION = "0046"
 PREVIOUS_REVISION = "0044"
 GUARD_MESSAGE = "0045 downgrade drops the M11 harness objects"
 TABLES = (
@@ -203,14 +203,19 @@ def test_sql_seed_head_pins_accept_0045_and_gate_lists_the_new_probes() -> None:
     seed_0042 = (sql / "0042_tenant_report_seed.sql").read_text(encoding="utf-8")
     seed_0043 = (sql / "0043_agent_control_seed.sql").read_text(encoding="utf-8")
     seed_0044 = (sql / "0044_hunt_seed.sql").read_text(encoding="utf-8")
-    assert "IN ('0042', '0043', '0044', '0045')" in seed_0042
-    assert "IN ('0043', '0044', '0045')" in seed_0043
-    assert "IN ('0044', '0045')" in seed_0044
+    seed_0045 = (sql / "0045_harness_seed.sql").read_text(encoding="utf-8")
+    assert "IN ('0042', '0043', '0044', '0045', '0046')" in seed_0042
+    assert "IN ('0043', '0044', '0045', '0046')" in seed_0043
+    assert "IN ('0044', '0045', '0046')" in seed_0044
+    assert "IN ('0045', '0046')" in seed_0045
     gate = (REPO_ROOT / "scripts" / "test.ps1").read_text(encoding="utf-8")
     for probe in (
         "0045_harness_seed.sql",
         "0045_harness_probe.sql",
         "0045_harness_cleanup.sql",
+        "0046_hunt_report_seed.sql",
+        "0046_hunt_report_probe.sql",
+        "0046_hunt_report_cleanup.sql",
     ):
         assert probe in gate
 
@@ -1472,14 +1477,14 @@ def test_owner_waiver_is_required_to_drop_the_m11_objects(
     _seed_reference_rows(migrator)
     try:
         _create_run(runtime)
-        refused = _alembic("downgrade", "-1")
+        refused = _alembic("downgrade", "0044")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
         assert _version(migrator) == HEAD_REVISION
         assert _table_exists(migrator, "harness.runs")
 
-        waived = _alembic("downgrade", "-1", waiver=True)
+        waived = _alembic("downgrade", "0044", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
         assert _version(migrator) == PREVIOUS_REVISION
         for table in TABLES:

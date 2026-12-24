@@ -30,6 +30,11 @@ from app.modules.hunting.contracts import (
 SCHEMA_VERSION = 1
 STAGE_SET_VERSION = "harness-v1"
 DIGEST_PATTERN = r"^[0-9a-f]{64}$"
+REPORT_DISCLAIMER = (
+    "внешний отчёт ≠ локальная валидация: выводы охоты ограничены окном и "
+    "подтверждённым покрытием; внешние данные не подтверждают компрометацию."
+)
+ESCALATION_HEADING = "ESCALATION — SUSPICIOUS_SECURITY_EVENT"
 
 DigestStr = Annotated[str, Field(min_length=64, max_length=64, pattern=DIGEST_PATTERN)]
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
@@ -832,6 +837,144 @@ class H2DecisionOut(HarnessModel):
     round: NonNegativeInt
 
 
+class ReportCoverage(HarnessModel):
+    """Coverage facts copied from the accepted HuntOutcome into the report."""
+
+    windowStart: datetime
+    windowEnd: datetime
+    coverageConfirmed: bool
+    plannedWindowCovered: bool
+    allStoriesExecuted: bool
+    dispositionCounts: DispositionCounts
+    hits: NonNegativeInt = 0
+    queriesRun: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    reasonCodes: tuple[BoundedText, ...] = Field(default=(), max_length=20)
+
+
+class ReportSection(HarnessModel):
+    """One report thesis with at least one immutable artifact reference."""
+
+    heading: Annotated[str, Field(min_length=1, max_length=300)]
+    body: Annotated[str, Field(min_length=1, max_length=8000)]
+    artifactRefs: tuple[ArtifactRef, ...] = Field(min_length=1, max_length=50)
+
+
+class HuntReportDraft(HarnessModel):
+    """S7 artifact: deterministic template report; DRAFT, never delivered."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    title: Annotated[str, Field(min_length=1, max_length=300)]
+    sections: tuple[ReportSection, ...] = Field(min_length=1, max_length=20)
+    verdict: HuntVerdict
+    coverage: ReportCoverage
+    typedOutcomes: tuple[HuntOutcomeType, ...] = Field(default=(), max_length=4)
+    openQuestions: tuple[Annotated[str, Field(min_length=1, max_length=1000)], ...] = Field(
+        default=(), max_length=20
+    )
+    escalation: bool
+    disclaimer: str = REPORT_DISCLAIMER
+    status: Literal["DRAFT"] = "DRAFT"
+
+    @field_validator("disclaimer", mode="after")
+    @classmethod
+    def _exact_disclaimer(cls, value: str) -> str:
+        if value != REPORT_DISCLAIMER:
+            raise ValueError("report disclaimer must state external report != local validation")
+        return value
+
+    @model_validator(mode="after")
+    def _check_escalation_and_outcomes(self) -> Self:
+        if len(set(self.typedOutcomes)) != len(self.typedOutcomes):
+            raise ValueError("typedOutcomes must be unique")
+        if self.escalation:
+            if not self.typedOutcomes or self.typedOutcomes[0] != "SUSPICIOUS_SECURITY_EVENT":
+                raise ValueError(
+                    "escalating report must list SUSPICIOUS_SECURITY_EVENT first"
+                )
+            first = self.sections[0]
+            if not first.heading.startswith("ESCALATION") or not first.body.startswith(
+                "ESCALATION:"
+            ):
+                raise ValueError("escalation must be the first line of the report")
+        elif "SUSPICIOUS_SECURITY_EVENT" in self.typedOutcomes:
+            raise ValueError("non-escalating report cannot carry a suspicious event")
+        return self
+
+
+class MemoryLinkCandidate(HarnessModel):
+    """Candidate link to an existing memory record revision."""
+
+    type: Literal["DERIVED_FROM", "SUPPORTS", "CONTRADICTS", "SUPERSEDES", "RELATES_TO"]
+    toRecordId: uuid.UUID
+    toRevisionId: uuid.UUID
+
+
+class MemoryCandidate(HarnessModel):
+    """S7 memory proposal: never writes memory.* by itself."""
+
+    entityType: Literal["HYPOTHESIS", "CLAIM"]
+    statement: Annotated[str, Field(min_length=1, max_length=2000)]
+    uncertainty: Literal["LOW", "MODERATE", "HIGH"]
+    epistemicClass: Literal["OBSERVATION", "DECISION"]
+    sourceRefs: tuple[ArtifactRef, ...] = Field(min_length=1, max_length=50)
+    linkCandidates: tuple[MemoryLinkCandidate, ...] = Field(default=(), max_length=20)
+    retentionDays: Literal[1826] = 1826
+
+
+class MemoryCandidateBatch(HarnessModel):
+    """One MEMORY_CANDIDATE artifact body carrying the S7 candidate list."""
+
+    schemaVersion: Literal[1] = 1
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    candidates: tuple[MemoryCandidate, ...] = Field(min_length=1, max_length=10)
+
+
+class H3DecisionRequest(HarnessModel):
+    """Reviewer H3 decision bound to one HuntReportDraft artifact digest."""
+
+    artifactId: uuid.UUID
+    expectedArtifactDigest: DigestStr
+    decision: Literal["ACCEPT", "REJECT"]
+    note: Annotated[str, Field(max_length=4000)] | None = None
+    editedStatement: Annotated[str, Field(max_length=2000)] | None = None
+    memoryRevisionId: uuid.UUID | None = None
+
+    @field_validator("note", "editedStatement", mode="after")
+    @classmethod
+    def _normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed or None
+
+    @model_validator(mode="after")
+    def _check_edit(self) -> Self:
+        if self.editedStatement is not None and self.decision != "ACCEPT":
+            raise ValueError("editedStatement is only valid for an ACCEPT decision")
+        return self
+
+
+class H3DecisionOut(HarnessModel):
+    """Result of one H3 decision: run state, gate result, product and memory ids."""
+
+    run: RunView
+    gateResult: GateResultView
+    decision: Literal["ACCEPT", "REJECT"]
+    artifactId: uuid.UUID
+    artifactDigest: DigestStr
+    verdict: HuntVerdict
+    escalation: bool
+    memoryRecordIds: tuple[uuid.UUID, ...] = ()
+    memoryDeferred: bool
+    productId: uuid.UUID | None = None
+    productRevisionId: uuid.UUID | None = None
+    feedbackIds: tuple[uuid.UUID, ...] = ()
+    round: NonNegativeInt
+
+
 class HarnessTenantDenied(NotFoundError):
     """Foreign tenant: 404 before reading anything; denial audit is separate."""
 
@@ -925,6 +1068,8 @@ class HarnessSelfReviewDenied(ForbiddenError):
 
 __all__ = [
     "DIGEST_PATTERN",
+    "ESCALATION_HEADING",
+    "REPORT_DISCLAIMER",
     "SCHEMA_VERSION",
     "STAGE_SET_VERSION",
     "ActorKind",
@@ -952,6 +1097,8 @@ __all__ = [
     "H1DecisionRequest",
     "H2DecisionOut",
     "H2DecisionRequest",
+    "H3DecisionOut",
+    "H3DecisionRequest",
     "HarnessAdvanceBlocked",
     "HarnessArtifactForbidden",
     "HarnessModel",
@@ -965,6 +1112,7 @@ __all__ = [
     "HuntOutcomeIntake",
     "HuntOutcomeType",
     "HuntPlan",
+    "HuntReportDraft",
     "HuntVerdict",
     "HypothesisProposal",
     "HypothesisProposalBatch",
@@ -975,6 +1123,9 @@ __all__ = [
     "IntelSource",
     "IntelTechnique",
     "IocLabel",
+    "MemoryCandidate",
+    "MemoryCandidateBatch",
+    "MemoryLinkCandidate",
     "OutcomeHit",
     "OutcomeHitInput",
     "OutcomeRecordOut",
@@ -986,6 +1137,8 @@ __all__ = [
     "QueryDraftBatch",
     "RelevanceAssessment",
     "RelevanceOutcome",
+    "ReportCoverage",
+    "ReportSection",
     "RubricDimensions",
     "RunContext",
     "RunContextTrigger",

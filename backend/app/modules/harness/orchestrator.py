@@ -21,7 +21,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import NotFoundError
+from app.core.errors import NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
     HypothesisModelPort,
     InContourHypothesisModel,
@@ -63,8 +63,10 @@ from app.modules.harness.gates import (
     evaluate_g3,
     evaluate_g4,
     parse_card_view,
+    parse_hunt_outcome,
     parse_hunt_plan,
     parse_hypothesis_batch,
+    parse_query_draft_batch,
     parse_run_context,
 )
 from app.modules.harness.human_gates import record_harness_card_published
@@ -115,6 +117,14 @@ from app.modules.harness.stages.planner import (
     inventory_field_schema,
 )
 from app.modules.harness.stages.query import build_query_draft_batch
+from app.modules.harness.stages.report import (
+    ReportCard,
+    S7Evidence,
+    build_s7_documents,
+    s7_transition,
+    validate_candidate_refs,
+    validate_report_refs,
+)
 from app.modules.hunting.contracts import HuntAqlDraft
 from app.modules.hunting.few_shot import SqlFewShotFeedback
 from app.modules.hunting.hunt_card_generator import MetadataSource
@@ -471,6 +481,15 @@ class Orchestrator:
                     customer_id=customer_id,
                     run_id=run_id,
                     run_row=run_row,
+                    advance_key=advance_key,
+                )
+            if current_stage == "S7":
+                return self._advance_s7(
+                    identity=identity,
+                    customer_id=customer_id,
+                    run_id=run_id,
+                    run_row=run_row,
+                    artifacts=fetch_artifacts(self.session, customer_id, run_id),
                     advance_key=advance_key,
                 )
         except StageBudgetStopped:
@@ -1912,6 +1931,301 @@ class Orchestrator:
             artifact_digest=str(artifact_row["digest"]),
             advance_key=advance_key,
             repair_limit=1,
+        )
+
+    def _advance_s7(
+        self,
+        *,
+        identity: Identity,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        run_row: Mapping[str, Any],
+        artifacts: list[dict[str, Any]],
+        advance_key: str,
+    ) -> AdvanceOut:
+        if str(run_row["status"]) != "RUNNING":
+            raise HarnessAdvanceBlocked(
+                "RUN_STATE_INVALID", customer_id=customer_id, run_id=run_id
+            )
+        self._authorize(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            role="REPORTER",
+            tool="read_accepted_artifacts",
+            client="harness.reporter",
+            stage="S7",
+            arguments={"runId": str(run_id)},
+        )
+        context_row = latest_artifact(
+            artifacts, artifact_type="RUN_CONTEXT", stage="S0", status=None
+        )
+        if context_row is None:
+            raise HarnessAdvanceBlocked(
+                "RUN_CONTEXT_MISSING", customer_id=customer_id, run_id=run_id
+            )
+        try:
+            context = parse_run_context(context_row)
+        except StageArtifactInvalid as exc:
+            raise HarnessAdvanceBlocked(
+                "RUN_CONTEXT_INVALID", customer_id=customer_id, run_id=run_id
+            ) from exc
+        gates = fetch_gate_results(self.session, customer_id, run_id)
+        evidence_cards: list[ReportCard] = []
+        for row in artifacts:
+            if (
+                row.get("artifact_type") != "HUNT_HYPOTHESIS_CARD_VIEW"
+                or row.get("stage") != "S4_VIEW"
+                or row.get("status") not in ("ACCEPTED", "REJECTED")
+            ):
+                continue
+            try:
+                view = parse_card_view(row)
+            except StageArtifactInvalid as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                ) from exc
+            gate = next(
+                (
+                    item
+                    for item in gates
+                    if str(item.get("artifact_id")) == str(row.get("id"))
+                    and item.get("gate") == "H1"
+                    and item.get("outcome") in ("ACCEPT", "REJECT")
+                ),
+                None,
+            )
+            evidence_cards.append(
+                ReportCard(
+                    ref=ArtifactRef(
+                        artifactId=uuid.UUID(str(row["id"])),
+                        digest=str(row["digest"]),
+                    ),
+                    techniqueId=view.card.techniqueId,
+                    statement=view.card.statement,
+                    status=(
+                        "ACCEPTED" if row.get("status") == "ACCEPTED" else "REJECTED"
+                    ),
+                    reason=str(gate.get("reason_code"))
+                    if gate is not None and gate.get("reason_code")
+                    else str(row.get("status")),
+                )
+            )
+        context_ref = ArtifactRef(
+            artifactId=uuid.UUID(str(context_row["id"])),
+            digest=str(context_row["digest"]),
+        )
+        plan_row = latest_artifact(
+            artifacts, artifact_type="HUNT_PLAN", stage="S3", status=None
+        )
+        plan = None
+        plan_ref = None
+        if plan_row is not None:
+            try:
+                plan = parse_hunt_plan(plan_row)
+            except StageArtifactInvalid as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                ) from exc
+            plan_ref = ArtifactRef(
+                artifactId=uuid.UUID(str(plan_row["id"])),
+                digest=str(plan_row["digest"]),
+            )
+        query_row = latest_artifact(
+            artifacts, artifact_type="QUERY_DRAFT", stage="S4", status=None
+        )
+        query_batch = None
+        query_ref = None
+        if query_row is not None:
+            try:
+                query_batch = parse_query_draft_batch(query_row)
+            except StageArtifactInvalid as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                ) from exc
+            query_ref = ArtifactRef(
+                artifactId=uuid.UUID(str(query_row["id"])),
+                digest=str(query_row["digest"]),
+            )
+        proposal_row = latest_artifact(
+            artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2", status=None
+        )
+        proposal_ref = (
+            ArtifactRef(
+                artifactId=uuid.UUID(str(proposal_row["id"])),
+                digest=str(proposal_row["digest"]),
+            )
+            if proposal_row is not None
+            else None
+        )
+
+        outcome_row = latest_artifact(
+            artifacts, artifact_type="HUNT_OUTCOME", stage="S6", status="ACCEPTED"
+        )
+        if outcome_row is not None:
+            if not any(
+                str(item.get("artifact_id")) == str(outcome_row["id"])
+                and item.get("gate") == "H2"
+                and item.get("outcome") == "ACCEPT"
+                for item in gates
+            ):
+                raise HarnessAdvanceBlocked(
+                    "S7_INPUT_MISSING", customer_id=customer_id, run_id=run_id
+                )
+            try:
+                outcome = parse_hunt_outcome(outcome_row)
+            except StageArtifactInvalid as exc:
+                raise HarnessAdvanceBlocked(
+                    "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                ) from exc
+            evidence = S7Evidence(
+                context_ref=context_ref,
+                outcome=outcome,
+                outcome_ref=ArtifactRef(
+                    artifactId=uuid.UUID(str(outcome_row["id"])),
+                    digest=str(outcome_row["digest"]),
+                ),
+                plan=plan,
+                plan_ref=plan_ref,
+                proposal_ref=proposal_ref,
+                query_batch=query_batch,
+                query_ref=query_ref,
+                cards=tuple(evidence_cards),
+                visibility_gap=False,
+            )
+        elif (
+            plan is not None
+            and plan.feasibility == "NO-GO"
+            and any(
+                item.get("gate") == "G3" and item.get("outcome") == "NO_GO"
+                for item in gates
+            )
+        ):
+            evidence = S7Evidence(
+                context_ref=context_ref,
+                outcome=None,
+                outcome_ref=None,
+                plan=plan,
+                plan_ref=plan_ref,
+                proposal_ref=proposal_ref,
+                query_batch=query_batch,
+                query_ref=query_ref,
+                cards=tuple(evidence_cards),
+                visibility_gap=True,
+            )
+        else:
+            raise HarnessAdvanceBlocked(
+                "S7_INPUT_MISSING", customer_id=customer_id, run_id=run_id
+            )
+        try:
+            documents = build_s7_documents(
+                customer_id=customer_id, run_id=run_id, evidence=evidence
+            )
+            digest_by_id = {
+                uuid.UUID(str(row["id"])): str(row["digest"]) for row in artifacts
+            }
+            validate_report_refs(documents.report, digest_by_id)
+            validate_candidate_refs(documents.memory_candidates, digest_by_id)
+        except ValidationError as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+            ) from exc
+
+        store = ArtifactStore(self.session)
+        self._authorize(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            role="REPORTER",
+            tool="propose_report_draft",
+            client="harness.reporter",
+            stage="S7",
+            arguments={"runId": str(run_id)},
+        )
+        sealed_report = seal_stage_artifact(
+            "HUNT_REPORT_DRAFT",
+            "S7",
+            documents.report,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+        )
+        report_id, _report_created = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=sealed_report,
+            created_by=identity.user_id,
+        )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=fetch_events(self.session, customer_id, run_id),
+            artifact_id=report_id,
+            validated=sealed_report,
+            stage="S7",
+            advance_key=advance_key,
+        )
+        self._authorize(
+            identity=identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            role="REPORTER",
+            tool="propose_memory_record",
+            client="harness.reporter",
+            stage="S7",
+            arguments={"runId": str(run_id)},
+        )
+        sealed_candidates = seal_stage_artifact(
+            "MEMORY_CANDIDATE",
+            "S7",
+            documents.memory_candidates,
+            report_id=context.reportId,
+            report_revision_id=context.reportRevisionId,
+            report_digest=context.reportDigest,
+            profile_revision_id=context.profileRevisionId,
+            inventory_revision_id=context.inventoryRevisionId,
+        )
+        candidate_id, _candidate_created = store.append(
+            customer_id=customer_id,
+            run_id=run_id,
+            artifact=sealed_candidates,
+            created_by=identity.user_id,
+        )
+        self._log_artifact_event(
+            customer_id=customer_id,
+            run_id=run_id,
+            events=fetch_events(self.session, customer_id, run_id),
+            artifact_id=candidate_id,
+            validated=sealed_candidates,
+            stage="S7",
+            advance_key=advance_key,
+        )
+        try:
+            transition = s7_transition()
+        except InvalidTransition as exc:
+            raise HarnessAdvanceBlocked(
+                "INVALID_TRANSITION", customer_id=customer_id, run_id=run_id
+            ) from exc
+        self._cas(
+            customer_id=customer_id,
+            run_id=run_id,
+            expected_revision=uuid.UUID(str(run_row["revision_id"])),
+            status=transition.status,
+            stage=transition.current_stage,
+        )
+        updated = fetch_run_row(self.session, customer_id, run_id)
+        if updated is None:
+            raise HarnessRunNotFound(customer_id=customer_id, run_id=run_id)
+        fresh_events = fetch_events(self.session, customer_id, run_id)
+        fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
+        report_row = _find_artifact(fresh_artifacts, report_id)
+        return AdvanceOut(
+            run=run_view_from(updated, fresh_events),
+            replayed=False,
+            artifact=artifact_view(report_row) if report_row is not None else None,
+            gateResult=None,
         )
 
     def _persist_card_views(
