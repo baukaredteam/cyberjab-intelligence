@@ -10,7 +10,10 @@ from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict
 
 from app.core.errors import ErrorEnvelope
-from app.interfaces.analyst_api.analysis_schemas import SourceRefOut
+from app.interfaces.analyst_api.analysis_schemas import (
+    HarnessArtifactRefOut,
+    SourceRefOut,
+)
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.products import release
 
@@ -44,7 +47,7 @@ class ExportOut(BaseModel):
     product_id: uuid.UUID
     revision_id: uuid.UUID
     content_digest: str
-    source_refs: list[SourceRefOut]
+    source_refs: list[SourceRefOut | HarnessArtifactRefOut]
     format: Literal["md", "json"]
     actor_id: uuid.UUID
     created_at: datetime
@@ -58,7 +61,10 @@ def _export_out(row: dict[str, Any]) -> ExportOut:
         revision_id=row["revision_id"],
         content_digest=row["content_digest"],
         source_refs=[
-            SourceRefOut.model_validate(ref) for ref in payload["source_refs"]
+            HarnessArtifactRefOut.model_validate(ref)
+            if isinstance(ref, dict) and set(ref) == {"artifactId", "digest"}
+            else SourceRefOut.model_validate(ref)
+            for ref in payload["source_refs"]
         ],
         format=cast(Literal["md", "json"], row["format"]),
         actor_id=row["actor_id"],

@@ -16,6 +16,9 @@ from app.interfaces.analyst_api.assessment_routes import router as assessment_ro
 from app.interfaces.analyst_api.cloud_routes import router as cloud_router
 from app.interfaces.analyst_api.copilot_routes import router as copilot_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
+from app.interfaces.analyst_api.deliverables_routes import (
+    router as deliverables_router,
+)
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
@@ -98,6 +101,7 @@ router.include_router(cloud_router)
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
 router.routes.extend(intel_notification_router.routes)
+router.routes.extend(deliverables_router.routes)
 router.include_router(harness_router)
 router.include_router(copilot_router)
 
