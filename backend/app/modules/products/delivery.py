@@ -31,9 +31,12 @@ _DELIVERY_COLUMNS = (
 )
 _HISTORY_SELECT = (
     f"SELECT {_DELIVERY_COLUMNS}, f.id AS feedback_id, f.status AS feedback_status, "
-    "f.due_at AS feedback_due_at, f.occurred_at AS feedback_occurred_at "
+    "f.due_at AS feedback_due_at, f.occurred_at AS feedback_occurred_at, "
+    "t.verdict AS triage_verdict, t.created_at AS triage_created_at, "
+    "t.actor_id AS triage_actor_id "
     "FROM products.authorized_delivery_feed() d "
     "JOIN products.authorized_feedback_feed() f ON f.delivery_id = d.id "
+    "LEFT JOIN products.feedback_triage t ON t.feedback_id = f.id "
     "WHERE d.product_id = :product_id "
 )
 _HISTORY_QUERY = (
@@ -99,6 +102,7 @@ def _visible_export(
 
 
 def _output(row: dict[str, Any]) -> dict[str, Any]:
+    triaged = row.get("triage_verdict") is not None
     return {
         "id": row["id"],
         "customer_id": row["customer_id"],
@@ -112,9 +116,12 @@ def _output(row: dict[str, Any]) -> dict[str, Any]:
         "feedback": {
             "id": row["feedback_id"],
             "delivery_id": row["id"],
-            "status": row["feedback_status"],
+            "status": feedback.STATUS_TRIAGED if triaged else row["feedback_status"],
             "due_at": row["feedback_due_at"],
             "occurred_at": row["feedback_occurred_at"],
+            "verdict": row.get("triage_verdict") if triaged else None,
+            "triaged_at": row.get("triage_created_at") if triaged else None,
+            "triaged_by": row.get("triage_actor_id") if triaged else None,
         },
     }
 
