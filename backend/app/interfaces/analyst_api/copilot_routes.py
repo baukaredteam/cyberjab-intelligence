@@ -8,16 +8,18 @@ Cross-tenant denials are persisted before the 404 envelope leaves the request.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ErrorEnvelope
+from app.integrations.field_suggestion_port.mock_adapter import MockFieldSuggestionPort
+from app.integrations.field_suggestion_port.port import FieldSuggestionPort
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.audit.service import record_denial
-from app.modules.copilot import contracts, service
+from app.modules.copilot import contracts, service, suggestions
 from app.modules.copilot.errors import CopilotSessionNotFound
 
 router = APIRouter(prefix="/customers/{customer_id}/copilot", tags=["copilot"])
@@ -203,6 +205,60 @@ def post_message(
     if not out.created:
         response.status_code = 200
     return out.turn
+
+
+def _field_suggestion_port(request: Request) -> FieldSuggestionPort:
+    configured = getattr(request.app.state, "field_suggestion_port", None)
+    if configured is not None:
+        return cast(FieldSuggestionPort, configured)
+    return MockFieldSuggestionPort()
+
+
+@router.post(
+    "/suggestions/{suggestion_id}/apply",
+    response_model=contracts.CopilotSuggestionOut,
+    responses=RESPONSES,
+)
+def apply_suggestion(
+    customer_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    body: contracts.CopilotSuggestionDecisionIn,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> contracts.CopilotSuggestionOut:
+    _ensure_customer_access(request, identity, customer_id)
+    return suggestions.apply_suggestion(
+        session,
+        identity,
+        customer_id=customer_id,
+        suggestion_id=suggestion_id,
+        expected_digest=body.expectedDigest,
+        port=_field_suggestion_port(request),
+    )
+
+
+@router.post(
+    "/suggestions/{suggestion_id}/discard",
+    response_model=contracts.CopilotSuggestionOut,
+    responses=RESPONSES,
+)
+def discard_suggestion(
+    customer_id: uuid.UUID,
+    suggestion_id: uuid.UUID,
+    body: contracts.CopilotSuggestionDecisionIn,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> contracts.CopilotSuggestionOut:
+    _ensure_customer_access(request, identity, customer_id)
+    return suggestions.discard_suggestion(
+        session,
+        identity,
+        customer_id=customer_id,
+        suggestion_id=suggestion_id,
+        expected_digest=body.expectedDigest,
+    )
 
 
 @router.get(

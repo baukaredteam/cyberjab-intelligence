@@ -82,6 +82,7 @@ MAX_MESSAGE_ROWS = 500
 _TECHNIQUE_RE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")
 _BAD_TECHNIQUE_RE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")
 _MAX_NOTE = 2000
+MAX_QUERY_CONTENT = 4000
 _ASSISTANT_SCREEN_FALLBACK = "Ответ скрыт: содержит секрет или недопустимый контент."
 
 
@@ -223,10 +224,22 @@ _SUGGESTION_SCREEN_SKIP_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _screen_query_text(text: str) -> str:
+    if len(text) > MAX_QUERY_CONTENT:
+        raise CopilotMessageTooLong()
+    if redaction.contains_secret(text):
+        raise CopilotSecretRejected()
+    masked = redaction.redact_text(text)
+    redaction.assert_safe_content(masked)
+    return masked
+
+
 def _screen_suggestion_value(value: Any, key: str | None = None) -> Any:
     if key is not None and key in _SUGGESTION_SCREEN_SKIP_KEYS:
         return value
     if isinstance(value, str):
+        if key == "query":
+            return _screen_query_text(value)
         return redaction.screen_content(value, kind="suggestion")
     if isinstance(value, Mapping):
         return {
@@ -930,6 +943,13 @@ def _suggestion_out(
             ),
         ),
     )
+
+
+def suggestion_out(
+    row: Mapping[str, Any], identity: Identity, *, is_owner: bool
+) -> c.CopilotSuggestionOut:
+    """Public wrapper used by the H-05 Apply/Discard service."""
+    return _suggestion_out(row, identity, is_owner=is_owner)
 
 
 def _message_out(
@@ -2000,7 +2020,7 @@ def _tool_simplify_aql(
             error_code="inventory_schema_empty",
         )
     try:
-        query = redaction.screen_content(draft.query.strip(), kind="suggestion")
+        query = _screen_query_text(draft.query.strip())
     except (CopilotSecretRejected, CopilotUnsafeContent, CopilotMessageTooLong):
         return _ToolOutcome(
             text=(
@@ -2204,8 +2224,8 @@ def _tool_surface_run_artifact(
                 plan_body = c.CopilotHuntPlanBody(
                     schemaVersion=1,
                     runId=run_id,
-                    parentArtifactId=hypothesis_ref.artifactId,
-                    parentArtifactDigest=hypothesis_ref.digest,
+                    parentArtifactId=artifact_id,
+                    parentArtifactDigest=artifact_digest,
                     plan=c.CopilotHuntPlanPayload(
                         feasibility=plan.feasibility,
                         window=c.CopilotHuntPlanWindow(
@@ -3247,6 +3267,7 @@ def list_agents(
 
 
 __all__ = [
+    "MAX_QUERY_CONTENT",
     "PostMessageOut",
     "create_session",
     "explain_relevance",
@@ -3256,4 +3277,5 @@ __all__ = [
     "list_sessions",
     "patch_session",
     "post_message",
+    "suggestion_out",
 ]
