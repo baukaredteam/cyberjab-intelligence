@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any, cast
 
@@ -15,6 +16,7 @@ from app.modules.analysis.models import Hypothesis
 from app.modules.audit.service import record
 from app.modules.customers.importing import canonical_digest
 from app.modules.products.models import Product, ProductRevision
+from app.modules.relevance.models import MatchRevision
 
 EXPORT_FORMATS = ("md", "json")
 SOURCE_ENTITIES = ("report", "profile", "match", "hypothesis")
@@ -24,6 +26,175 @@ _FEED_COLUMNS = (
     "id, customer_id, product_id, revision_id, content_digest, format, "
     "actor_id, created_at, payload"
 )
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_INTEL_REF_KEYS = {"entity", "revision_id", "digest"}
+_HUNT_REF_KEYS = {"artifactId", "digest"}
+_H3_ACCEPT_SQL = """
+SELECT 1
+FROM harness.authorized_gate_results(
+  :run_id, ARRAY[:customer_id]::uuid[]
+) g
+JOIN harness.authorized_artifacts(
+  :run_id, ARRAY[:customer_id]::uuid[]
+) a
+  ON a.id = g.artifact_id
+ AND a.run_id = g.run_id
+ AND a.customer_id = g.customer_id
+WHERE g.run_id = :run_id
+  AND g.customer_id = :customer_id
+  AND g.gate = 'H3'
+  AND g.outcome = 'ACCEPT'
+  AND a.artifact_type = 'HUNT_REPORT_DRAFT'
+  AND a.status = 'ACCEPTED'
+  AND g.details ->> 'expectedArtifactDigest' = a.digest
+  AND g.details ->> 'productId' = :product_id
+  AND g.details ->> 'productRevisionId' = :revision_id
+LIMIT 1
+"""
+
+
+def _provenance_mismatch(detail: str) -> ConflictError:
+    return ConflictError(detail, message="PROVENANCE_MISMATCH")
+
+
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _require_intel_shape(product: Product) -> None:
+    if (
+        product.hypothesis_id is not None
+        or product.harness_run_id is not None
+        or product.match_revision_id is None
+    ):
+        raise _provenance_mismatch("Intel notification provenance shape is invalid")
+
+
+def _require_hunt_shape(product: Product) -> None:
+    if (
+        product.hypothesis_id is not None
+        or product.harness_run_id is None
+        or product.match_revision_id is not None
+    ):
+        raise _provenance_mismatch("Hunt report provenance shape is invalid")
+
+
+def _intel_source_refs(raw: object) -> tuple[dict[str, str], dict[str, str]]:
+    """Exactly one report ref and one match ref, with strict keys and values."""
+    if not isinstance(raw, list) or len(raw) != 2:
+        raise _provenance_mismatch("Intel notification provenance is incomplete")
+    by_entity: dict[str, dict[str, str]] = {}
+    for ref in raw:
+        if not isinstance(ref, dict) or set(ref) != _INTEL_REF_KEYS:
+            raise _provenance_mismatch("Intel notification provenance is incomplete")
+        entity = ref["entity"]
+        revision_id = ref["revision_id"]
+        digest = ref["digest"]
+        if (
+            not isinstance(entity, str)
+            or entity not in ("report", "match")
+            or entity in by_entity
+            or not isinstance(revision_id, str)
+            or _parse_uuid(revision_id) is None
+            or not isinstance(digest, str)
+            or _DIGEST.fullmatch(digest) is None
+        ):
+            raise _provenance_mismatch("Intel notification provenance is invalid")
+        by_entity[entity] = {
+            "entity": entity,
+            "revision_id": revision_id,
+            "digest": digest,
+        }
+    if set(by_entity) != {"report", "match"}:
+        raise _provenance_mismatch("Intel notification provenance is incomplete")
+    return by_entity["report"], by_entity["match"]
+
+
+def _hunt_source_refs(raw: object) -> list[dict[str, str]]:
+    """Non-empty artifact refs with exact keys, unique ids and valid digests."""
+    if not isinstance(raw, list) or not raw:
+        raise _provenance_mismatch("Hunt report provenance is incomplete")
+    seen: set[uuid.UUID] = set()
+    refs: list[dict[str, str]] = []
+    for ref in raw:
+        if not isinstance(ref, dict) or set(ref) != _HUNT_REF_KEYS:
+            raise _provenance_mismatch("Hunt report provenance is incomplete")
+        artifact_id = ref["artifactId"]
+        digest = ref["digest"]
+        parsed = _parse_uuid(artifact_id)
+        if (
+            parsed is None
+            or not isinstance(artifact_id, str)
+            or parsed in seen
+            or not isinstance(digest, str)
+            or _DIGEST.fullmatch(digest) is None
+        ):
+            raise _provenance_mismatch("Hunt report provenance is invalid")
+        seen.add(parsed)
+        refs.append({"artifactId": artifact_id, "digest": digest})
+    return refs
+
+
+def _verify_intel_provenance(
+    session: Session,
+    product: Product,
+    report_ref: dict[str, str],
+    match_ref: dict[str, str],
+) -> None:
+    report_revision_id = _parse_uuid(report_ref["revision_id"])
+    match_revision_id = _parse_uuid(match_ref["revision_id"])
+    if (
+        report_revision_id is None
+        or match_revision_id is None
+        or product.match_revision_id != match_revision_id
+    ):
+        raise _provenance_mismatch("Intel notification match revision does not match")
+
+    match_revision = session.get(MatchRevision, product.match_revision_id)
+    if (
+        match_revision is None
+        or match_revision.customer_id != product.customer_id
+        or match_revision.report_revision_id != report_revision_id
+    ):
+        raise _provenance_mismatch("Intel notification match revision is invalid")
+
+    meta = session.execute(
+        text(
+            "SELECT id AS report_revision_id, content_digest "
+            "FROM intelligence.report_revision_meta(:revision_id)"
+        ),
+        {"revision_id": str(report_revision_id)},
+    ).mappings().one_or_none()
+    if (
+        meta is None
+        or meta["report_revision_id"] != report_revision_id
+        or meta["content_digest"] != report_ref["digest"]
+        or match_revision.content_digest != match_ref["digest"]
+    ):
+        raise _provenance_mismatch("Intel notification provenance does not match")
+
+
+def _require_h3_accept(
+    session: Session, product: Product, revision: ProductRevision
+) -> None:
+    if product.harness_run_id is None:
+        raise _provenance_mismatch("Hunt report has no harness run")
+    accepted = session.execute(
+        text(_H3_ACCEPT_SQL),
+        {
+            "run_id": product.harness_run_id,
+            "customer_id": product.customer_id,
+            "product_id": str(product.id),
+            "revision_id": str(revision.id),
+        },
+    ).first()
+    if accepted is None:
+        raise _provenance_mismatch("Hunt report has no accepted H3 gate")
 
 
 def _load_product(
@@ -98,18 +269,31 @@ def create_export(
         raise ConflictError("The requested revision is not head", message="STALE_REVISION")
     if expected_revision_id != revision_id:
         raise ConflictError("Expected revision does not match head", message="STALE_REVISION")
-    if product.product_type != "ANALYSIS_BRIEF" or product.hypothesis_id is None:
-        raise ConflictError("The head revision is not human-approved", message="NOT_APPROVED")
-
-    hypothesis = session.get(Hypothesis, product.hypothesis_id)
-    refs = _exact_source_refs(revision)
-    approved_revision_id = _approval_revision_id(refs)
-    if (
-        hypothesis is None
-        or hypothesis.status != "APPROVED"
-        or hypothesis.current_revision_id != approved_revision_id
-    ):
-        raise ConflictError("The head revision is not human-approved", message="NOT_APPROVED")
+    if product.product_type == "INTEL_NOTIFICATION":
+        _require_intel_shape(product)
+        report_ref, match_ref = _intel_source_refs(revision.source_refs)
+        _verify_intel_provenance(session, product, report_ref, match_ref)
+        refs = [report_ref, match_ref]
+    elif product.product_type == "HUNT_REPORT":
+        _require_hunt_shape(product)
+        refs = _hunt_source_refs(revision.source_refs)
+        _require_h3_accept(session, product, revision)
+    else:
+        if product.product_type != "ANALYSIS_BRIEF" or product.hypothesis_id is None:
+            raise ConflictError(
+                "The head revision is not human-approved", message="NOT_APPROVED"
+            )
+        hypothesis = session.get(Hypothesis, product.hypothesis_id)
+        refs = _exact_source_refs(revision)
+        approved_revision_id = _approval_revision_id(refs)
+        if (
+            hypothesis is None
+            or hypothesis.status != "APPROVED"
+            or hypothesis.current_revision_id != approved_revision_id
+        ):
+            raise ConflictError(
+                "The head revision is not human-approved", message="NOT_APPROVED"
+            )
 
     # The exporter is a second human: the draft author cannot release it.
     if revision.created_by == identity.user_id:
@@ -244,7 +428,10 @@ def render_document(payload: dict[str, Any]) -> str:
         "",
     ]
     for ref in payload["source_refs"]:
-        lines.append(f"- {ref['entity']}: {ref['revision_id']} ({ref['digest']})")
+        if "entity" in ref:
+            lines.append(f"- {ref['entity']}: {ref['revision_id']} ({ref['digest']})")
+        else:
+            lines.append(f"- artifact: {ref['artifactId']} ({ref['digest']})")
     lines.append("")
     return "\n".join(lines)
 
