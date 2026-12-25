@@ -1037,7 +1037,6 @@ def _seed(engine: Engine) -> None:
         )
 
         ART = art
-        # RUN_H1 artifacts.
         art_h1_prop = ART("h1-proposal")
         _insert_artifact(
             connection,
@@ -1085,7 +1084,6 @@ def _seed(engine: Engine) -> None:
             aql_query=LONG_QUERY_2100,
         )
 
-        # RUN_PLAN artifacts.
         _insert_artifact(
             connection,
             ART("plan-prop"),
@@ -1099,7 +1097,6 @@ def _seed(engine: Engine) -> None:
         )
         _insert_artifact(connection, ART("plan-active"), RUN_PLAN, "S3", "HUNT_PLAN", plan_active)
 
-        # RUN_QUERY artifacts.
         _insert_artifact(
             connection,
             ART("query-prop"),
@@ -1126,7 +1123,6 @@ def _seed(engine: Engine) -> None:
             ),
         )
 
-        # RUN_H3 artifacts.
         plan_h3 = _plan_artifact_body(RUN_H3, proposal_id=ART("h3-prop"), proposal_digest="4" * 64)
         art_h3_plan = ART("h3-plan")
         plan_h3_digest = _insert_artifact(
@@ -1202,7 +1198,6 @@ def _seed(engine: Engine) -> None:
             content_digest="8" * 64,
         )
 
-        # RUN_H3SELF artifacts.
         plan_h3s = _plan_artifact_body(
             RUN_H3SELF, proposal_id=ART("h3s-prop"), proposal_digest="4" * 64
         )
@@ -1260,10 +1255,6 @@ def _seed(engine: Engine) -> None:
 
 def art(name: str) -> uuid.UUID:
     return uuid.uuid5(uuid.NAMESPACE_URL, f"m12-sug:{name}")
-
-
-def _session_context(customer_id: uuid.UUID = CUSTOMER_A) -> dict[str, Any]:
-    return {"kind": "CLIENT"}
 
 
 def _create_copilot_session(
@@ -1734,7 +1725,6 @@ def test_hunt_hypothesis_apply_links_h1_queue_atomically(seeded: tuple[Engine, T
         == 1
     )
 
-    # Wrong digest and a non-H1 target leave the suggestion PROPOSED.
     fresh = _insert_suggestion(
         engine,
         target_kind="HUNT_HYPOTHESIS",
@@ -1806,7 +1796,6 @@ def test_role_matrix_denials_audit_and_non_owner_404(seeded: tuple[Engine, TestC
             "admiralty": {"reliability": "B", "credibility": 2},
         },
     }
-    # Non-owner gets 404 and no APPLIED audit.
     owned_by_analyst = _insert_suggestion(
         engine,
         target_kind="HUNT_HYPOTHESIS",
@@ -1820,7 +1809,6 @@ def test_role_matrix_denials_audit_and_non_owner_404(seeded: tuple[Engine, TestC
     assert foreign.json()["code"] == "COPILOT_SUGGESTION_NOT_FOUND"
     assert _suggestion_row(engine, owned_by_analyst["id"])["status"] == "PROPOSED"
 
-    # Owner REVIEWER cannot Apply HUNT_*: 403 COPILOT_ROLE_DENIED + audit.
     reviewer_suggestion = _insert_suggestion(
         engine,
         target_kind="HUNT_HYPOTHESIS",
@@ -1843,7 +1831,6 @@ def test_role_matrix_denials_audit_and_non_owner_404(seeded: tuple[Engine, TestC
     assert denied_audits[0]["payload"]["targetKind"] == "HUNT_HYPOTHESIS"
     assert denied_audits[0]["payload"]["reason"] == "role_denied"
 
-    # Foreign customer: 404 + CUSTOMER_ACCESS_DENIED on the denial connection.
     foreign_client = _apply(
         client,
         owned_by_analyst["id"],
@@ -1871,7 +1858,6 @@ def test_role_matrix_denials_audit_and_non_owner_404(seeded: tuple[Engine, TestC
     assert len(cross_rows) == 1
     assert cross_audits == []
 
-    # ANALYST cannot Apply FIELD_MAPPING / REPORT_DRAFT; STEWARD cannot Apply REPORT_DRAFT.
     field_ref = {
         "uploadId": str(UPLOAD_HUNT),
         "logSourceType": "Linux Auth Logs",
@@ -1970,7 +1956,6 @@ def test_role_matrix_denials_audit_and_non_owner_404(seeded: tuple[Engine, TestC
     assert denied_steward.status_code == 403, denied_steward.text
     assert denied_steward.json()["code"] == "COPILOT_ROLE_DENIED"
 
-    # Roleless owner cannot Discard either.
     roleless_session = _create_copilot_session(engine, owner=ROLELESS_A)
     roleless = _insert_suggestion(
         engine,
@@ -2020,7 +2005,6 @@ def test_discard_changes_only_the_suggestion(seeded: tuple[Engine, TestClient]) 
         owner=REVIEWER_A,
         typed={"target_run_id": RUN_H1, "target_hypothesis_id": HYP_A},
     )
-    # Owner REVIEWER can Discard even though Apply is forbidden for HUNT_*.
     denied = _apply(client, suggestion["id"], suggestion["digest"], user=REVIEWER_A)
     assert denied.status_code == 403, denied.text
     assert _suggestion_row(engine, suggestion["id"])["status"] == "PROPOSED"
@@ -2326,7 +2310,6 @@ def test_query_draft_apply_rechecks_aql_pass_only_and_never_executes(
     assert len(_gate_rows(engine, RUN_QUERY)) == gates_before_bad
     assert _audit_rows(engine, action="COPILOT_SUGGESTION_APPLIED", object_id=bad["id"]) == []
 
-    # Stale inventory digest is a target conflict.
     stale_ref, stale_body = _query_suggestion_payload(
         run_id=RUN_QUERY,
         source_artifact_id=query_id,
@@ -2386,7 +2369,6 @@ def test_field_mapping_apply_uses_onboarding_proposal_and_keeps_self_review_gate
             },
         )
 
-    # Failing port: 503 and no onboarding suggestion row is kept.
     failing = field_suggestion(STEWARD_A, UPLOAD_HUNT_FAIL)
 
     class _FailingPort:
@@ -2684,7 +2666,6 @@ def test_report_and_memory_apply_only_link_h3_queue(seeded: tuple[Engine, TestCl
             == 1
         )
 
-    # Run not at H3 -> 409 COPILOT_APPLY_TARGET_NOT_READY, PROPOSED stays.
     h1_plan_id = art("h1-plan")
     h1_plan_digest = _scalar(
         engine, "SELECT digest FROM harness.artifacts WHERE id = :id", {"id": h1_plan_id}
@@ -2710,7 +2691,6 @@ def test_report_and_memory_apply_only_link_h3_queue(seeded: tuple[Engine, TestCl
     assert "run_not_waiting_h3" in not_ready_response.json()["message"]
     assert _suggestion_row(engine, not_ready["id"])["status"] == "PROPOSED"
 
-    # Stale artifact digest -> 409 COPILOT_APPLY_TARGET_CONFLICT, PROPOSED stays.
     stale = _insert_suggestion(
         engine,
         target_kind="REPORT_DRAFT",
@@ -2792,7 +2772,6 @@ def test_note_apply_writes_human_audit_and_validates_target(
     assert replay.status_code == 409, replay.text
     assert replay.json()["code"] == "COPILOT_SUGGESTION_CONFLICT"
 
-    # Missing target object -> 404 COPILOT_CONTEXT_NOT_FOUND and no note audit.
     missing_session = _create_copilot_session(engine, owner=ANALYST_A)
     missing_ref = {"targetKind": "HARNESS_RUN", "targetId": str(uuid.uuid4())}
     missing_body = {
@@ -2846,7 +2825,6 @@ def test_note_apply_writes_human_audit_and_validates_target(
     assert allowed.json()["status"] == "APPLIED"
     assert allowed.json()["resultRef"]["kind"] == "AUDIT_NOTE"
 
-    # NOTE on an existing REPORT target (digest pin matches).
     report_ref = {
         "targetKind": "REPORT",
         "targetId": str(REPORT_A),
@@ -2879,7 +2857,7 @@ def test_self_review_on_existing_h1_and_h3_routes_is_403_and_audited(
     seeded: tuple[Engine, TestClient],
 ) -> None:
     engine, client = seeded
-    # --- H1: owner with ANALYST+REVIEWER applies HUNT_HYPOTHESIS, then reviews own run.
+    # H1: owner with ANALYST+REVIEWER applies HUNT_HYPOTHESIS, then reviews own run.
     h1_target = {
         "reportId": str(REPORT_A),
         "reportRevisionId": str(REVISION_A),
@@ -2954,7 +2932,7 @@ def test_self_review_on_existing_h1_and_h3_routes_is_403_and_audited(
         == "PROPOSED"
     )
 
-    # --- H3: owner with REVIEWER applies REPORT_DRAFT, then reviews own run.
+    # H3: owner with REVIEWER applies REPORT_DRAFT, then reviews own run.
     report_id = art("h3s-report")
     report_digest = _scalar(
         engine, "SELECT digest FROM harness.artifacts WHERE id = :id", {"id": report_id}
@@ -3138,7 +3116,6 @@ def test_long_valid_aql_2143_and_2100_chars_produce_suggestions(
     assert query_text == LONG_QUERY_2143
     assert len(query_text) >= 2143
     assert query_cards[0]["body"]["draft"]["staticCheck"] == "PASS"
-    # The created suggestion can be applied through H-05 to a new S4 revision.
     applied = _apply(client, uuid.UUID(query_cards[0]["id"]), query_cards[0]["contentDigest"])
     assert applied.status_code == 200, applied.text
     assert applied.json()["resultRef"]["kind"] == "HARNESS_ARTIFACT"

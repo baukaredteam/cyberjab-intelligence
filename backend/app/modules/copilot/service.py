@@ -225,7 +225,6 @@ _SUGGESTION_SCREEN_SKIP_KEYS: frozenset[str] = frozenset(
 
 
 def _screen_query_text(text: str) -> str:
-    """Screen AQL text with the contract limit of 4000 characters."""
     if len(text) > MAX_QUERY_CONTENT:
         raise CopilotMessageTooLong()
     if redaction.contains_secret(text):
