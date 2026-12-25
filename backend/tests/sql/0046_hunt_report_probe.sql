@@ -31,7 +31,7 @@ BEGIN
     RAISE EXCEPTION '0046 product_type default is missing';
   END IF;
   IF (SELECT count(*) FROM pg_constraint
-      WHERE conname IN ('ck_products_type_hunt', 'ck_products_product_type',
+      WHERE conname IN ('ck_products_type_shape', 'ck_products_product_type',
                         'fk_products_harness_run')
         AND convalidated) <> 3 THEN
     RAISE EXCEPTION '0046 constraints are missing or not validated';

@@ -49,7 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0047"
+HEAD_REVISION = "0048"
 
 CANARY_IP = "10.20.30.40"
 CANARY_IP_2 = "10.20.30.41"

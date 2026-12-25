@@ -77,7 +77,7 @@ BEGIN
           WHERE id = '00000000-0000-4000-8000-000000093a20') = 1
      AND (SELECT count(*) FROM agents.agent_runs
           WHERE id = '00000000-0000-4000-8000-000000093a30') = 1
-     AND (SELECT version_num FROM public.alembic_version) IN ('0043', '0044', '0045', '0046', '0047') THEN
+     AND (SELECT version_num FROM public.alembic_version) IN ('0043', '0044', '0045', '0046', '0047', '0048') THEN
     RAISE NOTICE '0043 seed: rows and head are in place';
   ELSE
     RAISE EXCEPTION '0043 seed: fixtures or the 0043 schema are missing';

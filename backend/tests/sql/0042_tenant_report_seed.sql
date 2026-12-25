@@ -111,7 +111,7 @@ SELECT (
        WHERE report_id = '00000000-0000-4000-8000-000000042103') = 0
   -- 0043, 0044, 0045, 0046 and 0047 are additive to the 0042 projection, so the fixtures stay
   -- valid on either head; extend this list when the next migration lands.
-  AND (SELECT version_num FROM public.alembic_version) IN ('0042', '0043', '0044', '0045', '0046', '0047')
+  AND (SELECT version_num FROM public.alembic_version) IN ('0042', '0043', '0044', '0045', '0046', '0047', '0048')
 ) AS ok \gset
 \if :ok
   \echo '0042 seed: rows, functions and head are in place'

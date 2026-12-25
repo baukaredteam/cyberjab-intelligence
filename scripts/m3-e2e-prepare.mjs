@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0047), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0048), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0047).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0047";
+// tracks the current branch head (0048).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0048";
 
 const env = {
   ...process.env,
@@ -41,7 +41,8 @@ const env = {
 // control tables and the widened roles; 0044 refuses to drop the M10 hunt
 // hypothesis tables; 0045 refuses to drop the M11 harness objects; 0046
 // refuses to drop HUNT_REPORT products; 0047 refuses to drop the M12 copilot
-// objects. This is a disposable database and its
+// objects; 0048 refuses to drop INTEL_NOTIFICATION products or feedback triage
+// rows. This is a disposable database and its
 // data is truncated first, so all owner waivers are explicit here and nowhere else.
 const migrationEnv = {
   ...env,
@@ -68,6 +69,7 @@ const migrationEnv = {
     "-c app.allow_m11_drop=true",
     "-c app.allow_m11_report_drop=true",
     "-c app.allow_m12_drop=true",
+    "-c app.allow_m13_notification_drop=true",
   ]
     .filter(Boolean)
     .join(" "),
