@@ -22,31 +22,44 @@ from app.modules.hunting.review_service import contains_secret_material
 
 MAX_CONTENT = {"user": 4000, "assistant": 8000, "suggestion": 2000}
 
-_JOIN = r"(?:\s|[_-])+"
+_JOIN = r"(?:\s|[_-])*"
 _SECRET_KEY = (
     r"secret" + _JOIN + r"key|private" + _JOIN + r"key|access" + _JOIN + r"key|"
     r"api" + _JOIN + r"key|apikey|"
     r"auth" + _JOIN + r"token|access" + _JOIN + r"token|refresh" + _JOIN + r"token|"
+    r"id" + _JOIN + r"token|bearer" + _JOIN + r"token|"
     r"client" + _JOIN + r"secret|session" + _JOIN + r"(?:key|token)|"
     r"password|passwd|pwd|secret(?:а)?|token|authorization|bearer|cookie|credentials?|"
     r"парол(?:ь|я|ю)|токен(?:а)?|секрет(?:а)?|ключ(?:а)?(?:" + _JOIN + r"доступа)?"
 )
+_KEY_WRAPPED = (
+    r"(?:\"(?:" + _SECRET_KEY + r")\""
+    r"|'(?:" + _SECRET_KEY + r")'"
+    r"|“(?:" + _SECRET_KEY + r")”"
+    r"|«(?:" + _SECRET_KEY + r")»"
+    r"|„(?:" + _SECRET_KEY + r")“"
+    r"|\[(?:" + _SECRET_KEY + r")\])"
+)
 _SECRET_VALUE = (
     r"(?:\"[^\"]{1,10000}\"|'[^']{1,10000}'|«[^»]{1,10000}»|“[^”]{1,10000}”|"
-    r"[^\s,;}\]\"']{1,512})"
+    r"„[^“]{1,10000}“|[^\s,;}\]\"']{1,512})"
 )
+_NOT_LITERAL = r"(?!(?:null|none|true|false)(?![A-Za-z0-9_]))"
 _SECRET_KEY_QUOTED = re.compile(
     r"(?<![A-Za-zА-Яа-яЁё0-9])"
-    r"(?P<q>[\"'])(?:" + _SECRET_KEY + r")(?P=q)\s*[:=]\s*" + _SECRET_VALUE,
+    + _KEY_WRAPPED
+    + r"\s*[:=]\s*"
+    + _NOT_LITERAL
+    + _SECRET_VALUE,
     re.IGNORECASE,
 )
 _SECRET_KEY_BARE = re.compile(
     r"(?<![A-Za-zА-Яа-яЁё0-9])"
-    r"(?:" + _SECRET_KEY + r")\s*[:=]\s*" + _SECRET_VALUE,
+    r"(?:" + _SECRET_KEY + r")\s*[:=]\s*" + _NOT_LITERAL + _SECRET_VALUE,
     re.IGNORECASE,
 )
 _BEARER_CANDIDATE = re.compile(
-    r"\bbearer\b[ \t\u00a0]*(?:[:=][ \t\u00a0]*)?"
+    r"\bbearer\b\s*(?:[:=]\s*)?"
     r"(«[^»\r\n]{1,10000}»|“[^”\r\n]{1,10000}”|\"[^\"\r\n]{1,10000}\"|"
     r"'[^'\r\n]{1,10000}'|[^\s,;}\]\"']+)",
     re.IGNORECASE,
@@ -73,7 +86,11 @@ def _looks_like_bearer_token(value: str) -> bool:
         return True
     if len(value) >= 20:
         return True
-    return any(ch.isupper() for ch in value[1:]) and any(ch.islower() for ch in value)
+    return (
+        len(value) >= 12
+        and any(ch.isupper() for ch in value[1:])
+        and any(ch.islower() for ch in value)
+    )
 
 
 def _has_bearer_token(text: str) -> bool:
@@ -83,16 +100,24 @@ def _has_bearer_token(text: str) -> bool:
     )
 
 
+def _variants(text: str) -> tuple[str, ...]:
+    unescaped = text.replace('\\"', '"').replace("\\'", "'")
+    return (text,) if unescaped == text else (text, unescaped)
+
+
 def contains_secret(text: str) -> bool:
-    if contains_secret_material(text):
-        return True
-    # The onboarding redactor masks password/token key-value pairs; any change
-    # means the raw text carries a secret pair and must be refused.
-    if _mask_text(text) != text:
-        return True
-    if any(pattern.search(text) for pattern in _EXTRA_SECRET_PATTERNS):
-        return True
-    return _has_bearer_token(text)
+    for variant in _variants(text):
+        if contains_secret_material(variant):
+            return True
+        # The onboarding redactor masks password/token key-value pairs; any change
+        # means the raw text carries a secret pair and must be refused.
+        if _mask_text(variant) != variant:
+            return True
+        if any(pattern.search(variant) for pattern in _EXTRA_SECRET_PATTERNS):
+            return True
+        if _has_bearer_token(variant):
+            return True
+    return False
 
 
 def redact_text(

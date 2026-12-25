@@ -17,12 +17,13 @@ that cap what can reach a JSONB column:
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.customers.importing import canonical_digest
 from app.modules.hunting.contracts import TECHNIQUE_ID_PATTERN
@@ -73,7 +74,19 @@ AgentKey = Annotated[str, Field(min_length=2, max_length=64, pattern=r"^[a-z][a-
 ShortText = Annotated[str, Field(min_length=1, max_length=64)]
 LabelText = Annotated[str, Field(min_length=1, max_length=200)]
 StatementText = Annotated[str, Field(min_length=1, max_length=2000)]
-TitleText = Annotated[str, Field(min_length=1, max_length=MAX_TITLE)]
+
+
+def _nonblank_title(value: str) -> str:
+    if not value.strip():
+        raise ValueError("title must not be blank")
+    return value
+
+
+TitleText = Annotated[
+    str,
+    Field(min_length=1, max_length=MAX_TITLE),
+    AfterValidator(_nonblank_title),
+]
 TechniqueIdText = Annotated[str, Field(pattern=TECHNIQUE_ID_PATTERN)]
 
 
@@ -107,7 +120,10 @@ def _bounded_result_ref(value: Any) -> Any:
         elif isinstance(node, str):
             if len(node) > MAX_RESULT_REF_STRING:
                 raise ValueError("resultRef string is too long")
-        elif node is not None and not isinstance(node, (bool, int, float)):
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError("resultRef numbers must be finite")
+        elif node is not None and not isinstance(node, (bool, int)):
             raise ValueError("resultRef must be plain JSON")
         if counter[0] > MAX_RESULT_REF_NODES:
             raise ValueError("resultRef is too large")
@@ -164,7 +180,10 @@ class CopilotContextRef(_FrozenModel):
         if self.kind == "CLIENT":
             if any(value is not None for value in ids.values()):
                 raise ValueError("CLIENT context must not carry object ids")
-        elif self.kind == "REPORT":
+            if self.digest is not None:
+                raise ValueError("CLIENT context must not carry a digest")
+            return self
+        if self.kind == "REPORT":
             if not (self.reportId and self.reportRevisionId and self.reportDigest):
                 raise ValueError(
                     "REPORT context requires reportId, reportRevisionId and reportDigest"
@@ -190,12 +209,9 @@ class CopilotContextRef(_FrozenModel):
             if any(ids[key] is not None for key in ids if key != "onboardingThreadId"):
                 raise ValueError("FIELD_ONBOARDING context carries only onboardingThreadId")
         expected = self.expected_digest()
-        if self.kind == "CLIENT":
-            if self.digest is not None and self.digest != expected:
-                raise ValueError("digest does not match the context ref")
-        elif self.digest is None:
+        if self.digest is None:
             raise ValueError("digest is required for a non-CLIENT context ref")
-        elif self.digest != expected:
+        if self.digest != expected:
             raise ValueError("digest does not match the context ref")
         return self
 
@@ -227,6 +243,8 @@ def build_context_ref(
             payload[key] = str(value)
         else:
             payload[key] = str(uuid.UUID(str(value)))
+    if kind == "CLIENT":
+        return CopilotContextRef.model_validate(payload)
     digest = canonical_digest(payload)
     return CopilotContextRef.model_validate({**payload, "digest": digest})
 
@@ -333,6 +351,12 @@ class CopilotMessageOut(_OutModel):
         default_factory=list, max_length=MAX_SUGGESTIONS_PER_MESSAGE
     )
     createdAt: datetime
+
+    @model_validator(mode="after")
+    def _user_content_limit(self) -> Self:
+        if self.role == "user" and len(self.content) > MAX_USER_CONTENT:
+            raise ValueError("user content exceeds the limit")
+        return self
 
 
 class CopilotTurnOut(_OutModel):

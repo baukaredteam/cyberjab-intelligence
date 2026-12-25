@@ -120,11 +120,10 @@ class CopilotMessageBudget(BaseModel):
     elapsedMs: int = Field(default=0, ge=0, le=600_000)
 
     def spent(self, duration_ms: int) -> CopilotMessageBudget:
+        used_calls = min(self.usedToolCalls + 1, 10_000)
+        elapsed_ms = min(self.elapsedMs + max(0, duration_ms), 600_000)
         return self.model_copy(
-            update={
-                "usedToolCalls": self.usedToolCalls + 1,
-                "elapsedMs": self.elapsedMs + max(0, duration_ms),
-            }
+            update={"usedToolCalls": used_calls, "elapsedMs": elapsed_ms}
         )
 
 

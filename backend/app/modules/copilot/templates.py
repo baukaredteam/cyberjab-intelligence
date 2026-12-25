@@ -5,6 +5,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from app.modules.copilot.contracts import MAX_ASSISTANT_CONTENT
+
+_TRUNCATION_SUFFIX = "\n… (ответ усечён)"
+
+
+def _fit_limit(text: str) -> str:
+    if len(text) <= MAX_ASSISTANT_CONTENT:
+        return text
+    keep = MAX_ASSISTANT_CONTENT - len(_TRUNCATION_SUFFIX)
+    return text[:keep] + _TRUNCATION_SUFFIX
+
+
 INTENT_TEMPLATES: dict[str, str] = {
     "EXPLAIN_RELEVANCE": (
         "Relevance = **{outcome}** (правило {rule_version}).\n"
@@ -55,11 +67,11 @@ def template_for(intent: str) -> str:
 
 
 def unknown_response() -> str:
-    return UNKNOWN_TEMPLATE
+    return _fit_limit(UNKNOWN_TEMPLATE)
 
 
 def needs_context_response(hint: str) -> str:
-    return f"Не хватает контекста: {hint.rstrip('.')}."
+    return _fit_limit(f"Не хватает контекста: {hint.rstrip('.')}.")
 
 
 def explain_relevance_response(
@@ -98,7 +110,7 @@ def explain_relevance_response(
         parts.append(f"UNKNOWN-факторы: {listed}.")
     parts.append("Факторы:\n" + "\n".join(lines))
     parts.append(f"Источник: {source}.")
-    return "\n".join(parts)
+    return _fit_limit("\n".join(parts))
 
 
 def recommend_fields_response(
@@ -108,7 +120,7 @@ def recommend_fields_response(
     fields: Sequence[Mapping[str, object]],
 ) -> str:
     if not fields:
-        return f"В approved-инвентаре клиента нет полей под {technique_id}."
+        return _fit_limit(f"В approved-инвентаре клиента нет полей под {technique_id}.")
     rows: list[str] = []
     for field in fields:
         name = field.get("name", "—")
@@ -117,7 +129,7 @@ def recommend_fields_response(
         status = field.get("status", "—")
         pii = "да" if field.get("pii") else "нет"
         rows.append(f"- {name} · {field_type} · {source} · {status} · PII: {pii}")
-    return (
+    return _fit_limit(
         f"Поля под {technique_id} из approved-инвентаря {inventory_revision_id}:\n"
         + "\n".join(rows)
     )
@@ -130,13 +142,13 @@ def simplify_aql_response(
     errors: Sequence[str] = (),
 ) -> str:
     if static_check == "PASS":
-        return (
+        return _fit_limit(
             f"Черновик AQL упрощён и прошёл static-check (PASS) против inventory rev "
             f"{inventory_revision_id}; карточка ниже — Apply создаст новую PROPOSED-ревизию "
             "в run, исполнения нет."
         )
     details = "; ".join(errors) if errors else "ошибки не детализированы"
-    return (
+    return _fit_limit(
         f"AQL не прошёл static-check (FAIL) против inventory rev {inventory_revision_id}: "
         f"{details}. Черновик-предложение не создано, исполнения нет."
     )
@@ -150,18 +162,20 @@ def generate_hypothesis_response(
     idempotency_key: str,
     hypothesis_label: str = "H-1",
 ) -> str:
-    return INTENT_TEMPLATES["GENERATE_HYPOTHESIS"].format(
-        run_id=run_id,
-        status=status,
-        stage=stage,
-        idempotency_key=idempotency_key,
-        hypothesis_label=hypothesis_label,
+    return _fit_limit(
+        INTENT_TEMPLATES["GENERATE_HYPOTHESIS"].format(
+            run_id=run_id,
+            status=status,
+            stage=stage,
+            idempotency_key=idempotency_key,
+            hypothesis_label=hypothesis_label,
+        )
     )
 
 
 def object_status_response(kind: str, lines: Sequence[str]) -> str:
     body = "\n".join(f"- {line}" for line in lines) if lines else "- нет данных"
-    return INTENT_TEMPLATES["OBJECT_STATUS"].format(kind=kind, lines=body)
+    return _fit_limit(INTENT_TEMPLATES["OBJECT_STATUS"].format(kind=kind, lines=body))
 
 
 def draft_field_mapping_response(
@@ -171,28 +185,36 @@ def draft_field_mapping_response(
     field_count: int,
     pii_count: int,
 ) -> str:
-    return INTENT_TEMPLATES["DRAFT_FIELD_MAPPING"].format(
-        upload_id=upload_id,
-        log_source_type=log_source_type,
-        field_count=field_count,
-        pii_count=pii_count,
+    return _fit_limit(
+        INTENT_TEMPLATES["DRAFT_FIELD_MAPPING"].format(
+            upload_id=upload_id,
+            log_source_type=log_source_type,
+            field_count=field_count,
+            pii_count=pii_count,
+        )
     )
 
 
 def draft_note_response(*, target_kind: str, target_id: object) -> str:
-    return INTENT_TEMPLATES["DRAFT_NOTE"].format(
-        target_kind=target_kind, target_id=target_id
+    return _fit_limit(
+        INTENT_TEMPLATES["DRAFT_NOTE"].format(
+            target_kind=target_kind, target_id=target_id
+        )
     )
 
 
 def tool_denied_response(*, tool: str, verdict: str, reason: str) -> str:
     if verdict == "STOP":
-        return f"Остановлено (STOP): инструмент `{tool}` не выполнен — {reason}."
-    return f"Инструмент `{tool}` недоступен (DENY): {reason}. Действие не выполнено."
+        return _fit_limit(
+            f"Остановлено (STOP): инструмент `{tool}` не выполнен — {reason}."
+        )
+    return _fit_limit(
+        f"Инструмент `{tool}` недоступен (DENY): {reason}. Действие не выполнено."
+    )
 
 
 def with_agent_attribution(text: str, *, display_name: str, role: str) -> str:
-    return f"{text}\n\n— {display_name} · {role}"
+    return _fit_limit(f"{text}\n\n— {display_name} · {role}")
 
 
 __all__ = [

@@ -178,7 +178,11 @@ def test_context_ref_default_client_and_frozen() -> None:
     assert ref.kind == "CLIENT"
     assert ref.digest is None
     built = build_context_ref(kind="CLIENT")
-    assert built.digest == built.expected_digest()
+    assert built.digest is None
+    with pytest.raises(PydanticValidationError):
+        CopilotContextRef.model_validate(
+            {"kind": "CLIENT", "digest": ref.expected_digest()}
+        )
     with pytest.raises(PydanticValidationError):
         ref.kind = "REPORT"
 
@@ -244,6 +248,12 @@ def test_input_models_are_frozen_and_forbid_extra() -> None:
         contracts.CopilotSessionCreateIn.model_validate({"title": "x" * 121})
     with pytest.raises(PydanticValidationError):
         contracts.CopilotSessionCreateIn.model_validate({"title": ""})
+    with pytest.raises(PydanticValidationError):
+        contracts.CopilotSessionCreateIn(title="   ")
+    with pytest.raises(PydanticValidationError):
+        contracts.CopilotSessionPatchIn(title=" ")
+    with pytest.raises(PydanticValidationError):
+        contracts.CopilotSessionPatchIn(title="\t\n")
 
     msg = CopilotMessageIn(content="привет")
     assert msg.agentKey == "copilot"
@@ -594,6 +604,11 @@ def test_output_models_validate_bounds_and_closed_schemas() -> None:
         CopilotSuggestionOut.model_validate({**good, "body": {**raw_body, "extra": 1}})
     with pytest.raises(PydanticValidationError):
         CopilotSuggestionOut.model_validate({**good, "resultRef": {"blob": "x" * 5000}})
+    for non_finite in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(PydanticValidationError):
+            CopilotSuggestionOut.model_validate(
+                {**good, "resultRef": {"x": non_finite}}
+            )
     with pytest.raises(PydanticValidationError):
         CopilotSuggestionOut.model_validate({**good, "contentDigest": "bad"})
     with pytest.raises(PydanticValidationError):
@@ -645,6 +660,31 @@ def test_output_models_validate_bounds_and_closed_schemas() -> None:
             toolCalls=[],
             createdAt=NOW.isoformat(),
         )
+    with pytest.raises(PydanticValidationError):
+        CopilotMessageOut(
+            id=str(uuid.uuid4()),
+            sessionId=str(SESSION),
+            seq=1,
+            role="user",
+            authorKind="human",
+            content="x" * 4001,
+            contextRef=_ctx("CLIENT").model_dump(mode="json"),
+            toolCalls=[],
+            createdAt=NOW.isoformat(),
+        )
+    assistant_msg = CopilotMessageOut(
+        id=str(uuid.uuid4()),
+        sessionId=str(SESSION),
+        seq=1,
+        role="assistant",
+        authorKind="agent",
+        agentKey="copilot",
+        content="x" * 5000,
+        contextRef=_ctx("CLIENT").model_dump(mode="json"),
+        toolCalls=[],
+        createdAt=NOW.isoformat(),
+    )
+    assert len(assistant_msg.content) == 5000
     too_many_calls = [call.model_dump(mode="json") for _ in range(33)]
     with pytest.raises(PydanticValidationError):
         CopilotMessageOut(
@@ -943,6 +983,14 @@ def test_kill_switches_and_budget() -> None:
         CopilotMessageBudget(usedToolCalls=-1)
     with pytest.raises(PydanticValidationError):
         CopilotMessageBudget(elapsedMs=-1)
+    spent = CopilotMessageBudget().spent(5)
+    assert (spent.usedToolCalls, spent.elapsedMs) == (1, 5)
+    clamped = CopilotMessageBudget().spent(700_000)
+    assert clamped.usedToolCalls == 1 and clamped.elapsedMs == 600_000
+    maxed = CopilotMessageBudget(usedToolCalls=10_000, elapsedMs=600_000).spent(999)
+    assert maxed.usedToolCalls == 10_000 and maxed.elapsedMs == 600_000
+    negative = CopilotMessageBudget(usedToolCalls=10_000, elapsedMs=600_000).spent(-5)
+    assert negative.usedToolCalls == 10_000 and negative.elapsedMs == 600_000
 
 
 def test_authorize_reads_os_environ_when_env_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -972,18 +1020,30 @@ def test_available_actions_matrix() -> None:
     analyst = _identity("ANALYST")
     reviewer = _identity("REVIEWER")
     steward = _identity("CUSTOMER_STEWARD")
-    assert available_actions(analyst, "HUNT_HYPOTHESIS", "PROPOSED") == ["APPLY", "DISCARD"]
-    assert available_actions(reviewer, "HUNT_HYPOTHESIS", "PROPOSED") == ["DISCARD"]
-    assert available_actions(reviewer, "REPORT_DRAFT", "PROPOSED") == ["APPLY", "DISCARD"]
-    assert available_actions(analyst, "REPORT_DRAFT", "PROPOSED") == ["DISCARD"]
-    assert available_actions(steward, "FIELD_MAPPING", "PROPOSED") == ["APPLY", "DISCARD"]
-    assert available_actions(analyst, "FIELD_MAPPING", "PROPOSED") == ["DISCARD"]
-    assert available_actions(analyst, "NOTE", "PROPOSED") == ["APPLY", "DISCARD"]
+    assert available_actions(analyst, "HUNT_HYPOTHESIS", "PROPOSED", is_owner=True) == [
+        "APPLY",
+        "DISCARD",
+    ]
+    assert available_actions(reviewer, "HUNT_HYPOTHESIS", "PROPOSED", is_owner=True) == ["DISCARD"]
+    assert available_actions(reviewer, "REPORT_DRAFT", "PROPOSED", is_owner=True) == [
+        "APPLY",
+        "DISCARD",
+    ]
+    assert available_actions(analyst, "REPORT_DRAFT", "PROPOSED", is_owner=True) == ["DISCARD"]
+    assert available_actions(steward, "FIELD_MAPPING", "PROPOSED", is_owner=True) == [
+        "APPLY",
+        "DISCARD",
+    ]
+    assert available_actions(analyst, "FIELD_MAPPING", "PROPOSED", is_owner=True) == ["DISCARD"]
+    assert available_actions(analyst, "NOTE", "PROPOSED", is_owner=True) == ["APPLY", "DISCARD"]
     assert available_actions(analyst, "NOTE", "PROPOSED", is_owner=False) == []
-    assert available_actions(_identity("VIEWER"), "NOTE", "PROPOSED") == []
+    assert available_actions(_identity("VIEWER"), "NOTE", "PROPOSED", is_owner=True) == []
     for status in ("APPLIED", "DISCARDED", "SUPERSEDED"):
-        assert available_actions(analyst, "NOTE", status) == []
-    assert available_actions(("ANALYST",), "NOTE", "PROPOSED") == ["APPLY", "DISCARD"]
+        assert available_actions(analyst, "NOTE", status, is_owner=True) == []
+    assert available_actions(("ANALYST",), "NOTE", "PROPOSED", is_owner=True) == [
+        "APPLY",
+        "DISCARD",
+    ]
     assert policy.can_apply(analyst, "HUNT_HYPOTHESIS") is True
     assert policy.can_apply(reviewer, "HUNT_HYPOTHESIS") is False
 
@@ -1110,6 +1170,12 @@ def test_technique_extraction_and_validation() -> None:
     assert invalid.technique_id is None
     from_report = intents.classify("какие поля?", _ctx("REPORT"))
     assert (from_report.intent, from_report.technique_id) == ("RECOMMEND_FIELDS", None)
+    for suffix in (".", "?", ",", ")", ". "):
+        parsed = intents.classify(f"Какие поля под T1059.001{suffix}", _ctx("CLIENT"))
+        assert (parsed.intent, parsed.technique_id) == ("RECOMMEND_FIELDS", "T1059.001")
+    for suffix in ("2", ".2"):
+        bad = intents.classify(f"какие поля под T1059.001{suffix}", _ctx("CLIENT"))
+        assert bad.intent == "NEEDS_CONTEXT" and bad.technique_id is None
 
 
 def test_classify_is_deterministic_and_pure() -> None:
@@ -1202,9 +1268,55 @@ def test_screen_content_rejects_case_quoted_and_space_secret_forms(
         ('{"пароль": "' + "a" * 600 + '"}', "a" * 600),
         ('пароль = "abc\ndef"', "abc\ndef"),
         ('{"токен": "abc\ndef"}', "abc\ndef"),
+        ("Bearer\nabc123", "abc123"),
+        ("Bearer\r\n9f8e7d6c5b4a3210", "9f8e7d6c5b4a3210"),
     ],
 )
 def test_screen_content_rejects_bearer_tokens_and_p3_edges(
+    secret_text: str, canary: str
+) -> None:
+    for kind in ("user", "assistant", "suggestion"):
+        with pytest.raises(errors.CopilotSecretRejected) as caught:
+            redaction.screen_content(secret_text, kind=kind)
+        assert caught.value.status_code == 422
+        assert caught.value.code == "COPILOT_SECRET_REJECTED"
+        assert caught.value.detail is None
+        assert canary not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("secret_text", "canary"),
+    [
+        (
+            '{"accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc"}',
+            "eyJhbGciOiJIUzI1NiJ9",
+        ),
+        ('{"refreshToken": "9f8e7d6c5b4a3210deadbeefcafebabe"}', "deadbeefcafebabe"),
+        ('{"clientSecret": "s3cr3t-value-1234567890"}', "s3cr3t-value-1234567890"),
+        ('{"authToken": "abc123def456"}', "abc123def456"),
+        ('{"sessionToken": "abc123def456"}', "abc123def456"),
+        ('{"secretKey": "abc123def456"}', "abc123def456"),
+        ('{"idToken": "abc123def456"}', "abc123def456"),
+        ('{"bearerToken": "abc123def456"}', "abc123def456"),
+        ('{"apiKey": "abc123def456"}', "abc123def456"),
+        ('{"privateKey": "abc123def456"}', "abc123def456"),
+        ('{"access_token": "abc123def456"}', "abc123def456"),
+        ("accessToken=abc123def456", "abc123def456"),
+        ("refreshToken: abc123def456", "abc123def456"),
+        ("clientSecret: abc123def456", "abc123def456"),
+        ('{\\"password\\": \\"hunter2\\"}', "hunter2"),
+        ('\\"password\\":\\"hunter2\\"', "hunter2"),
+        ("“password”: “hunter2”", "hunter2"),
+        ("«password»: «hunter2»", "hunter2"),
+        ("„password“: „hunter2“", "hunter2"),
+        ("[password] = hunter2", "hunter2"),
+        ("[password]: hunter2", "hunter2"),
+        ("“пароль”: “секрет”", "секрет"),
+        ("«пароль»: «секрет»", "секрет"),
+        ("[пароль]: секрет", "секрет"),
+    ],
+)
+def test_screen_content_rejects_camelcase_and_wrapped_secret_pairs(
     secret_text: str, canary: str
 ) -> None:
     for kind in ("user", "assistant", "suggestion"):
@@ -1250,10 +1362,31 @@ def test_screen_content_rejects_bearer_tokens_and_p3_edges(
         "мой пароль забыт",
         "ключ доступа истёк",
         "это не секрет, а факт",
+        '{"accessToken": null}',
+        '{"refreshToken": null}',
+        "access token rotation",
+        "секрет фирмы",
+        "Bearer OAuth",
+        "Bearer OpenID",
+        "Bearer AuthToken",
+        "Bearer IDToken",
+        "Bearer GraphQL",
+        "Bearer gRPC",
+        "Bearer Keycloak",
+        "Bearer $TOKEN",
+        "Bearer <token>",
+        "Bearer JWT",
+        "OAuth 2.0 bearer tokens",
+        "java script basics",
+        "api gateway",
+        "api-key rotation policy",
+        "«сессионный токен»",
+        "«ключ шифрования»",
     ],
 )
 def test_screen_content_allows_benign_phrases_without_value(benign_text: str) -> None:
-    assert redaction.screen_content(benign_text, kind="user") == benign_text
+    for kind in ("user", "assistant", "suggestion"):
+        assert redaction.screen_content(benign_text, kind=kind) == benign_text
     assert redaction.contains_secret(benign_text) is False
 
 
@@ -1429,6 +1562,53 @@ def test_recommend_fields_and_simplify_aql_templates() -> None:
     )
     assert "FAIL" in failed and "unknown field srcip" in failed
     assert "не создано" in failed
+
+
+def test_templates_fit_assistant_limit_on_contract_maxima() -> None:
+    factors = [
+        {
+            "factor": f"factor{i}",
+            "state": "MATCH",
+            "explanation": "я" * 1000,
+            "evidenceField": "f" * 200,
+            "evidenceValue": "v" * 300,
+        }
+        for i in range(32)
+    ]
+    rendered = templates.explain_relevance_response(
+        outcome="MATCH",
+        rule_version="relevance-v1",
+        factors=factors,
+        source="RUN_G0",
+    )
+    assert len(rendered) <= contracts.MAX_ASSISTANT_CONTENT
+    assert "…" in rendered
+    assert redaction.screen_content(rendered, kind="assistant") == rendered
+    assert templates.explain_relevance_response(
+        outcome="MATCH",
+        rule_version="relevance-v1",
+        factors=factors,
+        source="RUN_G0",
+    ) == rendered
+
+    fields = [
+        {
+            "name": f"field_{i}_" + "x" * 180,
+            "type": "string",
+            "logSourceType": "qradar_log_source",
+            "status": "source_sampled",
+            "pii": i % 2 == 0,
+        }
+        for i in range(60)
+    ]
+    rendered_fields = templates.recommend_fields_response(
+        technique_id="T1059.001", inventory_revision_id=INVENTORY, fields=fields
+    )
+    assert len(rendered_fields) <= contracts.MAX_ASSISTANT_CONTENT
+    assert "…" in rendered_fields
+    masked_fields = redaction.screen_content(rendered_fields, kind="assistant")
+    assert len(masked_fields) <= contracts.MAX_ASSISTANT_CONTENT
+    assert "…" in masked_fields
 
 
 def test_remaining_intent_and_policy_templates() -> None:
@@ -1781,7 +1961,7 @@ def test_full_pure_slice_makes_zero_egress_attempts() -> None:
             env={},
         )
         assert decision.verdict == "ALLOW"
-        assert build_context_ref(kind="CLIENT").digest is not None
+        assert build_context_ref(kind="CLIENT").digest is None
         for kind in TARGET_KINDS:
             raw_ref, raw_body = _suggestion_samples()[kind]
             validate_target_ref(kind, raw_ref)

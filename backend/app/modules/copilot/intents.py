@@ -35,7 +35,7 @@ MatchedIntent = Literal[
     "DRAFT_NOTE",
 ]
 
-_TECHNIQUE_RE = re.compile(r"(?<![a-z0-9])t[0-9]{4}(?:\.[0-9]{3})?(?![0-9.])")
+_TECHNIQUE_RE = re.compile(r"(?<![a-z0-9])t[0-9]{4}(?:\.[0-9]{3})?(?![0-9]|\.[0-9])")
 _TECHNIQUE_FULL = re.compile(r"^T[0-9]{4}(?:\.[0-9]{3})?$")
 
 # Priority order is the H-01 §4 order: SIMPLIFY_AQL -> GENERATE_HYPOTHESIS ->
