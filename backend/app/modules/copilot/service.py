@@ -44,9 +44,11 @@ from app.modules.copilot.errors import (
     CopilotInvalidContext,
     CopilotMessageTooLong,
     CopilotRoleDenied,
+    CopilotSecretRejected,
     CopilotSessionArchived,
     CopilotSessionNotFound,
     CopilotStaleContext,
+    CopilotUnsafeContent,
 )
 from app.modules.customers import (
     approval_service,
@@ -80,6 +82,7 @@ MAX_MESSAGE_ROWS = 500
 _TECHNIQUE_RE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")
 _BAD_TECHNIQUE_RE = re.compile(r"T[0-9]{4}(?:\.[0-9]{3})?")
 _MAX_NOTE = 2000
+_ASSISTANT_SCREEN_FALLBACK = "Ответ скрыт: содержит секрет или недопустимый контент."
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,119 @@ def _short_code(exc: BaseException) -> str:
     return type(exc).__name__[:64]
 
 
+def _is_session_archived_db_error(exc: DBAPIError) -> bool:
+    state = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    return state == "23514" and "copilot:session_archived" in str(exc)
+
+
+def _lock_session(session: Session, session_id: uuid.UUID) -> None:
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"copilot:session:{session_id}"},
+    )
+
+
+_SUGGESTION_SCREEN_SKIP_KEYS: frozenset[str] = frozenset(
+    {
+        "artifactId",
+        "cardDigest",
+        "digest",
+        "hypothesisId",
+        "hypothesisRevisionId",
+        "inventoryDigest",
+        "inventoryRevisionId",
+        "onboardingThreadId",
+        "parentArtifactDigest",
+        "parentArtifactId",
+        "queryHash",
+        "reportDigest",
+        "reportId",
+        "reportRevisionId",
+        "runId",
+        "schemaVersion",
+        "sourceArtifactDigest",
+        "sourceArtifactId",
+        "staticCheck",
+        "staticCheckDigest",
+        "statementDigest",
+        "targetId",
+        "targetKind",
+        "uploadId",
+        "candidateIndex",
+        "candidateKind",
+        "retentionDays",
+        "queue",
+    }
+)
+
+
+def _screen_suggestion_value(value: Any, key: str | None = None) -> Any:
+    if key is not None and key in _SUGGESTION_SCREEN_SKIP_KEYS:
+        return value
+    if isinstance(value, str):
+        return redaction.screen_content(value, kind="suggestion")
+    if isinstance(value, Mapping):
+        return {
+            item_key: _screen_suggestion_value(item, str(item_key))
+            for item_key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_screen_suggestion_value(item) for item in value]
+    return value
+
+
+def _screen_pending_suggestion(
+    pending: _PendingSuggestion,
+) -> _PendingSuggestion | None:
+    try:
+        target_ref = dict(pending.target_ref)
+        if pending.target_kind == "FIELD_MAPPING" and isinstance(
+            target_ref.get("logSourceType"), str
+        ):
+            target_ref["logSourceType"] = redaction.screen_content(
+                cast(str, target_ref["logSourceType"]), kind="suggestion"
+            )
+        screened_body = _screen_suggestion_value(pending.body)
+        if not isinstance(screened_body, Mapping):
+            return None
+        body = {str(key): item for key, item in screened_body.items()}
+    except (CopilotSecretRejected, CopilotUnsafeContent, CopilotMessageTooLong):
+        return None
+    return _PendingSuggestion(
+        target_kind=pending.target_kind,
+        target_ref=target_ref,
+        body=body,
+        target_run_id=pending.target_run_id,
+        target_hypothesis_id=pending.target_hypothesis_id,
+        target_artifact_id=pending.target_artifact_id,
+        target_report_id=pending.target_report_id,
+        target_report_revision_id=pending.target_report_revision_id,
+        target_report_digest=pending.target_report_digest,
+        target_inventory_revision_id=pending.target_inventory_revision_id,
+        target_onboarding_thread_id=pending.target_onboarding_thread_id,
+    )
+
+
+def _simplify_checked_text(
+    *,
+    static_check: str,
+    inventory_revision_id: object,
+    errors: Sequence[str] = (),
+) -> str:
+    if static_check == "PASS":
+        return (
+            "Черновик AQL перепроверен static-check (PASS) против inventory rev "
+            f"{inventory_revision_id}; предложение ниже — новая PROPOSED-ревизия "
+            "без изменений, исполнения нет."
+        )
+    details = "; ".join(errors)[:2000] if errors else "ошибки не детализированы"
+    return (
+        f"AQL не прошёл static-check (FAIL) против inventory rev "
+        f"{inventory_revision_id}: {details}. Черновик-предложение не создано, "
+        "исполнения нет."
+    )
+
+
 def _scope(session: Session, identity: Identity, customer_id: uuid.UUID) -> None:
     apply_identity_scope(session, identity)
     try:
@@ -248,35 +364,40 @@ def _session_row(
     return dict(row)
 
 
-def _session_counts(
+def _session_count_map(
     session: Session,
     identity: Identity,
     customer_id: uuid.UUID,
-    session_id: uuid.UUID,
-) -> tuple[int, int]:
-    messages = session.execute(
-        text(
-            "SELECT count(*) FROM copilot.authorized_messages("
-            ":user_id, CAST(:customer_ids AS uuid[]), :session_id)"
-        ),
-        {
-            "user_id": identity.user_id,
-            "customer_ids": [customer_id],
-            "session_id": session_id,
-        },
-    ).scalar_one()
-    suggestions = session.execute(
-        text(
-            "SELECT count(*) FROM copilot.authorized_suggestions("
-            ":user_id, CAST(:customer_ids AS uuid[]), :session_id)"
-        ),
-        {
-            "user_id": identity.user_id,
-            "customer_ids": [customer_id],
-            "session_id": session_id,
-        },
-    ).scalar_one()
-    return int(messages), int(suggestions)
+    session_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, tuple[int, int]]:
+    if not session_ids:
+        return {}
+    rows = (
+        session.execute(
+            text(
+                "SELECT s.id, "
+                "(SELECT count(*) FROM copilot.authorized_messages("
+                ":user_id, CAST(:customer_ids AS uuid[]), s.id)) AS message_count, "
+                "(SELECT count(*) FROM copilot.authorized_suggestions("
+                ":user_id, CAST(:customer_ids AS uuid[]), s.id)) AS suggestion_count "
+                "FROM unnest(CAST(:session_ids AS uuid[])) AS s(id)"
+            ),
+            {
+                "user_id": identity.user_id,
+                "customer_ids": [customer_id],
+                "session_ids": list(session_ids),
+            },
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        cast(uuid.UUID, row["id"]): (
+            int(row["message_count"]),
+            int(row["suggestion_count"]),
+        )
+        for row in rows
+    }
 
 
 def _session_out(
@@ -284,11 +405,15 @@ def _session_out(
     identity: Identity,
     customer_id: uuid.UUID,
     row: Mapping[str, Any],
+    *,
+    counts: tuple[int, int] | None = None,
 ) -> c.CopilotSessionOut:
     session_id = cast(uuid.UUID, row["id"])
-    message_count, suggestion_count = _session_counts(
-        session, identity, customer_id, session_id
-    )
+    if counts is None:
+        counts = _session_count_map(
+            session, identity, customer_id, [session_id]
+        ).get(session_id, (0, 0))
+    message_count, suggestion_count = counts
     last_message_at = cast(Any, row["last_message_at"])
     return c.CopilotSessionOut(
         id=session_id,
@@ -488,7 +613,7 @@ def create_session(
     row_dict = dict(row)
     session_id = cast(uuid.UUID, row_dict["id"])
     _create_session_audit(session, identity, customer_id, session_id, context)
-    return _session_out(session, identity, customer_id, row_dict)
+    return _session_out(session, identity, customer_id, row_dict, counts=(0, 0))
 
 
 def _escape_like(value: str) -> str:
@@ -537,10 +662,23 @@ def list_sessions(
         .mappings()
         .all()
     )
+    row_dicts = [dict(row) for row in rows]
+    counts = _session_count_map(
+        session,
+        identity,
+        customer_id,
+        [cast(uuid.UUID, row["id"]) for row in row_dicts],
+    )
     return c.CopilotSessionListOut(
         items=[
-            _session_out(session, identity, customer_id, dict(row))
-            for row in rows
+            _session_out(
+                session,
+                identity,
+                customer_id,
+                row,
+                counts=counts.get(cast(uuid.UUID, row["id"]), (0, 0)),
+            )
+            for row in row_dicts
         ]
     )
 
@@ -566,6 +704,7 @@ def patch_session(
     body: c.CopilotSessionPatchIn,
 ) -> c.CopilotSessionOut:
     _scope(session, identity, customer_id)
+    _lock_session(session, session_id)
     current = _session_row(session, identity, customer_id, session_id)
     previous_status = str(current["status"])
     context = body.context
@@ -627,9 +766,9 @@ def patch_session(
             .first()
         )
     except DBAPIError as exc:
-        state = getattr(getattr(exc, "orig", None), "sqlstate", None)
-        if state == "23514" and archive is False and context is not None:
+        if _is_session_archived_db_error(exc):
             raise CopilotSessionArchived() from exc
+        state = getattr(getattr(exc, "orig", None), "sqlstate", None)
         if state == "23514":
             raise ValidationError("invalid session update") from exc
         raise
@@ -1776,10 +1915,11 @@ def _tool_simplify_aql(
         for item in artifacts
         if str(item.get("artifact_type")) == "QUERY_DRAFT"
         and str(item.get("stage")) == "S4"
+        and str(item.get("status")) == "PROPOSED"
     ]
     if not query_artifacts:
         return _ToolOutcome(
-            text="В run нет QueryDraft (S4), нечего упрощать.",
+            text="В run нет PROPOSED QueryDraft (S4), нечего перепроверять.",
             result_summary={"error": "draft_missing"},
             error_code="draft_missing",
         )
@@ -1822,7 +1962,7 @@ def _tool_simplify_aql(
     check = aql_static_check.static_check_aql(query, field_schema.closed)
     if check.status != "PASS":
         return _ToolOutcome(
-            text=templates.simplify_aql_response(
+            text=_simplify_checked_text(
                 static_check="FAIL",
                 inventory_revision_id=inventory.id,
                 errors=check.errors,
@@ -1891,7 +2031,7 @@ def _tool_simplify_aql(
         reworkRound=batch.reworkRound,
     )
     return _ToolOutcome(
-        text=templates.simplify_aql_response(
+        text=_simplify_checked_text(
             static_check="PASS",
             inventory_revision_id=inventory.id,
         ),
@@ -2656,24 +2796,29 @@ def post_message(
         _validate_context(session, customer_id, body.context)
         context = body.context
         columns = _context_columns(context)
-        updated = (
-            session.execute(
-                text(
-                    "SELECT * FROM copilot.update_session("
-                    ":customer_id, :session_id, NULL, :kind, CAST(:report_id AS uuid), "
-                    "CAST(:report_revision_id AS uuid), CAST(:report_digest AS text), "
-                    "CAST(:hypothesis_id AS uuid), CAST(:harness_run_id AS uuid), "
-                    "CAST(:thread_id AS uuid), CAST(:context_digest AS text), false)"
-                ),
-                {
-                    "customer_id": customer_id,
-                    "session_id": session_id,
-                    **columns,
-                },
+        try:
+            updated = (
+                session.execute(
+                    text(
+                        "SELECT * FROM copilot.update_session("
+                        ":customer_id, :session_id, NULL, :kind, CAST(:report_id AS uuid), "
+                        "CAST(:report_revision_id AS uuid), CAST(:report_digest AS text), "
+                        "CAST(:hypothesis_id AS uuid), CAST(:harness_run_id AS uuid), "
+                        "CAST(:thread_id AS uuid), CAST(:context_digest AS text), false)"
+                    ),
+                    {
+                        "customer_id": customer_id,
+                        "session_id": session_id,
+                        **columns,
+                    },
+                )
+                .mappings()
+                .first()
             )
-            .mappings()
-            .first()
-        )
+        except DBAPIError as exc:
+            if _is_session_archived_db_error(exc):
+                raise CopilotSessionArchived() from exc
+            raise
         if updated is None:
             raise CopilotSessionNotFound()
         record_audit(
@@ -2690,21 +2835,26 @@ def post_message(
         )
     masked = redaction.screen_content(body.content, kind="user")
     context_json = context.model_dump(mode="json", exclude_none=True)
-    user_row = _append_message(
-        session,
-        customer_id=customer_id,
-        session_id=session_id,
-        role="user",
-        author_kind="human",
-        author_user_id=identity.user_id,
-        agent_key=None,
-        agent_definition_id=None,
-        agent_definition_version=None,
-        content=masked,
-        context_ref=context_json,
-        tool_calls=(),
-        client_message_id=body.clientMessageId,
-    )
+    try:
+        user_row = _append_message(
+            session,
+            customer_id=customer_id,
+            session_id=session_id,
+            role="user",
+            author_kind="human",
+            author_user_id=identity.user_id,
+            agent_key=None,
+            agent_definition_id=None,
+            agent_definition_version=None,
+            content=masked,
+            context_ref=context_json,
+            tool_calls=(),
+            client_message_id=body.clientMessageId,
+        )
+    except DBAPIError as exc:
+        if _is_session_archived_db_error(exc):
+            raise CopilotSessionArchived() from exc
+        raise
     match = copilot_intents.classify(masked, context)
     state = _TurnState()
     preflight_hint = (
@@ -2861,30 +3011,60 @@ def post_message(
             ):
                 queue.append("surface_run_artifact")
         answer = "\n\n".join(state.segments) or templates.unknown_response()
+    if state.suggestions:
+        screened_suggestions: list[_PendingSuggestion] = []
+        rejected_kinds: list[str] = []
+        for pending in state.suggestions:
+            screened = _screen_pending_suggestion(pending)
+            if screened is None:
+                rejected_kinds.append(pending.target_kind)
+            else:
+                screened_suggestions.append(screened)
+        state.suggestions = screened_suggestions
+        if rejected_kinds:
+            notes = [
+                f"Предложение `{kind}` не создано: содержит секрет или "
+                "недопустимый контент."
+                for kind in rejected_kinds
+            ]
+            answer = (
+                (answer + "\n\n" + "\n".join(notes)).strip()
+                if answer
+                else "\n".join(notes)
+            )
     if agent.kind == "DEFINITION":
         answer = templates.with_agent_attribution(
             answer, display_name=agent.displayName, role=agent.role
         )
     answer = _normalize_assistant_text(answer)
     try:
+        answer = redaction.screen_content(answer, kind="assistant")
+    except AppError:
+        answer = _ASSISTANT_SCREEN_FALLBACK
+    try:
         redaction.assert_safe_content(answer)
     except AppError:
-        answer = "Ответ содержит небезопасный контент и не показан."
-    assistant_row = _append_message(
-        session,
-        customer_id=customer_id,
-        session_id=session_id,
-        role="assistant",
-        author_kind="agent",
-        author_user_id=None,
-        agent_key=agent.agentKey,
-        agent_definition_id=agent.definitionId,
-        agent_definition_version=agent.definitionVersion,
-        content=answer,
-        context_ref=context_json,
-        tool_calls=[item.model_dump(mode="json") for item in state.calls],
-        client_message_id=None,
-    )
+        answer = _ASSISTANT_SCREEN_FALLBACK
+    try:
+        assistant_row = _append_message(
+            session,
+            customer_id=customer_id,
+            session_id=session_id,
+            role="assistant",
+            author_kind="agent",
+            author_user_id=None,
+            agent_key=agent.agentKey,
+            agent_definition_id=agent.definitionId,
+            agent_definition_version=agent.definitionVersion,
+            content=answer,
+            context_ref=context_json,
+            tool_calls=[item.model_dump(mode="json") for item in state.calls],
+            client_message_id=None,
+        )
+    except DBAPIError as exc:
+        if _is_session_archived_db_error(exc):
+            raise CopilotSessionArchived() from exc
+        raise
     assistant_id = cast(uuid.UUID, assistant_row["id"])
     created_suggestions: list[dict[str, Any]] = []
     for pending in state.suggestions:
