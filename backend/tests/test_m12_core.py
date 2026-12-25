@@ -125,11 +125,6 @@ def _ctx(kind: str) -> CopilotContextRef:
     raise AssertionError(kind)
 
 
-# ---------------------------------------------------------------------------
-# errors
-# ---------------------------------------------------------------------------
-
-
 ERROR_SPEC = {
     "CopilotRoleDenied": (403, "COPILOT_ROLE_DENIED", ForbiddenError),
     "CopilotPolicyDenied": (403, "COPILOT_POLICY_DENIED", ForbiddenError),
@@ -176,11 +171,6 @@ def test_domain_errors_map_to_core_subclasses_and_codes(
     assert exc.code == code
     assert "private context" not in str(exc)
     assert "private context" not in exc.message
-
-
-# ---------------------------------------------------------------------------
-# contracts: context ref
-# ---------------------------------------------------------------------------
 
 
 def test_context_ref_default_client_and_frozen() -> None:
@@ -243,11 +233,6 @@ def test_context_ref_rejects_wrong_columns_and_extra_fields() -> None:
     assert set(BUILD_CONTEXT_FIELDS) >= {"kind", "reportId", "digest"}
 
 
-# ---------------------------------------------------------------------------
-# contracts: inputs, bounds, frozen
-# ---------------------------------------------------------------------------
-
-
 def test_input_models_are_frozen_and_forbid_extra() -> None:
     create = contracts.CopilotSessionCreateIn()
     assert create.context is not None and create.context.kind == "CLIENT"
@@ -303,11 +288,6 @@ def test_patch_requires_exactly_one_field_class() -> None:
         patch_cls(title="a", extra=1)
     with pytest.raises(PydanticValidationError):
         patch_cls(title=None)
-
-
-# ---------------------------------------------------------------------------
-# contracts: closed target_ref / body for all 7 target_kind
-# ---------------------------------------------------------------------------
 
 
 def _suggestion_samples() -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
@@ -733,11 +713,6 @@ def test_contracts_do_not_reuse_existing_dto_names() -> None:
         assert f"class {reserved}" not in source
 
 
-# ---------------------------------------------------------------------------
-# policy
-# ---------------------------------------------------------------------------
-
-
 def _request(tool: str, *, role: str = "ANALYST", **overrides: Any) -> CopilotToolRequest:
     tool_class = TOOL_CLASSES.get(tool, "READ")
     payload: dict[str, Any] = {
@@ -1013,11 +988,6 @@ def test_available_actions_matrix() -> None:
     assert policy.can_apply(reviewer, "HUNT_HYPOTHESIS") is False
 
 
-# ---------------------------------------------------------------------------
-# intents
-# ---------------------------------------------------------------------------
-
-
 INTENT_CASES = [
     ("Упрости AQL-запрос", "HARNESS_RUN", "SIMPLIFY_AQL", ("simplify_aql",)),
     ("упростить AQL", "HARNESS_RUN", "SIMPLIFY_AQL", ("simplify_aql",)),
@@ -1149,11 +1119,6 @@ def test_classify_is_deterministic_and_pure() -> None:
     assert reference == intents.classify("сгенерируй гипотезу по отчёту", _ctx("REPORT"))
 
 
-# ---------------------------------------------------------------------------
-# redaction
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("secret_text", "canary"),
     [
@@ -1239,11 +1204,6 @@ def test_screen_content_redacts_before_assert_safe_but_checks_secret_first() -> 
         redaction.screen_content("10.0.0.1 password=hunter2", kind="user")
     masked = redaction.screen_content("IP 10.0.0.1", kind="assistant")
     assert masked == "IP ***"
-
-
-# ---------------------------------------------------------------------------
-# templates
-# ---------------------------------------------------------------------------
 
 
 INTENT_NAMES = (
@@ -1369,11 +1329,6 @@ def test_remaining_intent_and_policy_templates() -> None:
     )
     assert attributed.startswith("Ответ")
     assert "Охотник · hunt_planner" in attributed
-
-
-# ---------------------------------------------------------------------------
-# agents
-# ---------------------------------------------------------------------------
 
 
 def _definition_row(
@@ -1609,11 +1564,6 @@ def test_list_copilot_agents_dedupes_role_and_picks_newest_definition() -> None:
     assert result[1].displayName == "Новый"
 
 
-# ---------------------------------------------------------------------------
-# retention
-# ---------------------------------------------------------------------------
-
-
 def test_retention_is_180_days() -> None:
     assert retention.MESSAGE_RETENTION_DAYS == 180
     assert retention.expires_at(NOW) == NOW + timedelta(days=180)
@@ -1621,10 +1571,6 @@ def test_retention_is_180_days() -> None:
     assert retention.expires_at(naive) == datetime(2026, 6, 30, 0, 0)
     assert retention.expires_at(NOW) == datetime(2027, 6, 22, 12, 0, tzinfo=UTC)
 
-
-# ---------------------------------------------------------------------------
-# egress / static invariants
-# ---------------------------------------------------------------------------
 
 FORBIDDEN_EGRESS = re.compile(r"httpx|requests|urllib|aiohttp|socket|cloud_model_adapter")
 

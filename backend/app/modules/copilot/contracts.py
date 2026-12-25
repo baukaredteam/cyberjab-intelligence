@@ -86,8 +86,6 @@ class _OutModel(BaseModel):
 
 
 def _bounded_result_ref(value: Any) -> Any:
-    """Validate that a resultRef stays a small plain JSON object."""
-
     def walk(node: Any, depth: int, counter: list[int]) -> None:
         counter[0] += 1
         if counter[0] > MAX_RESULT_REF_NODES:
@@ -122,10 +120,6 @@ def _bounded_result_ref(value: Any) -> Any:
         raise ValueError("resultRef exceeds the size limit")
     return value
 
-
-# ---------------------------------------------------------------------------
-# Context ref
-# ---------------------------------------------------------------------------
 
 BUILD_CONTEXT_FIELDS: tuple[str, ...] = (
     "kind",
@@ -237,11 +231,6 @@ def build_context_ref(
     return CopilotContextRef.model_validate({**payload, "digest": digest})
 
 
-# ---------------------------------------------------------------------------
-# Request DTOs
-# ---------------------------------------------------------------------------
-
-
 class CopilotSessionCreateIn(_FrozenModel):
     context: CopilotContextRef = Field(default_factory=lambda: CopilotContextRef(kind="CLIENT"))
     title: TitleText | None = None
@@ -273,11 +262,6 @@ class CopilotMessageIn(_FrozenModel):
 
 class CopilotSuggestionDecisionIn(_FrozenModel):
     expectedDigest: Digest64
-
-
-# ---------------------------------------------------------------------------
-# Response DTOs
-# ---------------------------------------------------------------------------
 
 
 class CopilotToolCallOut(_OutModel):
@@ -425,11 +409,6 @@ class CopilotRelevanceExplainOut(_OutModel):
     factors: list[CopilotRelevanceFactorOut] = Field(default_factory=list, max_length=32)
     rationale: Annotated[str, Field(min_length=1, max_length=2000)]
     harnessRunId: uuid.UUID | None = None
-
-
-# ---------------------------------------------------------------------------
-# Closed target_ref / body schemas for the 7 target_kind values
-# ---------------------------------------------------------------------------
 
 
 class CopilotArtifactRef(_FrozenModel):

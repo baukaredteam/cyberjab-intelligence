@@ -9,7 +9,6 @@ MESSAGE_RETENTION = timedelta(days=MESSAGE_RETENTION_DAYS)
 
 
 def expires_at(last_message_at: datetime) -> datetime:
-    """Return the retention deadline for a session's last message time."""
     return last_message_at + MESSAGE_RETENTION
 
 
