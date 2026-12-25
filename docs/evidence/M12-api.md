@@ -42,7 +42,7 @@
 | G7 | OpenAPI additive diff (сравнение `git show HEAD:contracts/analyst/openapi.json` с новым JSON) | **0** | `added_paths 5`, `removed_paths 0`, `changed_existing_paths 0`, `added_schemas 15`, `removed_schemas 0`, `changed_schemas 0` |
 | G8 | `pnpm --dir apps/analyst-web generate:api` | **0** | `openapi-typescript ... -> src/api/generated.ts` |
 | G9 | `git diff --exit-code -- apps/analyst-web/src/api/generated.ts` после коммита и повторного `generate:api` | **0** | пустой diff (byte-stable) |
-| G10 | `rg -n 'httpx\|requests\|urllib\|aiohttp\|socket\|cloud_model_adapter' backend/app/modules/copilot backend/app/interfaces/analyst_api/copilot_routes.py` | **0** (0 matches) | `forbidden-network-token matches: 0` |
+| G10 | `rg -n 'httpx\|requests\|urllib\|aiohttp\|socket\|cloud_model_adapter' backend/app/modules/copilot backend/app/interfaces/analyst_api/copilot_routes.py` | **1 у raw `rg`** (нет матчей — ожидаемо); wrapper подсчёта `Measure-Object` | **0 matches**; `forbidden-network-token matches: 0`, wrapper exit 0 |
 | G11 | egress-spy `socket_guard()` в `test_m12_api.py` вокруг turn'ов `explain_relevance`, `generate_hypothesis`, `simplify_aql` | **0** | тесты G1 прошли; попыток сети 0 (guard бросил бы исключение) |
 | G12 | `pnpm --dir apps/analyst-web lint` | **0** | `eslint .` без ошибок |
 | G13 | `pnpm --dir apps/analyst-web build` | **0** | `tsc --noEmit && vite build`; `✓ built in 1.41s` (только pre-existing warning о размере чанка >500 kB) |
