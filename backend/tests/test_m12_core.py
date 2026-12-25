@@ -1412,6 +1412,70 @@ def test_screen_content_rejects_plural_numbered_and_escaped_separator_pairs(
 
 
 @pytest.mark.parametrize(
+    ("secret_text", "canary"),
+    [
+        ('{"dbpassword": "hunter2"}', "hunter2"),
+        ("dbpassword=hunter2", "hunter2"),
+        ('{"userpassword": "hunter2"}', "hunter2"),
+        ('{"adminpassword": "hunter2"}', "hunter2"),
+        ('{"servicepassword": "hunter2"}', "hunter2"),
+        ('{"rootpassword": "hunter2"}', "hunter2"),
+        ('{"mypassword": "hunter2"}', "hunter2"),
+        ("mypassword=hunter2", "hunter2"),
+        ('{"jwtsecret": "s3cr3tvalue"}', "s3cr3tvalue"),
+        ("jwtsecret=abc123def456", "abc123def456"),
+        ('{"appsecret": "abc123def456"}', "abc123def456"),
+        ("appsecret=abc123def456", "abc123def456"),
+        ('{"consumersecret": "abc123def456"}', "abc123def456"),
+        ('{"signingsecret": "abc123def456"}', "abc123def456"),
+        ('{"mytoken": "abc123def456"}', "abc123def456"),
+        ("mytoken=abc123def456", "abc123def456"),
+        ('{"mysecret": "abc123def456"}', "abc123def456"),
+        ('{"oauthclientsecret": "abc123def456"}', "abc123def456"),
+        ('{"myaccesstoken": "abc123def456"}', "abc123def456"),
+        ('{"dbpass": "hunter2"}', "hunter2"),
+        ("dbpass=hunter2", "hunter2"),
+        ('{"passphrase": "abc123def456"}', "abc123def456"),
+        ('{"pw": "hunter2"}', "hunter2"),
+        ('{"jwtsecrets": "abc123def456"}', "abc123def456"),
+        ('{"userpass": "hunter2"}', "hunter2"),
+        ('{"mypassphrase": "abc123def456"}', "abc123def456"),
+        ('{"mypwd": "hunter2"}', "hunter2"),
+        ('{"tokens": "abc"}', "abc"),
+        ("tokens=abc123", "abc123"),
+    ],
+)
+def test_screen_content_rejects_glued_lowercase_secret_keys(
+    secret_text: str, canary: str
+) -> None:
+    for kind in ("user", "assistant", "suggestion"):
+        with pytest.raises(errors.CopilotSecretRejected) as caught:
+            redaction.screen_content(secret_text, kind=kind)
+        assert caught.value.status_code == 422
+        assert caught.value.code == "COPILOT_SECRET_REJECTED"
+        assert caught.value.detail is None
+        assert canary not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "numeric_text",
+    [
+        '{"tokens": 5}',
+        "tokens: 5",
+        '{"prompt_tokens": 5, "completion_tokens": 5}',
+        '{"prompt_tokens": 5, "completion_tokens": 10, "total_tokens": 15}',
+        '{"tokens": "5"}',
+        "tokens = 5.5",
+        "promptTokens: 42",
+    ],
+)
+def test_screen_content_allows_numeric_token_counters(numeric_text: str) -> None:
+    assert redaction.contains_secret(numeric_text) is False
+    for kind in ("user", "assistant", "suggestion"):
+        assert redaction.screen_content(numeric_text, kind=kind) == numeric_text
+
+
+@pytest.mark.parametrize(
     "benign_text",
     [
         "password policy",
@@ -1509,6 +1573,10 @@ def test_screen_content_rejects_plural_numbered_and_escaped_separator_pairs(
         "ключ: значение",
         "Пароль: обязателен",
         "пароль: забыли",
+        "compass: north",
+        "bypass: enabled",
+        "tokens: 5",
+        '{"tokens": 5}',
         "monkey: banana",
         "“monkey”: “banana”",
         "«ключевой момент: важен»",

@@ -63,6 +63,7 @@ _VALUE_QUOTE_PAIRS = {
 _STRONG_SUFFIXES = frozenset(
     {
         "authorization",
+        "passphrase",
         "password",
         "passwd",
         "secret",
@@ -72,6 +73,42 @@ _STRONG_SUFFIXES = frozenset(
         "cookie",
         "auth",
         "pwd",
+        "pw",
+    }
+)
+_GLUED_STRONG_SUFFIXES = (
+    "passphrase",
+    "password",
+    "passwd",
+    "credential",
+    "secret",
+    "token",
+    "pwd",
+)
+_PASS_PREFIXES = frozenset(
+    {
+        "db",
+        "user",
+        "admin",
+        "root",
+        "service",
+        "my",
+        "oauth",
+        "client",
+        "app",
+        "master",
+        "signin",
+        "login",
+        "smtp",
+        "ftp",
+        "ssh",
+        "wifi",
+        "proxy",
+        "ldap",
+        "mail",
+        "account",
+        "access",
+        "secret",
     }
 )
 _NON_SENSITIVE_SUFFIXES = frozenset(
@@ -223,12 +260,12 @@ def _normalize_word(word: str) -> str:
         candidates.append(base[:-3] + "y")
     if len(base) > 2 and base.endswith("es"):
         candidates.append(base[:-2])
-    if len(base) > 1 and base.endswith("s"):
+    if len(base) > 1 and base.endswith("s") and not base.endswith("ss"):
         candidates.append(base[:-1])
     for candidate in candidates:
         if candidate in _WORD_VOCAB:
             return candidate
-    return base
+    return candidates[-1] if candidates else base
 
 
 def _normalized_words(raw: str) -> list[str]:
@@ -263,6 +300,14 @@ def _is_sensitive_words(words: list[str]) -> bool:
         followers = words[index + 1 :]
         if all(follower in _CONTAINS_FOLLOWERS for follower in followers):
             return True
+    compact = "".join(words)
+    if any(
+        len(compact) > len(suffix) and compact.endswith(suffix)
+        for suffix in _GLUED_STRONG_SUFFIXES
+    ):
+        return True
+    if compact.endswith("pass"):
+        return compact[:-4] in _PASS_PREFIXES
     return False
 
 
@@ -314,6 +359,21 @@ def _value_looks_secret(text: str, index: int) -> bool:
     return stripped.casefold() not in _LITERALS
 
 
+def _key_has_plural_tokens(raw_key: str) -> bool:
+    return any(
+        word.casefold().rstrip("0123456789").endswith("tokens")
+        for word in _identifier_words(raw_key)
+    )
+
+
+def _value_is_numeric(text: str, index: int) -> bool:
+    _quoted, value = _quoted_or_bare_value(text, index)
+    stripped = value.strip()
+    return (
+        re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)", stripped) is not None
+    )
+
+
 def _ru_value_looks_secret(text: str, index: int) -> bool:
     quoted, value = _quoted_or_bare_value(text, index)
     stripped = value.strip()
@@ -345,6 +405,8 @@ def _has_sensitive_pair(text: str) -> bool:
                 return True
             continue
         if not _is_sensitive_words(words):
+            continue
+        if _key_has_plural_tokens(key) and _value_is_numeric(text, separator.end()):
             continue
         if _value_looks_secret(text, separator.end()):
             return True
