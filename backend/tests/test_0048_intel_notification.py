@@ -1050,7 +1050,6 @@ def test_intel_notification_shape_fk_unique_and_rls(
             {"id": INTEL_TRIAGE},
         ).scalar_one() is True
 
-    # One product per match revision: a second product for the same revision is refused.
     with pytest.raises(DBAPIError) as duplicate, runtime.begin() as connection:
         _scope(connection, CUSTOMER_A, ANALYST_A)
         connection.execute(
@@ -1117,7 +1116,6 @@ def test_intel_notification_shape_fk_unique_and_rls(
             connection.execute(text(statement), params)
         assert _sqlstate(invalid.value) == "23514"
 
-    # INTEL with a hypothesis reference is refused by the shape CHECK.
     with pytest.raises(DBAPIError) as hypothesis_ref, migrator_engine.begin() as connection:
         connection.execute(
             text(
@@ -1180,7 +1178,6 @@ def test_intel_notification_shape_fk_unique_and_rls(
         )
     assert _sqlstate(foreign_fk.value) == "23503"
 
-    # Filing a product under tenant B with A's identity is refused by RLS.
     with pytest.raises(DBAPIError) as rls, runtime.begin() as connection:
         _scope(connection, CUSTOMER_A, ANALYST_A)
         connection.execute(
@@ -1236,7 +1233,6 @@ def test_feedback_triage_rls_append_only_checks_and_tenant_chain(
             ).scalars().all()
         ) == {str(INTEL_TRIAGE), str(INTEL_TRIAGE_B)}
 
-    # A triage row must follow the feedback_tasks -> deliveries -> products chain.
     with pytest.raises(DBAPIError) as chain, runtime.begin() as connection:
         connection.execute(
             text("SELECT set_config('app.user_id', :uid, true)"), {"uid": str(ANALYST_A)}
@@ -1260,7 +1256,6 @@ def test_feedback_triage_rls_append_only_checks_and_tenant_chain(
         )
     assert _sqlstate(chain.value) == "42501"
 
-    # CHECK constraints: verdict set and note length; duplicate feedback_id.
     for verdict, note, expected in (
         ("MAYBE", None, "23514"),
         ("USEFUL", "x" * 2001, "23514"),
@@ -1285,7 +1280,6 @@ def test_feedback_triage_rls_append_only_checks_and_tenant_chain(
             )
         assert _sqlstate(invalid.value) == expected, (verdict, note)
 
-    # cyberjab_app has no UPDATE/DELETE grant on the append-only table.
     for statement in (
         "UPDATE products.feedback_triage SET verdict = 'NOT_USEFUL' WHERE id = :id",
         "DELETE FROM products.feedback_triage WHERE id = :id",
@@ -1295,7 +1289,6 @@ def test_feedback_triage_rls_append_only_checks_and_tenant_chain(
             connection.execute(text(statement), {"id": INTEL_TRIAGE})
         assert _sqlstate(mutation.value) == "42501"
 
-    # Even the migrator's UPDATE/DELETE is blocked by app.forbid_mutation().
     for statement in (
         "UPDATE products.feedback_triage SET verdict = 'NOT_USEFUL' WHERE id = :id",
         "DELETE FROM products.feedback_triage WHERE id = :id",
@@ -1530,7 +1523,6 @@ def test_guard_refuses_downgrade_with_only_feedback_triage_and_preserves_old_pro
             {"id": HUNT_PRODUCT},
         ).scalar_one() == HUNT_REVISION
 
-    # Re-enabled immutable triggers still block destructive statements.
     with pytest.raises(DBAPIError) as immutable, migrator_engine.begin() as connection:
         connection.execute(
             text("DELETE FROM products.feedback_tasks WHERE id = :id"), {"id": HUNT_FEEDBACK}
