@@ -14,6 +14,7 @@ from app.core.policy import require_customer_access
 from app.interfaces.analyst_api.agent_routes import router as agent_router
 from app.interfaces.analyst_api.assessment_routes import router as assessment_router
 from app.interfaces.analyst_api.cloud_routes import router as cloud_router
+from app.interfaces.analyst_api.copilot_routes import router as copilot_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
@@ -94,6 +95,7 @@ router.include_router(cloud_router)
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
 router.include_router(harness_router)
+router.include_router(copilot_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

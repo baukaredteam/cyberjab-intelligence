@@ -476,6 +476,58 @@ def contains_secret(text: str) -> bool:
     return False
 
 
+_IPV4_EMBEDDED = re.compile(
+    r"(?<![0-9])(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
+    r"(?:\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])){3}(?![0-9])"
+)
+_IPV6_EMBEDDED = re.compile(
+    r"(?i)(?<![0-9a-f:])(?:"
+    r"(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?"
+    r"|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?"
+    r")(?![0-9a-f:])"
+)
+_URL_WITH_AUTHORITY = re.compile(
+    r"(?i)(?<![A-Za-z0-9+.-])([a-z][a-z0-9+.-]*://)([^/\s?#]+)"
+)
+_NONSPACE_TOKEN = re.compile(r"\S+")
+_TOKEN_PREFIX = frozenset("\"'«»„“([{<")
+_TOKEN_SUFFIX = frozenset("\"'»“”„.,;:!?)]}>")
+_MASKED_DOMAIN_SUFFIX = re.compile(
+    r"(?i)\*\*\*\.(?:[A-Za-z0-9-]+\.)+[A-Za-z][A-Za-z0-9-]{0,24}\b"
+)
+
+
+def _has_ip_literal(value: str) -> bool:
+    return bool(_IPV4_EMBEDDED.search(value) or _IPV6_EMBEDDED.search(value))
+
+
+def _mask_url_authority(match: re.Match[str]) -> str:
+    scheme, authority = match.group(1), match.group(2)
+    if _has_ip_literal(authority):
+        return f"{scheme}***"
+    return match.group(0)
+
+
+def _mask_embedded_token(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    start = 0
+    end = len(raw)
+    while start < end and raw[start] in _TOKEN_PREFIX:
+        start += 1
+    while end > start and raw[end - 1] in _TOKEN_SUFFIX:
+        end -= 1
+    core = raw[start:end]
+    if not _has_ip_literal(core):
+        return raw
+    return f"{raw[:start]}***{raw[end:]}"
+
+
+def _mask_embedded_ip_tokens(text: str) -> str:
+    text = _URL_WITH_AUTHORITY.sub(_mask_url_authority, text)
+    return _NONSPACE_TOKEN.sub(_mask_embedded_token, text)
+
+
 def redact_text(
     text: str,
     *,
@@ -485,14 +537,18 @@ def redact_text(
     mask_uuids: bool = True,
     mask_event_names: bool = True,
 ) -> str:
-    return _mask_text(
-        text,
+    prepared = _mask_embedded_ip_tokens(text) if mask_ips else text
+    masked = _mask_text(
+        prepared,
         mask_ips=mask_ips,
         mask_usernames=mask_usernames,
         mask_domains=mask_domains,
         mask_uuids=mask_uuids,
         mask_event_names=mask_event_names,
     )
+    if mask_ips or mask_domains:
+        masked = _MASKED_DOMAIN_SUFFIX.sub("***", masked)
+    return masked
 
 
 def assert_safe_content(text: str) -> None:
