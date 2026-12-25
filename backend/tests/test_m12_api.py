@@ -1235,7 +1235,6 @@ def test_session_crud_listing_and_isolation(seeded: tuple[Engine, TestClient]) -
     assert client_context.get("reportId") is None
     assert client_context.get("digest") is None
 
-    # Another analyst in the same tenant and the reviewer do not see it.
     for other in (REVIEWER_A, ANALYST_A2):
         listing = client.get(f"{_base()}/sessions", headers=_headers(other))
         assert listing.status_code == 200
@@ -1246,7 +1245,6 @@ def test_session_crud_listing_and_isolation(seeded: tuple[Engine, TestClient]) -
         assert hidden.status_code == 404
         assert hidden.json()["code"] == "COPILOT_SESSION_NOT_FOUND"
 
-    # The owner sees both; q and status filter work.
     listing = client.get(f"{_base()}/sessions", headers=_headers(ANALYST_A))
     assert listing.status_code == 200
     assert {item["id"] for item in listing.json()["items"]} == {
@@ -1261,7 +1259,6 @@ def test_session_crud_listing_and_isolation(seeded: tuple[Engine, TestClient]) -
     assert filtered.status_code == 200
     assert [item["id"] for item in filtered.json()["items"]] == [session["id"]]
 
-    # PATCH title, PATCH context, then archive.
     title = client.patch(
         f"{_base()}/sessions/{session['id']}",
         headers=_headers(ANALYST_A),
@@ -1392,7 +1389,6 @@ def test_explain_relevance_and_full_turn_listing(seeded: tuple[Engine, TestClien
     assert len(call["resultDigest"]) == 64
     assert "content" not in call and "args" not in call
 
-    # Messages list, ascending seq and afterSeq filter; suggestions nested.
     listed = client.get(
         f"{_base()}/sessions/{session['id']}/messages", headers=_headers(ANALYST_A)
     )
@@ -1572,7 +1568,6 @@ def test_harness_object_status_surface_and_simplify_aql(
     assert query_card["contentDigest"] == query_card["contentDigest"]
     assert len(query_card["contentDigest"]) == 64
 
-    # Explain relevance on the HARNESS_RUN context reports RUN_G0.
     explained = _post_message(client, session["id"], "почему relevance = MATCH?")
     assert explained.status_code == 201, explained.text
     explained_body = explained.json()
