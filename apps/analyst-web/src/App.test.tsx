@@ -22,7 +22,7 @@ function renderShell(entry = "/intelligence"): string {
 describe("App shell", () => {
   it("shows the reference navigation and marks the single non-M7 item", () => {
     const html = renderShell();
-    expect(NAV_ITEMS).toHaveLength(13);
+    expect(NAV_ITEMS).toHaveLength(14);
     for (const item of NAV_ITEMS) {
       expect(html).toContain(item.label);
     }
@@ -47,6 +47,7 @@ describe("App shell", () => {
     ["/sessions", "sessions-page"],
     ["/hunt-hypotheses", "hunt-hypothesis-page"],
     ["/hunt-reviews", "hunt-review-queue-page"],
+    ["/run", "hunt-run-page"],
   ])("mounts the route %s", (entry, testId) => {
     expect(renderShell(entry)).toContain(`data-testid="${testId}"`);
   });

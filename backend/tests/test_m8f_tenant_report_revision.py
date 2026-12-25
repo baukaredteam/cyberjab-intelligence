@@ -1,7 +1,7 @@
 """M8-F: tenant-safe report revision projection (0042, P2-3).
 
 The pure tests pin the migration contract. The database tests run against the
-disposable test database at head 0044 and skip when its URLs are unset.
+disposable test database at head 0045 and skip when its URLs are unset.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ MIGRATION = (
 )
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 GUARD_MESSAGE = "0042 downgrade restores the cross-tenant function"
 LINK_INDEX = "ix_intel_link_report_digest_status"
 
@@ -130,9 +130,11 @@ def _alembic(
     if waiver:
         flags.append("-c app.allow_m8_f_drop=true")
     if head_waiver:
-        # Stepping 0044 -> 0042 passes the 0044 and 0043 guards.
+        # Stepping 0046 -> 0042 passes the 0046, 0045, 0044 and 0043 guards.
         flags.append("-c app.allow_m10_drop=true")
         flags.append("-c app.allow_m9_drop=true")
+        flags.append("-c app.allow_m11_drop=true")
+        flags.append("-c app.allow_m11_report_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     return subprocess.run(
@@ -397,7 +399,7 @@ def _project_legacy(
 
 
 @db
-def test_migration_head_is_0044(api: dict[str, Any]) -> None:
+def test_migration_head_is_0046(api: dict[str, Any]) -> None:
     assert _version(api["migrator"]) == HEAD_REVISION
 
 

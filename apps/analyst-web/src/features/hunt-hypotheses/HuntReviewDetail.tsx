@@ -20,6 +20,8 @@ export type HuntReviewDetailProps = {
   readonly canDecide: boolean;
   readonly busy: boolean;
   readonly onDecide: (decision: "ACCEPT" | "REJECT") => void;
+  readonly showRequestChanges?: boolean | undefined;
+  readonly onRequestChanges?: (() => void) | undefined;
 };
 
 export function HuntReviewDetail({
@@ -36,6 +38,8 @@ export function HuntReviewDetail({
   canDecide,
   busy,
   onDecide,
+  showRequestChanges = false,
+  onRequestChanges,
 }: HuntReviewDetailProps) {
   const disabled = !canDecide || busy;
   return (
@@ -145,6 +149,16 @@ export function HuntReviewDetail({
         >
           {busy ? "Сохранение…" : "Принять"}
         </button>
+        {showRequestChanges && onRequestChanges ? (
+          <button
+            type="button"
+            data-testid="hunt-review-request-changes"
+            disabled={disabled}
+            onClick={onRequestChanges}
+          >
+            На доработку
+          </button>
+        ) : null}
         <button
           type="button"
           className="danger"

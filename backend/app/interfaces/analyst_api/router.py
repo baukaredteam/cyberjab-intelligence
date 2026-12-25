@@ -1,14 +1,15 @@
-"""Analyst API routes (M1 subset). Thin routes; policy and queries are bounded."""
+"""Analyst API routes: thin handlers; policy and queries are bounded."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
-from app.core.errors import ErrorEnvelope, NotFoundError
+from app.core.errors import ConflictError, ErrorEnvelope, NotFoundError
 from app.core.policy import require_customer_access
 from app.interfaces.analyst_api.agent_routes import router as agent_router
 from app.interfaces.analyst_api.assessment_routes import router as assessment_router
@@ -19,6 +20,10 @@ from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
 from app.interfaces.analyst_api.export_routes import router as export_router
 from app.interfaces.analyst_api.feed_routes import router as feed_router
+from app.interfaces.analyst_api.harness_routes import enforce_harness_read_scope
+from app.interfaces.analyst_api.harness_routes import (
+    router as harness_router,
+)
 from app.interfaces.analyst_api.hunt_generation_routes import (
     router as hunt_generation_router,
 )
@@ -40,7 +45,21 @@ from app.interfaces.analyst_api.schemas import (
     MeResponse,
 )
 from app.interfaces.analyst_api.search_routes import router as search_router
+from app.modules.customers.approval_service import approved_revision
 from app.modules.customers.models import Organization
+from app.modules.harness.contracts import (
+    STAGE_SET_VERSION,
+    DigestStr,
+    RelevanceAssessment,
+    RunContextTrigger,
+    Scope,
+    TriggerRef,
+    trigger_digest,
+)
+from app.modules.hunting.relevance_gate import gate_relevance
+from app.modules.identity.scope import apply_identity_scope
+from app.modules.relevance.engine import RULE_VERSION
+from app.modules.relevance.service import relevance_input_for_profile
 
 router = APIRouter(prefix="/api/analyst/v1", tags=["analyst"])
 router.include_router(customer_router)
@@ -55,17 +74,17 @@ router.include_router(assessment_router)
 router.include_router(search_router)
 router.include_router(memory_router)
 router.include_router(hunting_router)
-# M7 join: the three M7 routers carry absolute customer paths and no prefix, so
-# this router applies `/api/analyst/v1` exactly once. They stay additive: no
-# operator path, verb or payload field enters the analyst contract here.
+# These routers carry absolute customer paths and no prefix, so this router
+# applies `/api/analyst/v1` exactly once. They stay additive: no operator path,
+# verb or payload field enters the analyst contract here.
 router.include_router(feed_router)
 router.include_router(onboarding_router)
 router.include_router(agent_router)
 router.include_router(hunt_router)
 # Registered before the {hypothesis_id} routes so "generate" is not read as an id.
 router.include_router(hunt_generation_router)
-# M8 join (E6): the M8-A/C/D routers carry absolute customer paths and no
-# prefix, so the shared router applies `/api/analyst/v1` exactly once.
+# These routers carry absolute customer paths and no prefix, so the shared
+# router applies `/api/analyst/v1` exactly once.
 router.include_router(egress_router)
 router.include_router(report_link_router)
 router.include_router(cloud_router)
@@ -74,6 +93,7 @@ router.include_router(cloud_router)
 # route table registers them here without applying this router's prefix twice.
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
+router.include_router(harness_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50
@@ -225,6 +245,106 @@ def intelligence_detail(
         title=row["title"],
         summary=row["summary"],
         outcome=row["outcome"],
+    )
+
+
+class RunContextDraft(BaseModel):
+    """Server-computed pins for the S0 RUN_CONTEXT artifact of a report run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trigger: RunContextTrigger
+    reportId: uuid.UUID
+    reportRevisionId: uuid.UUID
+    reportDigest: DigestStr
+    profileRevisionId: uuid.UUID
+    profileDigest: DigestStr
+    inventoryRevisionId: uuid.UUID
+    inventoryDigest: DigestStr
+    relevance: RelevanceAssessment
+    scope: Scope
+    stageSetVersion: str
+
+
+@router.get(
+    "/customers/{customer_id}/harness/report-run-context",
+    response_model=RunContextDraft,
+    responses=ERROR_RESPONSES,
+)
+def report_run_context(
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> RunContextDraft:
+    """Compute S0 pins and relevance without writing a run or an artifact.
+
+    The analyst still posts the returned pins as the S0 RUN_CONTEXT artifact;
+    G0 recomputes the same authority server-side before accepting them.
+    """
+    apply_identity_scope(session, identity)
+    enforce_harness_read_scope(request, identity, customer_id)
+    row = (
+        session.execute(
+            text(
+                "SELECT report_id, report_revision_id, affected_platforms, "
+                "applicability, sectors, geography, content_digest "
+                "FROM intelligence.authorized_latest_report(:report_id, :customer_ids) "
+                "WHERE report_id = :report_id"
+            ),
+            {"report_id": report_id, "customer_ids": [customer_id]},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise NotFoundError("Authorized report not found")
+    profile = approved_revision(session, customer_id, "profile")
+    inventory = approved_revision(session, customer_id, "inventory")
+    if profile is None:
+        raise ConflictError("Approved profile is required to start a run")
+    if inventory is None:
+        raise ConflictError("Approved inventory is required to start a run")
+    relevance_input = relevance_input_for_profile(
+        profile.content,
+        platforms=tuple(str(item) for item in (row["affected_platforms"] or ())),
+        applicability=row["applicability"],
+        sectors=tuple(str(item) for item in (row["sectors"] or ())),
+        geography=tuple(str(item) for item in (row["geography"] or ())),
+        context_complete=True,
+        inventory_approved=True,
+        rule_version=RULE_VERSION,
+    )
+    gate_out = gate_relevance(customer_id, relevance_input)
+    factors = tuple(
+        sorted({f"{factor.factor}:{factor.state}" for factor in gate_out.factors})
+    )
+    trigger_ref = TriggerRef(
+        reportId=row["report_id"],
+        reportRevisionId=row["report_revision_id"],
+        reportDigest=str(row["content_digest"]),
+    )
+    return RunContextDraft(
+        trigger=RunContextTrigger(
+            kind="REPORT_REVISION",
+            ref=trigger_ref,
+            triggerDigest=trigger_digest(trigger_ref),
+        ),
+        reportId=row["report_id"],
+        reportRevisionId=row["report_revision_id"],
+        reportDigest=str(row["content_digest"]),
+        profileRevisionId=profile.id,
+        profileDigest=profile.content_digest,
+        inventoryRevisionId=inventory.id,
+        inventoryDigest=inventory.content_digest,
+        relevance=RelevanceAssessment(
+            outcome=gate_out.outcome,
+            ruleVersion=gate_out.ruleVersion,
+            factors=factors,
+        ),
+        scope=Scope(),
+        stageSetVersion=STAGE_SET_VERSION,
     )
 
 

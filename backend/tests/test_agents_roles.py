@@ -1,7 +1,7 @@
 """M9-03: six agent roles, role-scoped tools, the enable toggle and 403s.
 
 Pure cases need no database. Database cases run against the shared test
-database at head 0044 and are skipped when its URLs are unset; a skip is a
+database at head 0045 and are skipped when its URLs are unset; a skip is a
 truthful PARTIAL, never a pass.
 
 The frozen M7-C contract (`test_m7c_agents.py`) stays untouched: its fixture
@@ -47,7 +47,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000009c0a1")
@@ -296,7 +296,7 @@ def _purge(engine: Engine) -> None:
 def harness() -> Iterator[dict[str, Any]]:
     assert RUNTIME_URL and MIGRATOR_URL
     migrator = create_engine(MIGRATOR_URL)
-    assert _version(migrator) == HEAD_REVISION, "0044 must be the head"
+    assert _version(migrator) == HEAD_REVISION, "0046 must be the head"
     _purge(migrator)
     with migrator.begin() as connection:
         connection.execute(

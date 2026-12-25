@@ -7,6 +7,7 @@ import { AgentStudioPage } from "./pages/AgentStudioPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { HuntHypothesisPage } from "./pages/HuntHypothesisPage";
 import { HuntReviewQueuePage } from "./pages/HuntReviewQueuePage";
+import { HuntRunPage } from "./pages/HuntRunPage";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
@@ -29,6 +30,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: "На ревью", path: "/reviews", inM1: true },
   { label: "Хант-гипотезы", path: "/hunt-hypotheses", inM1: true },
   { label: "Хант: ревью", path: "/hunt-reviews", inM1: true },
+  { label: "Run", path: "/run", inM1: true },
   { label: "Организации", path: "/organizations", inM1: true },
   { label: "Онбординг логов", path: "/onboarding", inM1: true },
   { label: "Отчёты", path: "/reports", inM1: true },
@@ -134,6 +136,7 @@ export function App() {
           <Route path="/hunt-hypotheses" element={<HuntHypothesisPage />} />
           <Route path="/hunt-hypotheses/:hypothesisId" element={<HuntHypothesisPage />} />
           <Route path="/hunt-reviews" element={<HuntReviewQueuePage />} />
+          <Route path="/run" element={<HuntRunPage />} />
           <Route path="/agents" element={<AgentStudioPage />} />
           <Route path="/agents-registry" element={<AgentsPage />} />
           <Route path="/sessions" element={<SessionsPage />} />

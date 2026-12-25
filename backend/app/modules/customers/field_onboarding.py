@@ -18,6 +18,8 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import csv
+import io
 import json
 import re
 import uuid
@@ -168,9 +170,17 @@ _PII_FIELDS = frozenset(
     {
         "user",
         "username",
+        "userid",
         "user_name",
         "srcuser",
         "dstuser",
+        "src_user",
+        "dst_user",
+        "sourceuser",
+        "source_user",
+        "destinationuser",
+        "destination_user",
+        "login",
         "account",
         "subject",
         "email",
@@ -219,17 +229,150 @@ _SECRET_COLON = re.compile(
     r"(?i)(?<![\"\w])(" + _SECRET_NAMES + r")\s*:\s*"
     r"(\"[^\"]*\"|'[^']*'|[^\s,;}]+)"
 )
-_USER_NAMES = r"user(?:name)?|account|subject|srcuser|dstuser|email|owner"
+_USER_NAMES = (
+    r"user(?:name|id|[_-](?:id|name))?|"
+    r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
+    r"account|subject|email|owner|login(?:[ _-]?name)?"
+)
 _USER_KV = re.compile(
     r"(?i)\b(" + _USER_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _USER_JSON = re.compile(r'(?i)("(?:' + _USER_NAMES + r')"\s*:\s*)"[^"]*"')
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV4_OCTET = r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
+_IPV4_EMBEDDED = rf"(?:{_IPV4_OCTET}\.){{3}}{_IPV4_OCTET}"
+_IPV6_HEX = r"[0-9A-Fa-f]{1,4}"
+_IPV6 = re.compile(
+    r"(?<![0-9A-Fa-f:\w])"
+    r"(?:"
+    rf"(?:{_IPV6_HEX}:){{6}}{_IPV4_EMBEDDED}"
+    rf"|(?:{_IPV6_HEX}:){{1,5}}:(?:(?:{_IPV6_HEX}:){{0,4}}){_IPV4_EMBEDDED}"
+    rf"|::(?:(?:{_IPV6_HEX}:){{0,5}}){_IPV4_EMBEDDED}"
+    rf"|(?:{_IPV6_HEX}:){{7}}{_IPV6_HEX}"
+    rf"|(?:{_IPV6_HEX}:){{1,7}}:"
+    rf"|(?:{_IPV6_HEX}:){{1,6}}:{_IPV6_HEX}"
+    rf"|(?:{_IPV6_HEX}:){{1,5}}(?::{_IPV6_HEX}){{1,2}}"
+    rf"|(?:{_IPV6_HEX}:){{1,4}}(?::{_IPV6_HEX}){{1,3}}"
+    rf"|(?:{_IPV6_HEX}:){{1,3}}(?::{_IPV6_HEX}){{1,4}}"
+    rf"|(?:{_IPV6_HEX}:){{1,2}}(?::{_IPV6_HEX}){{1,5}}"
+    rf"|{_IPV6_HEX}:(?::{_IPV6_HEX}){{1,6}}"
+    r"|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:)"
+    r")"
+    r"(?![0-9A-Fa-f:.\w])"
+)
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+-])"
+    r"(?>[A-Za-z0-9._%+-]+)@"
+    r"(?>(?:[A-Za-z0-9-]+\.)+)"
+    r"[A-Za-z]{2,24}\b"
+)
 _DOMAIN_NAMES = r"domain|fqdn|hostname|host|computer|url|uri|dns|query"
 _DOMAIN_KV = re.compile(
     r"(?i)\b(" + _DOMAIN_NAMES + r")\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"
 )
 _DOMAIN_JSON = re.compile(r'(?i)("(?:' + _DOMAIN_NAMES + r')"\s*:\s*)"[^"]*"')
+_DOMAIN_FREE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_.-])"
+    r"(?>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+)"
+    r"[A-Za-z][A-Za-z0-9-]{0,23}"
+    r"(?![A-Za-z0-9_.-])"
+)
+_FILE_EXTENSIONS = frozenset(
+    {
+        "pdf", "md", "txt", "log", "json", "ndjson", "jsonl", "cef", "leef",
+        "kv", "py", "pyc", "exe", "dll", "so", "yml", "yaml", "xml", "html",
+        "htm", "css", "js", "ts", "tsx", "jsx", "csv", "zip", "tar", "gz",
+        "tgz", "bz2", "xz", "7z", "rar", "png", "jpg", "jpeg", "gif", "svg",
+        "ico", "bmp", "webp", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "ini", "cfg", "conf", "toml", "env", "bak", "tmp", "sh", "ps1",
+        "bat", "cmd", "java", "go", "rs", "c", "h", "cpp", "hpp", "rb",
+        "php", "sql", "db", "sqlite", "lock", "map", "pem", "crt", "key",
+        "bin", "dat", "out", "err",
+    }
+)
+_USER_COLON = re.compile(
+    r'(?i)(?<![\"\w])(' + _USER_NAMES + r')\s*:\s*'
+    r"(\"[^\"]*\"|'[^']*'|[^\s,;}\]]+)"
+)
+_EVENT_NAME_KEY = r"(?:event[ _:.-]?name|qidname)"
+_NAMED_USER_FREE_KEYS = (
+    r"user(?:name|id|[_-](?:id|name))?|"
+    r"src[_-]?user|dst[_-]?user|source[_-]?user|destination[_-]?user|"
+    r"account|subject|email|owner"
+)
+_TRIGGER_USER_FREE_KEYS = r"login(?:[ _-]?name)?|for|by|as"
+_FREE_STOPWORDS = (
+    r"the|a|an|this|that|these|those|each|all|any|and|or|not|is|was|are|"
+    r"were|be|been|being|to|of|in|on|at|with|from|by|for|as|user|users|"
+    r"account|login|success|failure|event|host|port|ssh2|invalid|"
+    r"authentication|authorization|verification|validation|identification|"
+    r"access|denied|refused|failed|accepted|unknown|none|id|service|services|"
+    r"today|yesterday|tomorrow|successful|unsuccessful|completed"
+)
+_USER_FREE_NAMED = re.compile(
+    r"(?i)\b(" + _NAMED_USER_FREE_KEYS + r")"
+    r"(\s+\(?(?:(?:invalid\s+)?(?:user\s+)?)?)"
+    r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
+    r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
+    r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
+    r"(?![A-Za-z0-9_.\\-])"
+    r"(?:(?P<sep>[=/])(?P<pair>\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{0,63}))?"
+)
+_USER_FREE_TRIGGER = re.compile(
+    r"(?i)\b(" + _TRIGGER_USER_FREE_KEYS + r")"
+    r"(\s+\(?(?:(?:invalid\s+)?(?:user\s+)?)?)"
+    r"(?!(?:" + _FREE_STOPWORDS + r")\b)"
+    r"(?!(?:" + _USER_NAMES + r"|" + _EVENT_NAME_KEY + r")[ \t]*=)"
+    r"(?![A-Za-z_][A-Za-z0-9_.-]*[ \t]*=)"
+    r"(\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{1,63})"
+    r"(?![A-Za-z0-9_.\\-])"
+    r"(?:(?P<sep>/)(?P<pair>\"[^\"]*\"|'[^']*'|[A-Za-z][A-Za-z0-9._\\-]{0,63}))?"
+)
+_EVENT_NAME_LABEL = re.compile(r"^event-[1-9][0-9]*$")
+_EVENT_KEY_BARE = re.compile(
+    r"(?i)" + _EVENT_NAME_KEY + r"[ \t]*[=:][ \t]*"
+)
+_EVENT_KEY_QUOTED = re.compile(
+    r"(?i)([\"'])" + _EVENT_NAME_KEY + r"\1[ \t]*[=:][ \t]*"
+)
+_ANY_ASSIGN_KEY = re.compile(
+    r"(?i)(?:\"[^\"\r\n]{1,60}\"|'[^'\r\n]{1,60}'|[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*="
+)
+_ANY_COLON_KEY = re.compile(
+    r"(?i)[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:(?![:/])"
+)
+_AMBIGUOUS_FILE_EXTENSIONS = frozenset({"md", "sh", "so", "rs"})
+_FILE_BASENAMES = frozenset(
+    {
+        "report",
+        "readme",
+        "notes",
+        "file",
+        "doc",
+        "config",
+        "index",
+        "license",
+        "changelog",
+        "summary",
+        "draft",
+        "plan",
+        "spec",
+        "app",
+        "script",
+        "test",
+        "data",
+        "result",
+        "output",
+        "evidence",
+        "ticket",
+    }
+)
+_FILE_CONTEXT = re.compile(
+    r"(?i)(?:attached|attachment|file|filename|path|document|doc|download|"
+    r"upload|saved|opened|created|edited|src|source)[ \t]*[:=]?[ \t]*$"
+)
+_EVENT_NAME_NORMALIZED_KEYS = frozenset({"eventname", "qidname"})
+_EVENT_NAME_HEADER = re.compile(r"(?i)^(?:event[ _:.-]?name|qidname)$")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -530,6 +673,7 @@ class RedactionProfile:
     mask_usernames: bool = False
     mask_domains: bool = False
     mask_uuids: bool = False
+    mask_event_names: bool = False
 
 
 # The legacy onboarding path keeps its historical defaults; hunt uploads mask identifiers.
@@ -539,7 +683,395 @@ HUNT_ONBOARDING_PROFILE = RedactionProfile(
     mask_usernames=True,
     mask_domains=True,
     mask_uuids=True,
+    mask_event_names=True,
 )
+
+
+def _unquoted(raw_value: str) -> str:
+    if (
+        len(raw_value) >= 2
+        and raw_value[0] == raw_value[-1]
+        and raw_value[0] in "\"'"
+    ):
+        return raw_value[1:-1]
+    return raw_value
+
+
+def _event_name_raw(raw_token: str) -> str:
+    if (
+        len(raw_token) >= 2
+        and raw_token[0] == raw_token[-1]
+        and raw_token[0] in "\"'"
+    ):
+        inner = raw_token[1:-1]
+        if raw_token[0] == '"':
+            try:
+                decoded = json.loads(raw_token)
+            except ValueError:
+                return inner.strip()
+            if isinstance(decoded, str):
+                return decoded.strip()
+        return inner.replace("\\'", "'").strip()
+    return raw_token.strip()
+
+
+def _quoted_end(text: str, start: int) -> int:
+    quote = text[start]
+    index = start + 1
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == quote:
+            return index + 1
+        if char in "\r\n":
+            return -1
+        index += 1
+    return -1
+
+
+def _unquoted_event_end(text: str, start: int) -> int:
+    length = len(text)
+    index = start
+    while index < length:
+        char = text[index]
+        if char in "\r\n,;&}\"'":
+            break
+        if char in " \t":
+            next_index = index
+            while next_index < length and text[next_index] in " \t":
+                next_index += 1
+            if (
+                _ANY_ASSIGN_KEY.match(text, next_index) is not None
+                or _ANY_COLON_KEY.match(text, next_index) is not None
+            ):
+                break
+            index = next_index
+            continue
+        index += 1
+    end = index
+    while end > start and text[end - 1] in " \t":
+        end -= 1
+    return end
+
+
+def _is_event_name_key(key: str) -> bool:
+    return re.sub(r"[^a-z0-9]+", "", key.lower()) in _EVENT_NAME_NORMALIZED_KEYS
+
+
+def _event_name_labels(raw_values: set[str]) -> dict[str, str]:
+    return {
+        raw: f"event-{index}"
+        for index, raw in enumerate(
+            sorted(
+                raw
+                for raw in raw_values
+                if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw)
+            ),
+            start=1,
+        )
+    }
+
+
+def _json_event_values(
+    value: Any, raw_values: set[str], *, in_event: bool = False
+) -> None:
+    if isinstance(value, str):
+        if in_event:
+            raw = value.strip()
+            if raw and not _is_masked(raw) and not _EVENT_NAME_LABEL.fullmatch(raw):
+                raw_values.add(raw)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _json_event_values(
+                item,
+                raw_values,
+                in_event=in_event or _is_event_name_key(str(key)),
+            )
+        return
+    if isinstance(value, list):
+        for item in value:
+            _json_event_values(item, raw_values, in_event=in_event)
+
+
+def _json_apply_event_labels(
+    value: Any,
+    labels: Mapping[str, str],
+    *,
+    in_event: bool = False,
+) -> Any:
+    if isinstance(value, str):
+        if not in_event:
+            return value
+        label = labels.get(value.strip())
+        return label if label is not None else value
+    if isinstance(value, dict):
+        return {
+            key: _json_apply_event_labels(
+                item,
+                labels,
+                in_event=in_event or _is_event_name_key(str(key)),
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _json_apply_event_labels(item, labels, in_event=in_event)
+            for item in value
+        ]
+    return value
+
+
+_JSON_SKIP_LINE = object()
+
+
+def _redact_json_event_names(text: str) -> str | None:
+    if not text.strip():
+        return None
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        pass
+    else:
+        raw_values: set[str] = set()
+        _json_event_values(whole, raw_values)
+        labels = _event_name_labels(raw_values)
+        if not labels:
+            return text
+        return json.dumps(
+            _json_apply_event_labels(whole, labels), ensure_ascii=False
+        )
+    parsed_lines: list[tuple[str, str, object]] = []
+    found_json = False
+    for line in text.splitlines(keepends=True):
+        if line.endswith("\r\n"):
+            body, ending = line[:-2], "\r\n"
+        elif line.endswith("\n"):
+            body, ending = line[:-1], "\n"
+        elif line.endswith("\r"):
+            body, ending = line[:-1], "\r"
+        else:
+            body, ending = line, ""
+        if not body.strip():
+            parsed_lines.append((body, ending, _JSON_SKIP_LINE))
+            continue
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return None
+        parsed_lines.append((body, ending, parsed))
+        found_json = True
+    if not found_json:
+        return None
+    raw_values = set()
+    for _, _, parsed in parsed_lines:
+        if parsed is not _JSON_SKIP_LINE:
+            _json_event_values(parsed, raw_values)
+    labels = _event_name_labels(raw_values)
+    if not labels:
+        return text
+    output: list[str] = []
+    for body, ending, parsed in parsed_lines:
+        if parsed is _JSON_SKIP_LINE:
+            output.append(body + ending)
+        else:
+            output.append(
+                json.dumps(
+                    _json_apply_event_labels(parsed, labels), ensure_ascii=False
+                )
+                + ending
+            )
+    return "".join(output)
+
+
+def _event_name_spans(text: str) -> list[tuple[int, int, str, str]]:
+    spans: list[tuple[int, int, str, str]] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in "\"'":
+            quoted_key = _EVENT_KEY_QUOTED.match(text, index)
+            if quoted_key is not None:
+                value_start = quoted_key.end()
+            elif index == 0 or not text[index - 1].isalnum():
+                end = _quoted_end(text, index)
+                if end != -1:
+                    index = end
+                    continue
+                index += 1
+                continue
+            else:
+                index += 1
+                continue
+        else:
+            quoted_key = None
+            value_start = index
+            if index > 0 and (text[index - 1].isalnum() or text[index - 1] == "_"):
+                index += 1
+                continue
+            bare_key = _EVENT_KEY_BARE.match(text, index)
+            if bare_key is None:
+                index += 1
+                continue
+            value_start = bare_key.end()
+        if value_start >= length or text[value_start] in "\r\n,;&}":
+            index = max(index + 1, value_start)
+            continue
+        if text[value_start] in "\"'":
+            end = _quoted_end(text, value_start)
+            if end != -1:
+                token = text[value_start:end]
+                raw = _event_name_raw(token)
+                if raw:
+                    spans.append((value_start, end, raw, token))
+                index = end
+                continue
+        else:
+            end = _unquoted_event_end(text, value_start)
+            if end > value_start:
+                token = text[value_start:end]
+                raw = token.strip()
+                if raw:
+                    spans.append((value_start, end, raw, token))
+                index = end
+                continue
+        index = max(index + 1, value_start)
+    return spans
+
+
+def _csv_event_cells(text: str) -> list[tuple[int, int, str]]:
+    cells: list[tuple[int, int, str]] = []
+    columns: list[int] = []
+    for line_no, line in enumerate(text.splitlines()):
+        if not line.strip():
+            columns = []
+            continue
+        try:
+            header = next(csv.reader([line]))
+        except csv.Error:
+            continue
+        header_columns = [
+            index
+            for index, cell in enumerate(header)
+            if _EVENT_NAME_HEADER.fullmatch(cell.strip())
+        ]
+        if header_columns:
+            columns = header_columns
+            continue
+        if not columns:
+            continue
+        try:
+            row = next(csv.reader([line]))
+        except csv.Error:
+            continue
+        for column in columns:
+            if column < len(row):
+                raw = row[column].strip()
+                if raw:
+                    cells.append((line_no, column, raw))
+    return cells
+
+
+def _redact_csv_event_names(
+    text: str,
+    cells: list[tuple[int, int, str]],
+    labels: Mapping[str, str],
+) -> str:
+    if not cells:
+        return text
+    lines = text.splitlines(keepends=True)
+    for line_no, column, _ in cells:
+        line = lines[line_no]
+        if line.endswith("\r\n"):
+            ending = "\r\n"
+        elif line.endswith("\n"):
+            ending = "\n"
+        else:
+            ending = ""
+        body = line[: -len(ending)] if ending else line
+        try:
+            row = next(csv.reader([body]))
+        except csv.Error:
+            continue
+        if column >= len(row):
+            continue
+        label = labels.get(row[column].strip())
+        if label is None:
+            continue
+        row[column] = label
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="").writerow(row)
+        lines[line_no] = buffer.getvalue() + ending
+    return "".join(lines)
+
+
+def _redact_event_names(text: str) -> str:
+    """Replace each distinct EVENT NAME value with an opaque ``event-N`` label."""
+    structured = _redact_json_event_names(text)
+    if structured is not None:
+        return structured
+    spans = _event_name_spans(text)
+    csv_cells = _csv_event_cells(text)
+    raw_values = {raw for _, _, raw, _ in spans}
+    raw_values.update(raw for _, _, raw in csv_cells)
+    labels = _event_name_labels(raw_values)
+    if not labels:
+        return text
+
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, raw, token in spans:
+        label = labels.get(raw)
+        if label is None:
+            continue
+        pieces.append(text[cursor:start])
+        quote = token[0] if token[0] in "\"'" else ""
+        pieces.append(f"{quote}{label}{quote}")
+        cursor = end
+    pieces.append(text[cursor:])
+    replaced = "".join(pieces)
+    return _redact_csv_event_names(replaced, csv_cells, labels)
+
+
+def _redact_free_domain(match: re.Match[str]) -> str:
+    token = match.group(0)
+    after = match.string[match.end() : match.end() + 8].lstrip(" \t")
+    if after.startswith("="):
+        return token
+    extension = token.rsplit(".", 1)[-1].lower()
+    if extension not in _FILE_EXTENSIONS:
+        return "***"
+    if extension in _AMBIGUOUS_FILE_EXTENSIONS:
+        basename = token.rsplit(".", 1)[0]
+        before = match.string[max(0, match.start() - 32) : match.start()]
+        if (
+            basename.isupper()
+            or basename[:1].isupper()
+            or basename.lower() in _FILE_BASENAMES
+            or _FILE_CONTEXT.search(before) is not None
+        ):
+            return token
+        return "***"
+    return token
+
+
+def _redact_user_free_match(match: re.Match[str]) -> str:
+    replacement = match.group(1) + match.group(2) + "***"
+    separator = match.group("sep")
+    if separator is not None:
+        replacement += separator + "***"
+    return replacement
+
+
+def _redact_trigger_user_free_match(match: re.Match[str]) -> str:
+    replacement = match.group(1) + match.group(2) + "***"
+    if match.group("sep") is not None:
+        replacement += "/***"
+    return replacement
 
 
 def redact_text(
@@ -549,26 +1081,37 @@ def redact_text(
     mask_usernames: bool = False,
     mask_domains: bool = False,
     mask_uuids: bool = False,
+    mask_event_names: bool = False,
 ) -> str:
     """Mask secrets always; identifiers only when configured.
 
     Secrets are removed before storage and before any port call. Identifier
-    masking stays configurable so M7-B keeps its defaults while the M10 hunt
-    profile can mask IPs, usernames, domains and UUIDs before storage.
+    masking stays configurable so legacy onboarding keeps its defaults while
+    the hunt profile can mask IPs (v4/v6), usernames (key/value and free text),
+    emails, domains, UUIDs and EVENT NAME values before storage.
     """
     value = _SECRET_JSON.sub(r'\1"***"', text)
     value = _SECRET_KV.sub(r"\1=***", value)
     value = _SECRET_COLON.sub(r"\1: ***", value)
+    if mask_event_names:
+        value = _redact_event_names(value)
     if mask_ips:
+        value = _IPV6.sub("***", value)
         value = _IPV4.sub("***", value)
-    if mask_usernames:
-        value = _USER_JSON.sub(r'\1"***"', value)
-        value = _USER_KV.sub(r"\1=***", value)
+    if mask_uuids:
+        value = _UUID.sub("***", value)
+    if mask_usernames or mask_domains:
+        value = _EMAIL.sub("***", value)
     if mask_domains:
         value = _DOMAIN_JSON.sub(r'\1"***"', value)
         value = _DOMAIN_KV.sub(r"\1=***", value)
-    if mask_uuids:
-        value = _UUID.sub("***", value)
+        value = _DOMAIN_FREE.sub(_redact_free_domain, value)
+    if mask_usernames:
+        value = _USER_JSON.sub(r'\1"***"', value)
+        value = _USER_KV.sub(r"\1=***", value)
+        value = _USER_COLON.sub(r"\1: ***", value)
+        value = _USER_FREE_NAMED.sub(_redact_user_free_match, value)
+        value = _USER_FREE_TRIGGER.sub(_redact_trigger_user_free_match, value)
     return value
 
 
@@ -984,6 +1527,7 @@ def store_upload(
         mask_usernames=profile.mask_usernames,
         mask_domains=profile.mask_domains,
         mask_uuids=profile.mask_uuids,
+        mask_event_names=profile.mask_event_names,
     )
     try:
         assert_safe_content({"payload": redacted})

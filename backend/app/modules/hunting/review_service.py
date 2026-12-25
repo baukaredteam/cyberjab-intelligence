@@ -2,8 +2,8 @@
 
 The queue lists only ``PROPOSED``/``IN_REVIEW`` cards. A ``REVIEWER`` other
 than the recorded author decides ``ACCEPT``/``REJECT`` under a CAS on
-``expectedRevisionId``; review fields change only through the 0044 definer
-``hunting.cas_hunt_hypothesis``. One append-only row is appended to
+``expectedRevisionId``; review fields change only through the append-only
+definer ``hunting.cas_hunt_hypothesis``. One append-only row is appended to
 ``hunting.hunt_hypothesis_feedback`` per decision and one append-only audit
 event is written; raw vault refs, keys and report content never enter the
 audit payload. Accepted statements become in-contour few-shot examples for
@@ -373,7 +373,7 @@ def _sqlstate(exc: DBAPIError) -> str | None:
 
 
 class SqlHuntReviewStore:
-    """Review queue and decisions through the tenant-scoped 0044 definers."""
+    """Review queue and decisions through the tenant-scoped append-only definers."""
 
     def __init__(self, session: Session) -> None:
         self.session = session

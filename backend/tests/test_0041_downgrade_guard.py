@@ -17,7 +17,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "feed report link audit"
 GUARD_REVISION = "0041"
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-000000041d00")
 REPORT = uuid.UUID("00000000-0000-4000-8000-000000041d01")
@@ -46,11 +46,11 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    flags: list[str] = []
+    flags: list[str] = ["-c app.allow_m11_drop=true"]
     if waiver:
         flags.append("-c app.allow_m8_c_drop=true")
     if head_waiver:
-        # Stepping 0044 -> 0041 passes the 0044, 0043 and 0042 guards.
+        # Stepping 0045 -> 0041 passes the 0045, 0044, 0043 and 0042 guards.
         flags.extend(
             [
                 "-c app.allow_m10_drop=true",

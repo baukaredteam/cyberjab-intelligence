@@ -62,6 +62,8 @@ _COMPARISONS: Final[frozenset[str]] = frozenset(
     {"=", "!=", "<>", "<", "<=", ">", ">="}
 )
 _STRING_OPERATORS: Final[frozenset[str]] = frozenset({"LIKE", "ILIKE", "IMATCHES"})
+MAX_AQL_TOKENS: Final[int] = 1024
+MAX_AQL_DEPTH: Final[int] = 32
 
 
 class AqlSyntaxError(ValueError):
@@ -141,6 +143,10 @@ def _tokenize(query: str) -> list[_Token]:
         kind = match.lastgroup
         assert kind is not None
         tokens.append(_Token(kind, match.group(kind)))
+        if len(tokens) > MAX_AQL_TOKENS:
+            raise AqlSyntaxError(
+                f"AQL_TOKEN_LIMIT: query exceeds {MAX_AQL_TOKENS} tokens"
+            )
         position = match.end()
     return tokens
 
@@ -152,6 +158,17 @@ class _Parser:
         self._schema = schema_names
         self.fields: list[str] = []
         self.unknown: list[str] = []
+        self._depth = 0
+
+    def _enter(self) -> None:
+        self._depth += 1
+        if self._depth > MAX_AQL_DEPTH:
+            raise AqlSyntaxError(
+                f"AQL_DEPTH_LIMIT: query nesting exceeds {MAX_AQL_DEPTH}"
+            )
+
+    def _leave(self) -> None:
+        self._depth -= 1
 
     def _peek(self) -> _Token | None:
         if self._index >= len(self._tokens):
@@ -218,14 +235,22 @@ class _Parser:
 
     def _parse_not(self) -> None:
         if self._match_kw("NOT"):
-            self._parse_not()
+            self._enter()
+            try:
+                self._parse_not()
+            finally:
+                self._leave()
             return
         self._parse_primary()
 
     def _parse_primary(self) -> None:
         if self._match_op("("):
-            self._parse_or()
-            self._expect_op(")")
+            self._enter()
+            try:
+                self._parse_or()
+                self._expect_op(")")
+            finally:
+                self._leave()
             return
         token = self._peek()
         if token is None or token.kind != "ident":
@@ -324,8 +349,10 @@ def static_check_aql(query: str, schema: ClosedFieldSchema) -> AqlStaticCheckRes
         tokens = _tokenize(query)
         parser = _Parser(tokens, frozenset(schema.names))
         parser.parse()
-    except AqlSyntaxError as exc:
-        return AqlStaticCheckResult(status="FAIL", errors=(str(exc),))
+    except (AqlSyntaxError, RecursionError) as exc:
+        return AqlStaticCheckResult(
+            status="FAIL", errors=(str(exc) or "AQL_DEPTH_LIMIT: recursion limit",)
+        )
     errors = tuple(
         f"field not in inventory: {name}" for name in parser.unknown
     )

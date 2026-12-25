@@ -30,7 +30,7 @@ QUEUED_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a1")
 RECONCILIATION_JOB = uuid.UUID("00000000-0000-4000-8000-0000002304a2")
 GUARD_MESSAGE = "open intake work"
 GUARD_REVISION = "0023"
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +73,7 @@ def _alembic(
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
     environment["PGOPTIONS"] = (
-        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true -c app.allow_m11_drop=true"
     ).strip()
 
     return subprocess.run(

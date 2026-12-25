@@ -16,7 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "egress policy"
 GUARD_REVISION = "0040"
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000008d0a1")
 SOURCE = uuid.UUID("00000000-0000-4000-8000-00000008d1a1")
@@ -43,11 +43,11 @@ def _alembic(
     environment = os.environ.copy()
     environment["DATABASE_URL_MIGRATOR"] = MIGRATOR_URL
     environment.pop("PGOPTIONS", None)
-    flags: list[str] = []
+    flags: list[str] = ["-c app.allow_m11_drop=true"]
     if waiver:
         flags.append("-c app.allow_m8_a_drop=true")
     if upstream_waiver:
-        # Stepping 0044 -> 0040 passes the 0044, 0043, 0042 and 0041 guards.
+        # Stepping 0045 -> 0040 passes the 0045, 0044, 0043, 0042 and 0041 guards.
         flags.extend(
             [
                 "-c app.allow_m10_drop=true",

@@ -55,6 +55,7 @@ from app.modules.agents.workers import BudgetLimits
 from app.modules.audit.service import record as record_audit
 from app.modules.customers.approval_service import approved_revision_id
 from app.modules.hunting.contracts import HuntHypothesisCard
+from app.modules.hunting.evidence_verifier import verify_quote
 from app.modules.hunting.hunt_card_generator import (
     CardRefused,
     FewShotExample,
@@ -1575,6 +1576,24 @@ class SqlHuntCardStore:
         self.session = session
 
     def save(self, card: HuntHypothesisCard) -> HuntHypothesisCard:
+        # The definer insert trusts p_verified=true until 0045 replaces it, so
+        # code re-checks every quote against the tenant-authorized revision text.
+        revision = SqlAuthorizedReportRevisionReader(
+            self.session
+        ).read_authorized_report(
+            customer_id=card.customerId,
+            report_id=card.reportId,
+            expected_digest=card.reportDigest,
+        )
+        for quote in card.evidence:
+            if (
+                quote.reportRevisionId != revision.report_revision_id
+                or quote.reportDigest != revision.report_digest
+                or not verify_quote(revision.body, quote.quote)
+            ):
+                raise ValidationError(
+                    "hunt evidence quote is not verbatim in the authorized report revision"
+                )
         returned = self.session.execute(
             text(
                 "SELECT hunting.insert_hunt_hypothesis("

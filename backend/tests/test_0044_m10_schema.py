@@ -34,7 +34,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0044_m10_hunt_hypotheses.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 GUARD_MESSAGE = "0044 downgrade drops the M10 hunt hypotheses objects"
 TABLES = (
     "hunting.hunt_hypotheses",
@@ -123,7 +123,7 @@ def test_downgrade_guard_is_the_first_statement() -> None:
     assert "EXISTS (SELECT 1 FROM hunting.hunt_hypotheses)" in downgrade
 
 
-def test_no_active_head_pin_still_says_0043() -> None:
+def test_no_active_head_pin_still_says_0044() -> None:
     pinned: list[tuple[Path, int, str]] = []
     candidates: list[Path] = sorted((BACKEND_DIR / "tests").glob("*.py"))
     candidates += [
@@ -132,10 +132,10 @@ def test_no_active_head_pin_still_says_0043() -> None:
         REPO_ROOT / ".github" / "workflows" / "ci.yml",
     ]
     pattern = re.compile(
-        r'HEAD_REVISION\s*=\s*"0043"'
-        r'|EXPECTED_HEAD[^\n]*["\']0043["\']'
-        r'|\?\?\s*["\']0043["\']'
-        r'|_version\([^)]*\)\s*==\s*"0043"'
+        r'HEAD_REVISION\s*=\s*"0044"'
+        r'|EXPECTED_HEAD[^\n]*["\']0044["\']'
+        r'|\?\?\s*["\']0044["\']'
+        r'|_version\([^)]*\)\s*==\s*"0044"'
     )
     this_file = Path(__file__).resolve()
     for path in candidates:
@@ -144,20 +144,28 @@ def test_no_active_head_pin_still_says_0043() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if pattern.search(line):
                 pinned.append((path, number, line.strip()))
-    assert not pinned, f"stale 0043 head pins: {pinned}"
+    assert not pinned, f"stale 0044 head pins: {pinned}"
 
 
-def test_sql_seed_head_pins_accept_0044_and_gate_lists_the_new_probes() -> None:
+def test_sql_seed_head_pins_accept_0045_and_gate_lists_the_new_probes() -> None:
     sql = BACKEND_DIR / "tests" / "sql"
     seed_0042 = (sql / "0042_tenant_report_seed.sql").read_text(encoding="utf-8")
     seed_0043 = (sql / "0043_agent_control_seed.sql").read_text(encoding="utf-8")
-    assert "IN ('0042', '0043', '0044')" in seed_0042
-    assert "IN ('0043', '0044')" in seed_0043
+    seed_0044 = (sql / "0044_hunt_seed.sql").read_text(encoding="utf-8")
+    assert "IN ('0042', '0043', '0044', '0045', '0046')" in seed_0042
+    assert "IN ('0043', '0044', '0045', '0046')" in seed_0043
+    assert "IN ('0044', '0045', '0046')" in seed_0044
     gate = (REPO_ROOT / "scripts" / "test.ps1").read_text(encoding="utf-8")
     for probe in (
         "0044_hunt_seed.sql",
         "0044_hunt_probe.sql",
         "0044_hunt_cleanup.sql",
+        "0045_harness_seed.sql",
+        "0045_harness_probe.sql",
+        "0045_harness_cleanup.sql",
+        "0046_hunt_report_seed.sql",
+        "0046_hunt_report_probe.sql",
+        "0046_hunt_report_cleanup.sql",
     ):
         assert probe in gate
 
@@ -276,7 +284,9 @@ def _alembic(
 ) -> subprocess.CompletedProcess[str]:
     environment = _alembic_environment()
     if waiver:
-        environment["PGOPTIONS"] = "-c app.allow_m10_drop=true"
+        environment["PGOPTIONS"] = (
+            "-c app.allow_m10_drop=true -c app.allow_m11_drop=true"
+        )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -546,7 +556,7 @@ def _insert_feedback(
 
 
 @db
-def test_head_is_0044_and_rls_is_enabled_and_forced(
+def test_head_is_0045_and_rls_is_enabled_and_forced(
     engines: tuple[Engine, Engine],
 ) -> None:
     migrator, _ = engines
@@ -877,14 +887,14 @@ def test_owner_waiver_is_required_to_drop_the_m10_objects(
     _seed_reference_rows(migrator)
     try:
         _insert_hypothesis(runtime)
-        refused = _alembic("downgrade", "-1")
+        refused = _alembic("downgrade", "0043")
         output = refused.stdout + refused.stderr
         assert refused.returncode != 0, output
         assert GUARD_MESSAGE in output
         assert _version(migrator) == HEAD_REVISION
         assert _table_exists(migrator, "hunting.hunt_hypotheses")
 
-        waived = _alembic("downgrade", "-1", waiver=True)
+        waived = _alembic("downgrade", "0043", waiver=True)
         assert waived.returncode == 0, waived.stdout + waived.stderr
         assert _version(migrator) == "0043"
         for table in TABLES:

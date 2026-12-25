@@ -8,6 +8,7 @@ or model work. No query is executed and no SIEM API is called.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -16,11 +17,13 @@ from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.integrations.model_port.cloud_model_adapter import HypothesisModelPort
+from app.modules.agents import definitions
 from app.modules.agents.hypothesis_bridge import (
     HUNT_CARD_AGENT_ROLE,
     HUNT_CARD_TOOL,
@@ -60,6 +63,7 @@ from app.modules.intel.report_link import (
 from app.modules.relevance.service import Applicability, gate_report
 
 _DIGEST_PATTERN = r"^[0-9a-f]{64}$"
+_GENERATION_LOCK_TIMEOUT = "70s"
 
 
 class HuntGenerateRequest(BaseModel):
@@ -98,36 +102,40 @@ def _latest_report_digest(
 
 
 def _require_definition_enabled(
-    session: Session, *, customer_id: uuid.UUID, definition_id: uuid.UUID
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    definition_id: uuid.UUID,
 ) -> None:
-    """Fail closed unless the definition belongs to the tenant and is enabled."""
-    definition = (
-        session.execute(
-            text(
-                "SELECT definition_id FROM agents.authorized_definitions("
-                "CAST(:ids AS uuid[])) "
-                "WHERE definition_id = CAST(:definition_id AS uuid) LIMIT 1"
-            ),
-            {"ids": [str(customer_id)], "definition_id": definition_id},
-        )
-        .mappings()
-        .first()
+    """Fail closed before any report/profile read or model call.
+
+    Reuses the tenant-scoped ``agents.authorized_definitions`` projection and
+    the same append-only approval + toggle semantics as the Agents UI:
+    unknown/foreign definition -> 404; not APPROVED, wrong role/tool or
+    disabled -> 403; an absent toggle row means enabled, exactly like
+    ``definitions.definition_enabled``.
+    """
+    definition = definitions.get_definition(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
     )
-    if definition is None:
-        raise NotFoundError("Agent definition not found")
-    toggle = (
-        session.execute(
-            text(
-                "SELECT enabled FROM agents.authorized_agent_enabled("
-                "CAST(:ids AS uuid[])) "
-                "WHERE definition_id = CAST(:definition_id AS uuid)"
-            ),
-            {"ids": [str(customer_id)], "definition_id": definition_id},
-        )
-        .mappings()
-        .first()
+    if definition.status != "APPROVED":
+        raise ForbiddenError("Agent definition is not approved")
+    if (
+        definition.role != HUNT_CARD_AGENT_ROLE
+        or HUNT_CARD_TOOL not in definition.toolAllowlist
+    ):
+        raise ForbiddenError("Agent definition is not a hunt hypothesis generator")
+    toggle = definitions.definition_enabled(
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=definition_id,
     )
-    if toggle is None or not bool(toggle["enabled"]):
+    if not toggle.enabled:
         raise ForbiddenError("Agent is disabled")
 
 
@@ -200,30 +208,79 @@ def read_report_attachments(
     return read_query_attachments({})
 
 
-def _existing_card_ids(
+def _generation_lock_key(
+    *, customer_id: uuid.UUID, report_id: uuid.UUID, technique_id: str
+) -> int:
+    payload = f"hunt-generation:{customer_id}:{report_id}:{technique_id}".encode()
+    return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big", signed=True)
+
+
+def _lock_generation(
     session: Session,
     *,
     customer_id: uuid.UUID,
     report_id: uuid.UUID,
     technique_id: str,
-) -> set[uuid.UUID]:
-    rows = (
+) -> None:
+    """Serialize one card generation until commit.
+
+    The transaction-scoped advisory lock is taken per
+    ``(customer_id, report_id, technique_id)`` before any model call, so a
+    concurrent request waits, then observes the committed card and returns it
+    without calling the model again. The wait is bounded by ``lock_timeout``;
+    a busy generation returns 409 instead of holding the connection forever.
+    """
+    previous_timeout = str(
+        session.execute(text("SELECT current_setting('lock_timeout')")).scalar_one()
+    )
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": _GENERATION_LOCK_TIMEOUT},
+    )
+    try:
         session.execute(
-            text(
-                "SELECT id FROM hunting.authorized_hunt_hypotheses("
-                "CAST(:ids AS uuid[])) "
-                "WHERE report_id = :report_id AND technique_id = :technique"
-            ),
+            text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))"),
             {
-                "ids": [str(customer_id)],
-                "report_id": report_id,
-                "technique": technique_id,
+                "lock_key": _generation_lock_key(
+                    customer_id=customer_id,
+                    report_id=report_id,
+                    technique_id=technique_id,
+                )
             },
         )
-        .mappings()
-        .all()
+    except DBAPIError as exc:
+        orig = getattr(exc, "orig", None)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if sqlstate == "55P03":
+            raise ConflictError("Hunt card generation is already in progress") from exc
+        raise
+    session.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {"timeout": previous_timeout},
     )
-    return {cast(uuid.UUID, row["id"]) for row in rows}
+
+
+def _existing_card_id(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    report_id: uuid.UUID,
+    technique_id: str,
+) -> uuid.UUID | None:
+    row = session.execute(
+        text(
+            "SELECT id FROM hunting.authorized_hunt_hypotheses("
+            "CAST(:ids AS uuid[])) "
+            "WHERE report_id = :report_id AND technique_id = :technique "
+            "ORDER BY created_at, id LIMIT 1"
+        ),
+        {
+            "ids": [str(customer_id)],
+            "report_id": report_id,
+            "technique": technique_id,
+        },
+    ).scalar_one_or_none()
+    return cast(uuid.UUID, row) if row is not None else None
 
 
 def _view_of(stored_card: HuntHypothesisCard, revision_id: uuid.UUID) -> HuntHypothesisView:
@@ -261,7 +318,10 @@ def generate_hunt_hypothesis(
         tool_allowlist=tool_allowlist,
     )
     _require_definition_enabled(
-        session, customer_id=customer_id, definition_id=request.agentDefinitionId
+        session,
+        identity,
+        customer_id=customer_id,
+        definition_id=request.agentDefinitionId,
     )
 
     review_store = SqlHuntReviewStore(session)
@@ -308,16 +368,32 @@ def generate_hunt_hypothesis(
     if not log_structure.redactionConfirmed:
         raise CardRefused("the hunt log redaction is not confirmed")
 
+    # Attachments are mapped deterministically only: ambiguous fields keep the
+    # deterministic name, fail the static check and return 422, with no extra
+    # outbound fields or sockets.
     attachments = read_report_attachments(
         session, customer_id=customer_id, report_id=request.reportId
     )
     technique_id = resolve_technique_id(report, request.techniqueId)
-    existing_ids = _existing_card_ids(
+    _lock_generation(
         session,
         customer_id=customer_id,
         report_id=request.reportId,
         technique_id=technique_id,
     )
+    existing_id = _existing_card_id(
+        session,
+        customer_id=customer_id,
+        report_id=request.reportId,
+        technique_id=technique_id,
+    )
+    if existing_id is not None:
+        stored_existing = review_store.get(
+            customer_id=customer_id, hypothesis_id=existing_id
+        )
+        if stored_existing is None:
+            raise ConflictError("Hunt hypothesis exists but is not readable")
+        return _view_of(stored_existing.card, stored_existing.revision_id), False
     examples = SqlHuntFewShotReader(session).for_sector_and_technique(
         customer_id=customer_id, sector=sector, technique_id=technique_id
     )
@@ -338,6 +414,7 @@ def generate_hunt_hypothesis(
             admiralty_codes=admiralty_codes,
             attachments=attachments,
             clock=clock,
+            require_passing_aql=True,
         )
     except MissingVerifiedEvidence as exc:
         raise CardRefused(
@@ -354,7 +431,7 @@ def generate_hunt_hypothesis(
     stored = review_store.get(customer_id=customer_id, hypothesis_id=saved.id)
     if stored is None:
         raise NotFoundError("Hunt hypothesis not found")
-    return _view_of(stored.card, stored.revision_id), saved.id not in existing_ids
+    return _view_of(stored.card, stored.revision_id), True
 
 
 __all__ = [

@@ -20,7 +20,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 HAS_0035 = any((BACKEND_DIR / "alembic" / "versions").glob("0035_*.py"))
 GUARD_MESSAGE = "raw-log onboarding"
-HEAD_REVISION = "0044"
+HEAD_REVISION = "0046"
 GUARD_HEAD_REVISION = "0036"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000007f0a1")
@@ -50,7 +50,7 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
     if waiver:
         environment["PGOPTIONS"] = "-c app.allow_m7_b_drop=true"
     environment["PGOPTIONS"] = (
-        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true"
+        environment.get("PGOPTIONS", "") + " -c app.allow_m8_a_drop=true -c app.allow_m11_drop=true"
     ).strip()
 
     return subprocess.run(
