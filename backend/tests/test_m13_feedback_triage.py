@@ -40,7 +40,6 @@ BASE = "/api/analyst/v1"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OPENAPI_PATH = REPO_ROOT / "contracts" / "analyst" / "openapi.json"
 GENERATED_TS_PATH = REPO_ROOT / "apps" / "analyst-web" / "src" / "api" / "generated.ts"
-TRIAGE_ROUTE = f"{BASE}/feedback/{{feedback_id}}/triage"
 
 ANALYST = {"X-Dev-User": "analyst@cyberjab.local"}
 REVIEWER = {"X-Dev-User": "reviewer@cyberjab.local"}
