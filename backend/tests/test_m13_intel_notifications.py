@@ -1157,7 +1157,6 @@ def test_tenant_isolation_rls_listing_and_detail_404(
     assert foreign.status_code == 200, foreign.text
     foreign_body = foreign.json()
 
-    # POST: no access to the customer, foreign match revision, unknown revision.
     assert (
         _post(
             client,
@@ -1187,7 +1186,6 @@ def test_tenant_isolation_rls_listing_and_detail_404(
         == 404
     )
 
-    # GET list: foreign customer is 404; own list returns only own intel products.
     assert (
         client.get(_base(CUSTOMER_B), headers=_headers(ANALYST_A)).status_code == 404
     )
@@ -1198,7 +1196,6 @@ def test_tenant_isolation_rls_listing_and_detail_404(
     assert list_b.status_code == 200, list_b.text
     assert [item["id"] for item in list_b.json()] == [foreign_body["id"]]
 
-    # GET detail: own product works; foreign/cross-tenant/non-intel are 404.
     detail_own = client.get(
         f"{_base(CUSTOMER_A)}/{own_body['id']}", headers=_headers(ANALYST_A)
     )
