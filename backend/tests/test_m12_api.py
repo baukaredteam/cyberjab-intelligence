@@ -12,8 +12,10 @@ import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -1677,6 +1679,339 @@ def test_generate_hypothesis_existing_h1_run_builds_hunt_card(
             {"c": CUSTOMER_A},
         ).scalar_one()
     assert count == 2  # seeded H1 run + the separately seeded H3 run
+
+
+def _seed_bulk_messages(
+    engine: Engine,
+    session_id: uuid.UUID,
+    *,
+    count: int = 500,
+    customer_id: uuid.UUID = CUSTOMER_A,
+    user_id: uuid.UUID = ANALYST_A,
+) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO copilot.messages ("
+                "customer_id, session_id, seq, role, author_kind, author_user_id, "
+                "agent_key, content, context_ref, tool_calls) "
+                "SELECT :customer_id, :session_id, g, "
+                "CASE WHEN g % 2 = 1 THEN 'user' ELSE 'assistant' END, "
+                "CASE WHEN g % 2 = 1 THEN 'human' ELSE 'agent' END, "
+                "CASE WHEN g % 2 = 1 THEN CAST(:user_id AS uuid) ELSE NULL END, "
+                "CASE WHEN g % 2 = 1 THEN NULL ELSE 'copilot' END, "
+                "'bulk seed message', '{\"kind\":\"CLIENT\"}'::jsonb, '[]'::jsonb "
+                "FROM generate_series(1, :count) AS g"
+            ),
+            {
+                "customer_id": customer_id,
+                "session_id": session_id,
+                "user_id": user_id,
+                "count": count,
+            },
+        )
+        connection.execute(
+            text(
+                "UPDATE copilot.sessions SET last_message_at = now(), updated_at = now() "
+                "WHERE customer_id = :customer_id AND id = :session_id"
+            ),
+            {"customer_id": customer_id, "session_id": session_id},
+        )
+
+
+def _copilot_counts(
+    engine: Engine, session_id: uuid.UUID
+) -> tuple[int, int, int, int]:
+    with engine.connect() as connection:
+        messages = connection.execute(
+            text("SELECT count(*) FROM copilot.messages WHERE session_id = :sid"),
+            {"sid": session_id},
+        ).scalar_one()
+        assistants = connection.execute(
+            text(
+                "SELECT count(*) FROM copilot.messages "
+                "WHERE session_id = :sid AND role = 'assistant'"
+            ),
+            {"sid": session_id},
+        ).scalar_one()
+        suggestions = connection.execute(
+            text("SELECT count(*) FROM copilot.suggestions WHERE session_id = :sid"),
+            {"sid": session_id},
+        ).scalar_one()
+        note_suggestions = connection.execute(
+            text(
+                "SELECT count(*) FROM copilot.suggestions "
+                "WHERE session_id = :sid AND target_kind = 'NOTE' "
+                "AND status = 'PROPOSED'"
+            ),
+            {"sid": session_id},
+        ).scalar_one()
+    return int(messages), int(assistants), int(suggestions), int(note_suggestions)
+
+
+def _turn_identity(body: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        body["userMessage"]["id"],
+        body["userMessage"]["seq"],
+        body["assistantMessage"]["id"],
+        body["assistantMessage"]["seq"],
+        tuple(item["id"] for item in body["suggestions"]),
+        tuple(
+            (item["tool"], item["toolClass"], item["verdict"])
+            for item in body["toolCalls"]
+        ),
+    )
+
+
+@db
+def test_client_message_id_replay_after_500_messages_and_scope(
+    seeded: tuple[Engine, TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migrator_engine, client = seeded
+    session = _create_session(client).json()
+    session_id = uuid.UUID(session["id"])
+    _seed_bulk_messages(migrator_engine, session_id, count=500)
+    assert _copilot_counts(migrator_engine, session_id) == (500, 250, 0, 0)
+
+    from app.modules.copilot import service as copilot_service
+
+    original_screen = copilot_service.redaction.screen_content
+    screen_calls: list[str] = []
+
+    def spy_screen(content: str, *, kind: str) -> str:
+        screen_calls.append(kind)
+        return original_screen(content, kind=kind)
+
+    monkeypatch.setattr(copilot_service.redaction, "screen_content", spy_screen)
+    cid = str(uuid.uuid4())
+    first = _post_message(
+        client,
+        session["id"],
+        "заметка: повтор после 500 сообщений",
+        client_message_id=cid,
+    )
+    assert first.status_code == 201, first.text
+    first_body = first.json()
+    assert screen_calls == ["user"]
+    assert first_body["userMessage"]["seq"] == 501
+    assert first_body["assistantMessage"]["seq"] == 502
+    assert [item["targetKind"] for item in first_body["suggestions"]] == ["NOTE"]
+    assert _copilot_counts(migrator_engine, session_id) == (502, 251, 1, 1)
+
+    detail = client.get(
+        f"{_base()}/sessions/{session['id']}", headers=_headers(ANALYST_A)
+    ).json()
+    assert detail["messageCount"] == 502
+    assert detail["suggestionCount"] == 1
+
+    replay = _post_message(
+        client,
+        session["id"],
+        "заметка: повтор после 500 сообщений",
+        client_message_id=cid,
+    )
+    assert replay.status_code == 200, replay.text
+    replay_body = replay.json()
+    assert _turn_identity(replay_body) == _turn_identity(first_body)
+    assert replay_body["assistantMessage"]["content"] == first_body[
+        "assistantMessage"
+    ]["content"]
+    assert screen_calls == ["user"]
+    assert _copilot_counts(migrator_engine, session_id) == (502, 251, 1, 1)
+    detail_after = client.get(
+        f"{_base()}/sessions/{session['id']}", headers=_headers(ANALYST_A)
+    ).json()
+    assert detail_after["messageCount"] == 502
+    assert detail_after["suggestionCount"] == 1
+
+    # The same cid in another session of the same user is a new turn.
+    second_session = _create_session(client).json()
+    other = _post_message(
+        client,
+        second_session["id"],
+        "заметка: другой диалог",
+        client_message_id=cid,
+    )
+    assert other.status_code == 201, other.text
+    assert other.json()["userMessage"]["seq"] == 1
+    assert other.json()["userMessage"]["id"] != first_body["userMessage"]["id"]
+    assert _copilot_counts(
+        migrator_engine, uuid.UUID(second_session["id"])
+    ) == (2, 1, 1, 1)
+
+
+@db
+def test_client_message_id_concurrent_single_flight(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    migrator_engine, client = seeded
+    session = _create_session(client).json()
+    session_id = uuid.UUID(session["id"])
+    cid = str(uuid.uuid4())
+    workers = 6
+    barrier = threading.Barrier(workers)
+
+    def send(_: int) -> Any:
+        app = create_app(
+            build_settings(
+                app_env=AppEnv.DEVELOPMENT,
+                enable_dev_identity=True,
+                database_url=RUNTIME_URL,
+            )
+        )
+        with TestClient(app) as worker_client:
+            barrier.wait(timeout=15)
+            return _post_message(
+                worker_client,
+                session["id"],
+                "заметка: конкурентная заметка",
+                client_message_id=cid,
+            )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        responses = list(pool.map(send, range(workers)))
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [200] * (workers - 1) + [201], [
+        response.text for response in responses
+    ]
+    bodies = [response.json() for response in responses]
+    assert len({_turn_identity(body) for body in bodies}) == 1
+    assert bodies[0]["userMessage"]["seq"] == 1
+    assert bodies[0]["assistantMessage"]["seq"] == 2
+    assert [item["targetKind"] for item in bodies[0]["suggestions"]] == ["NOTE"]
+    assert _copilot_counts(migrator_engine, session_id) == (2, 1, 1, 1)
+    with migrator_engine.connect() as connection:
+        appended = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :c AND action = 'COPILOT_MESSAGE_APPENDED' "
+                "AND payload->>'sessionId' = :sid"
+            ),
+            {"c": CUSTOMER_A, "sid": session["id"]},
+        ).scalar_one()
+    assert appended == 2
+
+
+@db
+def test_client_message_id_single_flight_is_per_session(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    migrator_engine, client = seeded
+    first_session = _create_session(client).json()
+    second_session = _create_session(client).json()
+    cid = str(uuid.uuid4())
+    barrier = threading.Barrier(2)
+
+    def send(session_id: str) -> Any:
+        app = create_app(
+            build_settings(
+                app_env=AppEnv.DEVELOPMENT,
+                enable_dev_identity=True,
+                database_url=RUNTIME_URL,
+            )
+        )
+        with TestClient(app) as worker_client:
+            barrier.wait(timeout=15)
+            return _post_message(
+                worker_client,
+                session_id,
+                "заметка: параллельно в разных сессиях",
+                client_message_id=cid,
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                send, [first_session["id"], second_session["id"]]
+            )
+        )
+    assert [response.status_code for response in responses] == [201, 201], [
+        response.text for response in responses
+    ]
+    first_body, second_body = (response.json() for response in responses)
+    assert first_body["userMessage"]["seq"] == 1
+    assert second_body["userMessage"]["seq"] == 1
+    assert first_body["userMessage"]["id"] != second_body["userMessage"]["id"]
+    assert first_body["assistantMessage"]["id"] != second_body["assistantMessage"]["id"]
+    assert _copilot_counts(
+        migrator_engine, uuid.UUID(first_session["id"])
+    ) == (2, 1, 1, 1)
+    assert _copilot_counts(
+        migrator_engine, uuid.UUID(second_session["id"])
+    ) == (2, 1, 1, 1)
+
+
+@db
+def test_archived_session_rejects_cid_replay_and_title_patch(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    migrator_engine, client = seeded
+    session = _create_session(client).json()
+    cid = str(uuid.uuid4())
+    first = _post_message(
+        client,
+        session["id"],
+        "заметка: до архива",
+        client_message_id=cid,
+    )
+    assert first.status_code == 201, first.text
+    archived = client.patch(
+        f"{_base()}/sessions/{session['id']}",
+        headers=_headers(ANALYST_A),
+        json={"status": "ARCHIVED"},
+    )
+    assert archived.status_code == 200, archived.text
+    with migrator_engine.connect() as connection:
+        title_before = connection.execute(
+            text("SELECT title FROM copilot.sessions WHERE id = :sid"),
+            {"sid": session["id"]},
+        ).scalar_one()
+        audits_before = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :c AND action = 'COPILOT_CONTEXT_CHANGED'"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one()
+
+    replay = _post_message(
+        client,
+        session["id"],
+        "заметка: до архива",
+        client_message_id=cid,
+    )
+    assert replay.status_code == 409, replay.text
+    assert replay.json()["code"] == "COPILOT_SESSION_ARCHIVED"
+    retitle = client.patch(
+        f"{_base()}/sessions/{session['id']}",
+        headers=_headers(ANALYST_A),
+        json={"title": "Archived Rename"},
+    )
+    assert retitle.status_code == 409, retitle.text
+    assert retitle.json()["code"] == "COPILOT_SESSION_ARCHIVED"
+    with migrator_engine.connect() as connection:
+        title_after = connection.execute(
+            text("SELECT title FROM copilot.sessions WHERE id = :sid"),
+            {"sid": session["id"]},
+        ).scalar_one()
+        audits_after = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :c AND action = 'COPILOT_CONTEXT_CHANGED'"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one()
+        archived_audits = connection.execute(
+            text(
+                "SELECT count(*) FROM governance.audit_events "
+                "WHERE customer_id = :c AND action = 'COPILOT_SESSION_ARCHIVED'"
+            ),
+            {"c": CUSTOMER_A},
+        ).scalar_one()
+    assert title_after == title_before
+    assert audits_after == audits_before
+    assert archived_audits == 1
 
 
 @db

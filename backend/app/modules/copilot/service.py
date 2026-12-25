@@ -569,9 +569,9 @@ def patch_session(
     current = _session_row(session, identity, customer_id, session_id)
     previous_status = str(current["status"])
     context = body.context
+    if previous_status != "OPEN" and (context is not None or body.title is not None):
+        raise CopilotSessionArchived()
     if context is not None:
-        if previous_status != "OPEN":
-            raise CopilotSessionArchived()
         _validate_context(session, customer_id, context, for_patch=True)
     if body.title is not None:
         columns = {
@@ -852,24 +852,52 @@ def _existing_turn(
     session_id: uuid.UUID,
     client_message_id: uuid.UUID,
 ) -> PostMessageOut | None:
-    rows = _message_rows(session, identity, customer_id, session_id)
-    user_row: dict[str, Any] | None = None
-    for row in rows:
-        raw_id = row.get("client_message_id")
-        if raw_id == client_message_id and str(row["role"]) == "user":
-            user_row = row
-            break
-    if user_row is None:
+    params = {
+        "user_id": identity.user_id,
+        "customer_ids": [customer_id],
+        "session_id": session_id,
+        "client_message_id": client_message_id,
+    }
+    user_row_raw = (
+        session.execute(
+            text(
+                "SELECT * FROM copilot.authorized_messages("
+                ":user_id, CAST(:customer_ids AS uuid[]), :session_id) "
+                "WHERE role = 'user' "
+                "AND client_message_id = CAST(:client_message_id AS uuid) "
+                "ORDER BY seq LIMIT 1"
+            ),
+            params,
+        )
+        .mappings()
+        .first()
+    )
+    if user_row_raw is None:
         return None
+    user_row = dict(user_row_raw)
     user_seq = int(user_row["seq"])
-    assistant_row: dict[str, Any] | None = None
-    for row in rows:
-        if str(row["role"]) == "assistant" and int(row["seq"]) == user_seq + 1:
-            assistant_row = row
-            break
-    if assistant_row is None:
+    assistant_row_raw = (
+        session.execute(
+            text(
+                "SELECT * FROM copilot.authorized_messages("
+                ":user_id, CAST(:customer_ids AS uuid[]), :session_id) "
+                "WHERE role = 'assistant' AND seq = :assistant_seq LIMIT 1"
+            ),
+            {**params, "assistant_seq": user_seq + 1},
+        )
+        .mappings()
+        .first()
+    )
+    if assistant_row_raw is None:
         raise ConflictError("Copilot turn is incomplete")
-    messages = _messages_out(session, identity, customer_id, session_id, rows)
+    assistant_row = dict(assistant_row_raw)
+    messages = _messages_out(
+        session,
+        identity,
+        customer_id,
+        session_id,
+        [user_row, assistant_row],
+    )
     user_out = next(item for item in messages if item.id == user_row["id"])
     assistant_out = next(item for item in messages if item.id == assistant_row["id"])
     return PostMessageOut(
@@ -880,6 +908,17 @@ def _existing_turn(
             toolCalls=list(assistant_out.toolCalls),
         ),
         created=False,
+    )
+
+
+def _lock_message_client_id(
+    session: Session,
+    session_id: uuid.UUID,
+    client_message_id: uuid.UUID,
+) -> None:
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": f"copilot:message:{session_id}:{client_message_id}"},
     )
 
 
@@ -2596,6 +2635,10 @@ def post_message(
     if str(session_row["status"]) != "OPEN":
         raise CopilotSessionArchived()
     if body.clientMessageId is not None:
+        _lock_message_client_id(session, session_id, body.clientMessageId)
+        session_row = _session_row(session, identity, customer_id, session_id)
+        if str(session_row["status"]) != "OPEN":
+            raise CopilotSessionArchived()
         existing = _existing_turn(
             session,
             identity,
