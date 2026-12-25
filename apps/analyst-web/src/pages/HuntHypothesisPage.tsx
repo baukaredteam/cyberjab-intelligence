@@ -1,6 +1,8 @@
 import { Link, useNavigate, useParams } from "react-router";
 
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
+import { copilotTitle } from "../features/copilot/api";
 import { HuntHypothesisCardView } from "../features/hunt-hypotheses/HuntHypothesisCardView";
 import { useHuntHypothesis, useHuntQueue } from "../features/hunt-hypotheses/hooks";
 import { CONFIDENCE_LABELS, STATUS_LABELS, STATUS_PILL, shortId } from "../features/hunt-hypotheses/labels";
@@ -109,6 +111,10 @@ export function HuntHypothesisPage() {
                   >
                     Перейти в очередь ревью
                   </Link>
+                  <CopilotEntryButton
+                    context={{ kind: "HUNT_HYPOTHESIS", huntHypothesisId: card.id }}
+                    title={copilotTitle(`Гипотеза: ${card.statement.slice(0, 60)}`)}
+                  />
                   <small className="muted">
                     id {shortId(card.id)} · решение принимает REVIEWER
                   </small>
