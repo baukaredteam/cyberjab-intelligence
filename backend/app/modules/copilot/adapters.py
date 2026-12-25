@@ -38,7 +38,11 @@ from app.modules.copilot.errors import (
 from app.modules.customers import approval_service
 from app.modules.customers.importing import canonical_digest
 from app.modules.harness import run_service
-from app.modules.harness.artifact_store import ArtifactStore, seal_stage_artifact
+from app.modules.harness.artifact_store import (
+    ArtifactStore,
+    ValidatedArtifact,
+    seal_stage_artifact,
+)
 from app.modules.harness.contracts import (
     HuntPlan,
     MemoryCandidateBatch,
@@ -292,7 +296,10 @@ def _record_gate_and_events(
 
 
 def _advance_key(suggestion_id: uuid.UUID) -> str:
-    return hashlib.sha256(f"copilot:{suggestion_id}".encode()).hexdigest()
+    return hashlib.sha256(f"explicit|copilot:{suggestion_id}".encode()).hexdigest()
+
+
+_MAX_REVISION_ROUNDS = 32
 
 
 def _append_artifact_revision(
@@ -382,6 +389,7 @@ def _build_plan(
     run_id: uuid.UUID,
     parent: HuntPlan,
     body: c.CopilotHuntPlanBody,
+    rework_round: int | None = None,
 ) -> HuntPlan:
     plan = body.plan
     requirements = tuple(
@@ -418,7 +426,7 @@ def _build_plan(
             stories=parent.stories,
             validationPlan=parent.validationPlan,
             intelQuestion=parent.intelQuestion,
-            reworkRound=parent.reworkRound,
+            reworkRound=parent.reworkRound if rework_round is None else rework_round,
             reviewNote=None,
         )
     except PydanticValidationError as exc:
@@ -437,10 +445,17 @@ def apply_hunt_plan(
     body = cast(c.CopilotHuntPlanBody, body)
     run_id = target_ref.runId
     parent_id = target_ref.artifactId
+    canonical_parent = (
+        body.parentArtifactId == parent_id
+        and body.parentArtifactDigest == target_ref.artifactDigest
+    )
+    legacy_parent = (
+        body.parentArtifactId == target_ref.hypothesisRef.artifactId
+        and body.parentArtifactDigest == target_ref.hypothesisRef.digest
+    )
     if (
         body.runId != run_id
-        or body.parentArtifactId != parent_id
-        or body.parentArtifactDigest != target_ref.artifactDigest
+        or not (canonical_parent or legacy_parent)
         or not _same(row.get("target_run_id"), run_id)
         or not _same(row.get("target_artifact_id"), parent_id)
     ):
@@ -464,26 +479,48 @@ def apply_hunt_plan(
         parent_plan = parse_hunt_plan(parent_row)
     except (AppError, ValueError) as exc:
         raise _conflict("parent_artifact_invalid") from exc
+    if legacy_parent and (
+        parent_plan.hypothesisRef.artifactId != target_ref.hypothesisRef.artifactId
+        or parent_plan.hypothesisRef.digest != target_ref.hypothesisRef.digest
+    ):
+        raise _conflict("body_target_mismatch")
     _digest, inventory_content = _inventory_revision(
         session, identity, customer_id, parent_plan.inventoryRevisionId
     )
-    new_plan = _build_plan(
-        customer_id=customer_id,
-        run_id=run_id,
-        parent=parent_plan,
-        body=body,
-    )
-    validated = seal_stage_artifact(
-        "HUNT_PLAN",
-        "S3",
-        new_plan,
-        report_id=cast(uuid.UUID | None, parent_row.get("report_id")),
-        report_revision_id=cast(uuid.UUID | None, parent_row.get("report_revision_id")),
-        report_digest=cast(str | None, parent_row.get("report_digest")),
-        profile_revision_id=cast(uuid.UUID | None, parent_row.get("profile_revision_id")),
-        inventory_revision_id=parent_plan.inventoryRevisionId,
-        parent_artifact_id=parent_id,
-    )
+
+    def seal_plan(rework_round: int | None) -> ValidatedArtifact:
+        new_plan = _build_plan(
+            customer_id=customer_id,
+            run_id=run_id,
+            parent=parent_plan,
+            body=body,
+            rework_round=rework_round,
+        )
+        return seal_stage_artifact(
+            "HUNT_PLAN",
+            "S3",
+            new_plan,
+            report_id=cast(uuid.UUID | None, parent_row.get("report_id")),
+            report_revision_id=cast(uuid.UUID | None, parent_row.get("report_revision_id")),
+            report_digest=cast(str | None, parent_row.get("report_digest")),
+            profile_revision_id=cast(uuid.UUID | None, parent_row.get("profile_revision_id")),
+            inventory_revision_id=parent_plan.inventoryRevisionId,
+            parent_artifact_id=parent_id,
+        )
+
+    existing_plan_digests = {
+        str(item.get("digest"))
+        for item in artifacts
+        if str(item.get("artifact_type")) == "HUNT_PLAN"
+    }
+    validated = seal_plan(None)
+    if validated.digest in existing_plan_digests:
+        for bump in range(1, _MAX_REVISION_ROUNDS + 1):
+            validated = seal_plan(parent_plan.reworkRound + bump)
+            if validated.digest not in existing_plan_digests:
+                break
+        else:
+            raise _conflict("revision_conflict")
     candidate: dict[str, Any] = {
         "id": uuid.uuid4(),
         "customer_id": customer_id,
@@ -509,20 +546,21 @@ def apply_hunt_plan(
     artifact_id, created = _append_artifact_revision(
         session, identity, customer_id=customer_id, run_id=run_id, artifact=validated
     )
+    if not created:
+        raise _conflict("revision_conflict")
     suggestion_id = cast(uuid.UUID, row["id"])
-    if created:
-        _record_gate_and_events(
-            session,
-            customer_id=customer_id,
-            run_id=run_id,
-            artifact_id=artifact_id,
-            artifact_digest=validated.digest,
-            suggestion_id=suggestion_id,
-            stage="S3",
-            gate="G3",
-            gate_eval=gate_eval,
-            advance_key=_advance_key(suggestion_id),
-        )
+    _record_gate_and_events(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact_id=artifact_id,
+        artifact_digest=validated.digest,
+        suggestion_id=suggestion_id,
+        stage="S3",
+        gate="G3",
+        gate_eval=gate_eval,
+        advance_key=_advance_key(suggestion_id),
+    )
     outcome = cast(Literal["GO", "CONDITIONAL"], gate_eval.outcome)
     ref = HarnessArtifactResultRef(
         kind="HARNESS_ARTIFACT",
@@ -647,42 +685,59 @@ def apply_query_draft(
         inventoryRevisionId=target_ref.inventoryRevisionId,
         queryDigest=query_digest(payload.query),
     )
-    try:
-        if index is None:
-            new_batch = QueryDraftBatch(
-                schemaVersion=1,
-                customerId=customer_id,
-                runId=run_id,
-                planRef=parent_batch.planRef,
-                drafts=(*parent_batch.drafts, new_draft),
-                reworkRound=body.reworkRound,
-                reviewNote=None,
-            )
+
+    def seal_batch(rework_round: int) -> ValidatedArtifact:
+        try:
+            if index is None:
+                new_batch = QueryDraftBatch(
+                    schemaVersion=1,
+                    customerId=customer_id,
+                    runId=run_id,
+                    planRef=parent_batch.planRef,
+                    drafts=(*parent_batch.drafts, new_draft),
+                    reworkRound=rework_round,
+                    reviewNote=None,
+                )
+            else:
+                drafts = list(parent_batch.drafts)
+                drafts[index] = new_draft
+                new_batch = QueryDraftBatch(
+                    schemaVersion=1,
+                    customerId=customer_id,
+                    runId=run_id,
+                    planRef=parent_batch.planRef,
+                    drafts=tuple(drafts),
+                    reworkRound=rework_round,
+                    reviewNote=None,
+                )
+        except PydanticValidationError as exc:
+            raise _conflict("query_draft_invalid") from exc
+        return seal_stage_artifact(
+            "QUERY_DRAFT",
+            "S4",
+            new_batch,
+            report_id=cast(uuid.UUID | None, parent_row.get("report_id")),
+            report_revision_id=cast(uuid.UUID | None, parent_row.get("report_revision_id")),
+            report_digest=cast(str | None, parent_row.get("report_digest")),
+            profile_revision_id=cast(uuid.UUID | None, parent_row.get("profile_revision_id")),
+            inventory_revision_id=target_ref.inventoryRevisionId,
+            parent_artifact_id=parent_id,
+        )
+
+    existing_query_digests = {
+        str(item.get("digest"))
+        for item in artifacts
+        if str(item.get("artifact_type")) == "QUERY_DRAFT"
+    }
+    validated = seal_batch(body.reworkRound)
+    if validated.digest in existing_query_digests:
+        base_round = max(body.reworkRound, parent_batch.reworkRound)
+        for bump in range(1, _MAX_REVISION_ROUNDS + 1):
+            validated = seal_batch(base_round + bump)
+            if validated.digest not in existing_query_digests:
+                break
         else:
-            drafts = list(parent_batch.drafts)
-            drafts[index] = new_draft
-            new_batch = QueryDraftBatch(
-                schemaVersion=1,
-                customerId=customer_id,
-                runId=run_id,
-                planRef=parent_batch.planRef,
-                drafts=tuple(drafts),
-                reworkRound=body.reworkRound,
-                reviewNote=None,
-            )
-    except PydanticValidationError as exc:
-        raise _conflict("query_draft_invalid") from exc
-    validated = seal_stage_artifact(
-        "QUERY_DRAFT",
-        "S4",
-        new_batch,
-        report_id=cast(uuid.UUID | None, parent_row.get("report_id")),
-        report_revision_id=cast(uuid.UUID | None, parent_row.get("report_revision_id")),
-        report_digest=cast(str | None, parent_row.get("report_digest")),
-        profile_revision_id=cast(uuid.UUID | None, parent_row.get("profile_revision_id")),
-        inventory_revision_id=target_ref.inventoryRevisionId,
-        parent_artifact_id=parent_id,
-    )
+            raise _conflict("revision_conflict")
     candidate: dict[str, Any] = {
         "id": uuid.uuid4(),
         "customer_id": customer_id,
@@ -708,20 +763,21 @@ def apply_query_draft(
     artifact_id, created = _append_artifact_revision(
         session, identity, customer_id=customer_id, run_id=run_id, artifact=validated
     )
+    if not created:
+        raise _conflict("revision_conflict")
     suggestion_id = cast(uuid.UUID, row["id"])
-    if created:
-        _record_gate_and_events(
-            session,
-            customer_id=customer_id,
-            run_id=run_id,
-            artifact_id=artifact_id,
-            artifact_digest=validated.digest,
-            suggestion_id=suggestion_id,
-            stage="S4",
-            gate="G4",
-            gate_eval=gate_eval,
-            advance_key=_advance_key(suggestion_id),
-        )
+    _record_gate_and_events(
+        session,
+        customer_id=customer_id,
+        run_id=run_id,
+        artifact_id=artifact_id,
+        artifact_digest=validated.digest,
+        suggestion_id=suggestion_id,
+        stage="S4",
+        gate="G4",
+        gate_eval=gate_eval,
+        advance_key=_advance_key(suggestion_id),
+    )
     ref = HarnessArtifactResultRef(
         kind="HARNESS_ARTIFACT",
         runId=run_id,

@@ -1,4 +1,3 @@
-
 """M12 H-05 Copilot Suggestions Apply/Discard: role matrix, CAS, gates, audits.
 
 The DB tests seed their own tenant family, four run states (H1, active S3/S4,
@@ -3151,3 +3150,353 @@ def test_long_valid_aql_2143_and_2100_chars_produce_suggestions(
     aql = cards[0]["body"]["preview"]["aqlDraft"]
     assert aql["query"] == LONG_QUERY_2100
     assert len(aql["query"]) >= 2100
+
+
+def _http_session(
+    client: TestClient,
+    context: Mapping[str, Any],
+    *,
+    user: uuid.UUID = ANALYST_A,
+) -> str:
+    response = client.post(
+        f"{_base()}/sessions",
+        headers=_headers(user),
+        json={"context": dict(context), "title": "M12 real turn"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+def _http_message(
+    client: TestClient,
+    session_id: str,
+    content: str,
+    *,
+    user: uuid.UUID = ANALYST_A,
+) -> dict[str, Any]:
+    response = client.post(
+        f"{_base()}/sessions/{session_id}/messages",
+        headers=_headers(user),
+        json={"content": content, "agentKey": "copilot"},
+    )
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+@db
+def test_real_turn_surface_hunt_plan_and_simplify_aql_apply_e2e(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    engine, client = seeded
+    from app.modules.copilot.contracts import build_context_ref
+
+    context = build_context_ref(kind="HARNESS_RUN", harnessRunId=RUN_H1).model_dump(
+        mode="json", exclude_none=True
+    )
+    session_id = _http_session(client, context)
+    artifacts_before = {row["id"]: dict(row) for row in _artifact_rows(engine, RUN_H1)}
+    events_before = _scalar(
+        engine,
+        "SELECT count(*) FROM harness.run_events WHERE run_id = :r",
+        {"r": RUN_H1},
+    )
+    gates_before = _scalar(
+        engine,
+        "SELECT count(*) FROM harness.gate_results WHERE run_id = :r",
+        {"r": RUN_H1},
+    )
+
+    # Real H-04 surface_run_artifact turn -> HUNT_PLAN card.
+    turn = _http_message(client, session_id, "покажи артефакты")
+    assert "surface_run_artifact" in [call["tool"] for call in turn["toolCalls"]]
+    plan_cards = [item for item in turn["suggestions"] if item["targetKind"] == "HUNT_PLAN"]
+    assert len(plan_cards) == 1, turn["assistantMessage"]["content"]
+    plan_card = plan_cards[0]
+    plan_artifact_id = art("h1-plan")
+    plan_row = artifacts_before[plan_artifact_id]
+    # P1-1: the card parent is the S3 artifact it points at, not hypothesisRef.
+    assert plan_card["body"]["parentArtifactId"] == str(plan_artifact_id)
+    assert plan_card["body"]["parentArtifactDigest"] == str(plan_row["digest"])
+    assert plan_card["targetRef"]["artifactId"] == str(plan_artifact_id)
+
+    with socket_guard():
+        plan_response = _apply(
+            client, uuid.UUID(plan_card["id"]), plan_card["contentDigest"], user=ANALYST_A
+        )
+    assert plan_response.status_code == 200, plan_response.text
+    plan_ref = plan_response.json()["resultRef"]
+    assert plan_ref["kind"] == "HARNESS_ARTIFACT"
+    assert plan_ref["stage"] == "S3"
+    assert plan_ref["gateOutcome"] == "GO"
+    new_plan_id = uuid.UUID(plan_ref["artifactId"])
+    assert new_plan_id != plan_artifact_id
+    artifacts_after_plan = {row["id"]: dict(row) for row in _artifact_rows(engine, RUN_H1)}
+    assert len(artifacts_after_plan) == len(artifacts_before) + 1
+    new_plan_row = artifacts_after_plan[new_plan_id]
+    assert new_plan_row["status"] == "PROPOSED"
+    assert new_plan_row["artifact_type"] == "HUNT_PLAN"
+    assert new_plan_row["parent_artifact_id"] == plan_artifact_id
+    assert new_plan_row["created_by"] == ANALYST_A
+    assert new_plan_row["digest"] == plan_ref["artifactDigest"]
+    assert artifacts_after_plan[plan_artifact_id]["digest"] == plan_row["digest"]
+    assert artifacts_after_plan[plan_artifact_id]["status"] == plan_row["status"]
+    assert artifacts_after_plan[plan_artifact_id]["revision_id"] == plan_row["revision_id"]
+    assert artifacts_after_plan[plan_artifact_id]["body"] == plan_row["body"]
+    plan_gates = [g for g in _gate_rows(engine, RUN_H1) if g["artifact_id"] == new_plan_id]
+    assert len(plan_gates) == 1
+    assert (plan_gates[0]["gate"], plan_gates[0]["outcome"]) == ("G3", "GO")
+    plan_events = json.loads(
+        _scalar(
+            engine,
+            "SELECT coalesce(jsonb_agg(jsonb_build_object('eventType', event_type, "
+            "'payload', payload) ORDER BY seq), '[]'::jsonb)::text "
+            "FROM harness.run_events WHERE run_id = :r",
+            {"r": RUN_H1},
+        )
+    )
+    new_events = [
+        item for item in plan_events if item["payload"].get("artifactId") == str(new_plan_id)
+    ]
+    assert [item["eventType"] for item in new_events] == [
+        "ARTIFACT_APPENDED",
+        "GATE_RESULT",
+    ]
+    expected_advance_key = hashlib.sha256(
+        f"explicit|copilot:{plan_card['id']}".encode()
+    ).hexdigest()
+    assert all(item["payload"]["advanceKey"] == expected_advance_key for item in new_events)
+    replay_plan = _apply(
+        client, uuid.UUID(plan_card["id"]), plan_card["contentDigest"], user=ANALYST_A
+    )
+    assert replay_plan.status_code == 409, replay_plan.text
+    assert replay_plan.json()["code"] == "COPILOT_SUGGESTION_CONFLICT"
+
+    # Real H-04 simplify_aql turn -> QUERY_DRAFT card -> Apply creates a new S4 revision.
+    simplify_turn = _http_message(client, session_id, "упрости AQL")
+    assert [call["tool"] for call in simplify_turn["toolCalls"]] == ["simplify_aql"]
+    query_cards = [
+        item for item in simplify_turn["suggestions"] if item["targetKind"] == "QUERY_DRAFT"
+    ]
+    assert len(query_cards) == 1, simplify_turn["assistantMessage"]["content"]
+    query_card = query_cards[0]
+    source_id = uuid.UUID(query_card["targetRef"]["sourceArtifactId"])
+    source_row = artifacts_after_plan[source_id]
+    parent_body = (
+        source_row["body"]
+        if isinstance(source_row["body"], dict)
+        else json.loads(source_row["body"])
+    )
+    with socket_guard():
+        query_response = _apply(
+            client, uuid.UUID(query_card["id"]), query_card["contentDigest"], user=ANALYST_A
+        )
+    assert query_response.status_code == 200, query_response.text
+    query_ref = query_response.json()["resultRef"]
+    assert query_ref["kind"] == "HARNESS_ARTIFACT"
+    assert query_ref["stage"] == "S4"
+    assert query_ref["gateOutcome"] == "PASS"
+    new_query_id = uuid.UUID(query_ref["artifactId"])
+    assert new_query_id != source_id
+    artifacts_after_query = {row["id"]: dict(row) for row in _artifact_rows(engine, RUN_H1)}
+    assert len(artifacts_after_query) == len(artifacts_before) + 2
+    new_query_row = artifacts_after_query[new_query_id]
+    assert new_query_row["status"] == "PROPOSED"
+    assert new_query_row["artifact_type"] == "QUERY_DRAFT"
+    assert new_query_row["parent_artifact_id"] == source_id
+    assert new_query_row["created_by"] == ANALYST_A
+    assert new_query_row["digest"] == query_ref["artifactDigest"]
+    new_query_body = (
+        new_query_row["body"]
+        if isinstance(new_query_row["body"], dict)
+        else json.loads(new_query_row["body"])
+    )
+    assert new_query_body["drafts"][0]["query"] == QUERY_TEXT
+    assert new_query_body["reworkRound"] == parent_body["reworkRound"] + 1
+    assert artifacts_after_query[source_id]["digest"] == source_row["digest"]
+    assert artifacts_after_query[source_id]["status"] == source_row["status"]
+    query_gates = [g for g in _gate_rows(engine, RUN_H1) if g["artifact_id"] == new_query_id]
+    assert len(query_gates) == 1
+    assert (query_gates[0]["gate"], query_gates[0]["outcome"]) == ("G4", "PASS")
+    assert _scalar(
+        engine,
+        "SELECT count(*) FROM harness.gate_results WHERE run_id = :r",
+        {"r": RUN_H1},
+    ) == (gates_before + 2)
+    assert _scalar(
+        engine,
+        "SELECT count(*) FROM harness.run_events WHERE run_id = :r",
+        {"r": RUN_H1},
+    ) == (events_before + 4)
+
+
+@db
+def test_real_turn_other_card_kinds_apply_end_to_end(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    engine, client = seeded
+    from app.modules.copilot.contracts import build_context_ref
+
+    # HUNT_HYPOTHESIS from real generate_hypothesis turn.
+    report_context = build_context_ref(
+        kind="REPORT", reportId=REPORT_A, reportRevisionId=REVISION_A, reportDigest=DIGEST_A
+    ).model_dump(mode="json", exclude_none=True)
+    report_session = _http_session(client, report_context)
+    hyp_turn = _http_message(client, report_session, "сгенерируй гипотезу по отчёту")
+    assert [call["tool"] for call in hyp_turn["toolCalls"]] == ["generate_hypothesis"]
+    hyp_cards = [s for s in hyp_turn["suggestions"] if s["targetKind"] == "HUNT_HYPOTHESIS"]
+    assert len(hyp_cards) == 1, hyp_turn["assistantMessage"]["content"]
+    hyp_rev_before = _scalar(
+        engine,
+        "SELECT revision_id FROM hunting.hunt_hypotheses WHERE id = :id",
+        {"id": HYP_A},
+    )
+    hyp_apply = _apply(
+        client, uuid.UUID(hyp_cards[0]["id"]), hyp_cards[0]["contentDigest"], user=ANALYST_A
+    )
+    assert hyp_apply.status_code == 200, hyp_apply.text
+    assert hyp_apply.json()["resultRef"]["kind"] == "H1_QUEUE"
+    assert hyp_apply.json()["resultRef"]["hypothesisRevisionId"] == str(HYP_A_REV)
+    assert (
+        _scalar(
+            engine,
+            "SELECT revision_id FROM hunting.hunt_hypotheses WHERE id = :id",
+            {"id": HYP_A},
+        )
+        == hyp_rev_before
+    )
+
+    # REPORT_DRAFT + MEMORY_CANDIDATE from real surface_run_artifact turn (H3).
+    h3_context = build_context_ref(kind="HARNESS_RUN", harnessRunId=RUN_H3).model_dump(
+        mode="json", exclude_none=True
+    )
+    h3_session = _http_session(client, h3_context, user=ANALYST_REVIEWER_A)
+    h3_turn = _http_message(client, h3_session, "покажи артефакты", user=ANALYST_REVIEWER_A)
+    report_cards = [s for s in h3_turn["suggestions"] if s["targetKind"] == "REPORT_DRAFT"]
+    memory_cards = [s for s in h3_turn["suggestions"] if s["targetKind"] == "MEMORY_CANDIDATE"]
+    assert len(report_cards) == 1 and len(memory_cards) == 1
+    memory_before = _scalar(engine, "SELECT count(*) FROM memory.records")
+    report_apply = _apply(
+        client,
+        uuid.UUID(report_cards[0]["id"]),
+        report_cards[0]["contentDigest"],
+        user=ANALYST_REVIEWER_A,
+    )
+    assert report_apply.status_code == 200, report_apply.text
+    assert report_apply.json()["resultRef"]["kind"] == "H3_QUEUE"
+    assert report_apply.json()["resultRef"]["queue"] == "H3"
+    assert "candidateIndex" not in report_apply.json()["resultRef"]
+    memory_apply = _apply(
+        client,
+        uuid.UUID(memory_cards[0]["id"]),
+        memory_cards[0]["contentDigest"],
+        user=ANALYST_REVIEWER_A,
+    )
+    assert memory_apply.status_code == 200, memory_apply.text
+    assert memory_apply.json()["resultRef"]["kind"] == "H3_QUEUE"
+    assert memory_apply.json()["resultRef"]["candidateIndex"] == 0
+    assert _scalar(engine, "SELECT count(*) FROM memory.records") == memory_before
+
+    # NOTE from real draft_note turn.
+    h1_context = build_context_ref(kind="HARNESS_RUN", harnessRunId=RUN_H1).model_dump(
+        mode="json", exclude_none=True
+    )
+    note_session = _http_session(client, h1_context)
+    note_turn = _http_message(client, note_session, "заметка: проверить гипотезу")
+    assert [call["tool"] for call in note_turn["toolCalls"]] == ["draft_note"]
+    note_cards = [s for s in note_turn["suggestions"] if s["targetKind"] == "NOTE"]
+    assert len(note_cards) == 1
+    note_apply = _apply(
+        client, uuid.UUID(note_cards[0]["id"]), note_cards[0]["contentDigest"], user=ANALYST_A
+    )
+    assert note_apply.status_code == 200, note_apply.text
+    note_ref = note_apply.json()["resultRef"]
+    assert note_ref["kind"] == "AUDIT_NOTE"
+    note_event = _scalar(
+        engine,
+        "SELECT payload::text FROM governance.audit_events WHERE id = :id",
+        {"id": uuid.UUID(note_ref["auditEventId"])},
+    )
+    note_payload = json.loads(note_event)
+    assert note_payload["author"] == "human"
+    assert note_payload["targetKind"] == "HARNESS_RUN"
+    assert note_payload["targetId"] == str(RUN_H1)
+
+    # FIELD_MAPPING from real draft_field_mapping turn.
+    onboarding_context = build_context_ref(
+        kind="FIELD_ONBOARDING", onboardingThreadId=THREAD_HUNT
+    ).model_dump(mode="json", exclude_none=True)
+    onboarding_session = _http_session(client, onboarding_context, user=STEWARD_A)
+    mapping_turn = _http_message(client, onboarding_session, "предложи поля", user=STEWARD_A)
+    assert [call["tool"] for call in mapping_turn["toolCalls"]] == ["draft_field_mapping"]
+    mapping_cards = [s for s in mapping_turn["suggestions"] if s["targetKind"] == "FIELD_MAPPING"]
+    assert len(mapping_cards) == 1
+    mapping_apply = _apply(
+        client,
+        uuid.UUID(mapping_cards[0]["id"]),
+        mapping_cards[0]["contentDigest"],
+        user=STEWARD_A,
+    )
+    assert mapping_apply.status_code == 200, mapping_apply.text
+    assert mapping_apply.json()["resultRef"]["kind"] == "ONBOARDING_FIELD_SUGGESTION"
+
+
+@db
+def test_hunt_plan_apply_accepts_legacy_h04_parent_shape(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    engine, client = seeded
+    plan_id = art("plan-active")
+    plan_row = next(row for row in _artifact_rows(engine, RUN_PLAN) if row["id"] == plan_id)
+    plan_digest = str(plan_row["digest"])
+    plan_body = (
+        plan_row["body"] if isinstance(plan_row["body"], dict) else json.loads(plan_row["body"])
+    )
+    hypothesis_ref = {
+        "artifactId": plan_body["hypothesisRef"]["artifactId"],
+        "digest": plan_body["hypothesisRef"]["digest"],
+    }
+    target_ref = {
+        "runId": str(RUN_PLAN),
+        "artifactId": str(plan_id),
+        "artifactDigest": plan_digest,
+        "hypothesisRef": hypothesis_ref,
+    }
+    body = {
+        "schemaVersion": 1,
+        "runId": str(RUN_PLAN),
+        "parentArtifactId": hypothesis_ref["artifactId"],
+        "parentArtifactDigest": hypothesis_ref["digest"],
+        "plan": {
+            "feasibility": "GO",
+            "window": {
+                "start": WIN_START,
+                "end": WIN_END_NEW,
+                "retentionBound": RETENTION_BOUND,
+            },
+            "requirements": [
+                {
+                    "code": "synthetic-vpn",
+                    "statement": "synthetic-vpn: synthetic-vpn",
+                    "status": "available",
+                }
+            ],
+            "telemetryGaps": [],
+        },
+    }
+    legacy = _insert_suggestion(
+        engine,
+        target_kind="HUNT_PLAN",
+        target_ref=target_ref,
+        body=body,
+        owner=ANALYST_A,
+        typed={"target_run_id": RUN_PLAN, "target_artifact_id": plan_id},
+    )
+    response = _apply(client, legacy["id"], legacy["digest"])
+    assert response.status_code == 200, response.text
+    ref = response.json()["resultRef"]
+    assert ref["kind"] == "HARNESS_ARTIFACT"
+    new_id = uuid.UUID(ref["artifactId"])
+    assert new_id != plan_id
+    new_row = next(row for row in _artifact_rows(engine, RUN_PLAN) if row["id"] == new_id)
+    assert new_row["parent_artifact_id"] == plan_id
+    assert new_row["status"] == "PROPOSED"

@@ -2224,8 +2224,8 @@ def _tool_surface_run_artifact(
                 plan_body = c.CopilotHuntPlanBody(
                     schemaVersion=1,
                     runId=run_id,
-                    parentArtifactId=hypothesis_ref.artifactId,
-                    parentArtifactDigest=hypothesis_ref.digest,
+                    parentArtifactId=artifact_id,
+                    parentArtifactDigest=artifact_digest,
                     plan=c.CopilotHuntPlanPayload(
                         feasibility=plan.feasibility,
                         window=c.CopilotHuntPlanWindow(
