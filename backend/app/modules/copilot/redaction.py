@@ -22,15 +22,18 @@ from app.modules.hunting.review_service import contains_secret_material
 
 MAX_CONTENT = {"user": 4000, "assistant": 8000, "suggestion": 2000}
 
+_JOIN = r"(?:\s|[_-])+"
 _SECRET_KEY = (
-    r"secret[ _-]?key|private[ _-]?key|access[ _-]?key|api[ _-]?key|apikey|"
-    r"auth[ _-]?token|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|"
-    r"session[ _-]?(?:key|token)|"
+    r"secret" + _JOIN + r"key|private" + _JOIN + r"key|access" + _JOIN + r"key|"
+    r"api" + _JOIN + r"key|apikey|"
+    r"auth" + _JOIN + r"token|access" + _JOIN + r"token|refresh" + _JOIN + r"token|"
+    r"client" + _JOIN + r"secret|session" + _JOIN + r"(?:key|token)|"
     r"password|passwd|pwd|secret(?:а)?|token|authorization|bearer|cookie|credentials?|"
-    r"парол(?:ь|я|ю)|токен(?:а)?|секрет(?:а)?|ключ(?:а)?(?:[ _-]?доступа)?"
+    r"парол(?:ь|я|ю)|токен(?:а)?|секрет(?:а)?|ключ(?:а)?(?:" + _JOIN + r"доступа)?"
 )
 _SECRET_VALUE = (
-    r"(?:\"[^\"\r\n]{1,512}\"|'[^'\r\n]{1,512}'|[^\s,;}\]\"']{1,512})"
+    r"(?:\"[^\"]{1,10000}\"|'[^']{1,10000}'|«[^»]{1,10000}»|“[^”]{1,10000}”|"
+    r"[^\s,;}\]\"']{1,512})"
 )
 _SECRET_KEY_QUOTED = re.compile(
     r"(?<![A-Za-zА-Яа-яЁё0-9])"
@@ -42,6 +45,12 @@ _SECRET_KEY_BARE = re.compile(
     r"(?:" + _SECRET_KEY + r")\s*[:=]\s*" + _SECRET_VALUE,
     re.IGNORECASE,
 )
+_BEARER_CANDIDATE = re.compile(
+    r"\bbearer\b[ \t\u00a0]*(?:[:=][ \t\u00a0]*)?"
+    r"(«[^»\r\n]{1,10000}»|“[^”\r\n]{1,10000}”|\"[^\"\r\n]{1,10000}\"|"
+    r"'[^'\r\n]{1,10000}'|[^\s,;}\]\"']+)",
+    re.IGNORECASE,
+)
 
 _EXTRA_SECRET_PATTERNS = (
     re.compile(r"vault://", re.IGNORECASE),
@@ -50,6 +59,28 @@ _EXTRA_SECRET_PATTERNS = (
     _SECRET_KEY_BARE,
 )
 _WHITESPACE = re.compile(r"\s+")
+_TOKEN_SYMBOLS = frozenset("_-./+=~")
+
+
+def _looks_like_bearer_token(value: str) -> bool:
+    if value[0] in "«“\"'":
+        return bool(value[1:-1].strip())
+    if len(value) < 4:
+        return False
+    if any(ch.isdigit() for ch in value):
+        return True
+    if any(ch in _TOKEN_SYMBOLS for ch in value):
+        return True
+    if len(value) >= 20:
+        return True
+    return any(ch.isupper() for ch in value[1:]) and any(ch.islower() for ch in value)
+
+
+def _has_bearer_token(text: str) -> bool:
+    return any(
+        _looks_like_bearer_token(match.group(1))
+        for match in _BEARER_CANDIDATE.finditer(text)
+    )
 
 
 def contains_secret(text: str) -> bool:
@@ -59,7 +90,9 @@ def contains_secret(text: str) -> bool:
     # means the raw text carries a secret pair and must be refused.
     if _mask_text(text) != text:
         return True
-    return any(pattern.search(text) for pattern in _EXTRA_SECRET_PATTERNS)
+    if any(pattern.search(text) for pattern in _EXTRA_SECRET_PATTERNS):
+        return True
+    return _has_bearer_token(text)
 
 
 def redact_text(
@@ -82,9 +115,10 @@ def redact_text(
 
 
 def assert_safe_content(text: str) -> None:
-    normalized = _WHITESPACE.sub(" ", text)
+    candidates = (_WHITESPACE.sub(" ", text), _WHITESPACE.sub("", text))
     try:
-        _assert_import_safe({"content": normalized})
+        for candidate in candidates:
+            _assert_import_safe({"content": candidate})
     except BoundedParseError as exc:
         raise CopilotUnsafeContent() from exc
 
