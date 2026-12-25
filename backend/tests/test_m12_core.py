@@ -1363,6 +1363,55 @@ def test_screen_content_rejects_prefixed_camelcase_and_snake_secret_pairs(
 
 
 @pytest.mark.parametrize(
+    ("secret_text", "canary"),
+    [
+        ('{"passwords": "hunter2"}', "hunter2"),
+        ('{"Passwords": "hunter2"}', "hunter2"),
+        ('{"PASSWORDS": "hunter2"}', "hunter2"),
+        ('{"tokens": "abc123def456"}', "abc123def456"),
+        ('{"accessTokens": ["abc123def456"]}', "abc123def456"),
+        ('{"refreshTokens": "abc123def456"}', "abc123def456"),
+        ('{"apiKeys": ["abc123def456"]}', "abc123def456"),
+        ('{"secrets": "abc123def456"}', "abc123def456"),
+        ('{"clientSecrets": "abc123def456"}', "abc123def456"),
+        ('{"signingKeys": "abc123def456"}', "abc123def456"),
+        ('{"jwtSecrets": "abc123def456"}', "abc123def456"),
+        ('{"encryptionKeys": "abc123def456"}', "abc123def456"),
+        ('{"privateKeys": "abc123def456"}', "abc123def456"),
+        ('{"webhookSecrets": "abc123def456"}', "abc123def456"),
+        ('{"password1": "hunter2"}', "hunter2"),
+        ("password1=hunter2", "hunter2"),
+        ('{"Password1": "Hunter2!"}', "Hunter2!"),
+        ('{"dbPassword1": "hunter2"}', "hunter2"),
+        ('{"token1": "abc123def456"}', "abc123def456"),
+        ('{"secret1": "abc123def456"}', "abc123def456"),
+        ('{"apiKey1": "abc123def456"}', "abc123def456"),
+        ('{"passwds": "hunter2"}', "hunter2"),
+        ('{"pwds": "hunter2"}', "hunter2"),
+        ('{"accessToken1": "abc123def456"}', "abc123def456"),
+        ('{"clientSecret1": "abc123def456"}', "abc123def456"),
+        ('{"userPasswords": "hunter2"}', "hunter2"),
+        ("password\\=hunter2", "hunter2"),
+        ("password\\: hunter2", "hunter2"),
+        ('password\\="hunter2"', "hunter2"),
+        ("password\\ =\\ hunter2", "hunter2"),
+        ("apiKey\\=abc123", "abc123"),
+        ("dbPassword\\:hunter2", "hunter2"),
+    ],
+)
+def test_screen_content_rejects_plural_numbered_and_escaped_separator_pairs(
+    secret_text: str, canary: str
+) -> None:
+    for kind in ("user", "assistant", "suggestion"):
+        with pytest.raises(errors.CopilotSecretRejected) as caught:
+            redaction.screen_content(secret_text, kind=kind)
+        assert caught.value.status_code == 422
+        assert caught.value.code == "COPILOT_SECRET_REJECTED"
+        assert caught.value.detail is None
+        assert canary not in str(caught.value)
+
+
+@pytest.mark.parametrize(
     "benign_text",
     [
         "password policy",
@@ -1438,6 +1487,28 @@ def test_screen_content_rejects_prefixed_camelcase_and_snake_secret_pairs(
         "api-key rotation policy",
         "«сессионный токен»",
         "«ключ шифрования»",
+        "oauth: google",
+        "OAuth: Authorization Code",
+        '{"maxToken": 50}',
+        '{"publicKey": "ssh-rsa AAAA"}',
+        '{"publicKeyFingerprint": "SHA256:abc"}',
+        '{"secretSanta": "Bob"}',
+        '{"secretExpiresAt": 1790000000}',
+        '{"passwordExpiresAt": 1790000000}',
+        '{"passwordChangedAt": "2026-01-01"}',
+        '{"tokenExpiresAt": 1790000000}',
+        '{"passwordPolicy": "strict"}',
+        '{"passwordLength": 12}',
+        '{"apiKeyHeader": "X-API-Key"}',
+        "secretExpiresAt",
+        "passwordExpiresAt",
+        "tokenExpiresAt",
+        "tokenCount",
+        "apiKeyCount",
+        "authentication: required",
+        "ключ: значение",
+        "Пароль: обязателен",
+        "пароль: забыли",
         "monkey: banana",
         "“monkey”: “banana”",
         "«ключевой момент: важен»",
