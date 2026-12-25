@@ -34,7 +34,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0044_m10_hunt_hypotheses.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0046"
+HEAD_REVISION = "0047"
 GUARD_MESSAGE = "0044 downgrade drops the M10 hunt hypotheses objects"
 TABLES = (
     "hunting.hunt_hypotheses",
@@ -152,9 +152,9 @@ def test_sql_seed_head_pins_accept_0045_and_gate_lists_the_new_probes() -> None:
     seed_0042 = (sql / "0042_tenant_report_seed.sql").read_text(encoding="utf-8")
     seed_0043 = (sql / "0043_agent_control_seed.sql").read_text(encoding="utf-8")
     seed_0044 = (sql / "0044_hunt_seed.sql").read_text(encoding="utf-8")
-    assert "IN ('0042', '0043', '0044', '0045', '0046')" in seed_0042
-    assert "IN ('0043', '0044', '0045', '0046')" in seed_0043
-    assert "IN ('0044', '0045', '0046')" in seed_0044
+    assert "IN ('0042', '0043', '0044', '0045', '0046', '0047')" in seed_0042
+    assert "IN ('0043', '0044', '0045', '0046', '0047')" in seed_0043
+    assert "IN ('0044', '0045', '0046', '0047')" in seed_0044
     gate = (REPO_ROOT / "scripts" / "test.ps1").read_text(encoding="utf-8")
     for probe in (
         "0044_hunt_seed.sql",

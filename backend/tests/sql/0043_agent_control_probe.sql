@@ -21,12 +21,14 @@ BEGIN
     RAISE EXCEPTION '0043 RLS ENABLE+FORCE is missing';
   END IF;
 
-  IF (SELECT count(*) FROM pg_proc
-      WHERE proname IN ('authorized_sessions', 'insert_session_for_run',
-                        'authorized_analyst_keys', 'upsert_analyst_key',
-                        'authorized_agent_enabled', 'set_agent_enabled')
-        AND prosecdef
-        AND proconfig @> ARRAY['search_path=pg_catalog']) <> 6 THEN
+  IF (SELECT count(*) FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'agents'
+        AND p.proname IN ('authorized_sessions', 'insert_session_for_run',
+                          'authorized_analyst_keys', 'upsert_analyst_key',
+                          'authorized_agent_enabled', 'set_agent_enabled')
+        AND p.prosecdef
+        AND p.proconfig @> ARRAY['search_path=pg_catalog']) <> 6 THEN
     RAISE EXCEPTION '0043 definer functions or their fixed search_path are missing';
   END IF;
 

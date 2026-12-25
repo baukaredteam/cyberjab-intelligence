@@ -35,7 +35,7 @@ BEGIN
           WHERE id IN ('00000000-0000-4000-8000-000000106a01',
                        '00000000-0000-4000-8000-000000106a02',
                        '00000000-0000-4000-8000-000000106b01')) = 3
-     AND (SELECT version_num FROM public.alembic_version) IN ('0046') THEN
+     AND (SELECT version_num FROM public.alembic_version) IN ('0046', '0047') THEN
     RAISE NOTICE '0046 seed: rows and head are in place';
   ELSE
     RAISE EXCEPTION '0046 seed: fixtures or the 0046 schema are missing';

@@ -1640,6 +1640,6 @@ def test_probe_downgrade_guards_0046_0045_0044(
                 is not None
             )
     finally:
-        if _version(migrator) != "0046":
+        if _version(migrator) != "0047":
             restored = _alembic("upgrade", "head")
             assert restored.returncode == 0, restored.stdout + restored.stderr
