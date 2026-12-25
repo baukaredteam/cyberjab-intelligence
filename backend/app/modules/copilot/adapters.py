@@ -62,6 +62,7 @@ from app.modules.hunting import log_onboarding as hunt_log_onboarding
 from app.modules.hunting.contracts import HuntFieldMapping
 from app.modules.hunting.log_onboarding import RedactionNotConfirmed
 
+
 class FieldSuggestionPortLike(Protocol):
     """Structural port supplied by the interface layer (no integration import here)."""
 
