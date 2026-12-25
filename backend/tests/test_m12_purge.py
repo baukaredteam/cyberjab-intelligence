@@ -90,9 +90,6 @@ def _password(url: str) -> str:
     return make_url(url).password or ""
 
 
-# --- pure contract tests ---------------------------------------------------
-
-
 def test_help_exits_zero() -> None:
     result = _run_cli("--help")
     assert result.returncode == 0, result.stderr
@@ -236,9 +233,6 @@ def test_retention_contract_is_180_days() -> None:
     out = contracts.CopilotSessionOut.model_validate(base)
     assert out.retentionDays == MESSAGE_RETENTION_DAYS
     assert out.expiresAt == now + timedelta(days=MESSAGE_RETENTION_DAYS)
-
-
-# --- database fixtures and helpers ----------------------------------------
 
 
 def _alembic_upgrade(engine: Engine) -> None:
@@ -523,9 +517,6 @@ def purge_db(migrator: Engine) -> Iterator[tuple[Engine, Engine]]:
     finally:
         _cleanup(migrator)
         runtime.dispose()
-
-
-# --- database tests --------------------------------------------------------
 
 
 @db
