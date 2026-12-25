@@ -1108,7 +1108,6 @@ def test_messages_suggestions_cas_guards_and_archive(
             {"u": ANALYST_A, "c": CUSTOMER_A, "s": session_id},
         ).all()
         assert [(row[1], row[2]) for row in messages] == [(1, "user"), (2, "assistant")]
-    # A fresh session for suggestion tests (the first one stays open too).
     open_session = _create_session(runtime, title="0047 suggestions dialog")
     user_message = _append_message(
         runtime,
@@ -1253,7 +1252,6 @@ def test_messages_suggestions_cas_guards_and_archive(
         )
     assert _sqlstate(suggestion_delete.value) == "42501"
 
-    # Archive refusal after the guard checks: appending to an archived session.
     archived = _create_session(runtime, title="0047 archived dialog")
     with runtime.begin() as connection:
         _scope(connection, CUSTOMER_A, ANALYST_A)
