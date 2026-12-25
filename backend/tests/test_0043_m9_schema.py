@@ -26,7 +26,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0043_m9_agent_control.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0046"
+HEAD_REVISION = "0047"
 GUARD_REVISION = "0043"
 GUARD_MESSAGE = "0043 downgrade drops the M9 agent control objects"
 TABLES = ("agents.agent_sessions", "agents.analyst_keys", "agents.agent_enabled")

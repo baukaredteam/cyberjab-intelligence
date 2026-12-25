@@ -4,6 +4,7 @@ import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
 import { useMe } from "../../api/hooks";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
+import { CopilotEntryButton } from "../copilot/CopilotEntryButton";
 import { useWorkspace } from "../../workspace";
 
 const BASE = "/api/analyst/v1";
@@ -196,6 +197,20 @@ function encodeBase64(text: string): string {
   return btoa(binary);
 }
 
+export function FieldOnboardingHeader({ threadId }: { readonly threadId?: string | null }) {
+  return (
+    <header className="page-head onboarding-thread" data-testid="onboarding-thread">
+      <h1>Онбординг логов</h1>
+      {threadId ? (
+        <CopilotEntryButton
+          context={{ kind: "FIELD_ONBOARDING", onboardingThreadId: threadId }}
+          title="Онбординг логов"
+        />
+      ) : null}
+    </header>
+  );
+}
+
 export function FieldOnboardingPanel() {
   const { identity, devEmail, customerId, roles } = useWorkspace();
   const me = useMe({ identity, devEmail });
@@ -320,7 +335,7 @@ export function FieldOnboardingPanel() {
 
   return (
     <div className="page" data-testid="field-onboarding-panel">
-      <h1>Онбординг логов</h1>
+      <FieldOnboardingHeader threadId={thread?.id ?? null} />
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
         <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />

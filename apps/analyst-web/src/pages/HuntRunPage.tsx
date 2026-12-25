@@ -4,6 +4,8 @@ import { Link, useSearchParams } from "react-router";
 import type { IntelligenceItem } from "../api/client";
 import { useFeed, useMe } from "../api/hooks";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
+import { copilotTitle } from "../features/copilot/api";
 import type { AdvanceArtifact, AdvanceRequest, RunView } from "../features/harness/api";
 import {
   UI_RUN_BUDGET,
@@ -403,6 +405,12 @@ export function HuntRunPage() {
                 >
                   {cancelRun.isPending ? "Отмена…" : "Отменить run"}
                 </button>
+                <CopilotEntryButton
+                  context={{ kind: "HARNESS_RUN", harnessRunId: selectedRun.id }}
+                  title={copilotTitle(
+                    `Run: ${shortId(selectedRun.id)} · ${selectedRun.currentStage}`,
+                  )}
+                />
                 <small className="muted">
                   Текущая стадия: {selectedRun.currentStage}
                 </small>

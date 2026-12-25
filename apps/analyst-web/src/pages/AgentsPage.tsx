@@ -11,6 +11,7 @@ import {
   type AgentDefinition,
   type AgentDefinitionIn,
 } from "../features/agent-studio/agents-api";
+import { isCopilotCapableRole } from "../features/copilot/labels";
 import { useWorkspace } from "../workspace";
 
 const ROLES: readonly AgentDefinitionIn["role"][] = [
@@ -36,6 +37,89 @@ type Group = {
   readonly latest: AgentDefinition;
   readonly versions: readonly AgentDefinition[];
 };
+
+export type AgentRegistryGroup = Group;
+
+export type AgentRegistryCardProps = {
+  readonly group: AgentRegistryGroup;
+  readonly isEnabled: boolean;
+  readonly busy: boolean;
+  readonly canToggle: boolean;
+  readonly onToggle: (group: AgentRegistryGroup, next: boolean) => void;
+  readonly onVersion: (latest: AgentDefinition) => void;
+};
+
+export function AgentRegistryCard({
+  group,
+  isEnabled,
+  busy,
+  canToggle,
+  onToggle,
+  onVersion,
+}: AgentRegistryCardProps) {
+  const showCopilotBadge =
+    group.latest.status === "APPROVED" &&
+    isEnabled &&
+    isCopilotCapableRole(group.latest.role);
+  return (
+    <article className="intel-card" data-testid="agent-registry-row">
+      <span
+        className={
+          group.latest.status === "APPROVED" ? "pill pill--match" : "pill pill--unknown"
+        }
+      >
+        {group.latest.status} · v{group.latest.version}
+      </span>
+      <span
+        className={isEnabled ? "pill pill--match" : "pill pill--unknown"}
+        data-testid={`agent-enabled-${group.id}`}
+      >
+        {isEnabled ? "включён" : "выключен"}
+      </span>
+      {showCopilotBadge && (
+        <span
+          className="pill pill--match"
+          data-testid={`agent-copilot-badge-${group.id}`}
+          title="Роль доступна в селекторе Copilot (APPROVED + включён)"
+        >
+          Доступен в Copilot
+        </span>
+      )}
+      <strong>{group.latest.name}</strong>
+      <span className="intel-card__summary muted">
+        {ROLE_LABELS[group.latest.role]} · модель {group.latest.model}
+      </span>
+      <small className="mono muted">
+        версии: {group.versions.map((row) => `v${row.version}`).join(", ")}
+      </small>
+      <small className="mono muted">
+        tools: {group.latest.toolAllowlist.join(", ")}
+      </small>
+      <div className="row">
+        <button
+          type="button"
+          className="secondary"
+          data-testid={`agent-toggle-${group.id}`}
+          disabled={busy || !canToggle}
+          title={
+            canToggle ? undefined : "Только роль REVIEWER может менять доступность"
+          }
+          onClick={() => onToggle(group, !isEnabled)}
+        >
+          {isEnabled ? "Выключить" : "Включить"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          data-testid={`agent-new-version-${group.id}`}
+          onClick={() => onVersion(group.latest)}
+        >
+          Новая версия
+        </button>
+      </div>
+    </article>
+  );
+}
 
 function groupDefinitions(rows: readonly AgentDefinition[]): Group[] {
   const byId = new Map<string, AgentDefinition[]>();
@@ -212,66 +296,17 @@ export function AgentsPage() {
             <EmptyState title="Агентов пока нет" hint="Создайте первую версию определения." />
           ) : (
             <div className="intel-list" data-testid="agent-registry-list">
-              {groups.map((group) => {
-                const isEnabled = enabled[group.id] ?? false;
-                return (
-                  <article
-                    key={group.id}
-                    className="intel-card"
-                    data-testid="agent-registry-row"
-                  >
-                    <span
-                      className={
-                        group.latest.status === "APPROVED"
-                          ? "pill pill--match"
-                          : "pill pill--unknown"
-                      }
-                    >
-                      {group.latest.status} · v{group.latest.version}
-                    </span>
-                    <span
-                      className={isEnabled ? "pill pill--match" : "pill pill--unknown"}
-                      data-testid={`agent-enabled-${group.id}`}
-                    >
-                      {isEnabled ? "включён" : "выключен"}
-                    </span>
-                    <strong>{group.latest.name}</strong>
-                    <span className="intel-card__summary muted">
-                      {ROLE_LABELS[group.latest.role]} · модель {group.latest.model}
-                    </span>
-                    <small className="mono muted">
-                      версии: {group.versions.map((row) => `v${row.version}`).join(", ")}
-                    </small>
-                    <small className="mono muted">
-                      tools: {group.latest.toolAllowlist.join(", ")}
-                    </small>
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="secondary"
-                        data-testid={`agent-toggle-${group.id}`}
-                        disabled={busyId === group.id || !canToggle}
-                        title={
-                          canToggle
-                            ? undefined
-                            : "Только роль REVIEWER может менять доступность"
-                        }
-                        onClick={() => void toggle(group, !isEnabled)}
-                      >
-                        {isEnabled ? "Выключить" : "Включить"}
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        data-testid={`agent-new-version-${group.id}`}
-                        onClick={() => openVersion(group.latest)}
-                      >
-                        Новая версия
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {groups.map((group) => (
+                <AgentRegistryCard
+                  key={group.id}
+                  group={group}
+                  isEnabled={enabled[group.id] ?? false}
+                  busy={busyId === group.id}
+                  canToggle={canToggle}
+                  onToggle={(target, next) => void toggle(target, next)}
+                  onVersion={openVersion}
+                />
+              ))}
             </div>
           )}
         </section>

@@ -5,6 +5,7 @@ import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
 import { AgentStudioPage } from "./pages/AgentStudioPage";
 import { AgentsPage } from "./pages/AgentsPage";
+import { CopilotPage } from "./pages/CopilotPage";
 import { HuntHypothesisPage } from "./pages/HuntHypothesisPage";
 import { HuntReviewQueuePage } from "./pages/HuntReviewQueuePage";
 import { HuntRunPage } from "./pages/HuntRunPage";
@@ -24,6 +25,7 @@ type NavItem = {
 
 /** Navigation of the approved reference; only "Обзор работы" stays out of M7. */
 export const NAV_ITEMS: readonly NavItem[] = [
+  { label: "Copilot", path: "/copilot", inM1: true },
   { label: "Разведка", path: "/intelligence", inM1: true },
   { label: "Лента фидов", path: "/feed", inM1: true },
   { label: "Гипотезы", path: "/hypotheses", inM1: true },
@@ -129,6 +131,8 @@ export function App() {
         <Topbar />
         <Routes>
           <Route path="/" element={<Navigate to="/intelligence" replace />} />
+          <Route path="/copilot" element={<CopilotPage />} />
+          <Route path="/copilot/:sessionId" element={<CopilotPage />} />
           <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/intelligence/:reportId" element={<IntelligencePage />} />
           <Route path="/feed" element={<FeedTriagePanel />} />

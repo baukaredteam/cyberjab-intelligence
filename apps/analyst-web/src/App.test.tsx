@@ -22,7 +22,10 @@ function renderShell(entry = "/intelligence"): string {
 describe("App shell", () => {
   it("shows the reference navigation and marks the single non-M7 item", () => {
     const html = renderShell();
-    expect(NAV_ITEMS).toHaveLength(14);
+    expect(NAV_ITEMS).toHaveLength(15);
+    expect(NAV_ITEMS[0]?.label).toBe("Copilot");
+    expect(NAV_ITEMS[0]?.path).toBe("/copilot");
+    expect(NAV_ITEMS[1]?.path).toBe("/intelligence");
     for (const item of NAV_ITEMS) {
       expect(html).toContain(item.label);
     }
@@ -39,6 +42,8 @@ describe("App shell", () => {
   });
 
   it.each([
+    ["/copilot", "copilot-page"],
+    ["/copilot/11111111-1111-1111-1111-111111111111", "copilot-page"],
     ["/feed", "feed-triage-panel"],
     ["/onboarding", "field-onboarding-panel"],
     ["/onboarding", "hunt-log-onboarding"],

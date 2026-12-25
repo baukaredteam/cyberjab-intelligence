@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import {
@@ -20,6 +20,9 @@ import {
 } from "../api/hooks";
 import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
+import type { CopilotEntryContext } from "../features/copilot/api";
+import { fetchReportRunContext } from "../features/harness/api";
 import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
 import { SearchPanel } from "../features/search/SearchPanel";
@@ -547,6 +550,52 @@ function DrawerContent({
   }
 }
 
+export type DetailDrawerHeadProps = {
+  readonly title: string;
+  readonly context: CopilotEntryContext | null;
+  readonly resolveContext?: (() => Promise<CopilotEntryContext>) | undefined;
+  readonly contextReady?: boolean | undefined;
+  readonly onClose: () => void;
+  readonly closeRef?: RefObject<HTMLButtonElement | null>;
+};
+
+export function DetailDrawerHead({
+  title,
+  context,
+  resolveContext,
+  contextReady,
+  onClose,
+  closeRef,
+}: DetailDrawerHeadProps) {
+  return (
+    <header className="drawer__head">
+      <div>
+        <small>Разбор материала</small>
+        <h2>{title}</h2>
+      </div>
+      <div className="row drawer__head-actions">
+        <CopilotEntryButton
+          context={context}
+          contextKind="REPORT"
+          resolveContext={resolveContext}
+          contextReady={contextReady}
+          title={`Отчёт: ${title}`}
+          wrapperTestId="copilot-ask-report"
+        />
+        <button
+          type="button"
+          className="ghost"
+          onClick={onClose}
+          aria-label="Закрыть разбор"
+          ref={closeRef}
+        >
+          ✕
+        </button>
+      </div>
+    </header>
+  );
+}
+
 function DetailDrawer() {
   const { reportId } = useParams();
   const navigate = useNavigate();
@@ -558,6 +607,18 @@ function DetailDrawer() {
   const context = { identity, devEmail };
   const detail = useIntelligenceDetail(reportId, customerId, context);
   const match = useMatchDetail(reportId, customerId, context);
+  const resolveReportContext = async (): Promise<CopilotEntryContext> => {
+    if (!customerId || !reportId) {
+      throw new Error("Отчёт не выбран.");
+    }
+    const draft = await fetchReportRunContext(customerId, reportId, context);
+    return {
+      kind: "REPORT",
+      reportId: draft.reportId,
+      reportRevisionId: draft.reportRevisionId,
+      reportDigest: draft.reportDigest,
+    };
+  };
 
   useEffect(() => {
     setTab("overview");
@@ -636,21 +697,14 @@ function DetailDrawer() {
       ref={drawerRef}
       onKeyDown={onDrawerKeyDown}
     >
-      <header className="drawer__head">
-        <div>
-          <small>Разбор материала</small>
-          <h2>{detail.data?.title ?? "…"}</h2>
-        </div>
-        <button
-          type="button"
-          className="ghost"
-          onClick={close}
-          aria-label="Закрыть разбор"
-          ref={closeRef}
-        >
-          ✕
-        </button>
-      </header>
+      <DetailDrawerHead
+        title={detail.data?.title ?? "…"}
+        context={null}
+        resolveContext={resolveReportContext}
+        contextReady={detail.data != null}
+        onClose={close}
+        closeRef={closeRef}
+      />
       <div
         className="tabs"
         role="tablist"
