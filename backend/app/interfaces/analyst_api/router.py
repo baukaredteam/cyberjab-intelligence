@@ -30,6 +30,9 @@ from app.interfaces.analyst_api.hunt_generation_routes import (
 )
 from app.interfaces.analyst_api.hunt_routes import router as hunt_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
+from app.interfaces.analyst_api.intel_notification_routes import (
+    router as intel_notification_router,
+)
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
 from app.interfaces.analyst_api.memory_routes import router as memory_router
@@ -94,6 +97,7 @@ router.include_router(cloud_router)
 # route table registers them here without applying this router's prefix twice.
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
+router.routes.extend(intel_notification_router.routes)
 router.include_router(harness_router)
 router.include_router(copilot_router)
 

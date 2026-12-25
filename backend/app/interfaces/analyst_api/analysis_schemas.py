@@ -212,3 +212,21 @@ class ProductOut(BaseModel):
     customer_id: uuid.UUID
     hypothesis_id: uuid.UUID
     current_revision: ProductRevisionOut
+
+
+class IntelNotificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    match_revision_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class IntelNotificationOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    customer_id: uuid.UUID
+    match_revision_id: uuid.UUID
+    product_type: Literal["INTEL_NOTIFICATION"]
+    current_revision: ProductRevisionOut
