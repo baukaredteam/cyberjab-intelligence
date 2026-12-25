@@ -45,7 +45,6 @@ EXPORTER_A = uuid.UUID("00000000-0000-4000-8000-00000015a002")
 REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-00000015a003")
 AUTHOR_B = uuid.UUID("00000000-0000-4000-8000-00000015b001")
 EXPORTER_B = uuid.UUID("00000000-0000-4000-8000-00000015b002")
-USERS = (AUTHOR_A, EXPORTER_A, REVIEWER_A, AUTHOR_B, EXPORTER_B)
 
 REPORT_A = uuid.UUID("00000000-0000-4000-8000-000000151001")
 REPORT_B = uuid.UUID("00000000-0000-4000-8000-000000151002")
@@ -74,14 +73,11 @@ MATCH_DIGEST_A_NO_META = "f" * 64
 MATCH_DIGEST_A_FOREIGN = "1" * 64
 MATCH_DIGEST_B = "2" * 64
 PROFILE_DIGEST_A = "3" * 64
-BRIEF_DIGEST = "4" * 64
 HYPOTHESIS_DIGEST_A = "5" * 64
 ARTIFACT_DIGEST_1 = "6" * 64
 ARTIFACT_DIGEST_2 = "7" * 64
-ARTIFACT_DIGEST_B = "8" * 64
 WRONG_DIGEST = "9" * 64
 
-HEADERS_AUTHOR_A = {"X-Dev-User": f"m13-release-{AUTHOR_A.hex[-8:]}@example.test"}
 HEADERS_EXPORTER_A = {"X-Dev-User": f"m13-release-{EXPORTER_A.hex[-8:]}@example.test"}
 HEADERS_EXPORTER_B = {"X-Dev-User": f"m13-release-{EXPORTER_B.hex[-8:]}@example.test"}
 
@@ -220,9 +216,6 @@ def _assert_http_provenance_refusal(response: Any) -> None:
     assert body["code"] == "CONFLICT"
     assert body["message"] == "PROVENANCE_MISMATCH"
     assert body["correlation_id"]
-
-
-# ---------------------------------------------------------------- pure tests
 
 
 def test_release_has_no_network_llm_or_harness_imports() -> None:
@@ -493,9 +486,6 @@ def test_intel_provenance_rejects_foreign_match_revision_even_without_fk() -> No
             match_ref,
         )
     )
-
-
-# --------------------------------------------------------------- db fixtures
 
 
 def _cleanup(engine: Engine) -> None:
@@ -910,9 +900,6 @@ def seeded(migrator: Engine) -> Iterator[tuple[Engine, TestClient]]:
         _cleanup(migrator)
 
 
-# ------------------------------------------------------------- db seed helpers
-
-
 def _insert_product_and_revision(
     connection: Connection,
     *,
@@ -1013,7 +1000,6 @@ def _new_match_revision(
     existing_match_id: uuid.UUID | None = None,
     outcome: str = "UNKNOWN",
 ) -> tuple[uuid.UUID, str]:
-    """Insert one fresh match revision for tenant A on an existing match."""
     match_revision_id = uuid.uuid4()
     digest = uuid.uuid4().hex * 2
     match_id = existing_match_id or MATCH_A
@@ -1379,9 +1365,6 @@ def _insert_hunt_case(
     }
 
 
-# ----------------------------------------------------------- db query helpers
-
-
 def _scalar(engine: Engine, sql: str, params: dict[str, Any] | None = None) -> Any:
     with engine.connect() as connection:
         return connection.execute(text(sql), params or {}).scalar_one()
@@ -1545,9 +1528,6 @@ def _assert_artifact_and_audit(
         "content_digest": digest,
     }
     return artifact
-
-
-# --------------------------------------------------------------- INTEL tests
 
 
 @db
@@ -2076,9 +2056,6 @@ def test_export_tenant_isolation_and_404_before_provenance(
     assert len(_audit_rows(engine, hunt_b["product_id"])) == 1
 
 
-# ---------------------------------------------------------------- HUNT tests
-
-
 @db
 def test_hunt_export_happy_md_json_idempotent_and_exact_payload(
     seeded: tuple[Engine, TestClient],
@@ -2213,7 +2190,6 @@ def test_hunt_export_refuses_missing_or_wrong_h3_accept(
     foreign_try = _export(
         client, hunt_b["product_id"], hunt_b["revision_id"], user=EXPORTER_B
     )
-    # Tenant B has its own ACCEPT and exports fine; tenant A sees 404 instead.
     assert foreign_try.status_code == 200, foreign_try.text
     hunt_a_no_gate = _insert_hunt_case(engine, with_gate=False)
     assert (
@@ -2299,9 +2275,6 @@ def test_hunt_export_stale_revision_precedes_provenance(
     assert stale.json()["message"] == "STALE_REVISION"
     assert _artifact_rows(engine, case["product_id"]) == []
     assert _audit_rows(engine, case["product_id"]) == []
-
-
-# ------------------------------------------------------ ANALYSIS_BRIEF tests
 
 
 @db

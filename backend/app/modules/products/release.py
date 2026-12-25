@@ -85,7 +85,6 @@ def _require_hunt_shape(product: Product) -> None:
 
 
 def _intel_source_refs(raw: object) -> tuple[dict[str, str], dict[str, str]]:
-    """Exactly one report ref and one match ref, with strict keys and values."""
     if not isinstance(raw, list) or len(raw) != 2:
         raise _provenance_mismatch("Intel notification provenance is incomplete")
     by_entity: dict[str, dict[str, str]] = {}
@@ -116,7 +115,6 @@ def _intel_source_refs(raw: object) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _hunt_source_refs(raw: object) -> list[dict[str, str]]:
-    """Non-empty artifact refs with exact keys, unique ids and valid digests."""
     if not isinstance(raw, list) or not raw:
         raise _provenance_mismatch("Hunt report provenance is incomplete")
     seen: set[uuid.UUID] = set()
