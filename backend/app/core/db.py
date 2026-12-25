@@ -37,6 +37,7 @@ APPLICATION_SCHEMAS: tuple[str, ...] = (
     "governance",
     "operations",
     "harness",
+    "copilot",
 )
 
 
