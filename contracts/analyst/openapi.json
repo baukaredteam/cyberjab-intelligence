@@ -3348,6 +3348,136 @@
         "title": "DefinitionDecisionRequest",
         "type": "object"
       },
+      "DeliverableOut": {
+        "additionalProperties": false,
+        "properties": {
+          "current_revision": {
+            "$ref": "#/components/schemas/DeliverableRevisionOut"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "harness_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Run Id"
+          },
+          "hypothesis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypothesis Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "match_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Revision Id"
+          },
+          "product_type": {
+            "enum": [
+              "ANALYSIS_BRIEF",
+              "HUNT_REPORT",
+              "INTEL_NOTIFICATION"
+            ],
+            "title": "Product Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customer_id",
+          "product_type",
+          "hypothesis_id",
+          "match_revision_id",
+          "harness_run_id",
+          "current_revision"
+        ],
+        "title": "DeliverableOut",
+        "type": "object"
+      },
+      "DeliverableRevisionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "content_digest": {
+            "title": "Content Digest",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "revision_no": {
+            "title": "Revision No",
+            "type": "integer"
+          },
+          "source_refs": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SourceRefOut"
+                },
+                {
+                  "$ref": "#/components/schemas/HarnessArtifactRefOut"
+                }
+              ]
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision_no",
+          "title",
+          "body",
+          "source_refs",
+          "content_digest",
+          "created_at"
+        ],
+        "title": "DeliverableRevisionOut",
+        "type": "object"
+      },
       "DeliveryOut": {
         "additionalProperties": false,
         "properties": {
@@ -4300,7 +4430,14 @@
           },
           "source_refs": {
             "items": {
-              "$ref": "#/components/schemas/SourceRefOut"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SourceRefOut"
+                },
+                {
+                  "$ref": "#/components/schemas/HarnessArtifactRefOut"
+                }
+              ]
             },
             "title": "Source Refs",
             "type": "array"
@@ -5539,6 +5676,25 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HarnessArtifactRefOut": {
+        "additionalProperties": false,
+        "properties": {
+          "artifactId": {
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifactId",
+          "digest"
+        ],
+        "title": "HarnessArtifactRefOut",
         "type": "object"
       },
       "HistoryEntry": {
@@ -25603,6 +25759,101 @@
         "tags": [
           "analyst",
           "customers"
+        ]
+      }
+    },
+    "/api/analyst/v1/deliverables": {
+      "get": {
+        "operationId": "list_deliverables_api_analyst_v1_deliverables_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeliverableOut"
+                  },
+                  "title": "Response List Deliverables Api Analyst V1 Deliverables Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Deliverables",
+        "tags": [
+          "deliverables"
         ]
       }
     },

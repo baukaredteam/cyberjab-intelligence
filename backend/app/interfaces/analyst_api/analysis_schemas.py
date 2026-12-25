@@ -230,3 +230,34 @@ class IntelNotificationOut(BaseModel):
     match_revision_id: uuid.UUID
     product_type: Literal["INTEL_NOTIFICATION"]
     current_revision: ProductRevisionOut
+
+
+class HarnessArtifactRefOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artifactId: str
+    digest: str
+
+
+class DeliverableRevisionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    revision_no: int
+    title: str
+    body: str
+    source_refs: list[SourceRefOut | HarnessArtifactRefOut]
+    content_digest: str
+    created_at: datetime
+
+
+class DeliverableOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    customer_id: uuid.UUID
+    product_type: Literal["ANALYSIS_BRIEF", "HUNT_REPORT", "INTEL_NOTIFICATION"]
+    hypothesis_id: uuid.UUID | None
+    match_revision_id: uuid.UUID | None
+    harness_run_id: uuid.UUID | None
+    current_revision: DeliverableRevisionOut
