@@ -14,6 +14,9 @@ import { hasCopilotChatRole } from "./labels";
 
 export type CopilotEntryButtonProps = {
   readonly context: CopilotEntryContext | null;
+  readonly contextKind?: CopilotEntryContext["kind"] | undefined;
+  readonly resolveContext?: (() => Promise<CopilotEntryContext>) | undefined;
+  readonly contextReady?: boolean | undefined;
   readonly title?: string | undefined;
   readonly label?: string | undefined;
   readonly wrapperTestId?: string | undefined;
@@ -21,6 +24,9 @@ export type CopilotEntryButtonProps = {
 
 export function CopilotEntryButton({
   context,
+  contextKind,
+  resolveContext,
+  contextReady = true,
   title,
   label = "Спросить Copilot",
   wrapperTestId,
@@ -34,14 +40,26 @@ export function CopilotEntryButton({
     return null;
   }
 
+  const unavailable = !context && !resolveContext;
+  const blocked = pending || !contextReady || unavailable;
+  const kind = context?.kind ?? contextKind;
+  const titleAttr = pending
+    ? undefined
+    : !contextReady
+      ? "Данные объекта загружаются…"
+      : unavailable
+        ? "Контекст объекта недоступен"
+        : "Открыть Copilot с запиненным контекстом объекта";
+
   const enter = async () => {
-    if (!customerId || !context || pending) {
+    if (!customerId || blocked) {
       return;
     }
     setPending(true);
     setError(null);
     try {
-      const contextRef = await buildCopilotContext(context);
+      const input = context ?? (await resolveContext!());
+      const contextRef = await buildCopilotContext(input);
       const body: CopilotSessionCreateIn = { context: contextRef };
       if (title) {
         body.title = copilotTitle(title);
@@ -61,14 +79,10 @@ export function CopilotEntryButton({
         type="button"
         className="ghost copilot-entry"
         data-testid="copilot-ask"
-        data-context={context?.kind ?? "CLIENT"}
-        disabled={pending || !context}
+        data-context={kind}
+        disabled={blocked}
         aria-busy={pending}
-        title={
-          context
-            ? "Открыть Copilot с запиненным контекстом объекта"
-            : "Контекст объекта загружается…"
-        }
+        title={titleAttr}
         onClick={() => void enter()}
       >
         {pending ? "Открываю…" : label}

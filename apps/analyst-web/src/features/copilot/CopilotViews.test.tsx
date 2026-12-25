@@ -678,6 +678,38 @@ describe("buildCopilotContext and entry button", () => {
       workspace.current.roles = original;
     }
   });
+
+  it("keeps REPORT labeled honestly and disabled while detail data is loading", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CopilotEntryButton
+          context={null}
+          contextKind="REPORT"
+          contextReady={false}
+          resolveContext={async () => ({
+            kind: "REPORT",
+            reportId: REPORT_ID,
+            reportRevisionId: REVISION_ID,
+            reportDigest: REPORT_DIGEST,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-context="REPORT"');
+    expect(html).toContain("disabled");
+    expect(html).toContain("Данные объекта загружаются…");
+    expect(html).not.toContain('data-context="CLIENT"');
+  });
+
+  it("omits data-context when neither context nor context kind is known", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CopilotEntryButton context={null} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-testid="copilot-ask"');
+    expect(html).not.toContain("data-context=");
+  });
 });
 
 describe("Copilot entry points on four pages", () => {
@@ -737,6 +769,45 @@ describe("Copilot entry points on four pages", () => {
     );
     expect(html).toContain('data-testid="copilot-ask"');
     expect(html).toContain('data-context="HUNT_HYPOTHESIS"');
+  });
+
+  it("HuntHypothesisPage hides actions and Copilot entry for a resolved card", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hypothesis = {
+      id: HYPOTHESIS_ID,
+      customerId: CUSTOMER,
+      reportId: REPORT_ID,
+      reportDigest: REPORT_DIGEST,
+      techniqueId: "T1059.001",
+      logSourceType: "Windows Sysmon",
+      statement: "PowerShell spawned by a service",
+      evidence: [],
+      admiralty: { sourceReliability: "B", informationCredibility: "3", confidence: "LOW" },
+      aqlDraft: { query: "SELECT * FROM events", mapping: [], staticCheck: "PASS", note: null },
+      status: "ACCEPTED",
+      note: "Accepted by reviewer",
+      linkedCustomerId: null,
+      linkedAsset: null,
+      contentDigest: "a".repeat(64),
+      createdAt: "2026-12-25T10:00:00Z",
+    };
+    queryClient.setQueryData(["hunt-queue", "analyst", CUSTOMER], [hypothesis]);
+    queryClient.setQueryData(
+      ["hunt-hypothesis", "analyst", CUSTOMER, HYPOTHESIS_ID],
+      hypothesis,
+    );
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/hunt-hypotheses/${HYPOTHESIS_ID}`]}>
+          <Routes>
+            <Route path="/hunt-hypotheses/:hypothesisId" element={<HuntHypothesisPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).not.toContain('data-testid="hunt-card-open-review"');
+    expect(html).not.toContain('data-testid="copilot-ask"');
+    expect(html).not.toContain("решение принимает REVIEWER");
   });
 
   it("HuntRunPage actions expose the HARNESS_RUN point", () => {

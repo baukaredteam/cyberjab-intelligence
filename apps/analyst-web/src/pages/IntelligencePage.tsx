@@ -22,7 +22,7 @@ import type { IntelligenceItem, MatchDetail } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import type { CopilotEntryContext } from "../features/copilot/api";
-import { useReportRunContext } from "../features/harness/hooks";
+import { fetchReportRunContext } from "../features/harness/api";
 import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
 import { SearchPanel } from "../features/search/SearchPanel";
@@ -553,6 +553,8 @@ function DrawerContent({
 export type DetailDrawerHeadProps = {
   readonly title: string;
   readonly context: CopilotEntryContext | null;
+  readonly resolveContext?: (() => Promise<CopilotEntryContext>) | undefined;
+  readonly contextReady?: boolean | undefined;
   readonly onClose: () => void;
   readonly closeRef?: RefObject<HTMLButtonElement | null>;
 };
@@ -560,6 +562,8 @@ export type DetailDrawerHeadProps = {
 export function DetailDrawerHead({
   title,
   context,
+  resolveContext,
+  contextReady,
   onClose,
   closeRef,
 }: DetailDrawerHeadProps) {
@@ -572,6 +576,9 @@ export function DetailDrawerHead({
       <div className="row drawer__head-actions">
         <CopilotEntryButton
           context={context}
+          contextKind="REPORT"
+          resolveContext={resolveContext}
+          contextReady={contextReady}
           title={`Отчёт: ${title}`}
           wrapperTestId="copilot-ask-report"
         />
@@ -600,15 +607,18 @@ function DetailDrawer() {
   const context = { identity, devEmail };
   const detail = useIntelligenceDetail(reportId, customerId, context);
   const match = useMatchDetail(reportId, customerId, context);
-  const reportRunContext = useReportRunContext(customerId, reportId ?? null, context);
-  const entryContext: CopilotEntryContext | null = reportRunContext.data
-    ? {
-        kind: "REPORT",
-        reportId: reportRunContext.data.reportId,
-        reportRevisionId: reportRunContext.data.reportRevisionId,
-        reportDigest: reportRunContext.data.reportDigest,
-      }
-    : null;
+  const resolveReportContext = async (): Promise<CopilotEntryContext> => {
+    if (!customerId || !reportId) {
+      throw new Error("Отчёт не выбран.");
+    }
+    const draft = await fetchReportRunContext(customerId, reportId, context);
+    return {
+      kind: "REPORT",
+      reportId: draft.reportId,
+      reportRevisionId: draft.reportRevisionId,
+      reportDigest: draft.reportDigest,
+    };
+  };
 
   useEffect(() => {
     setTab("overview");
@@ -689,7 +699,9 @@ function DetailDrawer() {
     >
       <DetailDrawerHead
         title={detail.data?.title ?? "…"}
-        context={entryContext}
+        context={null}
+        resolveContext={resolveReportContext}
+        contextReady={detail.data != null}
         onClose={close}
         closeRef={closeRef}
       />

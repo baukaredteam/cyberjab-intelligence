@@ -102,8 +102,8 @@ export function HuntHypothesisPage() {
           {card ? (
             <>
               <HuntHypothesisCardView card={card} customerNames={customerNames} />
-              <div className="row hunt-sheet__actions">
-                {card.status === "PROPOSED" || card.status === "IN_REVIEW" ? (
+              {card.status === "PROPOSED" || card.status === "IN_REVIEW" ? (
+                <div className="row hunt-sheet__actions">
                   <Link
                     to="/hunt-reviews"
                     className="button-link"
@@ -111,15 +111,15 @@ export function HuntHypothesisPage() {
                   >
                     Перейти в очередь ревью
                   </Link>
-                ) : null}
-                <CopilotEntryButton
-                  context={{ kind: "HUNT_HYPOTHESIS", huntHypothesisId: card.id }}
-                  title={copilotTitle(`Гипотеза: ${card.statement.slice(0, 60)}`)}
-                />
-                <small className="muted">
-                  id {shortId(card.id)} · решение принимает REVIEWER
-                </small>
-              </div>
+                  <CopilotEntryButton
+                    context={{ kind: "HUNT_HYPOTHESIS", huntHypothesisId: card.id }}
+                    title={copilotTitle(`Гипотеза: ${card.statement.slice(0, 60)}`)}
+                  />
+                  <small className="muted">
+                    id {shortId(card.id)} · решение принимает REVIEWER
+                  </small>
+                </div>
+              ) : null}
             </>
           ) : null}
         </section>

@@ -8,7 +8,6 @@ import {
   executeSql,
   runStep,
   screenshot,
-  watchPage,
   writeJsonArtifact,
 } from "./support/evidence";
 import { startAll, stopAll } from "./support/servers";
@@ -493,11 +492,18 @@ test.afterAll(async () => {
 test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygiene", async ({
   page,
 }) => {
-  watchPage(page);
+  // Deliberate 422 responses must stay local to this spec: do not use the
+  // shared watchPage() unexpected buffer that the next spec drains.
   const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
   const apiRequests: URL[] = [];
   const externalRequests: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().includes("422")) {
+      consoleErrors.push(message.text());
+    }
+  });
   page.on("request", (requestRequest) => {
     const url = new URL(requestRequest.url());
     if (url.origin !== new URL(frontendUrl).origin) {
@@ -514,7 +520,13 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await page.goto(`/intelligence/${REPORT_ID}`);
     await expect(page.getByTestId("detail-drawer")).toBeVisible();
     await expect(page.getByTestId("copilot-ask-report")).toBeVisible();
-    await page.getByTestId("copilot-ask-report").getByTestId("copilot-ask").click();
+    const reportAsk = page.getByTestId("copilot-ask-report").getByTestId("copilot-ask");
+    await expect(
+      page.getByTestId("detail-drawer").getByRole("heading", { name: REPORT_TITLE }),
+    ).toBeVisible();
+    await expect(reportAsk).toBeEnabled();
+    await expect(reportAsk).toHaveAttribute("data-context", "REPORT");
+    await reportAsk.click();
     await expect(page).toHaveURL(/\/copilot\/[0-9a-f-]+$/);
     analystSessionId = page.url().split("/copilot/")[1] ?? "";
     expect(analystSessionId).toMatch(/^[0-9a-f-]{36}$/);
@@ -656,6 +668,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     expect(storage).not.toContain("Почему relevance = MATCH");
     expect(storage).not.toContain(CANARY_SECRET);
     expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
     expect(externalRequests).toEqual([]);
     const copilotBase = `/api/analyst/v1/customers/${customerId}/copilot/`;
     const copilotCalls = apiRequests.filter((url) => url.pathname.includes("copilot"));
