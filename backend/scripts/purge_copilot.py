@@ -25,7 +25,15 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qsl,
+    quote,
+    quote_plus,
+    unquote,
+    urlencode,
+    urlsplit,
+    urlunsplit,
+)
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -40,7 +48,15 @@ DEFAULT_LIMIT = 100
 MIN_LIMIT = 1
 MAX_LIMIT = 1000
 _SENSITIVE_QUERY_PARTS = ("pass", "secret", "token", "key")
-_CREDENTIALS_IN_TEXT = re.compile(r"(://[^:/@\s]+):[^@\s]*@")
+_SENSITIVE_KEY_PATTERN = r"[A-Za-z0-9_.\-]*(?:pass|secret|token|key)[A-Za-z0-9_.\-]*"
+_USERINFO_IN_TEXT = re.compile(
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*://)(?P<userinfo>[^\s/?#\"'<>]+)@"
+)
+_SENSITIVE_PAIR_IN_TEXT = re.compile(
+    "(?P<key>" + _SENSITIVE_KEY_PATTERN + r")(?P<sep>=|%3D)"
+    r"(?P<value>[^&#\s\"'<>()\[\]{}]+)",
+    re.IGNORECASE,
+)
 
 # Dry-run and apply share the same predicate: last_message_at < before.
 DRY_RUN_COUNT_SQL = text(
@@ -173,17 +189,62 @@ def mask_dsn(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
 
 
-def sanitize_error(text_value: str, raw_url: str) -> str:
-    cleaned = _CREDENTIALS_IN_TEXT.sub(r"\1:***@", text_value)
+def _is_sensitive_key(key: str) -> bool:
+    lowered = key.lower()
+    return any(token in lowered for token in _SENSITIVE_QUERY_PARTS)
+
+
+def _known_secrets(raw_url: str) -> set[str]:
+    secrets: set[str] = set()
     try:
-        password = urlsplit(raw_url).password
+        parts = urlsplit(raw_url)
     except ValueError:
-        password = None
-    if password:
-        for candidate in {password, unquote(password)}:
-            if candidate:
-                cleaned = cleaned.replace(candidate, "***")
-    return cleaned.replace(raw_url, mask_dsn(raw_url))
+        return secrets
+    if parts.password:
+        encoded_password = parts.password
+        decoded_password = unquote(encoded_password)
+        secrets.update(
+            {encoded_password, decoded_password, quote(decoded_password, safe="")}
+        )
+    if parts.query:
+        for pair in parts.query.split("&"):
+            key, separator, raw_value = pair.partition("=")
+            if not separator or not raw_value:
+                continue
+            if not (_is_sensitive_key(key) or _is_sensitive_key(unquote(key))):
+                continue
+            decoded_value = unquote(raw_value)
+            secrets.update(
+                {
+                    raw_value,
+                    decoded_value,
+                    quote(decoded_value, safe=""),
+                    quote_plus(decoded_value, safe=""),
+                }
+            )
+    return {candidate for candidate in secrets if len(candidate) >= 3}
+
+
+def _mask_userinfo(match: re.Match[str]) -> str:
+    scheme = match.group("scheme")
+    userinfo = match.group("userinfo")
+    if ":" not in userinfo:
+        return match.group(0)
+    user, _separator, _password = userinfo.partition(":")
+    return f"{scheme}{user}:***@"
+
+
+def _mask_pair(match: re.Match[str]) -> str:
+    return f"{match.group('key')}{match.group('sep')}***"
+
+
+def sanitize_error(text_value: str, raw_url: str) -> str:
+    """Redact the raw DSN, URL userinfo passwords and sensitive query values."""
+    cleaned = text_value.replace(raw_url, mask_dsn(raw_url))
+    for secret in sorted(_known_secrets(raw_url), key=len, reverse=True):
+        cleaned = cleaned.replace(secret, "***")
+    cleaned = _USERINFO_IN_TEXT.sub(_mask_userinfo, cleaned)
+    return _SENSITIVE_PAIR_IN_TEXT.sub(_mask_pair, cleaned)
 
 
 def _iso_utc(value: datetime) -> str:

@@ -175,6 +175,107 @@ def test_mask_dsn_and_error_sanitizer_hide_password() -> None:
     assert "***" in cleaned
 
 
+def test_mask_dsn_handles_passwordless_empty_and_raw_userinfo() -> None:
+    cli = _load_cli()
+    without_password = (
+        "postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_test"
+    )
+    assert cli.mask_dsn(without_password) == without_password
+    assert "***" not in cli.mask_dsn(without_password)
+    assert (
+        cli.mask_dsn("postgresql://user:@localhost/db")
+        == "postgresql://user:***@localhost/db"
+    )
+    assert (
+        cli.mask_dsn("postgresql://user:p@ss@localhost/db")
+        == "postgresql://user:***@localhost/db"
+    )
+    assert (
+        cli.mask_dsn("postgresql://user:p:a:ss@localhost/db")
+        == "postgresql://user:***@localhost/db"
+    )
+    query_only = cli.mask_dsn(
+        "postgresql://user@localhost/db?password=QuerySecret&sslmode=require"
+    )
+    assert "QuerySecret" not in query_only
+    assert "user@localhost/db" in query_only
+    assert "sslmode=require" in query_only
+
+
+def test_sanitize_error_masks_raw_url_with_password_and_query_secrets() -> None:
+    cli = _load_cli()
+    raw = (
+        "postgresql+psycopg://user:UserPw@db.example/x"
+        "?password=QueryPw&sslmode=require"
+    )
+    cleaned = cli.sanitize_error(f"boom {raw}", raw)
+    assert "boom " in cleaned
+    assert "UserPw" not in cleaned
+    assert "QueryPw" not in cleaned
+    assert "password=" in cleaned
+    assert "sslmode=require" in cleaned
+
+
+def test_sanitize_error_masks_url_variants_and_encoded_query_secrets() -> None:
+    cli = _load_cli()
+    raw_url = (
+        "postgresql+psycopg://cyberjab_migrator:OwnPw@localhost:5432/cyberjab_test"
+        "?connect_timeout=5"
+    )
+    message = (
+        "boom postgresql+psycopg://analyst:OtherPw@other.example:6543/otherdb"
+        "?sslpassword=QSec%21ret&sslmode=require&token=Tok%40en"
+        "&password=Pass%40query"
+    )
+    cleaned = cli.sanitize_error(message, raw_url)
+    for secret in (
+        "OtherPw",
+        "QSec%21ret",
+        "QSec!ret",
+        "Tok%40en",
+        "Tok@en",
+        "Pass%40query",
+        "Pass@query",
+    ):
+        assert secret not in cleaned, (secret, cleaned)
+    assert "other.example:6543/otherdb" in cleaned
+    assert "sslmode=require" in cleaned
+    assert "sslpassword=" in cleaned
+    assert "token=" in cleaned
+    assert "password=" in cleaned
+
+    encoded_pair = cli.sanitize_error(
+        "boom password%3DPass%40encoded&sslmode=require", raw_url
+    )
+    assert "Pass%40encoded" not in encoded_pair
+    assert "Pass@encoded" not in encoded_pair
+    assert "sslmode=require" in encoded_pair
+
+    standalone = cli.sanitize_error("boom token=StandaloneTok", raw_url)
+    assert "StandaloneTok" not in standalone
+    assert "token=" in standalone
+
+    raw_at_password = cli.sanitize_error(
+        "boom postgresql://user:p@ss@host:5433/db?token=abc12345", raw_url
+    )
+    assert raw_at_password == "boom postgresql://user:***@host:5433/db?token=***"
+
+
+def test_sanitize_error_leaves_benign_messages_unchanged() -> None:
+    cli = _load_cli()
+    raw_url = (
+        "postgresql+psycopg://cyberjab_migrator:OwnPw@localhost:5432/cyberjab_test"
+        "?password=OwnQuerySecret&sslmode=require"
+    )
+    for benign in (
+        "connection refused",
+        "timeout expired",
+        "database does not exist",
+        "host=db.example port=5432 user=analyst",
+    ):
+        assert cli.sanitize_error(benign, raw_url) == benign
+
+
 def test_connection_error_exits_one_and_masks_dsn() -> None:
     secret = "Sup3rSecretPw"
     result = _run_cli(
@@ -596,10 +697,21 @@ def test_dry_run_counts_candidates_without_deleting_or_calling_purge(
     _assert_no_sentinels(captured.out)
     _assert_no_sentinels(captured.err)
     assert "candidates_sessions=2" in captured.out
-    assert ":***@" in captured.out
-    password = _password(MIGRATOR_URL or "")
+    migrator_url = MIGRATOR_URL or ""
+    password = _password(migrator_url)
+    masked_target = cli.mask_dsn(migrator_url)
+    assert f"target={masked_target}" in captured.out
     if password:
+        assert "cyberjab_migrator:***@" in captured.out
+        assert "cyberjab_migrator:***@" in masked_target
         assert password not in captured.out
+        assert migrator_url not in captured.out
+    else:
+        assert masked_target == migrator_url
+        assert "cyberjab_migrator@localhost:5432/cyberjab_test" in captured.out
+        assert ":***@" not in captured.out
+        assert ":***@" not in masked_target
+        assert "***" not in captured.out
 
     for seeded in (old_a, old_b, fresh):
         assert _count_rows(migrator, seeded["session"]) == {
