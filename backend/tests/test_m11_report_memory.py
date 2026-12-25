@@ -1293,6 +1293,13 @@ def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
         hunt_revision_id = accepted.json()["productRevisionId"]
         assert hunt_product_id is not None
         assert hunt_revision_id is not None
+        hunt_rows = [
+            row
+            for row in _product_rows(migrator, CUSTOMER_A)
+            if row["product_type"] == "HUNT_REPORT"
+        ]
+        assert len(hunt_rows) == 1
+        assert str(hunt_rows[0]["created_by"]) == str(REVIEWER_A)
 
         listing = client.get("/api/analyst/v1/products", headers=analyst)
         assert listing.status_code == 200, listing.text
@@ -1309,21 +1316,23 @@ def test_db_h3_accept_keeps_legacy_products_routes_200_and_404_not_500(
         )
         assert hunt_get.status_code == 404, hunt_get.text
 
-        # The legacy export path rejects HUNT_REPORT before touching the
-        # nullable hypothesis pointer; no SAWarning for a NULL primary key.
+        # H-05/OQ-05: a valid H3 ACCEPT is the export gate for HUNT_REPORT,
+        # while two-person export still holds. The revision author (the H3
+        # reviewer) passes the gate but is refused 403 before any artifact
+        # is created; no SAWarning for a NULL hypothesis pointer.
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             hunt_export = client.post(
                 f"/api/analyst/v1/products/{hunt_product_id}/exports",
-                headers=analyst,
+                headers=reviewer,
                 json={
                     "revision_id": hunt_revision_id,
                     "expected_revision_id": hunt_revision_id,
                     "format": "md",
                 },
             )
-        assert hunt_export.status_code == 409, hunt_export.text
-        assert hunt_export.json()["code"] == "CONFLICT"
+        assert hunt_export.status_code == 403, hunt_export.text
+        assert hunt_export.json()["code"] == "FORBIDDEN"
         assert not [item for item in caught if issubclass(item.category, SAWarning)]
         hunt_exports = client.get(
             f"/api/analyst/v1/products/{hunt_product_id}/exports", headers=analyst
