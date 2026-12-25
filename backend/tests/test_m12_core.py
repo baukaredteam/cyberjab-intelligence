@@ -1329,6 +1329,40 @@ def test_screen_content_rejects_camelcase_and_wrapped_secret_pairs(
 
 
 @pytest.mark.parametrize(
+    ("secret_text", "canary"),
+    [
+        ('{"dbPassword": "hunter2"}', "hunter2"),
+        ("dbPassword=hunter2", "hunter2"),
+        ('{"userPassword": "hunter2"}', "hunter2"),
+        ('{"adminPassword": "hunter2"}', "hunter2"),
+        ('{"jwtSecret": "s3cr3tvalue"}', "s3cr3tvalue"),
+        ("jwtSecret: s3cr3tvalue", "s3cr3tvalue"),
+        ('{"webhookSecret": "whsec_abc123"}', "whsec_abc123"),
+        ('{"appSecret": "abc123def456"}', "abc123def456"),
+        ('{"consumerSecret": "abc123def456"}', "abc123def456"),
+        ('{"signingKey": "abc123def456"}', "abc123def456"),
+        ('{"encryptionKey": "abc123def456"}', "abc123def456"),
+        ('{"oauthClientSecret": "abc123def456"}', "abc123def456"),
+        ("oauthClientSecret=abc123def456", "abc123def456"),
+        ('{"myAccessToken": "abc123def456"}', "abc123def456"),
+        ("myAccessToken=abc123def456", "abc123def456"),
+        ('{\\"dbPassword\\": \\"hunter2\\"}', "hunter2"),
+        ('"oauthClientSecret": "abc123def456"', "abc123def456"),
+    ],
+)
+def test_screen_content_rejects_prefixed_camelcase_and_snake_secret_pairs(
+    secret_text: str, canary: str
+) -> None:
+    for kind in ("user", "assistant", "suggestion"):
+        with pytest.raises(errors.CopilotSecretRejected) as caught:
+            redaction.screen_content(secret_text, kind=kind)
+        assert caught.value.status_code == 422
+        assert caught.value.code == "COPILOT_SECRET_REJECTED"
+        assert caught.value.detail is None
+        assert canary not in str(caught.value)
+
+
+@pytest.mark.parametrize(
     "benign_text",
     [
         "password policy",
@@ -1364,7 +1398,29 @@ def test_screen_content_rejects_camelcase_and_wrapped_secret_pairs(
         "это не секрет, а факт",
         '{"accessToken": null}',
         '{"refreshToken": null}',
+        '{"accessToken": true}',
+        '{"accessToken": false}',
+        '{"accessToken": ""}',
+        '{"refreshToken": ""}',
+        '{"tokenType": "Bearer"}',
+        '{"tokenType": "Bearer", "expiresIn": 3600}',
+        '{"token_type": "Bearer", "expires_in": 3600}',
+        '{"scheme": "Bearer", "format": "JWT"}',
+        '{"authScheme": "Bearer", "header": "Authorization"}',
+        '{"expiresIn": 3600, "tokenType": "Bearer"}',
+        '{"tokenCount": 5}',
+        '{"maxTokens": 4096}',
+        '{"tokenBudget": 1000}',
+        '{"passwordField": "name"}',
+        '{"accessTokenType": "Bearer"}',
         "access token rotation",
+        "access token expired",
+        "refresh token policy",
+        "refresh token expired",
+        "id token validation",
+        "session token expiry",
+        "secret key management",
+        "api key rotation policy",
         "секрет фирмы",
         "Bearer OAuth",
         "Bearer OpenID",
@@ -1382,12 +1438,41 @@ def test_screen_content_rejects_camelcase_and_wrapped_secret_pairs(
         "api-key rotation policy",
         "«сессионный токен»",
         "«ключ шифрования»",
+        "monkey: banana",
+        "“monkey”: “banana”",
+        "«ключевой момент: важен»",
+        "ключевой момент: важен",
+        "accessToken: null",
+        "refreshToken = null",
+        '"dbPassword": null',
+        '{"dbPassword": null}',
+        "bearer\nof good news",
     ],
 )
 def test_screen_content_allows_benign_phrases_without_value(benign_text: str) -> None:
     for kind in ("user", "assistant", "suggestion"):
         assert redaction.screen_content(benign_text, kind=kind) == benign_text
     assert redaction.contains_secret(benign_text) is False
+
+
+@pytest.mark.parametrize(
+    "literal_text",
+    [
+        "apiKey = null",
+        "api_key = null",
+        "password = null",
+        "token = null",
+        'password = ""',
+        '{"password": ""}',
+        '{"apiKey": null}',
+    ],
+)
+def test_screen_content_does_not_reject_literal_null_or_empty_values(
+    literal_text: str,
+) -> None:
+    assert redaction.contains_secret(literal_text) is False
+    for kind in ("user", "assistant", "suggestion"):
+        assert isinstance(redaction.screen_content(literal_text, kind=kind), str)
 
 
 def test_screen_content_idempotent_for_already_masked_text() -> None:
