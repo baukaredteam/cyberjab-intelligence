@@ -1117,6 +1117,34 @@ def _update_artifact_body(
         )
 
 
+def _update_upload_payload(
+    engine: Engine, upload_id: uuid.UUID, payload_text: str
+) -> None:
+    payload = payload_text.encode("utf-8")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE onboarding.uploaded_files DISABLE TRIGGER USER"
+            )
+        )
+        connection.execute(
+            text(
+                "UPDATE onboarding.uploaded_files SET payload = :payload, "
+                "size_bytes = :size, digest = :digest WHERE id = :id"
+            ),
+            {
+                "payload": payload,
+                "size": len(payload),
+                "digest": hashlib.sha256(payload).hexdigest(),
+                "id": upload_id,
+            },
+        )
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE onboarding.uploaded_files ENABLE TRIGGER USER")
+        )
+
+
 def _audit_payload_text(engine: Engine, customer_id: uuid.UUID = CUSTOMER_A) -> str:
     with engine.connect() as connection:
         rows = connection.execute(
@@ -2185,6 +2213,278 @@ def test_write_time_screening_masks_pii_in_assistant_and_suggestions(
         ).scalar_one()
     assert "203.0.113.77" not in stored_hyp
     assert "evil-hypothesis.example" not in stored_hyp
+
+
+def test_redaction_masks_embedded_ip_domain_and_url_tokens() -> None:
+    from app.modules.copilot import redaction
+
+    cases = (
+        ("203.0.113.77.evil-title.example", "***"),
+        ("Report 203.0.113.77.evil-title.example", "Report ***"),
+        (
+            "https://203.0.113.77.evil-site.example/path",
+            "https://***/path",
+        ),
+        ("c2.203.0.113.77.evil-field.example", "***"),
+        ("evil.example/203.0.113.77.", "***."),
+        ("https://[2001:db8::1]:8443/path", "https://***/path"),
+    )
+    for kind in ("user", "assistant", "suggestion"):
+        for raw, expected in cases:
+            masked = redaction.screen_content(raw, kind=kind)
+            assert masked == expected, (kind, raw, masked)
+            assert "203.0.113.77" not in masked
+            assert "2001:db8::1" not in masked
+            assert "evil" not in masked
+            assert redaction.screen_content(masked, kind=kind) == masked
+    assert redaction.screen_content("version 1.2.3", kind="user") == "version 1.2.3"
+    assert redaction.screen_content("example.com", kind="user") == "***"
+
+
+@db
+def test_write_time_screening_masks_embedded_ip_domains_in_db(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    migrator_engine, client = seeded
+    _seed_harness(migrator_engine)
+    _update_report_title(
+        migrator_engine,
+        "Report 203.0.113.77.evil-title.example "
+        "https://203.0.113.77.evil-site.example/path",
+    )
+
+    def mutate_plan(body: dict[str, Any]) -> None:
+        body["requirements"][0]["source"] = (
+            "synthetic-vpn 203.0.113.77.evil-plan.example"
+        )
+        body["telemetryGaps"] = []
+
+    def mutate_card(body: dict[str, Any]) -> None:
+        body["card"]["statement"] = (
+            "Hypothesis 203.0.113.77.evil-hypothesis.example"
+        )
+
+    _update_artifact_body(migrator_engine, ART_PLAN, mutate_plan)
+    _update_artifact_body(migrator_engine, ART_CARD, mutate_card)
+
+    report_session = _create_session(client, context=_report_context()).json()
+    user_content = "статус https://203.0.113.77.evil-user.example/path"
+    report_status = _post_message(client, report_session["id"], user_content)
+    assert report_status.status_code == 201, report_status.text
+    report_body = report_status.json()
+    assert report_body["userMessage"]["content"] == "статус https://***/path"
+    report_answer = report_body["assistantMessage"]["content"]
+    assert "203.0.113.77" not in report_answer
+    assert "evil-title.example" not in report_answer
+    assert "evil-site.example" not in report_answer
+    assert "https://***/path" in report_answer
+    with migrator_engine.connect() as connection:
+        stored = connection.execute(
+            text(
+                "SELECT role, content FROM copilot.messages "
+                "WHERE session_id = :sid ORDER BY seq"
+            ),
+            {"sid": report_session["id"]},
+        ).all()
+    for _role, content in stored:
+        assert "203.0.113.77" not in content
+        assert "evil-title.example" not in content
+        assert "evil-site.example" not in content
+        assert "evil-user.example" not in content
+        assert "***" in content
+
+    run_session = _create_session(client, context=_harness_context(RUN_H1)).json()
+    surface = _post_message(client, run_session["id"], "покажи артефакты")
+    assert surface.status_code == 201, surface.text
+    surface_body = surface.json()
+    plan_cards = [
+        item
+        for item in surface_body["suggestions"]
+        if item["targetKind"] == "HUNT_PLAN"
+    ]
+    assert len(plan_cards) == 1
+    plan_statement = plan_cards[0]["body"]["plan"]["requirements"][0]["statement"]
+    assert "203.0.113.77" not in plan_statement
+    assert "evil-plan.example" not in plan_statement
+    assert "***" in plan_statement
+    with migrator_engine.connect() as connection:
+        stored_plan = connection.execute(
+            text("SELECT body::text FROM copilot.suggestions WHERE id = :id"),
+            {"id": plan_cards[0]["id"]},
+        ).scalar_one()
+    assert "203.0.113.77" not in stored_plan
+    assert "evil-plan.example" not in stored_plan
+
+    hypothesis = _post_message(
+        client, report_session["id"], "сгенерируй гипотезу по отчёту"
+    )
+    assert hypothesis.status_code == 201, hypothesis.text
+    hyp_cards = [
+        item
+        for item in hypothesis.json()["suggestions"]
+        if item["targetKind"] == "HUNT_HYPOTHESIS"
+    ]
+    assert len(hyp_cards) == 1
+    hyp_statement = hyp_cards[0]["body"]["preview"]["statement"]
+    assert "203.0.113.77" not in hyp_statement
+    assert "evil-hypothesis.example" not in hyp_statement
+    assert "***" in hyp_statement
+
+
+@db
+def test_suggestion_digests_match_masked_text(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    from app.modules.customers.importing import canonical_digest
+
+    migrator_engine, client = seeded
+    _seed_harness(migrator_engine)
+    _seed_onboarding(migrator_engine)
+
+    def mutate_memory(body: dict[str, Any]) -> None:
+        body["candidates"][0]["statement"] = "Memory 203.0.113.84 evil-memory.example"
+
+    query_raw = "SELECT * FROM events WHERE CommandLine = 'evil-query.example'"
+    query_masked = "SELECT * FROM events WHERE CommandLine = '***'"
+
+    def mutate_query(body: dict[str, Any]) -> None:
+        draft = body["drafts"][0]
+        draft["query"] = query_raw
+        draft["queryDigest"] = hashlib.sha256(query_raw.encode()).hexdigest()
+
+    _update_artifact_body(migrator_engine, ART_MEMORY, mutate_memory)
+    _update_artifact_body(migrator_engine, ART_QUERY, mutate_query)
+    _update_upload_payload(
+        migrator_engine,
+        UPLOAD_HUNT,
+        "evil-field.example=value action=success\n",
+    )
+
+    s7_session = _create_session(client, context=_harness_context(RUN_S7)).json()
+    s7_turn = _post_message(client, s7_session["id"], "покажи артефакты")
+    assert s7_turn.status_code == 201, s7_turn.text
+    memory_cards = [
+        item
+        for item in s7_turn.json()["suggestions"]
+        if item["targetKind"] == "MEMORY_CANDIDATE"
+    ]
+    assert len(memory_cards) == 1
+    memory_card = memory_cards[0]
+    memory_statement = memory_card["body"]["statement"]
+    assert memory_statement == "Memory *** ***"
+    assert memory_card["body"]["statementDigest"] == canonical_digest(
+        {"statement": memory_statement}
+    )
+    with migrator_engine.connect() as connection:
+        stored_memory = connection.execute(
+            text("SELECT body::text FROM copilot.suggestions WHERE id = :id"),
+            {"id": memory_card["id"]},
+        ).scalar_one()
+    assert "203.0.113.84" not in stored_memory
+    assert "evil-memory.example" not in stored_memory
+    assert memory_card["body"]["statementDigest"] in stored_memory
+
+    h1_session = _create_session(client, context=_harness_context(RUN_H1)).json()
+    query_turn = _post_message(client, h1_session["id"], "упрости AQL")
+    assert query_turn.status_code == 201, query_turn.text
+    query_cards = [
+        item
+        for item in query_turn.json()["suggestions"]
+        if item["targetKind"] == "QUERY_DRAFT"
+    ]
+    assert len(query_cards) == 1
+    query_card = query_cards[0]
+    query_body = query_card["body"]["draft"]
+    assert query_body["query"] == query_masked
+    assert "evil-query.example" not in json.dumps(query_card)
+    assert query_body["queryHash"] == hashlib.sha256(
+        query_masked.encode()
+    ).hexdigest()
+    assert query_body["staticCheck"] == "PASS"
+    assert query_body["staticCheckDigest"] == canonical_digest(
+        {
+            "query": query_masked,
+            "status": "PASS",
+            "inventoryRevisionId": str(INVENTORY_A),
+        }
+    )
+    with migrator_engine.connect() as connection:
+        stored_query = connection.execute(
+            text("SELECT body::text FROM copilot.suggestions WHERE id = :id"),
+            {"id": query_card["id"]},
+        ).scalar_one()
+    assert "evil-query.example" not in stored_query
+    assert query_body["queryHash"] in stored_query
+
+    mapping_session = _create_session(
+        client, user=STEWARD_A, context=_onboarding_context()
+    ).json()
+    mapping_turn = _post_message(
+        client, mapping_session["id"], "предложи поля", user=STEWARD_A
+    )
+    assert mapping_turn.status_code == 201, mapping_turn.text
+    mapping_cards = [
+        item
+        for item in mapping_turn.json()["suggestions"]
+        if item["targetKind"] == "FIELD_MAPPING"
+    ]
+    assert len(mapping_cards) == 1
+    mapping_card = mapping_cards[0]
+    mapping_body = mapping_card["body"]
+    assert "evil-field.example" not in json.dumps(mapping_card)
+    assert any(item["name"] == "***" for item in mapping_body["fields"])
+    expected_preview = canonical_digest(
+        {
+            "uploadId": str(mapping_body["uploadId"]),
+            "logSourceType": mapping_body["logSourceType"],
+            "inventoryRevisionId": str(mapping_body["inventoryRevisionId"]),
+            "fields": mapping_body["fields"],
+        }
+    )
+    assert mapping_body["previewDigest"] == expected_preview
+    with migrator_engine.connect() as connection:
+        stored_mapping = connection.execute(
+            text("SELECT body::text FROM copilot.suggestions WHERE id = :id"),
+            {"id": mapping_card["id"]},
+        ).scalar_one()
+    assert "evil-field.example" not in stored_mapping
+    assert mapping_body["previewDigest"] in stored_mapping
+
+
+@db
+def test_simplify_aql_masked_query_fails_static_check_no_suggestion(
+    seeded: tuple[Engine, TestClient],
+) -> None:
+    migrator_engine, client = seeded
+    _seed_harness(migrator_engine)
+    raw_query = (
+        "SELECT * FROM events WHERE Image = 'svchost' AND "
+        "username = '203.0.113.87 evil-query.example'"
+    )
+
+    def mutate_query(body: dict[str, Any]) -> None:
+        draft = body["drafts"][0]
+        draft["query"] = raw_query
+        draft["queryDigest"] = hashlib.sha256(raw_query.encode()).hexdigest()
+
+    _update_artifact_body(migrator_engine, ART_QUERY, mutate_query)
+    session = _create_session(client, context=_harness_context(RUN_H1)).json()
+    response = _post_message(client, session["id"], "упрости AQL")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["suggestions"] == []
+    assert "203.0.113.87" not in body["assistantMessage"]["content"]
+    assert "evil-query.example" not in body["assistantMessage"]["content"]
+    assert "FAIL" in body["assistantMessage"]["content"]
+    assert "не создано" in body["assistantMessage"]["content"]
+    assert _copilot_counts(migrator_engine, uuid.UUID(session["id"])) == (
+        2,
+        1,
+        0,
+        0,
+    )
+    assert "203.0.113.87" not in _audit_payload_text(migrator_engine)
+    assert "evil-query.example" not in _audit_payload_text(migrator_engine)
 
 
 @db

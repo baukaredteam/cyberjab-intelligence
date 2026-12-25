@@ -200,6 +200,7 @@ _SUGGESTION_SCREEN_SKIP_KEYS: frozenset[str] = frozenset(
         "onboardingThreadId",
         "parentArtifactDigest",
         "parentArtifactId",
+        "previewDigest",
         "queryHash",
         "reportDigest",
         "reportId",
@@ -237,6 +238,45 @@ def _screen_suggestion_value(value: Any, key: str | None = None) -> Any:
     return value
 
 
+def _refresh_suggestion_digests(
+    target_kind: str,
+    body: dict[str, Any],
+    target_ref: Mapping[str, Any],
+) -> None:
+    if target_kind == "MEMORY_CANDIDATE":
+        statement = body.get("statement")
+        if isinstance(statement, str):
+            body["statementDigest"] = canonical_digest({"statement": statement})
+    elif target_kind == "QUERY_DRAFT":
+        raw_draft = body.get("draft")
+        if isinstance(raw_draft, Mapping):
+            draft = dict(raw_draft)
+            query = draft.get("query")
+            if isinstance(query, str):
+                draft["queryHash"] = query_digest(query)
+                inventory_id = target_ref.get("inventoryRevisionId")
+                if isinstance(inventory_id, str):
+                    draft["staticCheckDigest"] = canonical_digest(
+                        {
+                            "query": query,
+                            "status": "PASS",
+                            "inventoryRevisionId": inventory_id,
+                        }
+                    )
+            body["draft"] = draft
+    elif target_kind == "FIELD_MAPPING":
+        fields = body.get("fields")
+        if isinstance(fields, list):
+            body["previewDigest"] = canonical_digest(
+                {
+                    "uploadId": str(body.get("uploadId")),
+                    "logSourceType": str(body.get("logSourceType")),
+                    "inventoryRevisionId": str(body.get("inventoryRevisionId")),
+                    "fields": fields,
+                }
+            )
+
+
 def _screen_pending_suggestion(
     pending: _PendingSuggestion,
 ) -> _PendingSuggestion | None:
@@ -252,6 +292,7 @@ def _screen_pending_suggestion(
         if not isinstance(screened_body, Mapping):
             return None
         body = {str(key): item for key, item in screened_body.items()}
+        _refresh_suggestion_digests(pending.target_kind, body, target_ref)
     except (CopilotSecretRejected, CopilotUnsafeContent, CopilotMessageTooLong):
         return None
     return _PendingSuggestion(
@@ -1958,7 +1999,20 @@ def _tool_simplify_aql(
             result_summary={"error": "inventory_schema_empty"},
             error_code="inventory_schema_empty",
         )
-    query = draft.query.strip()
+    try:
+        query = redaction.screen_content(draft.query.strip(), kind="suggestion")
+    except (CopilotSecretRejected, CopilotUnsafeContent, CopilotMessageTooLong):
+        return _ToolOutcome(
+            text=(
+                "Черновик AQL содержит секрет или недопустимый контент; "
+                "предложение не создано, исполнения нет."
+            ),
+            result_summary={
+                "staticCheck": "REJECTED",
+                "inventoryRevisionId": str(inventory.id),
+            },
+            error_code="content_rejected",
+        )
     check = aql_static_check.static_check_aql(query, field_schema.closed)
     if check.status != "PASS":
         return _ToolOutcome(
