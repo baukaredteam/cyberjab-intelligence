@@ -26,7 +26,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0046_hunt_report_product.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0047"
+HEAD_REVISION = "0048"
 PREVIOUS_REVISION = "0045"
 GUARD_MESSAGE = "0046 downgrade removes HUNT_REPORT products"
 
@@ -96,10 +96,10 @@ def test_sql_seed_head_pins_accept_0046_and_gate_lists_the_new_probes() -> None:
     seed_0043 = (sql / "0043_agent_control_seed.sql").read_text(encoding="utf-8")
     seed_0044 = (sql / "0044_hunt_seed.sql").read_text(encoding="utf-8")
     seed_0045 = (sql / "0045_harness_seed.sql").read_text(encoding="utf-8")
-    assert "IN ('0042', '0043', '0044', '0045', '0046', '0047')" in seed_0042
-    assert "IN ('0043', '0044', '0045', '0046', '0047')" in seed_0043
-    assert "IN ('0044', '0045', '0046', '0047')" in seed_0044
-    assert "IN ('0045', '0046', '0047')" in seed_0045
+    assert "IN ('0042', '0043', '0044', '0045', '0046', '0047', '0048')" in seed_0042
+    assert "IN ('0043', '0044', '0045', '0046', '0047', '0048')" in seed_0043
+    assert "IN ('0044', '0045', '0046', '0047', '0048')" in seed_0044
+    assert "IN ('0045', '0046', '0047', '0048')" in seed_0045
     gate = (REPO_ROOT / "scripts" / "test.ps1").read_text(encoding="utf-8")
     for probe in (
         "0046_hunt_report_seed.sql",
@@ -391,14 +391,14 @@ def test_head_is_0046_columns_constraints_and_policies(report_db: Engine) -> Non
             for row in connection.execute(
                 text(
                     "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
-                    "WHERE conname IN ('ck_products_type_hunt', 'fk_products_harness_run')"
+                    "WHERE conname IN ('ck_products_type_shape', 'fk_products_harness_run')"
                 )
             ).all()
         }
-        assert "HUNT_REPORT" in constraints["ck_products_type_hunt"]
-        assert "harness_run_id IS NOT NULL" in constraints["ck_products_type_hunt"]
-        assert "hypothesis_id IS NULL" in constraints["ck_products_type_hunt"]
-        assert "ANALYSIS_BRIEF" in constraints["ck_products_type_hunt"]
+        assert "HUNT_REPORT" in constraints["ck_products_type_shape"]
+        assert "harness_run_id IS NOT NULL" in constraints["ck_products_type_shape"]
+        assert "hypothesis_id IS NULL" in constraints["ck_products_type_shape"]
+        assert "ANALYSIS_BRIEF" in constraints["ck_products_type_shape"]
         assert "harness.runs" in constraints["fk_products_harness_run"]
         assert "customer_id" in constraints["fk_products_harness_run"]
         policies = {
