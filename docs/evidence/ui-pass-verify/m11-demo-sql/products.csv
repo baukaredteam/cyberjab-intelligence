@@ -1,0 +1,49 @@
+id,customer_id,hypothesis_id,revision_no,title,body,source_refs,content_digest,created_at
+52ec1d3a-c321-4e83-a161-f6bef3f9901b,185fbc6c-e185-5672-a63d-87776eb518dd,,1,Threat hunt report — SUPPORTED (c57d226a-7228-4a65-b7d1-6551baa322cc),"ESCALATION: SUSPICIOUS_SECURITY_EVENT — triage and escalate per the owner's process; the harness sends no notifications.
+
+Threat hunt report — SUPPORTED (c57d226a-7228-4a65-b7d1-6551baa322cc)
+
+Status: DRAFT
+Verdict: SUPPORTED
+Escalation: yes
+Coverage confirmed: yes
+Typed outcomes: SUSPICIOUS_SECURITY_EVENT, DETECTION_OPPORTUNITY
+
+внешний отчёт ≠ локальная валидация: выводы охоты ограничены окном и подтверждённым покрытием; внешние данные не подтверждают компрометацию.
+
+## ESCALATION — SUSPICIOUS_SECURITY_EVENT
+ESCALATION: SUSPICIOUS_SECURITY_EVENT — triage and escalate per the owner's process; the harness sends no notifications.
+Вердикт: SUPPORTED; покрытие подтверждено: да; эскалация выполняется человеком, система уведомлений не отправляет.
+Refs: 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb
+
+## Summary
+Черновик отчёта охоты (DRAFT). Вердикт: SUPPORTED. Покрытие подтверждено. Окно: 2026-12-19T09:25:49.861249+00:00 — 2026-12-26T09:25:49.861249+00:00. Типизированные исходы: SUSPICIOUS_SECURITY_EVENT, DETECTION_OPPORTUNITY. внешний отчёт ≠ локальная валидация: выводы охоты ограничены окном и подтверждённым покрытием; внешние данные не подтверждают компрометацию.
+Refs: 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb, acd14403-d191-46e9-834d-4fd3a44db36f:5811211c4998b46865b3224942d82e4ec1839fe2967e19ca5af4aac9c18fdf86
+
+## Hunt hypotheses
+- ACCEPTED: T1059.001 — Hunt technique T1059.001 in windows_sysmon: The loader executes PowerShell commands via technique T1059.001 on Windows hosts. (HUMAN_ACCEPTED)
+- REJECTED: T1053.005 — Hunt technique T1053.005 in windows_sysmon: Persistence uses a scheduled task via technique T1053.005 on Windows hosts. (HUMAN_REJECTED)
+Refs: 63c594d3-ef77-49a1-b65c-2ca7b9d8b7a5:26930a7996b3bb2d4267260e6db6361e579107dc0f3fbf46fca8747a20606be1, cd37e6c7-86dd-4fcc-afc7-4cc675ea43bb:af05e6dd5598de32d8ec905c922c22cb5a7854f6b2b937aa9c2aca1066cd5202, 374ace6d-be51-4e0e-af72-b888c254a298:179a5884373219bef24d49d40c4f4326a47a60785cc65a438edfe9d0762e55f3, 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb
+
+## Plan and feasibility
+Feasibility: GO. Окно плана: 2026-12-19T09:25:49.861249+00:00 — 2026-12-26T09:25:49.861249+00:00. Telemetry gaps: —. Условия: —.
+Refs: acd14403-d191-46e9-834d-4fd3a44db36f:5811211c4998b46865b3224942d82e4ec1839fe2967e19ca5af4aac9c18fdf86, 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb
+
+## Queries and static check
+Черновиков запросов: 2; staticCheck PASS: 2; исполнение в SIEM не выполнялось.
+Refs: 603abdba-7af5-4d0c-96dd-6b59a05dc7cb:6b39071e5f83434dfa63cb57cb90365d253432d5ef8d9c421656f4c25f3aa2a6, 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb
+
+## Outcome and coverage
+Выполнено запросов: story-1, story-2; dataActuallyQueried: windows_sysmon; coverageConfirmed: True; plannedWindowCovered: True; allStoriesExecuted: True; hits: 2 (TP=1, FP=0, BENIGN=0, UNDETERMINED=1); reasonCodes: TRUE_POSITIVE.
+Refs: 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb, 603abdba-7af5-4d0c-96dd-6b59a05dc7cb:6b39071e5f83434dfa63cb57cb90365d253432d5ef8d9c421656f4c25f3aa2a6
+
+## Recommendations
+Detection handoff и любые действия — только ссылка на артефакты, без доставки.
+Эскалация suspicious security event по процессу владельца.
+Detection opportunity: кандидат в backlog, не готовое правило.
+Refs: 3be5e94c-9038-49ff-92d9-9ef3c337183f:f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb
+
+## Open questions
+- Кто подтверждает и эскалирует suspicious security event по процессу владельца?
+- Кто принимает detection opportunity в backlog detection engineering?
+","[{""digest"": ""f17fbccdbe109b0e1e28f054e628a3d9eb09f051e6abc235d77ae01ac6c2feeb"", ""artifactId"": ""3be5e94c-9038-49ff-92d9-9ef3c337183f""}, {""digest"": ""5811211c4998b46865b3224942d82e4ec1839fe2967e19ca5af4aac9c18fdf86"", ""artifactId"": ""acd14403-d191-46e9-834d-4fd3a44db36f""}, {""digest"": ""26930a7996b3bb2d4267260e6db6361e579107dc0f3fbf46fca8747a20606be1"", ""artifactId"": ""63c594d3-ef77-49a1-b65c-2ca7b9d8b7a5""}, {""digest"": ""af05e6dd5598de32d8ec905c922c22cb5a7854f6b2b937aa9c2aca1066cd5202"", ""artifactId"": ""cd37e6c7-86dd-4fcc-afc7-4cc675ea43bb""}, {""digest"": ""179a5884373219bef24d49d40c4f4326a47a60785cc65a438edfe9d0762e55f3"", ""artifactId"": ""374ace6d-be51-4e0e-af72-b888c254a298""}, {""digest"": ""6b39071e5f83434dfa63cb57cb90365d253432d5ef8d9c421656f4c25f3aa2a6"", ""artifactId"": ""603abdba-7af5-4d0c-96dd-6b59a05dc7cb""}]",222166eb849794962eaa03bb8ee981f68f72dd5e26d71b8978f32a8c91453186,2026-12-26 01:25:59.798084-08
