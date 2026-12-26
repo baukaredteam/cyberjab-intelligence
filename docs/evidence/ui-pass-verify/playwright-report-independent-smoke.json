@@ -1,0 +1,180 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-verify\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass\\art-verify-smoke\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass\\art-verify-smoke\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/verify-ui-pass/art-verify-smoke/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "zz-verify-uipass-smoke.spec.ts",
+      "file": "zz-verify-uipass-smoke.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no SIEM execution",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 20906,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Run page: terms, report picker, launch and cancel controls",
+                      "duration": 1323
+                    },
+                    {
+                      "title": "Cancel path: a second report run can be cancelled from the Run sheet",
+                      "duration": 806
+                    },
+                    {
+                      "title": "Launch run for the external report; S0 pins context and G0 PASS",
+                      "duration": 879
+                    },
+                    {
+                      "title": "S1–S4: analyst advances through G1-G4 PASS to the H1 human gate",
+                      "duration": 3362
+                    },
+                    {
+                      "title": "H1 queue: reviewer accepts one harness card and rejects the other with a note",
+                      "duration": 2014
+                    },
+                    {
+                      "title": "Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology",
+                      "duration": 941
+                    },
+                    {
+                      "title": "Outcome form: copy AQL, enter hits/dispositions, first line is escalation row",
+                      "duration": 1576
+                    },
+                    {
+                      "title": "H2 queue tab: a different reviewer accepts the outcome",
+                      "duration": 1572
+                    },
+                    {
+                      "title": "S7 draft: analyst generates report with artifactRefs, disclaimer and memory candidates",
+                      "duration": 1765
+                    },
+                    {
+                      "title": "H3 report draft: reviewer publishes with manual memory revision, 0 deliveries",
+                      "duration": 1535
+                    },
+                    {
+                      "title": "360px viewport: Run and review queue have no horizontal scroll",
+                      "duration": 2470
+                    },
+                    {
+                      "title": "Repeat launch of the same report returns the same run; SQL shows no duplicates",
+                      "duration": 1327
+                    },
+                    {
+                      "title": "Tenant isolation: foreign customer timeline is 404 with no data",
+                      "duration": 176
+                    }
+                  ],
+                  "startTime": "2026-12-26T09:35:32.764Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass\\art-verify-smoke\\playwright\\zz-verify-uipass-smoke-M11-13ee8-draft-and-no-SIEM-execution-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "d2fc5fcd03789f4a6418-865b3b7672cd36007c66",
+          "file": "zz-verify-uipass-smoke.spec.ts",
+          "line": 533,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T09:35:30.160Z",
+    "duration": 33246.971,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}
