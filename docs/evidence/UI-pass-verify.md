@@ -1,5 +1,58 @@
 # UI-pass — независимая runtime-верификация (Verifier)
 
+## R2 — подтверждение rework-дельты (актуальный отчёт)
+
+- **Вердикт: READY** — P0 = 0, P1 = 0, P2 = 0, P3 = 4 advisory (не блокируют).
+- **Проверенный кандидат:** `origin/ui-pass @ d27bc34ff3149e4c6a5f32e9d911aaf5b86d0043` (свежий `git fetch origin`, сверено `origin/ui-pass = d27bc34…`); предыдущий подтверждённый кандидат — `dfafbe9b8404c20337f4a8cb679e67f2bf2a0859` (= `origin/ui-pass` в R1).
+- **Дельта:** `dfafbe9..d27bc34` = 2 коммита (`71284ba` test(ui-pass): capture default-state evidence without writing tracked docs; `d27bc34` docs(ui-pass): refresh evidence manifest after rework), 24 файла: `apps/analyst-web/e2e/**` (4 файла) + `docs/evidence/**` (docs/UI-pass-implement.md + PNG). **production-код не менялся:** `git diff --name-only dfafbe9..d27bc34 -- apps/analyst-web/src backend contracts scripts fixtures db package.json pnpm-lock.yaml apps/analyst-web/package.json` → **пусто**.
+- **Мой worktree:** `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-ui-pass-verify-r2`, ветка `ui-pass-verify-r2` (создана от `origin/ui-pass @ d27bc34`). В ветку cherry-picked'ы два R1-evidence коммита (`2b9c086`, `f81b82a`) и добавлен R2-отчёт + `docs/evidence/ui-pass-verify-r2/`. Исходный код/тесты/чужие evidence не изменялись; push только в `origin/ui-pass-verify-r2`; `origin/ui-pass` остался `d27bc34`, `main` — `2c2edf5`.
+- **Окружение R2:** Windows, Node v22.23.1, pnpm 12.26.0, PostgreSQL 18 (disposable `cyberjab_test`), Playwright Chromium, `uvicorn` :8000 + Vite :5173; зависимости установлены из lockfile (`pnpm install --frozen-lockfile --offline` exit 0; `uv sync --frozen --offline` exit 0).
+- **Логи/артефакты R2:** `docs/evidence/ui-pass-verify-r2/` (`verify-summary-r2.json`, `pw-*.log`, `playwright-report-*.json`, `m11-demo-summary.json` (14 шагов), `m11-runtime-probe.json`, `m12-ui-network.json`, `delta-e2e.patch`, `delta-stat.txt`, `git-status-after-runs.txt`, `prepare-ui-pass.log`, свежие скриншоты `screenshots/`).
+
+### R2.1 Ревью дельты e2e (dfafbe9..d27bc34)
+
+| Файл | Изменение | Оценка |
+| --- | --- | --- |
+| `e2e/m11-demo.spec.ts` (+80/−1) | Новый шаг `H1 default after clean reload: details closed, no identifiers, one primary CTA`: `page.goto(/run?run=<id>)` (полный reload) на 1440 и 360; проверяет `data-run-id`, `WAITING_HUMAN` + «Ждёт ревью», stage `H1`, `harness-details` без `open`, `harness-timeline` not visible, `harness-terminology` без `open`, `harness-run-notice` count 0, `harness-run-summary.innerText` без run id / 32-hex / `idempotency`, `harness-open-review` текст «Перейти к ревью» + класс `primary`, `.primary:visible` count 1; на 360 — те же проверки + `scrollWidth <= clientWidth+1`; затем раскрывает детали и проверяет visible timeline + stage `H1`. Плюс viewport-скриншоты дефолтных состояний H1 и Hunt review (1440/360), origin-open, hunt-review-empty 360 (empty-state в пределах 800px, `loading-state` count 0). | Старые шаги не изменены: единственная удалённая строка — строка импорта (добавлен UTF-8 BOM). SQL/audit/outcome/H2/H3/cancel/tenant-проверки на месте; все 14 шагов `passed` в `m11-demo-summary.json`. Проверки не ослаблены — только добавлены |
+| `e2e/m12-copilot.spec.ts` (+32/−4) | `viewportScreenshot` для compact/expanded ответа и suggestion (1440/360); bounded-проверки: boundingBox `copilot-suggestion`/`copilot-apply`/`copilot-discard` в пределах 1440×900 (после `scrollIntoView({block:"center"})`), `copilot-apply`/`copilot-discard` в пределах 360×800; viewport после 360 возвращается к 1440 (было 1280). | Старые проверки сохранены (4 сообщения, relevance, tool-calls, toggle, Apply→APPLIED, isolation, 422, DOM/storage, same-origin, 360 overflow). Две удалённые строки `expect(applyBox.x…)` заменены более строгим циклом по `copilot-apply` и `copilot-discard` (4 границы, включая y в пределах 800.5); старые `assertNoHorizontalOverflow` и `applyBox != null` остались. Не ослаблено |
+| `e2e/ui-pass.spec.ts` (+52/−16) | `SHOTS = path.join(artifactsDir, "ui-pass-shots")` вместо tracked `docs/evidence/ui-pass`; 360-скриншоты — viewport (не fullPage) после `scrollTo(0,0)`/`scrollIntoViewIfNeeded`; добавлены `copilot-empty-360`, проверки `loading-state` count 0, `assertLocatorInViewport`; `hideSidebarForMobileFold` скрывает `.sidebar` inline `display:none`. | Скриншоты больше не пишутся в tracked docs; worktree после прогона чистый (см. R2.2). Все прежние проверки (4 группы/14 ссылок, чипы, UUID/digest до раскрытия, keyboard+copy, 0 ошибок) сохранены и дополнены |
+| `e2e/support/evidence.ts` (+6/−0) | Новая `viewportScreenshot(page, name)` → `artifactsDir/screenshots/<name>.png`. | Только тестовый артефакт; tracked файлы не затрагивает |
+
+**`hideSidebarForMobileFold` — проверка порядка:** вызывается ровно в 4 местах (строки 126, 152, 173, 191 `ui-pass.spec.ts`) и **всегда после** `page.reload()` + `expect(empty).toBeVisible()`/`toContainText` и **после** `assertNoHorizontalOverflow(...)` (строки 125, 151, 172, 190), которые выполняются с видимым sidebar (никакой стилизации до них нет). После вызова — только `assertLocatorInViewport` (empty-state помещается в 360×800 в кадре без stacked-навигации) и скриншот. Следующий шаг возвращает viewport 1440 и делает `page.goto(...)` — новый документ, inline-стиль не переносится. Функциональные проверки overflow/видимости навигации не маскируются; это только оформление evidence-кадра. Штатный 360 overflow sidebar-check (строка 105) также идёт без скрытия.
+
+### R2.2 Независимые прогоны на свежей disposable-БД
+
+Перед каждой спекой заново: `EXPECTED_HEAD=0048 node scripts/m3-e2e-prepare.mjs` → exit 0, `0048 (head)`, `M3 test database prepared at head 0048.`
+
+| # | Команда | Prepare exit | Playwright exit | Результат |
+| --- | --- | --- | --- | --- |
+| R2-1 | `pnpm --dir apps/analyst-web exec playwright test e2e/ui-pass.spec.ts` | 0 | **0** | `1 passed (21.3s)`; `git status --short` до прогона — пусто, после — **пусто**; 11 PNG в `artifactsDir/ui-pass-shots` (не в `docs/`) |
+| R2-2 | `... e2e/m11-demo.spec.ts` | 0 | **0** | `2 passed (36.9s)`; `summary.json`: `verdict PASS`, 14/14 шагов passed, `sql.ok true`, `network {total:134, failed:0, http_4xx:0, http_5xx:0}`, `console {total:33, errors:0}`, `unexpected_errors []`, `gate_failures []`; свежие скриншоты `ui-pass-run-h1-default-1440/360`, `ui-pass-hunt-review-default-1440/360` |
+| R2-3 | `... e2e/m12-copilot.spec.ts` | 0 | **0** | `1 passed (19.4s)`; `m12-ui/network.json`: те же 5 copilot-путей, `externalRequests: []`, `apiRequestCount: 31`; новые `ui-pass-copilot-answer-compact-1440`, `-expanded-1440`, `-suggestion-1440`, `-suggestion-360` |
+| R2-4 | `... e2e/m11-runtime.probe.spec.ts` | 0 | **0** | `2 passed (23.7s)`; `m11-runtime-probe.json`: `verdict PASS`, 11/11 steps passed, `issues []`, SQL `hunt_products=1, deliveries=0, exports=0, memory_records=0, deferred_gate=1`, `legacy_products_status 200` |
+
+**Чистый worktree:** после R2-1 (ui-pass.spec) `git status --short` пуст; после R2-2…R2-4 — тоже пуст (лог `git-status-after-runs.txt`). Tracked evidence больше не перезаписывается тестом.
+
+### R2.3 API-поведение и production-код
+
+- **Production-код не изменён относительно dfafbe9:** `apps/analyst-web/src`, `backend`, `contracts`, `scripts`, `fixtures`, `db`, `package.json`, `pnpm-lock.yaml` — diff пуст; R1-доказательства (src diff пуст, `api.ts`/`hooks.ts`/`src/api` не тронуты, 0 новых fetch/api-путей, network/api-json сравнения dfafbe9 vs база 2c2edf5) остаются в силе для d27bc34, т.к. src байт-в-байт тот же.
+- **Наблюдаемая сеть R2:** `m12-ui/network.json` идентичен R1/base (5 путей, 31 вызов, 0 внешних); m11-demo R2: 134 запроса (18 дополнительных — новые `page.goto` шага H1 default), 0 failed/4xx/5xx, 0 console errors.
+- **Новые проверки — только тестовые/evidence:** H1 clean-reload, bounded bounding-box проверки и viewport-скриншоты не меняют runtime-логику; `viewportScreenshot` пишет в `artifactsDir`.
+
+### R2.4 P3 advisory (не блокируют) и закрытые R1-P3
+
+- **Закрыто в R2:** (1) `after-run-h1-1440.png` теперь переснят в дефолтном состоянии (детали свёрнуты); (2) в m11-demo добавлен явный H1 clean-reload шаг с проверкой закрытых деталей; (3) `ui-pass.spec.ts` больше не пишет в tracked `docs/evidence/ui-pass/*.png` — worktree чистый.
+- **P3-1 — порог компактного ответа Copilot:** 240 символов вместо ~280 (задокументировано Engineer, без изменений).
+- **P3-2 — скрытые техданные в DOM внутри закрытых `<details>`:** не видны (`innerText` чист), присутствуют в `innerHTML` для сохранности test-id.
+- **P3-3 — `assertLocatorInViewport` для 360-пустых состояний** выполняется после `hideSidebarForMobileFold`, т.е. «empty-state в первом экране 360×800» проверяется в кадре без stacked-навигации; функциональные проверки overflow и видимости nav идут до скрытия sidebar и проходят с ним. Это осознанный evidence-кадр, не маскировка.
+- **P3-4 — UTF-8 BOM** в начале `m11-demo.spec.ts` и `m12-copilot.spec.ts` (косметика, на поведение не влияет).
+
+**R2 — не проверено:** merge в `main`/push в `ui-pass`/deploy (нужен отдельный GO), живые QRadar/Threadlinqs/LLM/Vault/PII, полный all-spec прогон одним процессом, Reviewer UX-review.
+
+---
+
+## R1 (dfafbe9) — исходный отчёт
+
 - **Вердикт: READY** — P0 = 0, P1 = 0, P2 = 0, P3 = 5 advisory (не блокируют). Те же Copilot/Run S-сценарии, что и до UI-pass, проходят на кандидате в реальном Playwright (Chromium + `uvicorn` + Vite dev) на свежей disposable-БД; API-поведение не изменилось ни по диффу, ни по наблюдаемой сети/ответам.
 - **Проверенный кандидат:** `origin/ui-pass @ dfafbe9b8404c20337f4a8cb679e67f2bf2a0859` (свежий `git fetch origin`, сверено `origin/ui-pass = dfafbe9…`).
 - **База:** `main @ 2c2edf5ca00b99db6f2963102bcc1f576e0a8971`; merge-base = `2c2edf5…` (9 коммитов поверх базы: docs, UI-01, UI-05, UI-03, UI-02, UI-04, UI-06, tests/screenshots, implement evidence, screenshot refresh).
