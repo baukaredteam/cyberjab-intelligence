@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+﻿import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +12,7 @@ import {
   finalizeEvidence,
   runStep,
   screenshot,
+  viewportScreenshot,
   watchPage,
   writeArtifact,
 } from "./support/evidence";
@@ -622,6 +623,58 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await screenshot(page, "m11-08-run-h1");
   });
 
+  await runStep("H1 default after clean reload: details closed, no identifiers, one primary CTA", async () => {
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-run-summary")).toHaveAttribute(
+      "data-run-id",
+      demoRunId,
+    );
+    await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    await expect(page.getByTestId("harness-run-status")).toContainText("Ждёт ревью");
+    await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
+    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
+    await expect(page.getByTestId("harness-terminology")).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-run-notice")).toHaveCount(0);
+    const defaultSummary = await page.getByTestId("harness-run-summary").innerText();
+    expect(defaultSummary).not.toContain(demoRunId);
+    expect(defaultSummary).not.toMatch(/[0-9a-f]{32,}/);
+    expect(defaultSummary).not.toContain("idempotency");
+    await expect(page.getByTestId("harness-open-review")).toHaveText("Перейти к ревью");
+    await expect(page.getByTestId("harness-open-review")).toHaveClass(/primary/);
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
+    await viewportScreenshot(page, "ui-pass-run-h1-default-1440");
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-run-summary")).toHaveAttribute(
+      "data-run-id",
+      demoRunId,
+    );
+    await expect(page.getByTestId("harness-run-status")).toContainText("Ждёт ревью");
+    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
+    const mobileMetrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(mobileMetrics.doc).toBeLessThanOrEqual(mobileMetrics.client + 1);
+    expect(mobileMetrics.body).toBeLessThanOrEqual(mobileMetrics.client + 1);
+    await page.locator('[data-testid="hunt-run-page"] .harness-run-summary').scrollIntoViewIfNeeded();
+    await viewportScreenshot(page, "ui-pass-run-h1-default-360");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await page.goto(`/run?run=${demoRunId}`);
+    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
+    await page.getByTestId("harness-details").locator(":scope > summary").click();
+    await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-timeline")).toBeVisible();
+    await expect(page.getByTestId("harness-stage-item").filter({ hasText: "H1" })).toBeVisible();
+    await viewportScreenshot(page, "ui-pass-run-h1-details-open-1440");
+  });
+
   await runStep("H1 queue: reviewer accepts one harness card and rejects the other with a note", async () => {
     await page.goto("/hunt-reviews");
     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
@@ -634,10 +687,23 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     expect(originVisible).not.toContain(analystId);
     expect(originVisible).not.toContain(reviewerId);
     expect(originVisible).not.toMatch(/[0-9a-f]{32,}/);
+    await viewportScreenshot(page, "ui-pass-hunt-review-default-1440");
     const originDetails = page
       .getByTestId("harness-origin-note")
       .locator(":scope > details")
       .first();
+    await expect(originDetails).not.toHaveAttribute("open", "");
+    await page.setViewportSize({ width: 360, height: 800 });
+    const mobileReviewMetrics = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(mobileReviewMetrics.doc).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
+    expect(mobileReviewMetrics.body).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
+    await page.getByTestId("hunt-review-detail").scrollIntoViewIfNeeded();
+    await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await expect(originDetails).not.toHaveAttribute("open", "");
     await originDetails.locator(":scope > summary").click();
     await expect(page.getByTestId("harness-origin-author")).toBeVisible();
@@ -649,6 +715,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
       "href",
       `/run?run=${demoRunId}`,
     );
+    await viewportScreenshot(page, "ui-pass-hunt-review-origin-open-1440");
     await screenshot(page, "m11-08-review-origin");
     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
     await page.getByTestId("hunt-review-accept").click();
@@ -670,6 +737,18 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await assertNoSensitiveDom(page);
     await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-review-h1");
+    await page.setViewportSize({ width: 360, height: 800 });
+    const empty = page.getByTestId("hunt-review-empty");
+    await expect(empty).toBeVisible();
+    await expect(empty.getByTestId("empty-state")).toContainText("Очередь пуста");
+    await expect(page.getByTestId("loading-state")).toHaveCount(0);
+    await empty.scrollIntoViewIfNeeded();
+    const emptyBox = await empty.getByTestId("empty-state").boundingBox();
+    expect(emptyBox).not.toBeNull();
+    expect(emptyBox!.y).toBeGreaterThanOrEqual(-0.5);
+    expect(emptyBox!.y + emptyBox!.height).toBeLessThanOrEqual(800.5);
+    await viewportScreenshot(page, "ui-pass-hunt-review-empty-360");
+    await page.setViewportSize({ width: 1440, height: 900 });
   });
 
   await runStep("Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology", async () => {

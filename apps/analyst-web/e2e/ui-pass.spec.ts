@@ -1,12 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { ensureArtifacts, repoRoot } from "./support/env";
+import { artifactsDir, ensureArtifacts } from "./support/env";
 import { startAll, stopAll } from "./support/servers";
 
-const SHOTS = path.join(repoRoot, "docs", "evidence", "ui-pass");
+/**
+ * Screenshots are test artifacts, never tracked evidence: curated copies live
+ * in docs/evidence/ui-pass and are refreshed explicitly from a passing run.
+ */
+const SHOTS = path.join(artifactsDir, "ui-pass-shots");
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const DIGEST_RE = /[0-9a-f]{32,}/i;
 
@@ -22,6 +26,26 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
   expect(metrics.body, `${label}: ${JSON.stringify(metrics)}`).toBeLessThanOrEqual(
     metrics.client + 1,
   );
+}
+
+async function assertLocatorInViewport(page: Page, locator: Locator, label: string): Promise<void> {
+  await locator.scrollIntoViewIfNeeded();
+  const box = await locator.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box, label).not.toBeNull();
+  expect(viewport, label).not.toBeNull();
+  expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.y, `${label} top`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(viewport!.width + 0.5);
+  expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
+}
+
+async function hideSidebarForMobileFold(page: Page): Promise<void> {
+  // On 360px the navigation stacks above the sheet; collapse it for the
+  // evidence frame so the empty state fills the 360x800 viewport.
+  await page.locator(".sidebar").evaluate((element) => {
+    (element as HTMLElement).style.display = "none";
+  });
 }
 
 test.describe.configure({ mode: "serial" });
@@ -79,7 +103,8 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.reload();
     await expect(nav).toBeVisible();
     await assertNoHorizontalOverflow(page, "sidebar 360");
-    await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png"), fullPage: true });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
@@ -96,11 +121,11 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
+    await expect(runEmpty).toBeVisible();
     await assertNoHorizontalOverflow(page, "run empty 360");
-    await page.screenshot({
-      path: path.join(SHOTS, "after-run-empty-360.png"),
-      fullPage: true,
-    });
+    await hideSidebarForMobileFold(page);
+    await assertLocatorInViewport(page, runEmpty, "run empty state 360");
+    await page.screenshot({ path: path.join(SHOTS, "after-run-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.goto("/copilot");
@@ -120,11 +145,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "статус run",
     ]);
     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-1440.png") });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
+    await expect(copilotEmpty).toBeVisible();
+    await assertNoHorizontalOverflow(page, "copilot empty 360");
+    await hideSidebarForMobileFold(page);
+    await assertLocatorInViewport(page, copilotEmpty, "copilot empty state 360");
+    await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-360.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.goto("/hunt-reviews");
     await expect(page.getByRole("heading", { name: "Ревью охоты", level: 1 })).toBeVisible();
     const huntEmpty = page.getByTestId("hunt-review-empty").getByTestId("empty-state");
     await expect(huntEmpty).toContainText("Очередь пуста");
+    await expect(page.getByTestId("hunt-review-empty").getByTestId("loading-state")).toHaveCount(0);
     await expect(huntEmpty.locator(".state__chips li")).toHaveText([
       "проверка цитат",
       "ревью H1",
@@ -132,11 +166,13 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
+    await expect(huntEmpty).toContainText("Очередь пуста");
+    await expect(huntEmpty).toBeVisible();
+    await expect(page.getByTestId("loading-state")).toHaveCount(0);
     await assertNoHorizontalOverflow(page, "hunt review empty 360");
-    await page.screenshot({
-      path: path.join(SHOTS, "after-hunt-review-empty-360.png"),
-      fullPage: true,
-    });
+    await hideSidebarForMobileFold(page);
+    await assertLocatorInViewport(page, huntEmpty, "hunt review empty state 360");
+    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.goto("/reports");
@@ -150,11 +186,11 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
+    await expect(reportsEmpty).toContainText("Отчётов пока нет");
     await assertNoHorizontalOverflow(page, "reports empty 360");
-    await page.screenshot({
-      path: path.join(SHOTS, "after-reports-empty-360.png"),
-      fullPage: true,
-    });
+    await hideSidebarForMobileFold(page);
+    await assertLocatorInViewport(page, reportsEmpty, "reports empty state 360");
+    await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 

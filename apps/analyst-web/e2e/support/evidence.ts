@@ -169,6 +169,12 @@ export async function screenshot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: target, fullPage: true });
 }
 
+export async function viewportScreenshot(page: Page, name: string): Promise<void> {
+  const target = path.join(artifactsDir, "screenshots", `${name}.png`);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  await page.screenshot({ path: target });
+}
+
 function commandVersion(command: string, args: string[]): string {
   const result =
     process.platform === "win32" && command === "pnpm"

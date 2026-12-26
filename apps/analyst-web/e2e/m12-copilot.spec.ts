@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+﻿import { createHash, randomUUID } from "node:crypto";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -8,6 +8,7 @@ import {
   executeSql,
   runStep,
   screenshot,
+  viewportScreenshot,
   writeJsonArtifact,
 } from "./support/evidence";
 import { startAll, stopAll } from "./support/servers";
@@ -557,9 +558,11 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(firstToggle).toBeVisible();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     await expect(firstToggle).toContainText("Показать полностью");
+    await viewportScreenshot(page, "ui-pass-copilot-answer-compact-1440");
     await firstToggle.click();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
     await expect(firstAssistant).toContainText("Источник:");
+    await viewportScreenshot(page, "ui-pass-copilot-answer-expanded-1440");
     await screenshot(page, "m12-copilot-report-session");
   });
 
@@ -600,16 +603,41 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(generatorReply).toContainText("WAITING_HUMAN");
     await generatorToggle.click();
     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    const firstReplyToggle = page
+      .getByTestId("copilot-message")
+      .nth(1)
+      .getByTestId("copilot-message-toggle");
+    await firstReplyToggle.click();
+    await expect(firstReplyToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    for (const testId of ["copilot-suggestion", "copilot-apply", "copilot-discard"]) {
+      const box = await card.page().getByTestId(testId).first().boundingBox();
+      expect(box, testId).not.toBeNull();
+      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
+      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900.5);
+      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(-0.5);
+      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(1440.5);
+    }
+    await viewportScreenshot(page, "ui-pass-copilot-suggestion-1440");
     await screenshot(page, "m12-copilot-suggestion-1440");
 
     await page.setViewportSize({ width: 360, height: 800 });
     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
+    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    for (const testId of ["copilot-apply", "copilot-discard"]) {
+      const box = await card.getByTestId(testId).boundingBox();
+      expect(box, testId).not.toBeNull();
+      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(360.5);
+      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
+      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(800.5);
+    }
     const applyBox = await card.getByTestId("copilot-apply").boundingBox();
     expect(applyBox).not.toBeNull();
-    expect(applyBox!.x).toBeGreaterThanOrEqual(0);
-    expect(applyBox!.x + applyBox!.width).toBeLessThanOrEqual(360.5);
+    await viewportScreenshot(page, "ui-pass-copilot-suggestion-360");
     await screenshot(page, "m12-copilot-360px");
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await card.getByTestId("copilot-apply").click();
     await expect(card).toHaveAttribute("data-status", "APPLIED");
