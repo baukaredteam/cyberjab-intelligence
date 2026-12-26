@@ -1,0 +1,422 @@
+{
+  "total": 52,
+  "bad": 0,
+  "rows": [
+    {
+      "rel": "docs/evidence/ui-redesign/before/before-copilot.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 73145,
+      "exp": "-",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/before/before-home.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 44008,
+      "exp": "-",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/before/before-review.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 106682,
+      "exp": "-",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/before/before-run.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 73222,
+      "exp": "-",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/copilot-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 75646,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/copilot-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40608,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/copilot-answer-expanded-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 90167,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/copilot-empty-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 68984,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/home-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 56179,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/home-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 25505,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/home-dark-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 57523,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/review-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 105123,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/review-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 56620,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/review-origin-open-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 126328,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/run-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 85908,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-redesign/after/run-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40759,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-answer-expanded-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 90167,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-empty-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 68984,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-empty-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 35292,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-session-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 81563,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-suggestion-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 75646,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-copilot-suggestion-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40608,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-hunt-review-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 105123,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-hunt-review-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 56620,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-hunt-review-empty-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 65753,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-hunt-review-empty-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 36268,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-hunt-review-origin-open-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 126328,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-organizations-id-open-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 72318,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-reports-empty-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 53666,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-reports-empty-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 26495,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-run-empty-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 73379,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-run-empty-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 34584,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-run-h1-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 85908,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-run-h1-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40759,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-run-h1-details-open-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 101500,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-sidebar-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 73168,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "docs/evidence/ui-pass/after-sidebar-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 38249,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-copilot-answer-collapsed-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 81088,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-copilot-answer-expanded-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 89795,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-copilot-light-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 36818,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-copilot-suggestion-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 106786,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-copilot-suggestion-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40492,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-home-dark-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 72836,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-home-light-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 70725,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-home-light-360-card.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40784,
+      "exp": "-",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-home-light-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 40564,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-review-h1-light-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 93526,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-review-h1-light-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 50952,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-review-origin-open-light-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 113751,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-run-h1-light-1440.png",
+      "w": 1440,
+      "h": 900,
+      "bytes": 85823,
+      "exp": "1440x900",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-run-h1-light-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 38249,
+      "exp": "360x800",
+      "ok": true
+    },
+    {
+      "rel": "verify-screenshots/verify-run-h1-summary-360.png",
+      "w": 360,
+      "h": 800,
+      "bytes": 42209,
+      "exp": "360x800",
+      "ok": true
+    }
+  ]
+}

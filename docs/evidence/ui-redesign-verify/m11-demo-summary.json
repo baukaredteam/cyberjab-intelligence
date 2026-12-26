@@ -1,0 +1,145 @@
+{
+  "run_id": "2026-12-26T18-58-27-605Z",
+  "commit_sha": "b15199e1c5e82524bd32faf206179ffe317078ff",
+  "working_tree_dirty": false,
+  "branch": "ui-redesign-verify",
+  "started_at": "2026-12-26T18:58:27.643Z",
+  "finished_at": "2026-12-26T18:59:03.200Z",
+  "backend_url": "http://127.0.0.1:8000",
+  "frontend_url": "http://127.0.0.1:5173",
+  "artifacts_dir": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo",
+  "versions": {
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "uv": "uv 0.11.26 (396ef7ce4 2026-06-30 x86_64-pc-windows-msvc)",
+    "python": "Python 3.11.9"
+  },
+  "steps": [
+    {
+      "name": "Run page: terms, report picker, launch and cancel controls",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:33.694Z",
+      "duration_ms": 1244
+    },
+    {
+      "name": "Cancel path: a second report run can be cancelled from the Run sheet",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:34.938Z",
+      "duration_ms": 806
+    },
+    {
+      "name": "Launch run for the external report; S0 pins context and G0 PASS",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:35.744Z",
+      "duration_ms": 930
+    },
+    {
+      "name": "S1–S4: analyst advances through G1-G4 PASS to the H1 human gate",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:36.674Z",
+      "duration_ms": 2355
+    },
+    {
+      "name": "H1 default after clean reload: details closed, no identifiers, one primary CTA",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:39.029Z",
+      "duration_ms": 3598
+    },
+    {
+      "name": "H1 queue: reviewer accepts one harness card and rejects the other with a note",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:42.627Z",
+      "duration_ms": 2711
+    },
+    {
+      "name": "Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:45.338Z",
+      "duration_ms": 918
+    },
+    {
+      "name": "Outcome form: copy AQL, enter hits/dispositions, first line is escalation row",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:46.256Z",
+      "duration_ms": 1479
+    },
+    {
+      "name": "H2 queue tab: a different reviewer accepts the outcome",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:47.735Z",
+      "duration_ms": 1710
+    },
+    {
+      "name": "S7 draft: analyst generates report with artifactRefs, disclaimer and memory candidates",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:49.445Z",
+      "duration_ms": 1984
+    },
+    {
+      "name": "H3 report draft: reviewer publishes with manual memory revision, 0 deliveries",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:51.429Z",
+      "duration_ms": 1312
+    },
+    {
+      "name": "360px viewport: Run and review queue have no horizontal scroll",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:52.741Z",
+      "duration_ms": 2435
+    },
+    {
+      "name": "Repeat launch of the same report returns the same run; SQL shows no duplicates",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:55.176Z",
+      "duration_ms": 1357
+    },
+    {
+      "name": "Tenant isolation: foreign customer timeline is 404 with no data",
+      "status": "passed",
+      "started_at": "2026-12-26T18:58:56.533Z",
+      "duration_ms": 170
+    }
+  ],
+  "console": {
+    "total": 33,
+    "errors": 0
+  },
+  "network": {
+    "total": 134,
+    "failed": 0,
+    "http_4xx": 0,
+    "http_5xx": 0
+  },
+  "unexpected_errors": [],
+  "expected_transition_events": [],
+  "psql_authentication": {
+    "cases": {
+      "no_password_pgpass": {
+        "skipped": "no pgpass entry for this connection"
+      },
+      "url_password": {
+        "password_source": "url",
+        "status": 0,
+        "pgpassword_from_url": true,
+        "passed": true
+      }
+    },
+    "failures": []
+  },
+  "sql": {
+    "files": [
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\hypothesis_revisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\review_decisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\products.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\audit_events.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\matches.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\sql\\counts.json"
+    ],
+    "error": null,
+    "ok": true
+  },
+  "ticket": "M11-08",
+  "candidateId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+  "verdict": "PASS",
+  "gate_failures": []
+}

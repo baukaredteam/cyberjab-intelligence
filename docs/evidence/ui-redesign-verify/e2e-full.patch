@@ -1,0 +1,258 @@
+diff --git a/apps/analyst-web/e2e/m1-runtime.spec.ts b/apps/analyst-web/e2e/m1-runtime.spec.ts
+index 5df0881..e46ef8d 100644
+--- a/apps/analyst-web/e2e/m1-runtime.spec.ts
++++ b/apps/analyst-web/e2e/m1-runtime.spec.ts
+@@ -319,6 +319,10 @@ test("M1-07 runtime release gate", async ({ page }) => {
+     await queue.click();
+     await expect(page.getByTestId("review-drawer")).toBeVisible();
+     await expect(page.getByTestId("review-drawer")).toContainText("╨á╨╡╨▓╨╕╨╖╨╕╤Å 2");
++    const commentDetails = page.getByTestId("review-comment-details");
++    await expect(commentDetails).not.toHaveAttribute("open", "");
++    await commentDetails.locator(":scope > summary").click();
++    await expect(commentDetails).toHaveAttribute("open", "");
+ 
+     await page.getByTestId("review-rationale").fill("Independent runtime review: scope and revision verified.");
+     const decisionPromise = waitForApi(page, "POST", `/review-decisions`);
+diff --git a/apps/analyst-web/e2e/m10-demo.spec.ts b/apps/analyst-web/e2e/m10-demo.spec.ts
+index c3eb5a9..57fc02e 100644
+--- a/apps/analyst-web/e2e/m10-demo.spec.ts
++++ b/apps/analyst-web/e2e/m10-demo.spec.ts
+@@ -17,7 +17,7 @@ import { startAll, stopAll } from "./support/servers";
+ /**
+  * M10-08 end-to-end demo on MINIMAL SYNTHETIC TEST DATA.
+  *
+- * The owner's real QRadar log, Threadlinqs MCP token and cloud LLM key are
++ * The owner's real QRadar log, external MCP token and cloud LLM key are
+  * not available (A-10). Every report, feed payload, log line and canary here
+  * is synthetic test data, never a real customer observation. The path is the
+  * real one: profile -> onboarding/redaction -> authorized feed report ->
+@@ -151,6 +151,17 @@ async function fillField(page: Page, label: string, value: string): Promise<void
+   await field.fill(value);
+ }
+ 
++async function openReviewNoteDetails(page: Page): Promise<void> {
++  const details = page.getByTestId("hunt-review-note-details");
++  await expect(details).toBeVisible();
++  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
++  if (!open) {
++    await details.locator(":scope > summary").click();
++  }
++  await expect(details).toHaveAttribute("open", "");
++  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
++}
++
+ async function generateViaHttp(
+   context: APIRequestContext,
+   label: string,
+@@ -225,7 +236,7 @@ BEGIN
+   VALUES (
+     CAST(${sqlString(MCP_SOURCE)} AS uuid), CAST(${sqlString(customerId)} AS uuid),
+     ${sqlString(`customer:${customerId}`)},
+-    ${sqlString(`https://intel.threadlinqs.example/mcp/m10-08-${run}`)},
++    ${sqlString(`https://intel.synthetic.example/mcp/m10-08-${run}`)},
+     'token_header', 'vault://m10-08/synthetic/demo-ref',
+     ARRAY['get_report'], 'interval:15m', false, 'B', 'ACTIVE');
+ 
+@@ -594,6 +605,7 @@ test("M10-08: authorized report generates a verified card with AQL; reviewer acc
+     await page.getByTestId("auth-switch-reviewer").click();
+     const accept = page.getByTestId("hunt-review-accept");
+     await expect(accept).toBeEnabled();
++    await openReviewNoteDetails(page);
+     await page.getByTestId("hunt-review-note").fill("M10-08 synthetic demo: confirmed.");
+     await page.getByTestId("hunt-review-linked-customer").selectOption(customerId);
+     await page.getByTestId("hunt-review-asset-name").fill("dc-01");
+@@ -649,6 +661,7 @@ test("M10-08: next generation reuses accepted few-shot; reviewer rejects with a
+     const item = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B });
+     await expect(item).toHaveCount(1);
+     await item.click();
++    await openReviewNoteDetails(page);
+     await page
+       .getByTestId("hunt-review-note")
+       .fill("M10-08 synthetic demo: rejected as duplicate.");
+diff --git a/apps/analyst-web/e2e/m10-hunt-ui.spec.ts b/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
+index 9282f4a..289f11a 100644
+--- a/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
++++ b/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
+@@ -137,6 +137,17 @@ async function fillField(page: Page, label: string, value: string): Promise<void
+   await field.fill(value);
+ }
+ 
++async function openReviewNoteDetails(page: Page): Promise<void> {
++  const details = page.getByTestId("hunt-review-note-details");
++  await expect(details).toBeVisible();
++  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
++  if (!open) {
++    await details.locator(":scope > summary").click();
++  }
++  await expect(details).toHaveAttribute("open", "");
++  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
++}
++
+ test.describe.configure({ mode: "serial" });
+ 
+ test.beforeAll(async () => {
+@@ -290,6 +301,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with
+     await page.getByTestId("auth-switch-reviewer").click();
+     const accept = page.getByTestId("hunt-review-accept");
+     await expect(accept).toBeEnabled();
++    await openReviewNoteDetails(page);
+     await page.getByTestId("hunt-review-note").fill("╨ƒ╨╛╨┤╤é╨▓╨╡╤Ç╨╢╨┤╨╡╨╜╨╛ ╨┐╨╛ ╨╕╨╜╨▓╨╡╨╜╤é╨░╤Ç╤Ä QRadar.");
+     await page.getByTestId("hunt-review-linked-customer").selectOption(customerId);
+     await page.getByTestId("hunt-review-asset-name").fill("dc-01");
+@@ -302,6 +314,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with
+ 
+   await runStep("Review queue: reviewer rejects the second card with a note", async () => {
+     await page.getByTestId("hunt-review-item").filter({ hasText: rejectStatement }).click();
++    await openReviewNoteDetails(page);
+     await page.getByTestId("hunt-review-note").fill("╨¥╨╡ ╤ü╨╛╨╛╤é╨▓╨╡╤é╤ü╤é╨▓╤â╨╡╤é ╨╗╨░╨╜╨┤╤ê╨░╤ä╤é╤â ╨║╨╗╨╕╨╡╨╜╤é╨░.");
+     await page.getByTestId("hunt-review-reject").click();
+     await expect(page.getByTestId("hunt-review-notice")).toContainText(/╨╛╤é╨║╨╗╨╛╨╜╨╡╨╜╨░/i);
+diff --git a/apps/analyst-web/e2e/m11-demo.spec.ts b/apps/analyst-web/e2e/m11-demo.spec.ts
+index d1ff96f..26ffc63 100644
+--- a/apps/analyst-web/e2e/m11-demo.spec.ts
++++ b/apps/analyst-web/e2e/m11-demo.spec.ts
+@@ -344,6 +344,17 @@ async function clickStart(page: Page, previousId: string): Promise<string> {
+   return id ?? "";
+ }
+ 
++async function openReviewNoteDetails(page: Page): Promise<void> {
++  const details = page.getByTestId("hunt-review-note-details");
++  await expect(details).toBeVisible();
++  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
++  if (!open) {
++    await details.locator(":scope > summary").click();
++  }
++  await expect(details).toHaveAttribute("open", "");
++  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
++}
++
+ async function assertNoSensitiveDom(page: Page): Promise<void> {
+   const dom = await page.evaluate(
+     () =>
+@@ -717,6 +728,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     );
+     await viewportScreenshot(page, "ui-pass-hunt-review-origin-open-1440");
+     await screenshot(page, "m11-08-review-origin");
++    await openReviewNoteDetails(page);
+     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
+     await page.getByTestId("hunt-review-accept").click();
+     await expect(page.getByTestId("hunt-review-notice")).toContainText(/╨┐╤Ç╨╕╨╜╤Å╤é/i);
+@@ -728,6 +740,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     await expect(cardB).toHaveCount(1);
+     await cardB.click();
+     await expect(page.getByTestId("harness-origin-note")).toBeVisible();
++    await openReviewNoteDetails(page);
+     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: duplicate narrative.");
+     await page.getByTestId("hunt-review-reject").click();
+     await expect(page.getByTestId("hunt-review-notice")).toContainText(/╨╛╤é╨║╨╗╨╛╨╜/i);
+diff --git a/apps/analyst-web/e2e/m11-runtime.probe.spec.ts b/apps/analyst-web/e2e/m11-runtime.probe.spec.ts
+index 2572fef..55f347a 100644
+--- a/apps/analyst-web/e2e/m11-runtime.probe.spec.ts
++++ b/apps/analyst-web/e2e/m11-runtime.probe.spec.ts
+@@ -464,11 +464,28 @@ test("M11-H-09 runtime probe: H3 deferred path shows DRAFT, 0 deliveries, MEMORY
+       await expect(card).toHaveCount(1);
+       await card.click();
+       await expect(page.getByTestId("harness-origin-note")).toBeVisible();
++      const originDetails = page
++        .getByTestId("harness-origin-note")
++        .locator(":scope > details")
++        .first();
++      await expect(originDetails).not.toHaveAttribute("open", "");
++      const originClosedText = await page.getByTestId("harness-origin-note").innerText();
++      expect(originClosedText).not.toContain(analystId);
++      expect(originClosedText).not.toContain(reviewerId);
++      await originDetails.locator(":scope > summary").click();
++      await expect(originDetails).toHaveAttribute("open", "");
+       await expect(page.getByTestId("harness-origin-note")).toContainText(analystId);
+       await expect(page.getByTestId("harness-origin-note")).toContainText(reviewerId);
+       await expect(page.getByTestId("harness-origin-note")).toContainText(
+         /self-review|403/i,
+       );
++      await expect(
++        page.getByTestId("harness-origin-note").getByTestId("harness-origin-author"),
++      ).toBeVisible();
++      const noteDetails = page.getByTestId("hunt-review-note-details");
++      await expect(noteDetails).not.toHaveAttribute("open", "");
++      await noteDetails.locator(":scope > summary").click();
++      await expect(noteDetails).toHaveAttribute("open", "");
+       await page.getByTestId("hunt-review-note").fill("M11-09 synthetic: accepted.");
+       await page.getByTestId("hunt-review-accept").click();
+       await expect(page.getByTestId("hunt-review-notice")).toContainText(/╨┐╤Ç╨╕╨╜╤Å╤é/i);
+diff --git a/apps/analyst-web/e2e/ui-pass.spec.ts b/apps/analyst-web/e2e/ui-pass.spec.ts
+index 3b5da4f..35bc92b 100644
+--- a/apps/analyst-web/e2e/ui-pass.spec.ts
++++ b/apps/analyst-web/e2e/ui-pass.spec.ts
+@@ -108,6 +108,65 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });
+ 
++  await test.step("Light is the default; the topbar toggle switches to dark, persists, and returns to light", async () => {
++    await page.goto("/intelligence");
++    const html = page.locator("html");
++    const toggle = page.getByTestId("theme-toggle");
++    await expect(toggle).toBeVisible();
++    await expect(html).not.toHaveAttribute("data-theme", "dark");
++    await expect(toggle).toHaveAttribute("aria-pressed", "false");
++    await expect(toggle).toHaveAttribute("aria-label", "╨ó╤æ╨╝╨╜╨░╤Å ╤é╨╡╨╝╨░");
++    const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
++    expect(lightBg).toBe("rgb(247, 247, 248)");
++    await toggle.click();
++    await expect(html).toHaveAttribute("data-theme", "dark");
++    await expect(toggle).toHaveAttribute("aria-pressed", "true");
++    expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("dark");
++    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
++    expect(darkBg).toBe("rgb(16, 17, 20)");
++    await page.reload();
++    await expect(html).toHaveAttribute("data-theme", "dark");
++    await expect(toggle).toHaveAttribute("aria-pressed", "true");
++    await page.waitForLoadState("networkidle");
++    await expect(page.getByTestId("loading-state")).toHaveCount(0);
++    await page.screenshot({ path: path.join(SHOTS, "after-theme-dark-1440.png") });
++    await toggle.click();
++    await expect(html).not.toHaveAttribute("data-theme", "dark");
++    await expect(toggle).toHaveAttribute("aria-pressed", "false");
++    expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("light");
++    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
++      "rgb(247, 247, 248)",
++    );
++  });
++
++  await test.step("Home redirects to /intelligence and shows calm light report cards at 1440/360", async () => {
++    await page.goto("/");
++    await expect(page).toHaveURL(/\/intelligence$/);
++    const list = page.getByTestId("intel-list");
++    await expect(list).toBeVisible();
++    const cards = list.getByTestId("intel-card");
++    await expect(cards.first()).toBeVisible();
++    const firstCard = cards.first();
++    await expect(firstCard.locator(".pill")).toHaveCount(1);
++    const pillStyle = await firstCard.locator(".pill").evaluate((element) => {
++      const style = getComputedStyle(element);
++      return { bg: style.backgroundColor, radius: style.borderRadius };
++    });
++    expect(pillStyle.bg).toBe("rgba(0, 0, 0, 0)");
++    expect(pillStyle.radius).toBe("0px");
++    await expect(page.locator(".pill .status-dot, .pill")).not.toHaveCount(0);
++    await page.screenshot({ path: path.join(SHOTS, "after-home-1440.png") });
++    await page.setViewportSize({ width: 360, height: 800 });
++    await page.reload();
++    await expect(list).toBeVisible();
++    await expect(cards.first()).toBeVisible();
++    await assertNoHorizontalOverflow(page, "intelligence home 360");
++    await hideSidebarForMobileFold(page);
++    await page.evaluate(() => window.scrollTo(0, 0));
++    await page.screenshot({ path: path.join(SHOTS, "after-home-360.png") });
++    await page.setViewportSize({ width: 1440, height: 900 });
++  });
++
+   await test.step("Run, Copilot, Hunt review and Reports empty states are short with chips", async () => {
+     await page.goto("/run");
+     const runEmpty = page.getByTestId("hunt-run-page").getByTestId("empty-state").first();
+@@ -135,7 +194,6 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "relevance",
+       "╨┐╨╛╨╗╤Å",
+       "AQL",
+-      "╨│╨╕╨┐╨╛╤é╨╡╨╖╨░",
+     ]);
+     await expect(page.getByTestId("copilot-composer-hint").locator("li")).toHaveText([
+       "relevance",

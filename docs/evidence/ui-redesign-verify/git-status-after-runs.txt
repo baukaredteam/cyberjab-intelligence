@@ -1,0 +1,10 @@
+git status --short after each spec:
+ui-pass: 0 line(s)
+m11-demo: 0 line(s)
+m11-runtime.probe: 0 line(s)
+m12-copilot: 0 line(s)
+m1-runtime: 0 line(s)
+m10-hunt-ui: 0 line(s)
+m10-demo: 0 line(s)
+m13-cti-loop: 0 line(s)
+independent: (not captured)

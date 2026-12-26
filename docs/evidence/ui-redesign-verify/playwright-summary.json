@@ -1,0 +1,134 @@
+{
+  "generatedAt": "2026-12-26T19:24:20.188Z",
+  "specs": {
+    "ui-pass": {
+      "tests": 1,
+      "passed": 1,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 13641
+        }
+      ]
+    },
+    "m11-demo": {
+      "tests": 2,
+      "passed": 2,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 24521
+        },
+        {
+          "status": "passed",
+          "durationMs": 2463
+        }
+      ]
+    },
+    "m11-runtime.probe": {
+      "tests": 2,
+      "passed": 2,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 5377
+        },
+        {
+          "status": "passed",
+          "durationMs": 10107
+        }
+      ]
+    },
+    "m12-copilot": {
+      "tests": 1,
+      "passed": 1,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 9949
+        }
+      ]
+    },
+    "m1-runtime": {
+      "tests": 1,
+      "passed": 1,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 16535
+        }
+      ]
+    },
+    "m10-hunt-ui": {
+      "tests": 5,
+      "passed": 5,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 1791
+        },
+        {
+          "status": "passed",
+          "durationMs": 3655
+        },
+        {
+          "status": "passed",
+          "durationMs": 3041
+        },
+        {
+          "status": "passed",
+          "durationMs": 2924
+        },
+        {
+          "status": "passed",
+          "durationMs": 4607
+        }
+      ]
+    },
+    "m10-demo": {
+      "tests": 3,
+      "passed": 3,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 5031
+        },
+        {
+          "status": "passed",
+          "durationMs": 4378
+        },
+        {
+          "status": "passed",
+          "durationMs": 3104
+        }
+      ]
+    },
+    "m13-cti-loop": {
+      "tests": 2,
+      "passed": 2,
+      "notPassed": 0,
+      "list": [
+        {
+          "status": "passed",
+          "durationMs": 6034
+        },
+        {
+          "status": "passed",
+          "durationMs": 5901
+        }
+      ]
+    }
+  },
+  "totals": {
+    "tests": 17,
+    "passed": 17,
+    "notPassed": 0
+  }
+}

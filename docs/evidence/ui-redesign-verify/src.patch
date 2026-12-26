@@ -1,0 +1,5185 @@
+diff --git a/apps/analyst-web/src/App.tsx b/apps/analyst-web/src/App.tsx
+index 69fd9c8..72573ff 100644
+--- a/apps/analyst-web/src/App.tsx
++++ b/apps/analyst-web/src/App.tsx
+@@ -1,5 +1,7 @@
+ import { NavLink, Navigate, Route, Routes } from "react-router";
+ 
++import { ThemeToggle } from "./components/ThemeToggle";
++
+ import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
+ import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
+ import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
+@@ -136,22 +138,25 @@ function Topbar() {
+           ))}
+         </select>
+       </div>
+-      {import.meta.env.DEV && (
+-        <div className="identity-switcher" aria-label="DEV identity">
+-          <span className="dev-badge">DEV</span>
+-          {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
+-            <button
+-              key={key}
+-              type="button"
+-              data-testid={`auth-switch-${key}`}
+-              className={identity === key ? "chip chip--active" : "chip"}
+-              onClick={() => setIdentity(key)}
+-            >
+-              {IDENTITIES[key].label}
+-            </button>
+-          ))}
+-        </div>
+-      )}
++      <div className="topbar__actions">
++        {import.meta.env.DEV && (
++          <div className="identity-switcher" aria-label="DEV identity">
++            <span className="dev-badge">DEV</span>
++            {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
++              <button
++                key={key}
++                type="button"
++                data-testid={`auth-switch-${key}`}
++                className={identity === key ? "chip chip--active" : "chip"}
++                onClick={() => setIdentity(key)}
++              >
++                {IDENTITIES[key].label}
++              </button>
++            ))}
++          </div>
++        )}
++        <ThemeToggle />
++      </div>
+     </header>
+   );
+ }
+diff --git a/apps/analyst-web/src/components/StatusBadge.tsx b/apps/analyst-web/src/components/StatusBadge.tsx
+index 8540be1..06a31e4 100644
+--- a/apps/analyst-web/src/components/StatusBadge.tsx
++++ b/apps/analyst-web/src/components/StatusBadge.tsx
+@@ -7,7 +7,7 @@ export type StatusBadgeProps = {
+   readonly showCode?: boolean | undefined;
+ };
+ 
+-/** One primary status badge: human label in a semantic pill, machine code beside it. */
++/** One quiet status: semantic dot, human label and (when useful) the machine code beside it. */
+ export function StatusBadge({ spec, testId, className, showCode = true }: StatusBadgeProps) {
+   const code = showCode && spec.code && spec.code !== spec.label ? spec.code : null;
+   return (
+@@ -16,6 +16,7 @@ export function StatusBadge({ spec, testId, className, showCode = true }: Status
+       data-testid={testId}
+       data-tone={spec.tone}
+     >
++      <span className={`status-dot status-dot--${spec.tone}`} aria-hidden="true" />
+       <span className={`status-badge status-badge--${spec.tone}`}>{spec.label}</span>
+       {code ? <span className="status-code">{code}</span> : null}
+     </span>
+diff --git a/apps/analyst-web/src/components/ThemeToggle.tsx b/apps/analyst-web/src/components/ThemeToggle.tsx
+new file mode 100644
+index 0000000..c34ccea
+--- /dev/null
++++ b/apps/analyst-web/src/components/ThemeToggle.tsx
+@@ -0,0 +1,50 @@
++import { useEffect, useState } from "react";
++
++import { applyTheme, readStoredTheme, storeTheme, type Theme } from "../theme";
++
++/** Light theme is the default; dark is an explicit, persisted choice. */
++export function ThemeToggle() {
++  const [theme, setTheme] = useState<Theme>(() => readStoredTheme());
++
++  useEffect(() => {
++    applyTheme(theme);
++  }, [theme]);
++
++  const dark = theme === "dark";
++  return (
++    <button
++      type="button"
++      className="theme-toggle"
++      data-testid="theme-toggle"
++      aria-label="╨ó╤æ╨╝╨╜╨░╤Å ╤é╨╡╨╝╨░"
++      aria-pressed={dark}
++      title={dark ? "╨ƒ╨╡╤Ç╨╡╨║╨╗╤Ä╤ç╨╕╤é╤î ╨╜╨░ ╤ü╨▓╨╡╤é╨╗╤â╤Ä ╤é╨╡╨╝╤â" : "╨ƒ╨╡╤Ç╨╡╨║╨╗╤Ä╤ç╨╕╤é╤î ╨╜╨░ ╤é╤æ╨╝╨╜╤â╤Ä ╤é╨╡╨╝╤â"}
++      onClick={() => {
++        const next: Theme = dark ? "light" : "dark";
++        setTheme(next);
++        storeTheme(next);
++        applyTheme(next);
++      }}
++    >
++      {dark ? (
++        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
++          <path
++            fill="currentColor"
++            d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"
++          />
++        </svg>
++      ) : (
++        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
++          <circle cx="12" cy="12" r="4" fill="currentColor" />
++          <path
++            fill="none"
++            stroke="currentColor"
++            strokeWidth="1.8"
++            strokeLinecap="round"
++            d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"
++          />
++        </svg>
++      )}
++    </button>
++  );
++}
+diff --git a/apps/analyst-web/src/components/status.test.tsx b/apps/analyst-web/src/components/status.test.tsx
+index cf72bbd..3d18904 100644
+--- a/apps/analyst-web/src/components/status.test.tsx
++++ b/apps/analyst-web/src/components/status.test.tsx
+@@ -91,9 +91,20 @@ describe("StatusBadge", () => {
+     );
+     expect(html).toContain('data-testid="harness-run-status"');
+     expect(html).toContain('data-tone="wait"');
++    expect(html).toContain('class="status-dot status-dot--wait"');
+     expect(html).toContain('class="status-badge status-badge--wait">╨û╨┤╤æ╤é ╤Ç╨╡╨▓╤î╤Ä<');
+     expect(html).toContain('class="status-code">WAITING_HUMAN<');
+     expect(html.match(/status-badge status-badge--/g)).toHaveLength(1);
++    expect(html.match(/status-dot status-dot--/g)).toHaveLength(1);
++  });
++
++  it("omits the machine code when showCode is false (human status only)", () => {
++    const html = renderToStaticMarkup(
++      <StatusBadge spec={runStatus("WAITING_HUMAN", "H1")} showCode={false} />,
++    );
++    expect(html).toContain(">╨û╨┤╤æ╤é ╤Ç╨╡╨▓╤î╤Ä<");
++    expect(html).not.toContain("status-code");
++    expect(html).not.toContain("WAITING_HUMAN");
+   });
+ 
+   it("does not repeat the code when the human label already is the code", () => {
+@@ -106,34 +117,55 @@ describe("StatusBadge", () => {
+ describe("semantic tokens and badge discipline CSS", () => {
+   const css = readFileSync(fileURLToPath(new URL("../styles.css", import.meta.url)), "utf8");
+ 
+-  it("defines the semantic surface, text, accent and status tokens in :root", () => {
++  it("defines the light semantic tokens in :root and a dark override", () => {
+     for (const token of [
++      "--bg",
++      "--side",
++      "--panel",
++      "--card",
++      "--line",
++      "--line-strong",
++      "--text",
++      "--text-secondary",
++      "--muted",
++      "--accent",
++      "--accent-hover",
++      "--accent-active",
++      "--accent-soft",
++      "--accent-border",
++      "--focus-ring",
++      "--shadow-card",
++      "--primary-bg",
++      "--on-accent",
++      "--status-neutral-fg",
++      "--status-info-fg",
++      "--status-wait-fg",
++      "--status-success-fg",
++      "--status-danger-fg",
++      "--status-wait-dot",
++      "--status-success-dot",
++      "--status-danger-dot",
+       "--surface-base",
+       "--surface-panel",
+       "--surface-raised",
+       "--border-subtle",
+       "--border-strong",
+       "--text-primary",
+-      "--text-secondary",
+       "--text-muted",
+-      "--accent",
+       "--status-neutral-bg",
+-      "--status-neutral-fg",
+       "--status-info-bg",
+-      "--status-info-fg",
+       "--status-wait-bg",
+-      "--status-wait-fg",
+       "--status-success-bg",
+-      "--status-success-fg",
+       "--status-danger-bg",
+-      "--status-danger-fg",
+-      "--focus-ring",
+     ]) {
+       expect(css).toContain(`${token}:`);
+     }
++    expect(css).toContain(':root[data-theme="dark"]');
++    expect(css).toMatch(/color-scheme:\s*light/);
++    expect(css).toContain('color-scheme: dark');
+   });
+ 
+-  it("keeps wait/success/danger status tokens out of the purple accent family", () => {
++  it("pins the single violet accent and keeps status tones out of the accent family", () => {
+     const root = css.slice(css.indexOf(":root"), css.indexOf("}", css.indexOf(":root")));
+     const block = (name: string) => {
+       const match = root.match(new RegExp(`${name}:\\s*([^;]+);`));
+@@ -142,13 +174,33 @@ describe("semantic tokens and badge discipline CSS", () => {
+     expect(block("--status-wait-fg")).not.toBe(block("--accent"));
+     expect(block("--status-success-fg")).not.toBe(block("--accent"));
+     expect(block("--status-danger-fg")).not.toBe(block("--accent"));
+-    expect(root).toMatch(/--accent:\s*#6b4fe0/i);
++    expect(root).toMatch(/--accent:\s*#6D28D9/i);
++    expect(root).toMatch(/--bg:\s*#F7F7F8/i);
++    expect(root).toMatch(/--panel:\s*#FFFFFF/i);
++    expect(root).toMatch(/--text:\s*#18181B/i);
++    expect(block("--status-wait-bg")).toBe("transparent");
++    expect(block("--status-success-bg")).toBe("transparent");
++    expect(block("--status-danger-bg")).toBe("transparent");
+   });
+ 
+-  it("disables transitions for prefers-reduced-motion and styles focus-visible", () => {
++  it("renders statuses as dot + text, never filled pills, and keeps focus/reduced-motion rules", () => {
+     expect(css).toContain("prefers-reduced-motion: reduce");
+     expect(css).toContain(":focus-visible");
+     expect(css).toContain("var(--focus-ring)");
+-    expect(css).toMatch(/\.status-badge--wait\s*\{[^}]*var\(--status-wait-bg\)/s);
++    expect(css).toMatch(/\.status-badge--wait\s*\{[^}]*color:\s*var\(--status-wait-fg\)/s);
++    expect(css).toMatch(/\.status-badge\s*\{[^}]*background:\s*transparent/s);
++    expect(css).toMatch(/\.status-badge\s*\{[^}]*border:\s*0/s);
++    expect(css).toMatch(/\.status-dot\s*\{[^}]*width:\s*6px/s);
++    expect(css).toMatch(/\.status-dot--wait\s*\{[^}]*background:\s*var\(--status-wait-dot\)/s);
++    expect(css).toMatch(/\.status-dot--success\s*\{[^}]*background:\s*var\(--status-success-dot\)/s);
++    expect(css).toMatch(/\.status-dot--danger\s*\{[^}]*background:\s*var\(--status-danger-dot\)/s);
++  });
++
++  it("ships light-first tokens with a dark data-theme override and no dark gradients/orbs", () => {
++    expect(css).not.toMatch(/linear-gradient|radial-gradient/i);
++    expect(css).toContain(":root[data-theme=\"dark\"]");
++    const dark = css.slice(css.indexOf(':root[data-theme="dark"]'));
++    expect(dark).toMatch(/--bg:\s*#101114/i);
++    expect(dark).toContain("color-scheme: dark");
+   });
+ });
+diff --git a/apps/analyst-web/src/features/copilot/CopilotComposer.tsx b/apps/analyst-web/src/features/copilot/CopilotComposer.tsx
+index 7221776..00ea587 100644
+--- a/apps/analyst-web/src/features/copilot/CopilotComposer.tsx
++++ b/apps/analyst-web/src/features/copilot/CopilotComposer.tsx
+@@ -47,7 +47,7 @@ export function CopilotAgentSelect({
+     : (options[0]?.agentKey ?? "copilot");
+   return (
+     <label className="field copilot-composer__agent">
+-      <span>╨É╨│╨╡╨╜╤é</span>
++      <span className="sr-only">╨É╨│╨╡╨╜╤é</span>
+       <select
+         data-testid="copilot-agent-select"
+         aria-label="╨É╨│╨╡╨╜╤é"
+@@ -102,11 +102,11 @@ export function CopilotComposer({
+       }}
+     >
+       <label className="field copilot-composer__field" htmlFor="copilot-input">
+-        <span>╨í╨╛╨╛╨▒╤ë╨╡╨╜╨╕╨╡</span>
++        <span className="sr-only">╨í╨╛╨╛╨▒╤ë╨╡╨╜╨╕╨╡</span>
+         <textarea
+           id="copilot-input"
+           data-testid="copilot-input"
+-          rows={3}
++          rows={2}
+           maxLength={4000}
+           value={input}
+           disabled={archived}
+@@ -122,7 +122,11 @@ export function CopilotComposer({
+           onChange={onAgentChange}
+           disabled={disabled}
+         />
+-        <span className="copilot-composer__count mono muted" data-testid="copilot-input-count">
++        <span
++          className="copilot-composer__count mono muted sr-only"
++          data-testid="copilot-input-count"
++          title={`${input.length} / 4000`}
++        >
+           {input.length} / 4000
+         </span>
+         <button
+@@ -141,8 +145,7 @@ export function CopilotComposer({
+         </p>
+       )}
+ 
+-      <div className="copilot-composer-hint" data-testid="copilot-composer-hint">
+-        <span className="muted">╨º╤é╨╛ ╤â╨╝╨╡╨╡╤é:</span>
++      <div className="copilot-composer-hint sr-only" data-testid="copilot-composer-hint">
+         <ul className="copilot-capability-chips" aria-label="╨Æ╨╛╨╖╨╝╨╛╨╢╨╜╨╛╤ü╤é╨╕ Copilot">
+           <li>relevance</li>
+           <li>╨┐╨╛╨╗╤Å</li>
+diff --git a/apps/analyst-web/src/features/copilot/CopilotSessionList.tsx b/apps/analyst-web/src/features/copilot/CopilotSessionList.tsx
+index ddb7de1..a6f4bd5 100644
+--- a/apps/analyst-web/src/features/copilot/CopilotSessionList.tsx
++++ b/apps/analyst-web/src/features/copilot/CopilotSessionList.tsx
+@@ -41,10 +41,7 @@ export function CopilotSessionList({
+   return (
+     <aside className="copilot-sessions" data-testid="copilot-sessions" aria-label="╨£╨╛╨╕ ╨┤╨╕╨░╨╗╨╛╨│╨╕">
+       <div className="copilot-sessions__head">
+-        <div>
+-          <p className="eyebrow">╨ó╨╛╨╗╤î╨║╨╛ ╨▓╨░╤ê╨╕ ╤ü╨╡╤ü╤ü╨╕╨╕</p>
+-          <h2>╨£╨╛╨╕ ╨┤╨╕╨░╨╗╨╛╨│╨╕</h2>
+-        </div>
++        <h2>╨£╨╛╨╕ ╨┤╨╕╨░╨╗╨╛╨│╨╕</h2>
+         <button
+           type="button"
+           className="secondary copilot-new-session"
+diff --git a/apps/analyst-web/src/features/copilot/CopilotSuggestionCard.tsx b/apps/analyst-web/src/features/copilot/CopilotSuggestionCard.tsx
+index dec9f74..d263242 100644
+--- a/apps/analyst-web/src/features/copilot/CopilotSuggestionCard.tsx
++++ b/apps/analyst-web/src/features/copilot/CopilotSuggestionCard.tsx
+@@ -392,18 +392,16 @@ export function CopilotSuggestionCard({
+       data-target-kind={suggestion.targetKind}
+       data-status={suggestion.status}
+     >
+-      <header className="copilot-suggestion__head">
+-        <div className="row copilot-suggestion__pills">
+-          <span className="secondary-chip copilot-suggestion__kind">{targetLabel}</span>
+-          <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} />
+-        </div>
++      <header className="copilot-suggestion__meta">
++        <span className="copilot-suggestion__kind">{targetLabel}</span>
++        <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} showCode={false} />
++        {summary.detail ? (
++          <span className="copilot-suggestion__detail muted">{summary.detail}</span>
++        ) : null}
+       </header>
+ 
+       <div className="copilot-suggestion__summary">
+         <p className="copilot-suggestion__title">{summary.title}</p>
+-        {summary.detail ? (
+-          <p className="copilot-suggestion__detail muted">{summary.detail}</p>
+-        ) : null}
+       </div>
+ 
+       <ResultLine suggestion={suggestion} />
+@@ -424,7 +422,7 @@ export function CopilotSuggestionCard({
+           {canDiscard && (
+             <button
+               type="button"
+-              className="secondary copilot-suggestion__discard"
++              className="ghost copilot-suggestion__discard"
+               data-testid="copilot-discard"
+               disabled={busy}
+               onClick={() => onDiscard?.(suggestion)}
+diff --git a/apps/analyst-web/src/features/copilot/CopilotThread.tsx b/apps/analyst-web/src/features/copilot/CopilotThread.tsx
+index 1a09311..8cdeb05 100644
+--- a/apps/analyst-web/src/features/copilot/CopilotThread.tsx
++++ b/apps/analyst-web/src/features/copilot/CopilotThread.tsx
+@@ -14,9 +14,9 @@ import {
+   shortId,
+ } from "./labels";
+ 
+-const COMPACT_CHAR_THRESHOLD = 240;
+-const COMPACT_LINE_THRESHOLD = 4;
+-const SUMMARY_TARGET = 220;
++const COMPACT_CHAR_THRESHOLD = 200;
++const COMPACT_LINE_THRESHOLD = 3;
++const SUMMARY_TARGET = 200;
+ 
+ function authorParts(
+   message: CopilotMessage,
+@@ -201,7 +201,6 @@ export function CopilotThread({
+     <section className="copilot-thread" data-testid="copilot-thread" aria-label="╨ö╨╕╨░╨╗╨╛╨│ Copilot">
+       <header className="copilot-thread__head">
+         <div className="copilot-thread__heading">
+-          <p className="eyebrow">╨ö╨╕╨░╨╗╨╛╨│</p>
+           <h2 data-testid="copilot-thread-title">{session?.title ?? "╨¥╨╛╨▓╤ï╨╣ ╨┤╨╕╨░╨╗╨╛╨│"}</h2>
+           <div className="copilot-thread__meta">
+             <span
+@@ -247,11 +246,7 @@ export function CopilotThread({
+                 ? "╨ù╨░╨┤╨░╨╣╤é╨╡ ╨▓╨╛╨┐╤Ç╨╛╤ü ╨┐╨╛ ╨╖╨░╨┐╨╕╨╜╨╡╨╜╨╜╨╛╨╝╤â ╨╛╨▒╤è╨╡╨║╤é╤â."
+                 : "╨₧╨┐╨╕╤ê╨╕╤é╨╡ ╨▓╨╛╨┐╤Ç╨╛╤ü ╨╕╨╗╨╕ ╨╛╤é╨║╤Ç╨╛╨╣╤é╨╡ ╨╛╨▒╤è╨╡╨║╤é ╨╕ ╨╜╨░╨╢╨╝╨╕╤é╨╡ ΓÇ₧╨í╨┐╤Ç╨╛╤ü╨╕╤é╤î CopilotΓÇ£."
+             }
+-            chips={
+-              session
+-                ? ["relevance", "╨┐╨╛╨╗╤Å", "AQL"]
+-                : ["relevance", "╨┐╨╛╨╗╤Å", "AQL", "╨│╨╕╨┐╨╛╤é╨╡╨╖╨░"]
+-            }
++            chips={["relevance", "╨┐╨╛╨╗╤Å", "AQL"]}
+           />
+         </div>
+       ) : (
+diff --git a/apps/analyst-web/src/features/copilot/copilot.css b/apps/analyst-web/src/features/copilot/copilot.css
+index ca62fe4..54f905b 100644
+--- a/apps/analyst-web/src/features/copilot/copilot.css
++++ b/apps/analyst-web/src/features/copilot/copilot.css
+@@ -101,7 +101,7 @@
+   padding: 10px 11px;
+   border: 1px solid var(--line);
+   border-radius: 9px;
+-  background: rgb(32 33 39 / 82%);
++  background: var(--card);
+   color: inherit;
+   text-align: left;
+   transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+@@ -317,7 +317,7 @@
+   padding: 8px 10px;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: rgb(20 21 25 / 62%);
++  background: transparent;
+ }
+ 
+ .copilot-tool-calls summary {
+@@ -473,7 +473,7 @@
+   padding: 8px 10px;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: rgb(20 21 25 / 38%);
++  background: var(--card);
+ }
+ 
+ .copilot-kv__cell dt {
+@@ -502,7 +502,7 @@
+   padding: 9px 10px;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: rgb(20 21 25 / 46%);
++  background: var(--code-bg);
+   white-space: pre-wrap;
+   overflow-wrap: anywhere;
+ }
+@@ -564,9 +564,9 @@
+ .copilot-suggestion-result {
+   margin: 0;
+   padding: 8px 10px;
+-  border: 1px solid rgb(143 224 193 / 38%);
++  border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: rgb(143 224 193 / 7%);
++  background: transparent;
+   overflow-wrap: anywhere;
+ }
+ 
+@@ -641,7 +641,7 @@
+   border: 1px solid var(--amber);
+   border-radius: 7px;
+   color: var(--amber);
+-  background: rgb(228 180 122 / 7%);
++  background: transparent;
+   font-size: 12px;
+ }
+ 
+@@ -866,3 +866,722 @@
+     white-space: normal;
+   }
+ }
++
++/* =====================================================================
++   UI-redesign: compact Monocode-like Copilot (cascade overrides)
++   ===================================================================== */
++
++.copilot-page {
++  gap: 20px;
++  background: transparent;
++}
++
++.copilot-page__head h1 {
++  font-size: 30px;
++}
++
++.copilot-page__subtitle {
++  margin: 6px 0 0;
++  color: var(--muted);
++  font-size: 14px;
++}
++
++.copilot-layout {
++  grid-template-columns: 248px minmax(0, 1fr);
++  gap: 24px;
++  align-items: start;
++}
++
++.copilot-sessions {
++  gap: 14px;
++  padding: 2px 16px 0 0;
++  border: 0;
++  border-right: 1px solid var(--line);
++  border-radius: 0;
++  background: transparent;
++}
++
++.copilot-sessions__head {
++  flex-direction: row;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.copilot-sessions__head h2 {
++  margin: 0;
++  font-size: 14px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.copilot-new-session {
++  width: auto;
++  height: 32px;
++  padding: 0 11px;
++  border-radius: 8px;
++  font-size: 12.5px;
++}
++
++.copilot-filters {
++  flex-wrap: wrap;
++  gap: 2px;
++  margin-top: 0;
++}
++
++.copilot-filters .chip {
++  padding: 4px 9px;
++  font-size: 12px;
++}
++
++.copilot-session-list {
++  gap: 0;
++  max-height: calc(100vh - 290px);
++}
++
++.copilot-session-list > li + li {
++  border-top: 1px solid var(--line);
++}
++
++.copilot-session-item {
++  gap: 4px;
++  padding: 11px 10px 11px 12px;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 0;
++  background: transparent;
++}
++
++.copilot-session-item:hover {
++  border-color: transparent;
++  background: var(--hover-bg);
++}
++
++.copilot-session-item--active,
++.copilot-session-item--active:hover {
++  border-color: transparent;
++  border-left-color: var(--accent);
++  border-radius: 0 8px 8px 0;
++  background: var(--accent-soft);
++}
++
++.copilot-session-item__title {
++  font-size: 13.5px;
++  font-weight: 600;
++  line-height: 1.4;
++}
++
++.copilot-session-item__meta {
++  gap: 4px 6px;
++}
++
++.copilot-session-item__meta small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.copilot-session-item__foot {
++  font-family: inherit;
++  font-size: 11.5px;
++  color: var(--muted);
++}
++
++.copilot-thread {
++  gap: 16px;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.copilot-thread__head {
++  align-items: flex-start;
++  gap: 12px;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--line);
++}
++
++.copilot-thread__heading h2 {
++  margin: 0 0 6px;
++  font-size: 20px;
++  font-weight: 600;
++  letter-spacing: -0.02em;
++  overflow-wrap: anywhere;
++}
++
++.copilot-thread__meta {
++  gap: 4px 10px;
++  font-size: 12px;
++}
++
++.copilot-retention-hint {
++  font-size: 12px;
++}
++
++.copilot-thread__actions {
++  gap: 6px;
++}
++
++.copilot-thread__actions button {
++  min-height: 32px;
++  padding: 0 11px;
++  border: 1px solid var(--line);
++  border-radius: 8px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  font-weight: 500;
++}
++
++.copilot-thread__actions button:hover:not(:disabled) {
++  border-color: var(--line-strong);
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.copilot-messages {
++  gap: 18px;
++  padding: 4px 0;
++}
++
++.copilot-msg {
++  gap: 6px;
++  max-width: 100%;
++  padding: 0;
++}
++
++.copilot-msg--assistant {
++  align-self: stretch;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.copilot-msg--user {
++  align-self: flex-end;
++  max-width: min(100%, 640px);
++  gap: 4px;
++  padding: 9px 13px;
++  border: 0;
++  border-radius: 14px 14px 4px 14px;
++  background: var(--user-bg);
++  color: var(--user-fg);
++}
++
++.copilot-msg--user .copilot-msg__head {
++  justify-content: flex-end;
++}
++
++.copilot-msg--user .copilot-msg__head time {
++  color: inherit;
++  opacity: 0.65;
++}
++
++.copilot-msg--user .copilot-msg__text {
++  color: var(--user-fg);
++}
++
++.copilot-msg--assistant .copilot-msg__head {
++  justify-content: flex-start;
++  gap: 6px 10px;
++}
++
++.copilot-msg__head strong {
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++}
++
++.copilot-msg__head time,
++.copilot-msg__head time.mono {
++  font-family: inherit;
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.copilot-msg__text {
++  color: var(--text);
++  font-size: 14px;
++  line-height: 1.6;
++}
++
++.copilot-msg__body {
++  gap: 6px;
++}
++
++.copilot-msg__text--summary {
++  display: -webkit-box;
++  -webkit-line-clamp: 3;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++  color: var(--text);
++}
++
++.copilot-msg__toggle {
++  min-height: 26px;
++  padding: 0;
++  color: var(--accent);
++  font-size: 12.5px;
++  font-weight: 500;
++  text-decoration: none;
++}
++
++.copilot-msg__toggle:hover {
++  color: var(--accent-hover);
++  text-decoration: underline;
++  text-underline-offset: 2px;
++}
++
++.copilot-msg__version {
++  color: var(--muted);
++  font-weight: 400;
++}
++
++.copilot-tool-calls {
++  margin-top: 2px;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.copilot-tool-calls > summary {
++  padding: 4px 0;
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  cursor: pointer;
++}
++
++.copilot-tool-calls > summary:hover {
++  color: var(--text);
++}
++
++.copilot-tool-calls__list {
++  gap: 8px;
++  margin-top: 8px;
++  padding: 2px 0 2px 12px;
++  border-left: 2px solid var(--line);
++}
++
++.copilot-tool-call {
++  gap: 4px;
++  padding-top: 0;
++  border-top: 0;
++  font-size: 12.5px;
++  color: var(--text-secondary);
++}
++
++.copilot-tool-call__head {
++  gap: 4px 8px;
++}
++
++.copilot-tool-call__head code {
++  font-family: Consolas, ui-monospace, monospace;
++  font-size: 12px;
++  color: var(--text-secondary);
++}
++
++.copilot-suggestions {
++  gap: 12px;
++  margin-top: 4px;
++}
++
++.copilot-suggestion {
++  gap: 10px;
++  padding: 18px 20px;
++  border: 1px solid var(--line);
++  border-left: 1px solid var(--line);
++  border-radius: 16px;
++  background: var(--card);
++  box-shadow: var(--shadow-card);
++}
++
++.copilot-suggestion[data-status="APPLIED"],
++.copilot-suggestion[data-status="DISCARDED"],
++.copilot-suggestion[data-status="SUPERSEDED"] {
++  border-left-color: var(--line);
++}
++
++.copilot-suggestion__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 10px;
++  min-width: 0;
++  font-size: 12.5px;
++  color: var(--muted);
++}
++
++.copilot-suggestion__kind {
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++}
++
++.copilot-suggestion__detail {
++  margin: 0;
++  color: var(--muted);
++  font-size: 12.5px;
++  overflow-wrap: anywhere;
++}
++
++.copilot-suggestion__summary {
++  gap: 2px;
++}
++
++.copilot-suggestion__title {
++  color: var(--text);
++  font-size: 15.5px;
++  font-weight: 600;
++  line-height: 1.4;
++  letter-spacing: -0.01em;
++  overflow-wrap: anywhere;
++}
++
++.copilot-suggestion-result {
++  margin: 0;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  overflow-wrap: anywhere;
++}
++
++.copilot-result-link {
++  color: var(--accent);
++  text-underline-offset: 2px;
++}
++
++.copilot-suggestion__actions {
++  gap: 8px;
++  padding-top: 2px;
++}
++
++.copilot-suggestion__actions button {
++  height: 36px;
++  padding: 0 14px;
++  border-radius: 9px;
++  font-size: 13.5px;
++  font-weight: 500;
++}
++
++.copilot-suggestion__actions .copilot-suggestion__discard {
++  height: 36px;
++  padding: 0 12px;
++  border: 1px solid transparent;
++  border-radius: 9px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  font-weight: 500;
++}
++
++.copilot-suggestion__actions .copilot-suggestion__discard:hover:not(:disabled) {
++  border-color: transparent;
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.copilot-suggestion__hint {
++  margin: 0;
++  font-size: 12.5px;
++}
++
++.copilot-suggestion .code-block,
++.copilot-suggestion-aql {
++  margin: 0;
++  padding: 10px 12px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--code-bg);
++  color: var(--code-fg);
++  font-size: 12px;
++}
++
++.copilot-suggestion-text {
++  margin: 0;
++  padding: 10px 12px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--code-bg);
++  color: var(--text);
++}
++
++.copilot-suggestion__disclaimer {
++  align-self: flex-start;
++  margin: 0;
++  padding: 2px 0 2px 9px;
++  border: 0;
++  border-left: 2px solid var(--status-wait-fg);
++  border-radius: 0;
++  color: var(--text-secondary);
++  font-size: 12px;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.copilot-kv {
++  gap: 8px;
++}
++
++.copilot-kv__cell {
++  padding: 9px 11px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++}
++
++.copilot-kv__cell dt {
++  color: var(--muted);
++  font-size: 11.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.copilot-kv__cell dd {
++  margin-top: 2px;
++  font-size: 13px;
++}
++
++.copilot-suggestion-list {
++  font-size: 12.5px;
++  color: var(--text-secondary);
++}
++
++.copilot-suggestion-digest-row {
++  margin-top: 8px;
++  padding-top: 8px;
++  border-top: 1px solid var(--line);
++}
++
++/* Composer: compact rounded box, textarea on top, quiet agent select + send below. */
++.copilot-composer {
++  gap: 6px;
++  margin-top: 2px;
++  padding: 10px 12px 10px 14px;
++  border: 1px solid var(--line);
++  border-radius: 16px;
++  background: var(--panel);
++  box-shadow: var(--shadow-card);
++}
++
++.copilot-composer__field {
++  gap: 0;
++}
++
++.copilot-composer__field textarea {
++  min-height: 58px;
++  padding: 4px 2px;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--text);
++  font-size: 14px;
++  line-height: 1.55;
++  resize: vertical;
++}
++
++.copilot-composer__field textarea:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.copilot-composer__row {
++  align-items: center;
++  flex-wrap: nowrap;
++  gap: 8px;
++}
++
++.copilot-composer__agent {
++  flex: 1 1 auto;
++  flex-direction: row;
++  align-items: center;
++  min-width: 0;
++  margin: 0;
++}
++
++.copilot-composer__agent select {
++  width: auto;
++  max-width: 100%;
++  height: 32px;
++  min-height: 32px;
++  padding: 4px 8px;
++  border: 0;
++  border-radius: 8px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.copilot-composer__agent select:hover {
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.copilot-composer__count {
++  margin-left: 0;
++  padding: 0;
++}
++
++.copilot-send {
++  margin-left: auto;
++  height: 34px;
++  min-height: 34px;
++  padding: 0 14px;
++  border-radius: 10px;
++  font-size: 13px;
++  white-space: nowrap;
++}
++
++.copilot-archived-hint {
++  margin: 0;
++  padding: 8px 10px;
++  border: 1px solid var(--line);
++  border-left: 2px solid var(--status-wait-fg);
++  border-radius: 8px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.copilot-composer-hint {
++  font-size: 12px;
++}
++
++.copilot-entry.ghost {
++  height: 36px;
++  padding: 0 12px;
++  border: 1px solid transparent;
++  border-radius: 9px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  font-weight: 500;
++}
++
++.copilot-entry.ghost:hover:not(:disabled) {
++  border-color: transparent;
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.copilot-session-missing {
++  gap: 10px;
++}
++
++.onboarding-thread {
++  margin-bottom: 6px;
++}
++
++@media (max-width: 1000px) {
++  .copilot-layout {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 16px;
++  }
++
++  .copilot-sessions {
++    padding: 0 0 12px;
++    border-right: 0;
++    border-bottom: 1px solid var(--line);
++  }
++
++  .copilot-session-list {
++    flex-direction: row;
++    max-height: none;
++    overflow-x: auto;
++    padding-bottom: 4px;
++  }
++
++  .copilot-session-list > li {
++    flex: 0 0 248px;
++    max-width: 78vw;
++    border-top: 0;
++  }
++
++  .copilot-session-list > li + li {
++    border-top: 0;
++    border-left: 1px solid var(--line);
++  }
++}
++
++@media (max-width: 720px) {
++  .copilot-page {
++    gap: 14px;
++    padding: 16px 12px 32px;
++  }
++
++  .copilot-page__head h1 {
++    font-size: 26px;
++  }
++
++  .copilot-sessions {
++    position: static;
++    max-height: none;
++    overflow: visible;
++    padding: 0 0 12px;
++    border-radius: 0;
++  }
++
++  .copilot-session-list {
++    flex-direction: column;
++    overflow: visible;
++    max-height: none;
++  }
++
++  .copilot-session-list > li {
++    flex: none;
++    max-width: none;
++  }
++
++  .copilot-session-list > li + li {
++    border-top: 1px solid var(--line);
++    border-left: 0;
++  }
++
++  .copilot-thread {
++    padding: 0;
++    border-radius: 0;
++  }
++
++  .copilot-msg {
++    padding: 0;
++  }
++
++  .copilot-msg--user {
++    padding: 9px 12px;
++  }
++
++  .copilot-suggestion {
++    padding: 16px;
++  }
++
++  .copilot-kv {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .copilot-composer {
++    padding: 10px 10px 10px 12px;
++  }
++
++  .copilot-composer__row {
++    flex-direction: row;
++    align-items: center;
++    flex-wrap: wrap;
++  }
++
++  .copilot-composer__agent {
++    flex: 1 1 140px;
++    width: auto;
++  }
++
++  .copilot-send {
++    width: auto;
++    min-height: 40px;
++  }
++}
+diff --git a/apps/analyst-web/src/features/harness/HarnessTimeline.tsx b/apps/analyst-web/src/features/harness/HarnessTimeline.tsx
+index aa06e86..77cca58 100644
+--- a/apps/analyst-web/src/features/harness/HarnessTimeline.tsx
++++ b/apps/analyst-web/src/features/harness/HarnessTimeline.tsx
+@@ -62,24 +62,22 @@ export function HarnessRunSummary({
+       data-run-id={run.id}
+     >
+       <div className="harness-run-summary__head">
+-        <div className="harness-run-summary__title">
+-          <p className="eyebrow">Run ╨╛╤à╨╛╤é╤ï</p>
+-          <h2 data-testid="harness-run-title">{title}</h2>
+-        </div>
+-        <div className="harness-run-summary__pills">
+-          <StatusBadge
+-            spec={runStatus(run.status, run.currentStage)}
+-            testId="harness-run-status"
+-          />
+-          <span className="harness-stage-label" data-testid="harness-run-stage">
+-            <strong>{run.currentStage}</strong> ┬╖ {stageLabel}
+-          </span>
+-        </div>
++        <h2 data-testid="harness-run-title">{title}</h2>
+       </div>
+-      <p className="harness-run-summary__line" data-testid="harness-run-summary-line">
+-        ╨¡╤é╨░╨┐: {run.currentStage} ┬╖ {stageLabel} ┬╖ ╨¡╤é╨░╨┐╨╛╨▓: {run.budgetSpent.maxStages} ╨╕╨╖{" "}
+-        {run.budgetLimits.maxStages} ┬╖ ╨ÿ╨╜╤ü╤é╤Ç╤â╨╝╨╡╨╜╤é╨╛╨▓: {run.budgetSpent.maxToolCalls} ╨╕╨╖{" "}
+-        {run.budgetLimits.maxToolCalls}
++      <p className="harness-run-summary__meta">
++        <span className="harness-stage-label" data-testid="harness-run-stage">
++          <strong>{run.currentStage}</strong> ┬╖ {stageLabel}
++        </span>
++        <span aria-hidden="true">┬╖</span>
++        <StatusBadge
++          spec={runStatus(run.status, run.currentStage)}
++          testId="harness-run-status"
++        />
++        <span aria-hidden="true">┬╖</span>
++        <span className="harness-run-summary__line" data-testid="harness-run-summary-line">
++          ╨¡╤é╨░╨┐╨╛╨▓: {run.budgetSpent.maxStages} ╨╕╨╖ {run.budgetLimits.maxStages} ┬╖ ╨ÿ╨╜╤ü╤é╤Ç╤â╨╝╨╡╨╜╤é╨╛╨▓:{" "}
++          {run.budgetSpent.maxToolCalls} ╨╕╨╖ {run.budgetLimits.maxToolCalls}
++        </span>
+       </p>
+       <TechnicalDetails summary="╨ó╨╡╤à╨╜╨╕╤ç╨╡╤ü╨║╨╕╨╡ ╨┤╨╡╤é╨░╨╗╨╕" testId="harness-run-technical">
+         <dl className="harness-meta">
+diff --git a/apps/analyst-web/src/features/harness/harness.css b/apps/analyst-web/src/features/harness/harness.css
+index 6ce097e..be30f9d 100644
+--- a/apps/analyst-web/src/features/harness/harness.css
++++ b/apps/analyst-web/src/features/harness/harness.css
+@@ -203,7 +203,7 @@
+ .harness-run-actions button.primary {
+   background: var(--accent);
+   border-color: var(--accent);
+-  color: #fff;
++  color: var(--on-accent);
+ }
+ 
+ .harness-run-actions .button-link {
+@@ -214,7 +214,7 @@
+ .harness-run-actions .button-link.primary {
+   background: var(--accent);
+   border-color: var(--accent);
+-  color: #fff;
++  color: var(--on-accent);
+ }
+ 
+ .harness-run-actions .button-link.primary:hover {
+@@ -223,7 +223,7 @@
+ }
+ 
+ .harness-run-actions button.danger {
+-  border-color: rgb(255 154 164 / 45%);
++  border-color: var(--line);
+   background: transparent;
+   color: var(--status-danger-fg);
+ }
+@@ -257,7 +257,7 @@
+ .harness-review-page textarea {
+   width: 100%;
+   min-width: 0;
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -441,7 +441,7 @@
+   padding: 5px 8px;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: #17181d;
++  background: var(--card);
+ }
+ 
+ .harness-gate-item small {
+@@ -506,7 +506,7 @@
+   padding: 2px 5px;
+   border: 1px solid var(--line);
+   border-radius: 5px;
+-  background: #17181d;
++  background: var(--card);
+   font-size: 10.5px;
+   color: var(--muted);
+ }
+@@ -603,8 +603,8 @@
+   max-width: 100%;
+   border: 1px solid var(--line);
+   border-radius: 6px;
+-  background: #121318;
+-  color: #dfe3ee;
++  background: var(--code-bg);
++  color: var(--code-fg);
+   font-family: Consolas, monospace;
+   font-size: 11px;
+   line-height: 1.5;
+@@ -618,7 +618,7 @@
+   padding: 4px 8px;
+   border: 1px solid var(--line);
+   border-radius: 6px;
+-  background: #17181d;
++  background: var(--card);
+ }
+ 
+ .harness-check {
+@@ -672,7 +672,7 @@
+   padding: 8px 10px;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: #17181d;
++  background: var(--card);
+   color: var(--muted);
+   font-size: 11px;
+ }
+@@ -698,7 +698,7 @@
+   flex-direction: column;
+   gap: 3px;
+   padding: 10px 12px;
+-  border: 1px solid rgb(255 154 164 / 45%);
++  border: 1px solid var(--line);
+   border-radius: 8px;
+   background: var(--status-danger-bg);
+   color: var(--status-danger-fg);
+@@ -807,7 +807,7 @@
+   padding: 10px 12px;
+   border: 1px dashed var(--line);
+   border-radius: 8px;
+-  background: #17181d;
++  background: var(--card);
+   overflow-wrap: anywhere;
+ }
+ 
+@@ -852,8 +852,8 @@
+   padding: 4px 6px;
+   border: 1px solid var(--line);
+   border-radius: 5px;
+-  background: #121318;
+-  color: #cfd4e4;
++  background: var(--code-bg);
++  color: var(--code-fg);
+   font-family: Consolas, monospace;
+   font-size: 10.5px;
+   line-height: 1.5;
+@@ -941,11 +941,11 @@
+ .harness-review-actions button.primary {
+   border-color: var(--accent);
+   background: var(--accent);
+-  color: #fff;
++  color: var(--on-accent);
+ }
+ 
+ .harness-review-actions button.danger {
+-  border-color: rgb(255 154 164 / 45%);
++  border-color: var(--line);
+   background: transparent;
+   color: var(--status-danger-fg);
+ }
+@@ -981,7 +981,7 @@
+ 
+ .harness-h3-result {
+   padding: 11px 12px;
+-  border: 1px solid rgb(143 224 193 / 40%);
++  border: 1px solid var(--line);
+   border-radius: 8px;
+   background: var(--status-success-bg);
+   overflow-wrap: anywhere;
+@@ -1044,3 +1044,733 @@
+     flex: 1 1 100%;
+   }
+ }
++
++/* =====================================================================
++   UI-redesign: quiet light Run page (cascade overrides)
++   ===================================================================== */
++
++.harness-page,
++.harness-review-page {
++  gap: 18px;
++}
++
++.harness-page__head {
++  align-items: flex-start;
++  gap: 8px 18px;
++}
++
++.harness-page__head p {
++  margin: 0;
++  color: var(--muted);
++  font-size: 14px;
++}
++
++.harness-terminology-details {
++  flex: 0 1 auto;
++  margin-top: 2px;
++}
++
++.harness-layout {
++  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
++  gap: 20px;
++}
++
++.harness-sidebar,
++.harness-main {
++  gap: 16px;
++}
++
++.harness-panel,
++.harness-run-summary,
++.harness-outcome-result {
++  padding: 20px;
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  background: var(--card);
++  box-shadow: var(--shadow-card);
++}
++
++.harness-panel h2 {
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.harness-panel h3 {
++  font-size: 14.5px;
++  font-weight: 600;
++}
++
++.harness-panel h4,
++.harness-panel h5 {
++  font-size: 13px;
++  font-weight: 600;
++}
++
++.harness-panel__head {
++  align-items: baseline;
++  margin-bottom: 14px;
++}
++
++.harness-panel__head small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.harness-preview {
++  margin: 12px 0 0;
++  padding: 2px 0 2px 10px;
++  border: 0;
++  border-left: 2px solid var(--line);
++  border-radius: 0;
++  background: transparent;
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.harness-panel .field {
++  margin-top: 0;
++}
++
++.harness-panel .row {
++  margin-top: 12px;
++}
++
++/* Run summary: report title + one meta line. */
++.harness-run-summary {
++  gap: 10px;
++  padding: 22px 24px;
++}
++
++.harness-run-summary__head {
++  display: block;
++}
++
++.harness-run-summary__head h2 {
++  margin: 0;
++  font-size: 22px;
++  font-weight: 600;
++  line-height: 1.3;
++  letter-spacing: -0.02em;
++  overflow-wrap: anywhere;
++}
++
++.harness-run-summary__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  margin: 0;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++.harness-run-summary__line {
++  margin: 0;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.harness-stage-label {
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.harness-stage-label strong {
++  font-family: inherit;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.harness-next-step {
++  margin: 0;
++  color: var(--muted);
++  font-size: 13px;
++  overflow-wrap: anywhere;
++}
++
++.harness-run-actions {
++  gap: 8px;
++}
++
++.harness-run-actions button,
++.harness-run-actions .button-link {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 36px;
++  padding: 0 14px;
++  border: 1px solid transparent;
++  border-radius: 9px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  font-weight: 500;
++  line-height: 1;
++  white-space: nowrap;
++}
++
++.harness-run-actions button:hover:not(:disabled),
++.harness-run-actions .button-link:hover {
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.harness-run-actions button.primary,
++.harness-run-actions .button-link.primary {
++  border-color: var(--primary-bg);
++  background: var(--primary-bg);
++  color: var(--on-accent);
++}
++
++.harness-run-actions button.primary:hover:not(:disabled),
++.harness-run-actions .button-link.primary:hover {
++  border-color: var(--primary-bg-hover);
++  background: var(--primary-bg-hover);
++}
++
++.harness-run-actions button.danger,
++.harness-run-actions .harness-cancel {
++  border-color: transparent;
++  background: transparent;
++  color: var(--text-secondary);
++}
++
++.harness-run-actions button.danger:hover:not(:disabled),
++.harness-run-actions .harness-cancel:hover:not(:disabled) {
++  border-color: transparent;
++  background: var(--hover-bg);
++  color: var(--status-danger-fg);
++}
++
++.harness-run-actions button:disabled {
++  border-color: transparent;
++  background: transparent;
++  color: var(--muted);
++  opacity: 0.6;
++}
++
++.harness-run-list {
++  gap: 0;
++}
++
++.harness-run-item {
++  gap: 2px;
++  padding: 10px 10px 10px 14px;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 0;
++  background: transparent;
++}
++
++.harness-run-item:hover {
++  border-color: transparent;
++  background: var(--hover-bg);
++}
++
++.harness-run-item--active,
++.harness-run-item--active:hover {
++  border-color: transparent;
++  border-left-color: var(--accent);
++  border-radius: 0 8px 8px 0;
++  background: var(--accent-soft);
++}
++
++.harness-run-item strong {
++  font-size: 13.5px;
++  font-weight: 600;
++  line-height: 1.4;
++}
++
++.harness-run-item span {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++/* Details: quiet disclosure row, vertical stepper, plain gate/artifact rows. */
++.harness-details {
++  margin-top: 0;
++}
++
++.harness-details > summary {
++  display: inline-flex;
++  align-items: center;
++  width: auto;
++  min-height: 34px;
++  padding: 6px 10px;
++  margin-left: -10px;
++  border: 1px solid transparent;
++  border-radius: 8px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  font-weight: 500;
++}
++
++.harness-details > summary:hover {
++  border-color: transparent;
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.harness-details[open] > summary {
++  margin-bottom: 4px;
++}
++
++.harness-details__body {
++  gap: 10px;
++  padding: 12px 0 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.harness-details__body .harness-panel {
++  padding: 16px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  box-shadow: none;
++}
++
++.harness-timeline {
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++}
++
++.harness-stage-rail {
++  gap: 2px;
++}
++
++.harness-stage {
++  grid-template-columns: 48px minmax(0, 1fr) auto;
++  gap: 8px;
++  padding: 7px 10px;
++  border: 1px solid transparent;
++  border-left: 2px solid transparent;
++  border-radius: 8px;
++  background: transparent;
++}
++
++.harness-stage strong {
++  font-family: inherit;
++  font-size: 12px;
++  font-weight: 600;
++  color: var(--text-secondary);
++}
++
++.harness-stage span {
++  font-size: 12.5px;
++  line-height: 1.35;
++  color: var(--text-secondary);
++}
++
++.harness-stage small {
++  color: var(--muted);
++  font-size: 11px;
++}
++
++.harness-stage--passed {
++  border-left-color: var(--status-success-dot);
++}
++
++.harness-stage--passed small {
++  color: var(--status-success-fg);
++}
++
++.harness-stage--current {
++  border-color: transparent;
++  border-left-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.harness-stage--current strong,
++.harness-stage--current span,
++.harness-stage--current small {
++  color: var(--text);
++}
++
++.harness-stage--waiting {
++  border-style: solid;
++  opacity: 0.72;
++}
++
++.harness-stage-sep {
++  margin: 10px 0 2px;
++  padding: 10px 10px 2px;
++  border-top: 1px solid var(--line);
++  color: var(--muted);
++  font-size: 11.5px;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.harness-gate-list {
++  gap: 2px 16px;
++  margin-top: 10px;
++}
++
++.harness-gate-item {
++  padding: 2px 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  gap: 6px;
++  font-size: 12.5px;
++}
++
++.harness-gate-item .mono {
++  font-family: inherit;
++  font-weight: 600;
++  color: var(--text-secondary);
++}
++
++.harness-gate-item small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.harness-artifact-item,
++.harness-event-item {
++  padding: 10px 0;
++  border: 0;
++  border-top: 1px solid var(--line);
++  border-radius: 0;
++  background: transparent;
++}
++
++.harness-artifact-item__top strong {
++  font-size: 13px;
++  font-weight: 600;
++}
++
++.harness-artifact-item p {
++  margin: 4px 0;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.harness-id-line {
++  color: var(--muted);
++  font-size: 11.5px;
++}
++
++.harness-event-details {
++  gap: 4px 6px;
++}
++
++.harness-event-detail {
++  padding: 2px 6px;
++  border: 1px solid var(--line);
++  border-radius: 6px;
++  background: transparent;
++  color: var(--muted);
++  font-size: 11.5px;
++}
++
++.harness-event-detail code {
++  color: var(--text-secondary);
++}
++
++.harness-event-item__top .status-code {
++  position: absolute !important;
++}
++
++.harness-meta {
++  gap: 10px;
++}
++
++.harness-meta dt,
++.harness-review-meta dt {
++  font-size: 11.5px;
++}
++
++.harness-meta dd,
++.harness-review-meta dd {
++  font-size: 12.5px;
++  color: var(--text-secondary);
++}
++
++.harness-query-list,
++.harness-hit-list {
++  gap: 10px;
++}
++
++.harness-query-card,
++.harness-hit-row,
++.harness-report-section,
++.harness-candidate {
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.harness-aql {
++  margin: 8px 0;
++  padding: 10px 12px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--code-bg);
++  color: var(--code-fg);
++  font-size: 12px;
++}
++
++.harness-query-actions .button-link {
++  min-height: 32px;
++  padding: 4px 10px;
++  border-radius: 8px;
++  background: var(--panel);
++  font-weight: 500;
++}
++
++.harness-fieldset {
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.harness-fieldset legend {
++  padding: 0 5px;
++  color: var(--muted);
++  font-size: 12px;
++  font-weight: 500;
++}
++
++.harness-pins {
++  padding: 8px 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.harness-pins summary {
++  color: var(--text-secondary);
++}
++
++.harness-escalation {
++  border: 1px solid var(--line);
++  border-left: 3px solid var(--status-danger-fg);
++  border-radius: 10px;
++  background: var(--panel);
++  color: var(--text);
++  font-size: 13px;
++}
++
++.harness-result-grid > div {
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.harness-counts > div {
++  display: flex;
++  align-items: baseline;
++  gap: 6px;
++  margin: 0;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.harness-counts dt {
++  color: var(--muted);
++  font-size: 12px;
++  font-weight: 500;
++  letter-spacing: normal;
++}
++
++.harness-counts dd {
++  font-weight: 600;
++  color: var(--text);
++}
++
++.harness-typed-outcomes li {
++  padding: 6px 0;
++  border: 0;
++  border-top: 1px solid var(--line);
++  border-radius: 0;
++  background: transparent;
++  font-size: 12.5px;
++}
++
++.harness-policy-note {
++  padding: 9px 12px;
++  border: 1px solid var(--line);
++  border-left: 2px solid var(--status-wait-fg);
++  border-radius: 8px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 12.5px;
++}
++
++.harness-disclaimer {
++  padding: 9px 12px;
++  border: 1px dashed var(--line-strong);
++  border-radius: 9px;
++  background: transparent;
++  color: var(--muted);
++  font-size: 12.5px;
++}
++
++.harness-ref {
++  padding: 6px 8px;
++  border: 1px solid var(--line);
++  border-radius: 6px;
++  background: var(--code-bg);
++  color: var(--code-fg);
++  font-size: 11px;
++}
++
++.harness-warning {
++  margin-top: 8px;
++  padding: 7px 10px;
++  border-left: 2px solid var(--status-wait-fg);
++  border-radius: 0 6px 6px 0;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 12px;
++}
++
++.harness-review-form {
++  padding-top: 12px;
++  border-top: 1px solid var(--line);
++}
++
++.harness-review-actions {
++  gap: 8px;
++}
++
++.harness-review-actions button {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 36px;
++  padding: 0 14px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++  color: var(--text);
++  font-size: 13.5px;
++  font-weight: 500;
++}
++
++.harness-review-actions button.primary {
++  border-color: var(--primary-bg);
++  background: var(--primary-bg);
++  color: var(--on-accent);
++}
++
++.harness-review-actions button.danger {
++  border-color: transparent;
++  background: transparent;
++  color: var(--text-secondary);
++}
++
++.harness-review-actions button.danger:hover:not(:disabled) {
++  background: var(--hover-bg);
++  color: var(--status-danger-fg);
++}
++
++.harness-origin-note {
++  gap: 6px;
++  margin-top: 0;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++}
++
++.harness-origin-note__people {
++  gap: 4px 14px;
++}
++
++.harness-h3-result {
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-left: 3px solid var(--status-success-fg);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.harness-review-tab-panel {
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++}
++
++.harness-review-stack {
++  gap: 14px;
++}
++
++.harness-review-tab-panel .harness-panel {
++  box-shadow: none;
++}
++
++.harness-page input[type="text"],
++.harness-review-page input[type="text"],
++.harness-page textarea,
++.harness-review-page textarea {
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  padding: 8px 11px;
++  background: var(--panel);
++  color: var(--text);
++  font-size: 13.5px;
++}
++
++.harness-page input[type="text"],
++.harness-review-page input[type="text"] {
++  min-height: 36px;
++}
++
++.harness-page input[type="text"]:focus-visible,
++.harness-review-page input[type="text"]:focus-visible,
++.harness-page textarea:focus-visible,
++.harness-review-page textarea:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.harness-page button:focus-visible,
++.harness-review-page button:focus-visible,
++.harness-page select:focus-visible,
++.harness-review-page select:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++@media (max-width: 1050px) {
++  .harness-layout {
++    grid-template-columns: minmax(0, 1fr);
++  }
++}
++
++@media (max-width: 720px) {
++  .harness-page,
++  .harness-review-page {
++    padding: 16px 12px 32px;
++  }
++
++  .harness-panel,
++  .harness-run-summary,
++  .harness-outcome-result {
++    padding: 16px;
++  }
++
++  .harness-run-actions button,
++  .harness-run-actions .button-link,
++  .harness-review-actions button {
++    flex: 1 1 auto;
++  }
++
++  .harness-stage {
++    grid-template-columns: 44px minmax(0, 1fr) auto;
++  }
++}
+diff --git a/apps/analyst-web/src/features/hunt-hypotheses/HuntReviewDetail.tsx b/apps/analyst-web/src/features/hunt-hypotheses/HuntReviewDetail.tsx
+index 266aab0..d03e10a 100644
+--- a/apps/analyst-web/src/features/hunt-hypotheses/HuntReviewDetail.tsx
++++ b/apps/analyst-web/src/features/hunt-hypotheses/HuntReviewDetail.tsx
+@@ -1,4 +1,5 @@
+ import { StatusBadge } from "../../components/StatusBadge";
++import { TechnicalDetails } from "../../components/TechnicalDetails";
+ import { huntStatus } from "../../components/status";
+ import type { HuntHypothesisCard } from "./api";
+ import { CONFIDENCE_LABELS } from "./labels";
+@@ -48,91 +49,86 @@ export function HuntReviewDetail({
+     <div className="hunt-review" data-testid="hunt-review-detail">
+       <header className="hunt-review__head">
+         <div>
+-          <p className="eyebrow">╨ô╨╕╨┐╨╛╤é╨╡╨╖╨░ ╨╜╨░ ╤Ç╨╡╨▓╤î╤Ä</p>
+           <h2>{card.statement}</h2>
++          <p className="hunt-review__meta">
++            <span>{card.techniqueId}</span>
++            <span aria-hidden="true">┬╖</span>
++            <span>{card.logSourceType}</span>
++            <span aria-hidden="true">┬╖</span>
++            <span>╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î {CONFIDENCE_LABELS[card.admiralty.confidence]}</span>
++            <span aria-hidden="true">┬╖</span>
++            <StatusBadge spec={huntStatus(card.status)} testId="hunt-review-status" showCode={false} />
++          </p>
+         </div>
+-        <StatusBadge spec={huntStatus(card.status)} testId="hunt-review-status" />
+       </header>
+ 
+-      <dl className="hunt-meta hunt-meta--compact">
+-        <div className="hunt-meta__cell">
+-          <dt>ATT&amp;CK</dt>
+-          <dd>
+-            <code>{card.techniqueId}</code>
+-          </dd>
+-        </div>
+-        <div className="hunt-meta__cell">
+-          <dt>╨¢╨╛╨│-╨╕╤ü╤é╨╛╤ç╨╜╨╕╨║</dt>
+-          <dd>{card.logSourceType}</dd>
+-        </div>
+-        <div className="hunt-meta__cell">
+-          <dt>╨ú╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î</dt>
+-          <dd>
+-            {CONFIDENCE_LABELS[card.admiralty.confidence]} ({card.admiralty.confidence})
+-          </dd>
+-        </div>
+-        <div className="hunt-meta__cell">
+-          <dt>╨ª╨╕╤é╨░╤é ╨┐╤Ç╨╛╨▓╨╡╤Ç╨╡╨╜╨╛</dt>
+-          <dd>{card.evidence.length}</dd>
+-        </div>
+-      </dl>
+-
+-      <div className="hunt-review__form">
+-        <label className="field" htmlFor="hunt-review-note">
+-          ╨ù╨░╨╝╨╡╤é╨║╨░ ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç╨░
+-          <textarea
+-            id="hunt-review-note"
+-            data-testid="hunt-review-note"
+-            value={note}
+-            maxLength={4000}
+-            placeholder="╨º╤é╨╛ ╨┐╤Ç╨╛╨▓╨╡╤Ç╨╡╨╜╨╛ ╨╕ ╨┐╨╛╤ç╨╡╨╝╤â ╤Ç╨╡╤ê╨╡╨╜╨╕╨╡ ╤é╨░╨║╨╛╨╡"
+-            onChange={(event) => onNoteChange(event.target.value)}
+-          />
+-        </label>
+-
+-        <div className="hunt-review__grid">
+-          <label className="field" htmlFor="hunt-review-linked-customer">
+-            ╨ƒ╤Ç╨╕╨▓╤Å╨╖╨║╨░ ╨║ ╨║╨╗╨╕╨╡╨╜╤é╤â
+-            <select
+-              id="hunt-review-linked-customer"
+-              data-testid="hunt-review-linked-customer"
+-              value={linkedCustomerId}
+-              onChange={(event) => onLinkedCustomerChange(event.target.value)}
+-            >
+-              <option value="">╨æ╨╡╨╖ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╨╕</option>
+-              {customers.map((customer) => (
+-                <option key={customer.id} value={customer.id}>
+-                  {customer.name}
+-                </option>
+-              ))}
+-            </select>
+-          </label>
+-          <label className="field" htmlFor="hunt-review-asset-name">
+-            ╨É╨║╤é╨╕╨▓ (╨╕╨╝╤Å)
+-            <input
+-              id="hunt-review-asset-name"
+-              data-testid="hunt-review-asset-name"
+-              type="text"
+-              value={assetName}
+-              maxLength={200}
+-              placeholder="╨╜╨░╨┐╤Ç╨╕╨╝╨╡╤Ç, dc-01"
+-              onChange={(event) => onAssetNameChange(event.target.value)}
+-            />
+-          </label>
+-          <label className="field" htmlFor="hunt-review-asset-scope">
+-            ╨É╨║╤é╨╕╨▓ (╨╛╨▒╨╗╨░╤ü╤é╤î)
+-            <input
+-              id="hunt-review-asset-scope"
+-              data-testid="hunt-review-asset-scope"
+-              type="text"
+-              value={assetScope}
+-              maxLength={300}
+-              placeholder="╨╜╨░╨┐╤Ç╨╕╨╝╨╡╤Ç, corp.example"
+-              onChange={(event) => onAssetScopeChange(event.target.value)}
++      <TechnicalDetails
++        summary="╨Ü╨╛╨╝╨╝╨╡╨╜╤é╨░╤Ç╨╕╨╣ ╨╕ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╨░"
++        testId="hunt-review-note-details"
++        className="hunt-review__editor"
++      >
++        <div className="hunt-review__form">
++          <label className="field" htmlFor="hunt-review-note">
++            ╨ù╨░╨╝╨╡╤é╨║╨░ ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç╨░
++            <textarea
++              id="hunt-review-note"
++              data-testid="hunt-review-note"
++              value={note}
++              maxLength={4000}
++              placeholder="╨º╤é╨╛ ╨┐╤Ç╨╛╨▓╨╡╤Ç╨╡╨╜╨╛ ╨╕ ╨┐╨╛╤ç╨╡╨╝╤â ╤Ç╨╡╤ê╨╡╨╜╨╕╨╡ ╤é╨░╨║╨╛╨╡"
++              onChange={(event) => onNoteChange(event.target.value)}
+             />
+           </label>
++
++          <div className="hunt-review__grid">
++            <label className="field" htmlFor="hunt-review-linked-customer">
++              ╨ƒ╤Ç╨╕╨▓╤Å╨╖╨║╨░ ╨║ ╨║╨╗╨╕╨╡╨╜╤é╤â
++              <select
++                id="hunt-review-linked-customer"
++                data-testid="hunt-review-linked-customer"
++                value={linkedCustomerId}
++                onChange={(event) => onLinkedCustomerChange(event.target.value)}
++              >
++                <option value="">╨æ╨╡╨╖ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╨╕</option>
++                {customers.map((customer) => (
++                  <option key={customer.id} value={customer.id}>
++                    {customer.name}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <label className="field" htmlFor="hunt-review-asset-name">
++              ╨É╨║╤é╨╕╨▓ (╨╕╨╝╤Å)
++              <input
++                id="hunt-review-asset-name"
++                data-testid="hunt-review-asset-name"
++                type="text"
++                value={assetName}
++                maxLength={200}
++                placeholder="╨╜╨░╨┐╤Ç╨╕╨╝╨╡╤Ç, dc-01"
++                onChange={(event) => onAssetNameChange(event.target.value)}
++              />
++            </label>
++            <label className="field" htmlFor="hunt-review-asset-scope">
++              ╨É╨║╤é╨╕╨▓ (╨╛╨▒╨╗╨░╤ü╤é╤î)
++              <input
++                id="hunt-review-asset-scope"
++                data-testid="hunt-review-asset-scope"
++                type="text"
++                value={assetScope}
++                maxLength={300}
++                placeholder="╨╜╨░╨┐╤Ç╨╕╨╝╨╡╤Ç, corp.example"
++                onChange={(event) => onAssetScopeChange(event.target.value)}
++              />
++            </label>
++          </div>
++
++          <p className="muted hunt-review__meta-line">
++            ╨ƒ╤Ç╨╛╨▓╨╡╤Ç╨╡╨╜╨╛ ╤å╨╕╤é╨░╤é: {card.evidence.length} ┬╖ ╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î{" "}
++            {CONFIDENCE_LABELS[card.admiralty.confidence]} ({card.admiralty.confidence})
++          </p>
+         </div>
+-      </div>
++      </TechnicalDetails>
+ 
+       {!canDecide ? (
+         <p className="muted hunt-review__hint" data-testid="hunt-review-role-hint">
+@@ -141,7 +137,7 @@ export function HuntReviewDetail({
+         </p>
+       ) : null}
+ 
+-      <div className="row hunt-review__actions">
++      <div className="hunt-review__actions">
+         <button
+           type="button"
+           className="primary"
+@@ -154,6 +150,7 @@ export function HuntReviewDetail({
+         {showRequestChanges && onRequestChanges ? (
+           <button
+             type="button"
++            className="ghost"
+             data-testid="hunt-review-request-changes"
+             disabled={disabled}
+             onClick={onRequestChanges}
+@@ -163,7 +160,7 @@ export function HuntReviewDetail({
+         ) : null}
+         <button
+           type="button"
+-          className="danger"
++          className="ghost hunt-review__danger"
+           data-testid="hunt-review-reject"
+           disabled={disabled}
+           onClick={() => onDecide("REJECT")}
+diff --git a/apps/analyst-web/src/main.tsx b/apps/analyst-web/src/main.tsx
+index 7d57984..8b14523 100644
+--- a/apps/analyst-web/src/main.tsx
++++ b/apps/analyst-web/src/main.tsx
+@@ -4,8 +4,13 @@ import { createRoot } from "react-dom/client";
+ import { BrowserRouter } from "react-router";
+ 
+ import { App } from "./App";
++import { applyTheme, readStoredTheme } from "./theme";
+ import { WorkspaceProvider } from "./workspace";
+ import "./styles.css";
++import "./features/copilot/copilot.css";
++import "./features/harness/harness.css";
++
++applyTheme(readStoredTheme());
+ 
+ const container = document.getElementById("root");
+ if (!container) {
+diff --git a/apps/analyst-web/src/pages/CopilotPage.tsx b/apps/analyst-web/src/pages/CopilotPage.tsx
+index 762d8c6..315ba9d 100644
+--- a/apps/analyst-web/src/pages/CopilotPage.tsx
++++ b/apps/analyst-web/src/pages/CopilotPage.tsx
+@@ -19,7 +19,6 @@ import {
+   usePatchCopilotSession,
+   useSendCopilotMessage,
+ } from "../features/copilot/hooks";
+-import "../features/copilot/copilot.css";
+ import { useWorkspace } from "../workspace";
+ 
+ function newUuid(): string {
+diff --git a/apps/analyst-web/src/pages/HuntReviewQueuePage.tsx b/apps/analyst-web/src/pages/HuntReviewQueuePage.tsx
+index 6e4994f..3e3c99d 100644
+--- a/apps/analyst-web/src/pages/HuntReviewQueuePage.tsx
++++ b/apps/analyst-web/src/pages/HuntReviewQueuePage.tsx
+@@ -3,10 +3,8 @@ import { Link } from "react-router";
+ 
+ import { useMe } from "../api/hooks";
+ import { CopyValue } from "../components/CopyValue";
+-import { StatusBadge } from "../components/StatusBadge";
+ import { TechnicalDetails } from "../components/TechnicalDetails";
+ import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+-import { huntStatus } from "../components/status";
+ import type { H1DecisionRequest } from "../features/harness/api";
+ import {
+   useDecideHarnessH1,
+@@ -218,7 +216,7 @@ export function HuntReviewQueuePage() {
+         <div>
+           <h1>╨á╨╡╨▓╤î╤Ä ╨╛╤à╨╛╤é╤ï</h1>
+           <p className="muted">
+-            ╨ƒ╤Ç╨╕╨╝╨╕╤é╨╡ ╨╕╨╗╨╕ ╨╛╤é╨║╨╗╨╛╨╜╨╕╤é╨╡ ╨│╨╕╨┐╨╛╤é╨╡╨╖╤â, ╨┤╨╛╨▒╨░╨▓╤î╤é╨╡ ╨╖╨░╨╝╨╡╤é╨║╤â ╨╕ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╤â ╨║ ╨║╨╗╨╕╨╡╨╜╤é╤â ╨╕╨╗╨╕ ╨░╨║╤é╨╕╨▓╤â.
++            ╨₧╤ç╨╡╤Ç╨╡╨┤╨╕ H1ΓÇôH3: ╨┐╤Ç╨╕╨╜╤Å╤é╤î, ╨┤╨╛╤Ç╨░╨▒╨╛╤é╨░╤é╤î ╨╕╨╗╨╕ ╨╛╤é╨║╨╗╨╛╨╜╨╕╤é╤î ╤ü ╨╖╨░╨╝╨╡╤é╨║╨╛╨╣ ╨╕ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╨╛╨╣.
+           </p>
+         </div>
+       </header>
+@@ -294,15 +292,17 @@ export function HuntReviewQueuePage() {
+                         aria-pressed={row.id === selectedId}
+                         onClick={() => select(row.id)}
+                       >
+-                        <span className="hunt-list-item__top">
+-                          <span className="mono">{row.techniqueId}</span>
+-                          <StatusBadge spec={huntStatus(row.status)} />
+-                        </span>
+-                        <strong>{row.statement}</strong>
+-                        <small className="muted">
+-                          {row.logSourceType} ┬╖ ╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î{" "}
+-                          {CONFIDENCE_LABELS[row.admiralty.confidence]}
+-                          {cardBinding ? " ┬╖ harness H1" : " ┬╖ M10"}
++                        <strong className="hunt-list-item__title">{row.statement}</strong>
++                        <small className="hunt-list-item__meta">
++                          <span>{row.techniqueId}</span>
++                          <span aria-hidden="true">┬╖</span>
++                          <span>{row.logSourceType}</span>
++                          <span aria-hidden="true">┬╖</span>
++                          <span>
++                            ╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î {CONFIDENCE_LABELS[row.admiralty.confidence]}
++                          </span>
++                          <span aria-hidden="true">┬╖</span>
++                          <span>{cardBinding ? "harness H1" : "M10"}</span>
+                         </small>
+                       </button>
+                     </li>
+@@ -315,13 +315,13 @@ export function HuntReviewQueuePage() {
+           <section className="hunt-sheet" aria-label="╨á╨╡╤ê╨╡╨╜╨╕╨╡ ╤Ç╨╡╨▓╤î╤Ä">
+             {selected ? (
+               <>
+-                <div className="row spread">
++                <div className="row spread hunt-sheet__top">
+                   <small className="muted">
+                     ╨Ü╨░╤Ç╤é╨╛╤ç╨║╨░ ╨│╨╕╨┐╨╛╤é╨╡╨╖╤ï ╤å╨╡╨╗╨╕╨║╨╛╨╝ ΓÇö ╨╜╨░ ╨╛╤é╨┤╨╡╨╗╤î╨╜╨╛╨╝ ╨╗╨╕╤ü╤é╨╡.
+                   </small>
+                   <Link
+                     to={`/hunt-hypotheses/${selected.id}`}
+-                    className="button-link"
++                    className="ghost"
+                     data-testid="hunt-review-open-card"
+                   >
+                     ╨₧╤é╨║╤Ç╤ï╤é╤î ╨║╨░╤Ç╤é╨╛╤ç╨║╤â
+@@ -329,19 +329,16 @@ export function HuntReviewQueuePage() {
+                 </div>
+                 {binding ? (
+                   <div className="harness-origin-note" data-testid="harness-origin-note">
+-                    <p className="harness-origin-note__summary">
+-                      <strong>╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║:</strong> Run ╨╛╤à╨╛╤é╤ï ┬╖ H1 ┬╖ ╨│╨╕╨┐╨╛╤é╨╡╨╖╨░ ┬╖{" "}
+-                      <Link
+-                        to={`/run?run=${binding.runId}`}
+-                        data-testid="harness-origin-run-link"
+-                      >
+-                        ╨╛╤é╨║╤Ç╤ï╤é╤î run
+-                      </Link>
+-                    </p>
+-                    <p className="muted">
+-                      ╨É╨▓╤é╨╛╤Ç ╨╜╨╡ ╨╝╨╛╨╢╨╡╤é ╤Ç╨╡╨▓╤î╤Ä╨╕╤Ç╨╛╨▓╨░╤é╤î ╤ü╨▓╨╛╤Ä ╨│╨╕╨┐╨╛╤é╨╡╨╖╤â.
+-                    </p>
+-                    <TechnicalDetails summary="╨É╨▓╤é╨╛╤Ç, ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç ╨╕ digest">
++                    <TechnicalDetails summary="╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║, ╨░╨▓╤é╨╛╤Ç ╨╕ digest">
++                      <p className="harness-origin-note__summary">
++                        <strong>╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║:</strong> Run ╨╛╤à╨╛╤é╤ï ┬╖ H1 ┬╖ ╨│╨╕╨┐╨╛╤é╨╡╨╖╨░ ┬╖{" "}
++                        <Link
++                          to={`/run?run=${binding.runId}`}
++                          data-testid="harness-origin-run-link"
++                        >
++                          ╨╛╤é╨║╤Ç╤ï╤é╤î run
++                        </Link>
++                      </p>
+                       <span>
+                         ╨É╤Ç╤é╨╡╤ä╨░╨║╤é:{" "}
+                         <CopyValue
+@@ -373,9 +370,9 @@ export function HuntReviewQueuePage() {
+                         </span>
+                       </span>
+                       <p className="muted">
+-                        ╨É╨▓╤é╨╛╤Ç Γëá ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç: self-review ╨╖╨░╨┐╤Ç╨╡╤ë╤æ╨╜, ╤ü╨╡╤Ç╨▓╨╡╤Ç ╨▓╨╡╤Ç╨╜╤æ╤é 403, ╨╕ ╤ì╤é╨╛
+-                        ╨┐╨╛╨║╨░╨╢╨╡╤é╤ü╤Å ╨║╨░╨║ ╨╛╤ê╨╕╨▒╨║╨░, ╨░ ╨╜╨╡ ╨║╨░╨║ ╤â╤ü╨┐╨╡╤à. ╨á╨╡╤ê╨╡╨╜╨╕╨╡ H1 ╨┐╤Ç╨╕╨▓╤Å╨╖╨░╨╜╨╛ ╨║
+-                        artifact id/digest ╨╕ ╤Ç╨╡╨▓╨╕╨╖╨╕╨╕ ╨│╨╕╨┐╨╛╤é╨╡╨╖╤ï.
++                        ╨É╨▓╤é╨╛╤Ç ╨╜╨╡ ╨╝╨╛╨╢╨╡╤é ╤Ç╨╡╨▓╤î╤Ä╨╕╤Ç╨╛╨▓╨░╤é╤î ╤ü╨▓╨╛╤Ä ╨│╨╕╨┐╨╛╤é╨╡╨╖╤â. ╨É╨▓╤é╨╛╤Ç Γëá ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç: self-review
++                        ╨╖╨░╨┐╤Ç╨╡╤ë╤æ╨╜, ╤ü╨╡╤Ç╨▓╨╡╤Ç ╨▓╨╡╤Ç╨╜╤æ╤é 403, ╨╕ ╤ì╤é╨╛ ╨┐╨╛╨║╨░╨╢╨╡╤é╤ü╤Å ╨║╨░╨║ ╨╛╤ê╨╕╨▒╨║╨░, ╨░ ╨╜╨╡ ╨║╨░╨║ ╤â╤ü╨┐╨╡╤à.
++                        ╨á╨╡╤ê╨╡╨╜╨╕╨╡ H1 ╨┐╤Ç╨╕╨▓╤Å╨╖╨░╨╜╨╛ ╨║ artifact id/digest ╨╕ ╤Ç╨╡╨▓╨╕╨╖╨╕╨╕ ╨│╨╕╨┐╨╛╤é╨╡╨╖╤ï.
+                       </p>
+                     </TechnicalDetails>
+                     {binding.artifactStatus !== "PROPOSED" ? (
+diff --git a/apps/analyst-web/src/pages/HuntRunPage.tsx b/apps/analyst-web/src/pages/HuntRunPage.tsx
+index 4b9c66b..a831efb 100644
+--- a/apps/analyst-web/src/pages/HuntRunPage.tsx
++++ b/apps/analyst-web/src/pages/HuntRunPage.tsx
+@@ -39,7 +39,6 @@ import {
+   shortId,
+ } from "../features/harness/mappers";
+ import { useWorkspace } from "../workspace";
+-import "../features/harness/harness.css";
+ 
+ function messageOf(cause: unknown): string {
+   return cause instanceof Error ? cause.message : "╨¥╨╡╨╕╨╖╨▓╨╡╤ü╤é╨╜╨░╤Å ╨╛╤ê╨╕╨▒╨║╨░";
+@@ -246,14 +245,14 @@ export function HuntRunPage() {
+           <section className="harness-panel" aria-labelledby="harness-start-title">
+             <div className="harness-panel__head">
+               <h2 id="harness-start-title">╨ù╨░╨┐╤â╤ü╨║</h2>
+-              <small className="muted">REPORT_REVISION ┬╖ ANALYST</small>
++              <small className="muted">╨ó╨╛╨╗╤î╨║╨╛ MATCH-╨╛╤é╤ç╤æ╤é╤ï</small>
+             </div>
+             {feedQuery.status === "pending" ? (
+               <LoadingState label="╨ù╨░╨│╤Ç╤â╨╖╨║╨░ ╨╛╤é╤ç╤æ╤é╨╛╨▓ΓÇª" />
+             ) : null}
+             {feedQuery.status === "error" ? <ErrorBanner error={feedQuery.error} /> : null}
+             <label className="field" htmlFor="harness-report-select">
+-              ╨₧╤é╤ç╤æ╤é ╨▓╨╜╨╡╤ê╨╜╨╡╨│╨╛ ╨╕╤ü╤é╨╛╤ç╨╜╨╕╨║╨░ (╤é╨╛╨╗╤î╨║╨╛ MATCH)
++              ╨₧╤é╤ç╤æ╤é (MATCH)
+               <select
+                 id="harness-report-select"
+                 data-testid="harness-report-select"
+@@ -397,7 +396,7 @@ export function HuntRunPage() {
+                 ) : null}
+                 <button
+                   type="button"
+-                  className="danger"
++                  className="ghost harness-cancel"
+                   data-testid="harness-cancel-run"
+                   disabled={
+                     cancelRun.isPending ||
+diff --git a/apps/analyst-web/src/pages/IntelligencePage.tsx b/apps/analyst-web/src/pages/IntelligencePage.tsx
+index 5939cde..6723bfa 100644
+--- a/apps/analyst-web/src/pages/IntelligencePage.tsx
++++ b/apps/analyst-web/src/pages/IntelligencePage.tsx
+@@ -85,8 +85,12 @@ function ItemButton({
+       onClick={onSelect}
+       aria-pressed={selected}
+     >
+-      <span className={`pill pill--${item.outcome.toLowerCase()}`}>{outcomeLabel(item.outcome)}</span>
+       <strong>{item.title}</strong>
++      <span className="intel-card__meta">
++        <span className={`pill pill--${item.outcome.toLowerCase()}`}>
++          {outcomeLabel(item.outcome)}
++        </span>
++      </span>
+       <span className="intel-card__summary">{item.summary}</span>
+     </button>
+   );
+diff --git a/apps/analyst-web/src/pages/ReviewsPage.tsx b/apps/analyst-web/src/pages/ReviewsPage.tsx
+index 7241c22..f477c99 100644
+--- a/apps/analyst-web/src/pages/ReviewsPage.tsx
++++ b/apps/analyst-web/src/pages/ReviewsPage.tsx
+@@ -8,14 +8,14 @@ import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+ import { reviewQueueStatus } from "../components/status";
+ import { useWorkspace } from "../workspace";
+ 
+-const DECISIONS: { key: Decision; label: string }[] = [
+-  { key: "APPROVE", label: "╨ú╤é╨▓╨╡╤Ç╨┤╨╕╤é╤î" },
+-  { key: "REQUEST_CHANGES", label: "╨¥╤â╨╢╨╜╤ï ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╤Å" },
+-  { key: "REJECT", label: "╨₧╤é╨║╨╗╨╛╨╜╨╕╤é╤î" },
++const DECISIONS: { key: Decision; label: string; className: string }[] = [
++  { key: "APPROVE", label: "╨ú╤é╨▓╨╡╤Ç╨┤╨╕╤é╤î", className: "primary" },
++  { key: "REQUEST_CHANGES", label: "╨¥╤â╨╢╨╜╤ï ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╤Å", className: "ghost" },
++  { key: "REJECT", label: "╨₧╤é╨║╨╗╨╛╨╜╨╕╤é╤î", className: "ghost review__danger" },
+ ];
+ 
+ export function ReviewsPage() {
+-  const { identity, devEmail } = useWorkspace();
++  const { devEmail } = useWorkspace();
+   const [items, setItems] = useState<ReviewQueueItem[] | null>(null);
+   const [error, setError] = useState<string | null>(null);
+   const [selected, setSelected] = useState<string | null>(null);
+@@ -26,6 +26,8 @@ export function ReviewsPage() {
+     let cancelled = false;
+     setItems(null);
+     setError(null);
++    setSelected(null);
++    setRationale("");
+     fetchReviewQueue({ devEmail })
+       .then((rows) => {
+         if (!cancelled) setItems(rows);
+@@ -57,11 +59,15 @@ export function ReviewsPage() {
+   };
+ 
+   return (
+-    <div className="page">
+-      <h1>╨á╨╡╨▓╤î╤Ä ╨░╨╜╨░╨╗╨╕╨╖╨░</h1>
+-      <p className="muted">
+-        ╨¥╨╡╨╖╨░╨▓╨╕╤ü╨╕╨╝╨░╤Å ╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨░ ╤Ç╨╡╨▓╨╕╨╖╨╕╨╣. ╨É╨▓╤é╨╛╤Ç ╨╜╨╡ ╨╝╨╛╨╢╨╡╤é ╤â╤é╨▓╨╡╤Ç╨┤╨╕╤é╤î ╤ü╨▓╨╛╤Ä ╨│╨╕╨┐╨╛╤é╨╡╨╖╤â. ╨á╨╛╨╗╤î: {identity}.
+-      </p>
++    <div className="page" data-testid="reviews-page">
++      <header className="page-head">
++        <div>
++          <h1>╨á╨╡╨▓╤î╤Ä ╨░╨╜╨░╨╗╨╕╨╖╨░</h1>
++          <p className="muted">
++            ╨¥╨╡╨╖╨░╨▓╨╕╤ü╨╕╨╝╨░╤Å ╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨░ ╤Ç╨╡╨▓╨╕╨╖╨╕╨╣. ╨É╨▓╤é╨╛╤Ç ╨╜╨╡ ╨╝╨╛╨╢╨╡╤é ╤â╤é╨▓╨╡╤Ç╨┤╨╕╤é╤î ╤ü╨▓╨╛╤Ä ╨│╨╕╨┐╨╛╤é╨╡╨╖╤â.
++          </p>
++        </div>
++      </header>
+       {error && <ErrorBanner error={new Error(error)} />}
+       {!items && !error && <LoadingState />}
+       {items && items.length === 0 && (
+@@ -83,11 +89,12 @@ export function ReviewsPage() {
+                   className={`intel-card${selected === item.revision_id ? " intel-card--selected" : ""}`}
+                   onClick={() => setSelected(item.revision_id)}
+                 >
+-                  <span className="review-card__meta">
+-                    <StatusBadge spec={reviewQueueStatus()} />
+-                    <small className="muted">╨á╨╡╨▓╨╕╨╖╨╕╤Å {item.revision_no}</small>
++                  <span className="review-card__meta muted">
++                    <span>╨á╨╡╨▓╨╕╨╖╨╕╤Å {item.revision_no}</span>
++                    <span aria-hidden="true">┬╖</span>
++                    <StatusBadge spec={reviewQueueStatus()} showCode={false} />
+                   </span>
+-                  <strong>{item.report_title ?? "╨£╨░╤é╨╡╤Ç╨╕╨░╨╗"}</strong>
++                  <span className="review-queue-title">{item.report_title ?? "╨£╨░╤é╨╡╤Ç╨╕╨░╨╗"}</span>
+                   <span className="intel-card__summary">{item.statement}</span>
+                 </button>
+               ))}
+@@ -103,18 +110,33 @@ export function ReviewsPage() {
+             )}
+             {current && (
+               <>
+-                <header className="drawer__head">
+-                  <div>
+-                    <small>╨á╨╡╨▓╨╕╨╖╨╕╤Å {current.revision_no}</small>
+-                    <h2>{current.report_title ?? "╨£╨░╤é╨╡╤Ç╨╕╨░╨╗"}</h2>
+-                  </div>
++                <header className="review-sheet__head">
++                  <h2>{current.report_title ?? "╨£╨░╤é╨╡╤Ç╨╕╨░╨╗"}</h2>
++                  <p className="review-sheet__meta">
++                    <span>╨á╨╡╨▓╨╕╨╖╨╕╤Å {current.revision_no}</span>
++                    <span aria-hidden="true">┬╖</span>
++                    <StatusBadge spec={reviewQueueStatus()} showCode={false} />
++                  </p>
+                 </header>
+                 <div className="drawer__body">
+                   <h3>╨ñ╨╛╤Ç╨╝╤â╨╗╨╕╤Ç╨╛╨▓╨║╨░</h3>
+                   <p>{current.statement}</p>
+-                  <h3>╨₧╨▒╨╛╤ü╨╜╨╛╨▓╨░╨╜╨╕╨╡</h3>
+-                  <p>{current.rationale}</p>
+-                  <TechnicalDetails summary="╨ó╨╡╤à╨╜╨╕╤ç╨╡╤ü╨║╨╕╨╡ ╨┤╨╡╤é╨░╨╗╨╕">
++                  <TechnicalDetails
++                    summary="╨Ü╨╛╨╝╨╝╨╡╨╜╤é╨░╤Ç╨╕╨╣ ╨╕ ╨┐╤Ç╨╕╨▓╤Å╨╖╨║╨░"
++                    testId="review-comment-details"
++                  >
++                    <h3>╨₧╨▒╨╛╤ü╨╜╨╛╨▓╨░╨╜╨╕╨╡</h3>
++                    <p className="muted">{current.rationale}</p>
++                    <label className="field">
++                      ╨Ü╨╛╨╝╨╝╨╡╨╜╤é╨░╤Ç╨╕╨╣ ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç╨░
++                      <textarea
++                        data-testid="review-rationale"
++                        value={rationale}
++                        onChange={(event) => setRationale(event.target.value)}
++                      />
++                    </label>
++                  </TechnicalDetails>
++                  <TechnicalDetails summary="╨ƒ╨╛╨┤╤Ç╨╛╨▒╨╜╨╛╤ü╤é╨╕" testId="review-technical-details">
+                     <CopyValue
+                       value={current.content_digest}
+                       label="digest ╤Ç╨╡╨▓╨╕╨╖╨╕╨╕"
+@@ -126,23 +148,15 @@ export function ReviewsPage() {
+                       display={`╤Ç╨╡╨▓╨╕╨╖╨╕╤Å ${current.revision_id.slice(0, 8)}ΓÇª`}
+                     />
+                   </TechnicalDetails>
+-                  <label className="field">
+-                    ╨Ü╨╛╨╝╨╝╨╡╨╜╤é╨░╤Ç╨╕╨╣ ╤Ç╨╡╨▓╤î╤Ä╨╡╤Ç╨░
+-                    <textarea
+-                      data-testid="review-rationale"
+-                      value={rationale}
+-                      onChange={(event) => setRationale(event.target.value)}
+-                    />
+-                  </label>
+                 </div>
+                 <footer className="drawer__foot">
+-                  <div className="row">
++                  <div className="row review-sheet__actions">
+                     {DECISIONS.map((entry) => (
+                       <button
+                         key={entry.key}
+                         type="button"
+                         data-testid={`review-${entry.key.toLowerCase()}`}
+-                        className={entry.key === "APPROVE" ? "primary" : undefined}
++                        className={entry.className}
+                         disabled={busy || rationale.trim().length === 0}
+                         onClick={() => submit(entry.key)}
+                       >
+diff --git a/apps/analyst-web/src/styles.css b/apps/analyst-web/src/styles.css
+index 8d861bf..16568fa 100644
+--- a/apps/analyst-web/src/styles.css
++++ b/apps/analyst-web/src/styles.css
+@@ -1,46 +1,104 @@
+ :root {
+-  color-scheme: dark;
+-  /* Semantic surfaces, borders, text (UI-pass ┬º3.1). */
+-  --surface-base: #12141a;
+-  --surface-panel: #181b22;
+-  --surface-raised: #1f232d;
+-  --border-subtle: #2a2f3a;
+-  --border-strong: #3a4050;
+-  --text-primary: #eef0f5;
+-  --text-secondary: #aeb4c4;
+-  --text-muted: #8a92a6;
+-
+-  /* Accent is reserved for primary CTA, active nav, focus ring and accent links. */
+-  --accent: #6b4fe0;
+-  --accent-hover: #5e43d4;
+-  --accent-active: #5238c2;
+-  --focus-ring: #9b85ff;
+-
+-  /* Status tones: wait=amber, success=green, danger=red, neutral/info=muted/blue. */
+-  --status-neutral-bg: #2a2f3a;
+-  --status-neutral-fg: #c7ccda;
+-  --status-info-bg: #1d2b3f;
+-  --status-info-fg: #9bc4ff;
+-  --status-wait-bg: #33281a;
+-  --status-wait-fg: #f0c27a;
+-  --status-success-bg: #1c2e28;
+-  --status-success-fg: #8fe0c1;
+-  --status-danger-bg: #3a2024;
+-  --status-danger-fg: #ff9aa4;
+-
+-  /* Legacy aliases kept so existing component CSS keeps working. */
+-  --bg: var(--surface-base);
+-  --side: var(--surface-panel);
+-  --panel: var(--surface-panel);
+-  --card: var(--surface-raised);
+-  --line: var(--border-subtle);
+-  --muted: var(--text-muted);
+-  --text: var(--text-primary);
+-  --purple: var(--focus-ring);
++  color-scheme: light;
++  /* Monocode-inspired light system (UI-redesign ┬º2). One accent, calm neutrals. */
++  --bg: #F7F7F8;
++  --side: #FAFAFA;
++  --panel: #FFFFFF;
++  --card: #FFFFFF;
++  --line: #E7E7EC;
++  --line-strong: #D4D4DC;
++  --text: #18181B;
++  --text-secondary: #52525B;
++  --muted: #71717A;
++  --accent: #6D28D9;
++  --accent-hover: #5B21B6;
++  --accent-active: #4C1D95;
++  --accent-soft: #F4F0FF;
++  --accent-border: #D9CDF7;
++  --focus-ring: #6D28D9;
++  --primary-bg: #6D28D9;
++  --primary-bg-hover: #5B21B6;
++  --primary-bg-active: #4C1D95;
++  --on-accent: #FFFFFF;
++  --shadow-card: 0 1px 2px rgb(24 24 27 / 4%), 0 8px 24px rgb(24 24 27 / 4%);
++  --shadow-float: 0 12px 32px rgb(24 24 27 / 10%);
++
++  /* Status tones are text + dot only; never filled pills. */
++  --status-wait-fg: #B45309;
++  --status-success-fg: #15803D;
++  --status-danger-fg: #B91C1C;
++  --status-info-fg: #4B5563;
++  --status-neutral-fg: #52525B;
++  --status-neutral-bg: transparent;
++  --status-info-bg: transparent;
++  --status-wait-bg: transparent;
++  --status-success-bg: transparent;
++  --status-danger-bg: transparent;
++  --status-neutral-dot: #A1A1AA;
++  --status-info-dot: #6B7280;
++  --status-wait-dot: #D97706;
++  --status-success-dot: #16A34A;
++  --status-danger-dot: #DC2626;
++
++  --user-bg: #1F2026;
++  --user-fg: #FFFFFF;
++  --code-bg: #F4F4F5;
++  --code-fg: #3F3F46;
++  --hover-bg: #F4F4F5;
++
++  /* Legacy semantic aliases kept so unchanged component CSS resolves to the new theme. */
++  --surface-base: var(--bg);
++  --surface-panel: var(--panel);
++  --surface-raised: var(--hover-bg);
++  --border-subtle: var(--line);
++  --border-strong: var(--line-strong);
++  --text-primary: var(--text);
++  --text-muted: var(--muted);
++  --purple: var(--accent);
+   --green: var(--status-success-fg);
+   --amber: var(--status-wait-fg);
+   --red: var(--status-danger-fg);
+-  font-family: "Segoe UI", system-ui, sans-serif;
++  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
++}
++
++:root[data-theme="dark"] {
++  color-scheme: dark;
++  --bg: #101114;
++  --side: #131418;
++  --panel: #181A1F;
++  --card: #181A1F;
++  --line: #2A2D35;
++  --line-strong: #3B3F4A;
++  --text: #F4F4F5;
++  --text-secondary: #C4C4CC;
++  --muted: #9A9AA6;
++  --accent: #9B7CFF;
++  --accent-hover: #AC93FF;
++  --accent-active: #8B6AF5;
++  --accent-soft: #211A38;
++  --accent-border: #44356E;
++  --focus-ring: #B9A3FF;
++  --primary-bg: #7C3AED;
++  --primary-bg-hover: #6D28D9;
++  --primary-bg-active: #5B21B6;
++  --on-accent: #FFFFFF;
++  --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 25%);
++  --shadow-float: 0 12px 32px rgb(0 0 0 / 45%);
++  --status-wait-fg: #F0C27A;
++  --status-success-fg: #7DD3A8;
++  --status-danger-fg: #FF9AA4;
++  --status-info-fg: #A1A1AA;
++  --status-neutral-fg: #C4C4CC;
++  --status-neutral-dot: #7A7A85;
++  --status-info-dot: #8B8B96;
++  --status-wait-dot: #F0C27A;
++  --status-success-dot: #7DD3A8;
++  --status-danger-dot: #FF9AA4;
++  --user-bg: #2A2D35;
++  --user-fg: #F4F4F5;
++  --code-bg: #1F2228;
++  --code-fg: #D4D4D8;
++  --hover-bg: #20232A;
+ }
+ 
+ * {
+@@ -195,13 +253,13 @@ nav {
+ }
+ 
+ .nav-item:hover {
+-  background: var(--surface-raised, #1f232d);
++  background: var(--surface-raised);
+   border-color: var(--border-subtle, var(--line));
+   color: var(--text);
+ }
+ 
+ .nav-item--active {
+-  background: var(--surface-raised, #1f232d);
++  background: var(--surface-raised);
+   border-left-color: var(--accent);
+   color: var(--text);
+   font-weight: 600;
+@@ -250,7 +308,7 @@ nav {
+ 
+ select,
+ input[type="search"] {
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -265,9 +323,9 @@ input[type="search"] {
+ 
+ .dev-badge {
+   padding: 2px 6px;
+-  border: 1px solid var(--amber);
++  border: 1px solid var(--status-wait-fg);
+   border-radius: 4px;
+-  color: var(--amber);
++  color: var(--status-wait-fg);
+   font-size: 10px;
+   letter-spacing: 0.6px;
+ }
+@@ -415,25 +473,25 @@ input[type="search"] {
+ .status-badge--info {
+   background: var(--status-info-bg);
+   color: var(--status-info-fg);
+-  border-color: rgb(155 196 255 / 40%);
++  border-color: var(--line);
+ }
+ 
+ .status-badge--wait {
+   background: var(--status-wait-bg);
+   color: var(--status-wait-fg);
+-  border-color: rgb(240 194 122 / 45%);
++  border-color: var(--line);
+ }
+ 
+ .status-badge--success {
+   background: var(--status-success-bg);
+   color: var(--status-success-fg);
+-  border-color: rgb(143 224 193 / 40%);
++  border-color: var(--line);
+ }
+ 
+ .status-badge--danger {
+   background: var(--status-danger-bg);
+   color: var(--status-danger-fg);
+-  border-color: rgb(255 154 164 / 45%);
++  border-color: var(--line);
+ }
+ 
+ .status-code {
+@@ -471,7 +529,7 @@ input[type="search"] {
+ .secondary-chip--info {
+   background: var(--status-info-bg);
+   color: var(--status-info-fg);
+-  border-color: rgb(155 196 255 / 35%);
++  border-color: var(--line);
+ }
+ 
+ .tool-verdict {
+@@ -603,7 +661,7 @@ input[type="search"] {
+ .pill--match {
+   background: var(--status-success-bg);
+   color: var(--status-success-fg);
+-  border-color: rgb(143 224 193 / 40%);
++  border-color: var(--line);
+ }
+ 
+ .pill--unknown {
+@@ -615,7 +673,7 @@ input[type="search"] {
+ .pill--no_match {
+   background: var(--status-danger-bg);
+   color: var(--status-danger-fg);
+-  border-color: rgb(255 154 164 / 45%);
++  border-color: var(--line);
+ }
+ 
+ .pill--not_applicable {
+@@ -632,7 +690,7 @@ input[type="search"] {
+ 
+ .needs-context summary {
+   cursor: pointer;
+-  color: var(--amber);
++  color: var(--status-wait-fg);
+   margin-bottom: 8px;
+ }
+ 
+@@ -647,13 +705,13 @@ input[type="search"] {
+   gap: 12px;
+   margin-bottom: 14px;
+   padding: 12px 14px;
+-  border: 1px solid var(--amber);
++  border: 1px solid var(--status-wait-fg);
+   border-radius: 10px;
+-  background: rgb(228 180 122 / 10%);
++  background: var(--panel);
+ }
+ 
+ .reassessment strong {
+-  color: var(--amber);
++  color: var(--status-wait-fg);
+ }
+ 
+ .reassessment p {
+@@ -766,7 +824,7 @@ input[type="search"] {
+   border-radius: 6px;
+   border: 1px solid var(--accent);
+   background: var(--accent);
+-  color: #fff;
++  color: var(--on-accent);
+   font-weight: 600;
+   transition: background-color 120ms ease, border-color 120ms ease;
+ }
+@@ -838,8 +896,8 @@ input[type="search"] {
+ 
+ .limitations li {
+   padding: 8px 10px;
+-  border-left: 2px solid var(--amber);
+-  background: #232128;
++  border-left: 2px solid var(--status-wait-fg);
++  background: var(--panel);
+ }
+ 
+ .state {
+@@ -905,9 +963,9 @@ a.state__action {
+ }
+ 
+ .state--error {
+-  border: 1px solid var(--red);
+-  color: var(--red);
+-  background: #2a1d20;
++  border: 1px solid var(--status-danger-fg);
++  color: var(--status-danger-fg);
++  background: var(--panel);
+ }
+ 
+ .card-grid {
+@@ -939,7 +997,7 @@ a.state__action {
+     inset: 0 0 0 auto;
+     width: min(560px, 100%);
+     z-index: 20;
+-    box-shadow: -20px 0 40px rgba(0, 0, 0, 0.45);
++    box-shadow: var(--shadow-float);
+   }
+ }
+ 
+@@ -967,7 +1025,7 @@ a.state__action {
+ 
+ .field textarea {
+   min-height: 64px;
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -991,7 +1049,7 @@ a.state__action {
+   flex-direction: column;
+   padding: 8px 10px;
+   border-left: 2px solid var(--accent);
+-  background: #232128;
++  background: var(--panel);
+ }
+ 
+ .history small {
+@@ -1158,14 +1216,14 @@ a.state__action {
+ }
+ 
+ .unknown-keys {
+-  border: 1px dashed var(--amber);
++  border: 1px dashed var(--status-wait-fg);
+   border-radius: 8px;
+   padding: 10px 12px;
+ }
+ 
+ .unknown-keys h3 {
+   margin: 0 0 6px;
+-  color: var(--amber);
++  color: var(--status-wait-fg);
+ }
+ 
+ .unknown-keys ul {
+@@ -1376,7 +1434,7 @@ a.state__action {
+ 
+ .hunt-quote {
+   padding: 10px 12px;
+-  border-left: 2px solid var(--green);
++  border-left: 2px solid var(--status-success-fg);
+   border-radius: 6px;
+   background: var(--card);
+ }
+@@ -1399,8 +1457,8 @@ a.state__action {
+   max-width: 100%;
+   border: 1px solid var(--line);
+   border-radius: 8px;
+-  background: #14151a;
+-  color: #d8d5ff;
++  background: var(--code-bg);
++  color: var(--code-fg);
+   font-family: Consolas, monospace;
+   font-size: 12px;
+   line-height: 1.5;
+@@ -1495,7 +1553,7 @@ a.state__action {
+ .field textarea {
+   width: 100%;
+   min-width: 0;
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -1512,9 +1570,9 @@ a.state__action {
+ .danger {
+   padding: 9px 14px;
+   border-radius: 6px;
+-  border: 1px solid var(--red);
++  border: 1px solid var(--status-danger-fg);
+   background: transparent;
+-  color: var(--red);
++  color: var(--status-danger-fg);
+   font-weight: 600;
+ }
+ 
+@@ -1545,7 +1603,7 @@ a.state__action {
+ .button-link.primary {
+   border-color: var(--accent);
+   background: var(--accent);
+-  color: #fff;
++  color: var(--on-accent);
+ }
+ 
+ .button-link.primary:hover {
+@@ -1556,9 +1614,9 @@ a.state__action {
+ .notice {
+   margin: 0;
+   padding: 10px 12px;
+-  border: 1px solid var(--green);
++  border: 1px solid var(--status-success-fg);
+   border-radius: 8px;
+-  background: rgb(119 203 176 / 10%);
++  background: var(--panel);
+   color: var(--text);
+ }
+ 
+@@ -1640,7 +1698,7 @@ a.state__action {
+ .import-field textarea {
+   width: 100%;
+   min-width: 0;
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -1782,7 +1840,7 @@ a.state__action {
+   width: 100%;
+   max-width: 100%;
+   min-width: 0;
+-  background: #16171c;
++  background: var(--panel);
+   border: 1px solid var(--line);
+   border-radius: 6px;
+   padding: 8px 10px;
+@@ -2014,3 +2072,1981 @@ summary:focus-visible {
+     scroll-behavior: auto !important;
+   }
+ }
++
++/* =====================================================================
++   UI-redesign: Monocode-inspired light system (cascade overrides)
++   ===================================================================== */
++
++.sr-only {
++  position: absolute !important;
++  width: 1px !important;
++  height: 1px !important;
++  padding: 0 !important;
++  margin: -1px !important;
++  overflow: hidden !important;
++  clip: rect(0 0 0 0) !important;
++  clip-path: inset(50%) !important;
++  white-space: nowrap !important;
++  border: 0 !important;
++}
++
++body {
++  font-size: 14px;
++  line-height: 1.55;
++  background: var(--bg);
++  color: var(--text);
++  -webkit-font-smoothing: antialiased;
++}
++
++h1 {
++  font-size: 31px;
++  font-weight: 600;
++  line-height: 1.2;
++  letter-spacing: -0.025em;
++  color: var(--text);
++}
++
++h2 {
++  font-size: 21px;
++  font-weight: 600;
++  line-height: 1.3;
++  letter-spacing: -0.02em;
++  color: var(--text);
++}
++
++h3 {
++  margin: 20px 0 8px;
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++  color: var(--text);
++}
++
++p {
++  margin: 6px 0;
++}
++
++.muted {
++  color: var(--muted);
++}
++
++/* ---------- Shell: sidebar, topbar ---------- */
++
++.shell {
++  grid-template-columns: 236px minmax(0, 1fr);
++  background: var(--bg);
++}
++
++.sidebar {
++  gap: 22px;
++  padding: 22px 14px 18px;
++  background: var(--side);
++  border-right: 1px solid var(--line);
++}
++
++.brand {
++  gap: 10px;
++  padding: 0 6px;
++}
++
++.brand-mark {
++  width: 34px;
++  height: 34px;
++  border-radius: 9px;
++  border: 0;
++  background: var(--accent);
++  color: var(--on-accent);
++  font-size: 16px;
++  line-height: 1;
++}
++
++.brand strong {
++  display: block;
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++  color: var(--text);
++}
++
++.brand small {
++  font-size: 11.5px;
++  font-weight: 400;
++  letter-spacing: normal;
++  text-transform: none;
++  color: var(--muted);
++}
++
++.nav-group {
++  gap: 2px;
++}
++
++.nav-group + .nav-group {
++  padding-top: 14px;
++  border-top: 0;
++}
++
++.nav-group__label {
++  margin: 0 0 4px;
++  padding: 0 10px;
++  color: var(--muted);
++  font-size: 11px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.nav-group__list {
++  gap: 2px;
++}
++
++.nav-item {
++  min-height: 36px;
++  padding: 8px 10px;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 8px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  font-weight: 500;
++  transition: background-color 120ms ease, color 120ms ease;
++}
++
++.nav-item:hover {
++  background: var(--hover-bg);
++  border-color: transparent;
++  color: var(--text);
++}
++
++.nav-item--active,
++.nav-item--active:hover {
++  background: var(--accent-soft);
++  border-left-color: var(--accent);
++  color: var(--accent);
++  font-weight: 600;
++}
++
++.sidebar-footer {
++  padding: 0 10px;
++  color: var(--muted);
++  font-size: 12px;
++  line-height: 1.5;
++}
++
++.main {
++  background: var(--bg);
++}
++
++.topbar {
++  min-height: 58px;
++  padding: 10px 24px;
++  gap: 12px;
++  background: var(--side);
++  border-bottom: 1px solid var(--line);
++}
++
++.topbar__actions {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-wrap: wrap;
++  min-width: 0;
++}
++
++.scope {
++  gap: 8px;
++  min-width: 0;
++}
++
++.scope label {
++  color: var(--muted);
++  font-size: 12px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++  white-space: nowrap;
++}
++
++select,
++input[type="search"],
++input[type="text"],
++textarea {
++  background: var(--panel);
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  padding: 8px 11px;
++  color: var(--text);
++  font-size: 13.5px;
++  min-width: 0;
++}
++
++select {
++  min-height: 36px;
++  padding: 6px 10px;
++}
++
++select:focus-visible,
++input:focus-visible,
++textarea:focus-visible {
++  border-color: var(--accent);
++}
++
++.identity-switcher {
++  gap: 4px;
++}
++
++.dev-badge {
++  padding: 2px 6px;
++  border: 1px solid var(--accent-border);
++  border-radius: 6px;
++  background: var(--accent-soft);
++  color: var(--accent);
++  font-size: 10px;
++  font-weight: 600;
++  letter-spacing: 0.4px;
++}
++
++.chip {
++  padding: 5px 9px;
++  border-radius: 8px;
++  border: 1px solid transparent;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12px;
++  font-weight: 500;
++  transition: background-color 120ms ease, color 120ms ease;
++}
++
++.chip:hover:not(:disabled) {
++  border-color: transparent;
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.chip--active,
++.chip--active:hover:not(:disabled) {
++  border-color: transparent;
++  background: var(--accent-soft);
++  color: var(--accent);
++  font-weight: 600;
++}
++
++.chip:disabled {
++  opacity: 0.55;
++}
++
++.theme-toggle {
++  display: inline-grid;
++  place-items: center;
++  width: 34px;
++  height: 34px;
++  padding: 0;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
++}
++
++.theme-toggle:hover {
++  color: var(--text);
++  border-color: var(--line-strong);
++  background: var(--hover-bg);
++}
++
++/* ---------- Page rhythm ---------- */
++
++.page {
++  display: flex;
++  flex-direction: column;
++  gap: 18px;
++  padding: 30px 34px 46px;
++  overflow: auto;
++  background: transparent;
++}
++
++.page-head {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  margin-bottom: 0;
++}
++
++.page-head h1 {
++  margin: 0;
++}
++
++.page-head p {
++  margin: 0;
++  max-width: 70ch;
++  color: var(--muted);
++  font-size: 14px;
++}
++
++.eyebrow {
++  margin: 0 0 4px;
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.workspace {
++  flex: 1;
++  background: transparent;
++}
++
++.workspace--with-drawer {
++  grid-template-columns: minmax(0, 1fr) minmax(380px, 46%);
++}
++
++.library {
++  padding: 30px 34px 46px;
++}
++
++.library__toolbar {
++  margin-bottom: 16px;
++}
++
++.library__toolbar input {
++  width: 100%;
++  min-height: 40px;
++  padding: 9px 13px;
++}
++
++/* ---------- Buttons ---------- */
++
++button {
++  min-height: 32px;
++  padding: 0 12px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++  color: var(--text);
++  font: inherit;
++  font-size: 13px;
++  font-weight: 500;
++  cursor: pointer;
++  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
++}
++
++button:hover:not(:disabled):not([class]) {
++  background: var(--hover-bg);
++}
++
++button:disabled {
++  opacity: 0.55;
++  cursor: not-allowed;
++}
++
++.primary,
++.button-link.primary {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  height: 36px;
++  padding: 0 14px;
++  border: 1px solid var(--primary-bg);
++  border-radius: 9px;
++  background: var(--primary-bg);
++  color: var(--on-accent);
++  font-size: 13.5px;
++  font-weight: 500;
++  line-height: 1;
++  white-space: nowrap;
++  text-decoration: none;
++  cursor: pointer;
++  transition: background-color 120ms ease, border-color 120ms ease;
++}
++
++.primary:hover:not(:disabled),
++.button-link.primary:hover {
++  background: var(--primary-bg-hover);
++  border-color: var(--primary-bg-hover);
++}
++
++.primary:active:not(:disabled) {
++  background: var(--primary-bg-active);
++  border-color: var(--primary-bg-active);
++}
++
++.primary:disabled,
++button:disabled.primary {
++  background: var(--hover-bg);
++  border-color: var(--line);
++  color: var(--muted);
++  opacity: 0.75;
++  cursor: not-allowed;
++}
++
++.secondary,
++.button-link {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  height: 36px;
++  padding: 0 14px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++  color: var(--text);
++  font-size: 13.5px;
++  font-weight: 500;
++  line-height: 1;
++  white-space: nowrap;
++  text-decoration: none;
++  cursor: pointer;
++  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
++}
++
++.secondary:hover:not(:disabled),
++.button-link:hover {
++  background: var(--hover-bg);
++  border-color: var(--line-strong);
++}
++
++.secondary:active:not(:disabled) {
++  background: var(--hover-bg);
++}
++
++.secondary:disabled {
++  opacity: 0.55;
++  cursor: not-allowed;
++}
++
++.ghost,
++button.ghost,
++button.danger {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  height: 36px;
++  padding: 0 12px;
++  border: 1px solid transparent;
++  border-radius: 9px;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  font-weight: 500;
++  line-height: 1;
++  white-space: nowrap;
++  cursor: pointer;
++  transition: background-color 120ms ease, color 120ms ease;
++}
++
++.ghost:hover:not(:disabled),
++button.ghost:hover:not(:disabled) {
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++button.danger:hover:not(:disabled),
++.ghost--danger:hover:not(:disabled) {
++  background: var(--hover-bg);
++  color: var(--status-danger-fg);
++}
++
++button.danger:disabled,
++.ghost:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.button-link.primary:hover {
++  background: var(--primary-bg-hover);
++  border-color: var(--primary-bg-hover);
++}
++
++/* ---------- Cards & panels ---------- */
++
++.card,
++.harness-panel,
++.harness-run-summary,
++.harness-outcome-result,
++.hunt-queue-panel,
++.hunt-sheet,
++.org-detail,
++.override {
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  background: var(--card);
++  box-shadow: var(--shadow-card);
++}
++
++.card {
++  padding: 20px;
++}
++
++.hunt-queue-panel,
++.hunt-sheet,
++.org-detail {
++  padding: 20px 22px;
++}
++
++.org-detail__head {
++  margin-bottom: 12px;
++}
++
++.org-detail small.muted,
++.drawer__head small {
++  color: var(--muted);
++  font-size: 12.5px;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.org-layout {
++  gap: 20px;
++  margin-top: 0;
++}
++
++.org-list {
++  gap: 2px;
++}
++
++.org-list__item {
++  gap: 2px;
++  padding: 10px 12px;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 8px;
++  background: transparent;
++  text-align: left;
++}
++
++.org-list__item:hover {
++  background: var(--hover-bg);
++}
++
++.org-list__item--active {
++  border-color: transparent;
++  border-left-color: var(--accent);
++  border-radius: 0 8px 8px 0;
++  background: var(--accent-soft);
++}
++
++.org-list__item strong {
++  font-size: 13.5px;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.org-list__item small {
++  font-size: 12px;
++  color: var(--muted);
++}
++
++/* ---------- Forms ---------- */
++
++.field {
++  gap: 6px;
++  margin-top: 0;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.field input,
++.field select,
++.field textarea,
++.import-field input,
++.import-field textarea,
++.export-panel select,
++.delivery-history select,
++.delivery-history textarea {
++  width: 100%;
++  min-width: 0;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  padding: 8px 11px;
++  background: var(--panel);
++  color: var(--text);
++  font: inherit;
++  font-size: 13.5px;
++  font-weight: 400;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.field textarea,
++.import-field textarea,
++.delivery-history textarea {
++  min-height: 76px;
++  resize: vertical;
++}
++
++.override__outcomes legend,
++.profile-field dt,
++.hunt-meta__cell dt,
++.harness-meta dt,
++.harness-review-meta dt,
++.pir-table th,
++.hunt-table th,
++.hunt-meta dt,
++.hunt-review-meta dt,
++.hunt-log-structure h4,
++.hunt-log-preview h4 {
++  color: var(--muted);
++  font-size: 11.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.override__outcomes label {
++  font-size: 13.5px;
++}
++
++.row {
++  margin-top: 0;
++}
++
++/* ---------- Status: dot + text, never filled pills ---------- */
++
++.status {
++  display: inline-flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 6px;
++  max-width: 100%;
++  min-width: 0;
++  font-size: 12px;
++  line-height: 1.4;
++}
++
++.status-dot {
++  display: inline-block;
++  flex: 0 0 auto;
++  width: 6px;
++  height: 6px;
++  border-radius: 50%;
++  background: var(--status-info-dot);
++}
++
++.status-dot--neutral {
++  background: var(--status-neutral-dot);
++}
++
++.status-dot--info {
++  background: var(--status-info-dot);
++}
++
++.status-dot--wait {
++  background: var(--status-wait-dot);
++}
++
++.status-dot--success {
++  background: var(--status-success-dot);
++}
++
++.status-dot--danger {
++  background: var(--status-danger-dot);
++}
++
++.status-badge {
++  display: inline;
++  max-width: 100%;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  font-size: 12px;
++  font-weight: 500;
++  line-height: 1.4;
++  overflow-wrap: anywhere;
++  white-space: normal;
++}
++
++.status-badge--neutral {
++  color: var(--status-neutral-fg);
++}
++
++.status-badge--info {
++  color: var(--status-info-fg);
++}
++
++.status-badge--wait {
++  color: var(--status-wait-fg);
++}
++
++.status-badge--success {
++  color: var(--status-success-fg);
++}
++
++.status-badge--danger {
++  color: var(--status-danger-fg);
++}
++
++/* Machine codes stay in the DOM for tests/semantics but do not clutter the calm surface. */
++.status-code {
++  position: absolute !important;
++  width: 1px !important;
++  height: 1px !important;
++  padding: 0 !important;
++  margin: -1px !important;
++  overflow: hidden !important;
++  clip: rect(0 0 0 0) !important;
++  clip-path: inset(50%) !important;
++  white-space: nowrap !important;
++  border: 0 !important;
++  font-family: inherit;
++}
++
++.pill,
++.badge {
++  display: inline-flex;
++  align-items: center;
++  align-self: auto;
++  gap: 6px;
++  max-width: 100%;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++  overflow-wrap: anywhere;
++}
++
++.pill::before,
++.badge::before {
++  content: "";
++  flex: 0 0 auto;
++  width: 6px;
++  height: 6px;
++  border-radius: 50%;
++  background: var(--status-neutral-dot);
++}
++
++.pill--match {
++  background: transparent;
++  color: var(--status-success-fg);
++}
++
++.pill--match::before {
++  background: var(--status-success-dot);
++}
++
++.pill--no_match {
++  background: transparent;
++  color: var(--status-danger-fg);
++}
++
++.pill--no_match::before {
++  background: var(--status-danger-dot);
++}
++
++.pill--unknown {
++  background: transparent;
++  color: var(--status-neutral-fg);
++}
++
++.pill--not_applicable {
++  background: transparent;
++  border: 0;
++  color: var(--muted);
++}
++
++.deliverable-badge {
++  display: inline-flex;
++  align-items: center;
++  align-self: auto;
++  max-width: 100%;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--muted);
++  font-size: 12px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++  overflow-wrap: anywhere;
++}
++
++.secondary-chip {
++  display: inline;
++  max-width: 100%;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  line-height: 1.5;
++  overflow-wrap: anywhere;
++}
++
++.secondary-chip--info {
++  background: transparent;
++  color: var(--text-secondary);
++  border: 0;
++}
++
++.tool-verdict {
++  font-family: inherit;
++  font-size: 11.5px;
++  font-weight: 600;
++  color: var(--text-secondary);
++}
++
++.tool-verdict--allow {
++  color: var(--status-success-fg);
++}
++
++.tool-verdict--deny {
++  color: var(--status-danger-fg);
++}
++
++/* ---------- Disclosures ---------- */
++
++.tech-details {
++  margin-top: 10px;
++}
++
++.tech-details > summary::before,
++.harness-details > summary::before,
++.copilot-tool-calls > summary::before,
++.needs-context > summary::before {
++  content: "Γû╕";
++  flex: 0 0 auto;
++  color: var(--muted);
++  font-size: 9px;
++  line-height: 1;
++  transition: transform 120ms ease;
++}
++
++.tech-details[open] > summary::before,
++.harness-details[open] > summary::before,
++.copilot-tool-calls[open] > summary::before,
++.needs-context[open] > summary::before {
++  transform: rotate(90deg);
++}
++
++.tech-details > summary::-webkit-details-marker,
++.harness-details > summary::-webkit-details-marker,
++.copilot-tool-calls > summary::-webkit-details-marker,
++.needs-context > summary::-webkit-details-marker {
++  display: none;
++}
++
++.tech-details > summary {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  min-height: 28px;
++  padding: 3px 0;
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++  line-height: 1.45;
++  cursor: pointer;
++  overflow-wrap: anywhere;
++  list-style: none;
++}
++
++.tech-details > summary:hover {
++  color: var(--text);
++}
++
++.tech-details[open] > summary {
++  margin-bottom: 8px;
++  color: var(--text-secondary);
++}
++
++.tech-details__body {
++  gap: 8px;
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  overflow-wrap: anywhere;
++}
++
++.copy-value__text {
++  font-size: 12px;
++  color: var(--text-secondary);
++}
++
++.copy-value__button {
++  min-height: 26px;
++  border: 1px solid var(--line);
++  border-radius: 7px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 11.5px;
++}
++
++/* ---------- Tabs ---------- */
++
++.tabs {
++  gap: 4px 18px;
++  padding: 0;
++  border-bottom: 1px solid var(--line);
++}
++
++.tab {
++  padding: 9px 2px;
++  margin-bottom: -1px;
++  border: 0;
++  border-bottom: 2px solid transparent;
++  background: transparent;
++  color: var(--muted);
++  font-size: 13.5px;
++  font-weight: 500;
++  transition: color 120ms ease, border-color 120ms ease;
++}
++
++.tab:hover {
++  color: var(--text);
++}
++
++.tab--active {
++  color: var(--text);
++  border-bottom-color: var(--accent);
++  font-weight: 600;
++}
++
++.org-detail .tabs {
++  padding: 0;
++}
++
++/* ---------- Drawer ---------- */
++
++.drawer {
++  border-left: 1px solid var(--line);
++  background: var(--panel);
++}
++
++.drawer__head {
++  padding: 22px 24px 12px;
++  gap: 12px;
++  align-items: flex-start;
++}
++
++.drawer__head > div:first-child {
++  flex: 1 1 auto;
++  min-width: 0;
++}
++
++.drawer__head-actions {
++  flex-wrap: nowrap;
++  align-items: center;
++  gap: 6px;
++}
++
++.drawer .drawer__head .drawer__head-actions {
++  flex: 0 0 auto;
++  flex-wrap: nowrap;
++}
++
++.drawer__head .copilot-entry-wrap {
++  flex-wrap: nowrap;
++}
++
++.drawer__head-actions > .ghost {
++  flex: 0 0 auto;
++  width: 34px;
++  height: 34px;
++  padding: 0;
++  font-size: 15px;
++  color: var(--muted);
++}
++
++.drawer__head .copilot-entry.ghost {
++  height: 34px;
++  padding: 0 11px;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 12.5px;
++  line-height: 1;
++  white-space: nowrap;
++}
++
++.drawer__head .copilot-entry.ghost:hover:not(:disabled) {
++  border-color: var(--line-strong);
++  background: var(--hover-bg);
++  color: var(--text);
++}
++
++.drawer__head h2 {
++  margin-top: 4px;
++  font-size: 21px;
++  overflow-wrap: anywhere;
++}
++
++.drawer .tabs {
++  padding: 0 24px;
++  gap: 0 18px;
++}
++
++.drawer__body {
++  padding: 18px 24px 30px;
++}
++
++.drawer__body h3:first-child {
++  margin-top: 0;
++}
++
++.drawer__body p {
++  color: var(--text-secondary);
++  font-size: 13.5px;
++  line-height: 1.6;
++  overflow-wrap: anywhere;
++}
++
++.drawer__foot {
++  padding: 14px 24px;
++  gap: 14px;
++  border-top: 1px solid var(--line);
++  background: var(--panel);
++}
++
++.drawer__foot .muted {
++  font-size: 12.5px;
++}
++
++/* One accent primary per drawer view: footer CTA keeps the fill, body CTAs read as secondary. */
++.drawer__body .primary {
++  border-color: var(--line);
++  background: var(--panel);
++  color: var(--text);
++}
++
++.drawer__body .primary:hover:not(:disabled) {
++  background: var(--hover-bg);
++  border-color: var(--line-strong);
++}
++
++.drawer__body .primary:disabled {
++  background: var(--hover-bg);
++  border-color: var(--line);
++  color: var(--muted);
++}
++
++.drawer__body .row {
++  flex-wrap: wrap;
++  gap: 8px 10px;
++}
++
++/* ---------- States ---------- */
++
++.state {
++  gap: 6px;
++  padding: 16px 18px;
++  border: 1px solid var(--line);
++  border-radius: 12px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.state--empty {
++  max-width: 560px;
++  padding: 18px 20px;
++  border-style: solid;
++  border-color: var(--line);
++  background: var(--panel);
++  color: var(--text-secondary);
++}
++
++.state__title {
++  color: var(--text);
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.state__hint {
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.state__chips {
++  gap: 6px;
++  margin: 6px 0 0;
++}
++
++.state__chips li {
++  padding: 2px 9px;
++  border: 1px solid var(--line);
++  border-radius: 999px;
++  background: var(--bg);
++  color: var(--muted);
++  font-size: 11.5px;
++  line-height: 1.5;
++}
++
++.state__action {
++  margin-top: 6px;
++}
++
++a.state__action {
++  color: var(--accent);
++}
++
++.state--error {
++  border: 1px solid var(--line);
++  border-left: 3px solid var(--status-danger-fg);
++  background: var(--panel);
++  color: var(--text);
++}
++
++.state--error strong {
++  font-weight: 500;
++  font-size: 13px;
++}
++
++.state--error small {
++  color: var(--muted);
++}
++
++.notice {
++  margin: 0;
++  padding: 10px 13px;
++  border: 1px solid var(--line);
++  border-left: 3px solid var(--status-success-fg);
++  border-radius: 10px;
++  background: var(--panel);
++  color: var(--text-secondary);
++  font-size: 13px;
++  overflow-wrap: anywhere;
++}
++
++code {
++  font-family: Consolas, ui-monospace, "SFMono-Regular", monospace;
++  font-size: 0.92em;
++  color: var(--text-secondary);
++}
++
++pre.code-block,
++.code-block {
++  margin: 8px 0;
++  padding: 11px 13px;
++  max-width: 100%;
++  border: 1px solid var(--line);
++  border-radius: 9px;
++  background: var(--code-bg);
++  color: var(--code-fg);
++  font-family: Consolas, ui-monospace, "SFMono-Regular", monospace;
++  font-size: 12px;
++  line-height: 1.55;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++}
++
++/* ---------- Tables ---------- */
++
++.pir-table,
++.hunt-table {
++  font-size: 12.5px;
++}
++
++.pir-table th,
++.pir-table td,
++.hunt-table th,
++.hunt-table td {
++  padding: 8px 10px;
++  border-bottom: 1px solid var(--line);
++  vertical-align: top;
++}
++
++.pir-table th,
++.hunt-table th {
++  color: var(--muted);
++  font-size: 11.5px;
++  font-weight: 500;
++  letter-spacing: normal;
++  text-transform: none;
++}
++
++.table-scroll {
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.table-scroll .hunt-table {
++  margin-top: 0;
++}
++
++.profile-fields,
++.profile-field,
++.pir-editor__row,
++.hunt-log-structure,
++.hunt-log-suggestion__card,
++.delivery-list li,
++.harness-meta__cell,
++.harness-review-meta > div,
++.harness-meta-grid > div {
++  border-color: var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.profile-field {
++  padding: 11px 13px;
++}
++
++.hunt-meta__cell,
++.harness-meta__cell,
++.harness-review-meta > div,
++.harness-meta-grid > div {
++  border: 0;
++  background: transparent;
++  padding: 0;
++}
++
++.hunt-meta {
++  gap: 10px 18px;
++}
++
++.hunt-code {
++  font-size: 12px;
++}
++
++/* ---------- Intelligence library & drawer content ---------- */
++
++.search-panel {
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  margin-bottom: 16px;
++}
++
++.search-panel__form {
++  display: flex;
++  flex-wrap: nowrap;
++  gap: 8px;
++  margin-top: 0;
++}
++
++.search-panel__form input {
++  flex: 1 1 auto;
++  min-height: 40px;
++  padding: 9px 13px;
++}
++
++.search-panel__form .primary {
++  height: 40px;
++  padding: 0 18px;
++}
++
++.search-panel__results {
++  list-style: none;
++  margin: 4px 0 0;
++  padding: 0;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++}
++
++.search-panel__results li {
++  display: flex;
++  flex-direction: column;
++  gap: 3px;
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-radius: 12px;
++  background: var(--panel);
++  overflow-wrap: anywhere;
++}
++
++.search-panel__results li strong {
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.search-panel__results li p {
++  margin: 0;
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.search-panel__results li small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.intel-list {
++  gap: 10px;
++}
++
++.intel-card {
++  gap: 5px;
++  padding: 16px 18px;
++  border: 1px solid var(--line);
++  border-radius: 14px;
++  background: var(--card);
++  color: var(--text);
++  text-align: left;
++  box-shadow: var(--shadow-card);
++  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
++}
++
++.intel-card:hover {
++  border-color: var(--line-strong);
++  box-shadow: var(--shadow-card);
++}
++
++.intel-card strong {
++  font-size: 16.5px;
++  font-weight: 600;
++  line-height: 1.35;
++  letter-spacing: -0.012em;
++  color: var(--text);
++  overflow-wrap: anywhere;
++}
++
++.intel-card__meta {
++  display: inline-flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 4px 6px;
++  color: var(--muted);
++  font-size: 12.5px;
++  line-height: 1.45;
++}
++
++.intel-card__summary {
++  display: -webkit-box;
++  -webkit-line-clamp: 1;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++  color: var(--muted);
++  font-size: 12.5px;
++  overflow-wrap: anywhere;
++}
++
++.intel-card--selected,
++.intel-card--selected:hover {
++  border-color: var(--accent-border);
++  box-shadow: inset 3px 0 0 var(--accent), var(--shadow-card);
++  background: var(--accent-soft);
++}
++
++.needs-context {
++  margin-top: 22px;
++  padding-top: 14px;
++  border-top: 1px solid var(--line);
++}
++
++.needs-context > summary {
++  margin-bottom: 10px;
++  color: var(--muted);
++  font-size: 12.5px;
++  font-weight: 500;
++  cursor: pointer;
++}
++
++.needs-context .intel-card {
++  margin-bottom: 8px;
++}
++
++.reassessment {
++  align-items: flex-start;
++  margin-bottom: 14px;
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-left: 3px solid var(--status-wait-fg);
++  border-radius: 10px;
++  background: var(--panel);
++}
++
++.reassessment strong {
++  color: var(--text);
++  font-weight: 600;
++}
++
++.reassessment p {
++  margin: 4px 0 0;
++  max-width: 52ch;
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.factors,
++.limitations {
++  gap: 6px;
++}
++
++.factor {
++  gap: 10px;
++  padding: 11px 13px;
++  border: 1px solid var(--line);
++  border-radius: 10px;
++  background: var(--panel);
++  align-items: flex-start;
++}
++
++.factor > .pill {
++  flex: 0 0 auto;
++  margin-top: 1px;
++  white-space: nowrap;
++}
++
++.factor strong {
++  font-size: 13px;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.factor p {
++  margin: 2px 0;
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.factor small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.limitations li {
++  padding: 7px 12px;
++  border-left: 2px solid var(--line-strong);
++  border-radius: 0 8px 8px 0;
++  background: transparent;
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++.history {
++  gap: 6px;
++}
++
++.history li {
++  gap: 2px;
++  padding: 9px 12px;
++  border-left: 2px solid var(--accent-border);
++  border-radius: 0 10px 10px 0;
++  background: var(--panel);
++}
++
++.history small {
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.intel-notification-entry,
++.intel-notification {
++  gap: 8px;
++  margin-top: 14px;
++}
++
++.intel-notification {
++  padding: 14px;
++  border: 1px solid var(--line);
++  border-radius: 12px;
++  background: var(--panel);
++}
++
++.intel-notification-entry .muted {
++  font-size: 12.5px;
++}
++
++.intel-notification__result {
++  padding: 10px 12px;
++  border-radius: 10px;
++}
++
++/* ---------- Review queues: flat rows + sheet ---------- */
++
++.harness-layout {
++  gap: 20px;
++}
++
++.hunt-queue-panel {
++  padding: 18px 12px 12px 16px;
++}
++
++.hunt-queue-panel__head {
++  padding: 0 6px;
++  margin-bottom: 8px;
++}
++
++.hunt-queue-panel__head h2 {
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.hunt-queue-panel__head small {
++  font-size: 12px;
++  color: var(--muted);
++}
++
++.hunt-queue-list {
++  gap: 0;
++}
++
++.hunt-queue-list > li + li {
++  border-top: 1px solid var(--line);
++}
++
++.hunt-list-item {
++  gap: 4px;
++  padding: 12px 12px 12px 14px;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 0;
++  background: transparent;
++  color: var(--text);
++  text-align: left;
++  transition: background-color 120ms ease;
++}
++
++.hunt-list-item:hover {
++  border-color: transparent;
++  background: var(--hover-bg);
++}
++
++.hunt-list-item--active,
++.hunt-list-item--active:hover {
++  border-color: transparent;
++  border-left-color: var(--accent);
++  border-radius: 0 10px 10px 0;
++  background: var(--accent-soft);
++}
++
++.hunt-list-item strong,
++.hunt-list-item__title {
++  display: -webkit-box;
++  -webkit-line-clamp: 3;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++  font-size: 14px;
++  font-weight: 600;
++  line-height: 1.4;
++  letter-spacing: -0.005em;
++  overflow-wrap: anywhere;
++}
++
++.hunt-list-item small,
++.hunt-list-item__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 2px 6px;
++  color: var(--muted);
++  font-size: 12px;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++.hunt-meta__cell dd,
++.hunt-review-meta dd {
++  margin-top: 2px;
++  font-size: 13px;
++}
++
++.hunt-review {
++  gap: 14px;
++}
++
++.hunt-review__head {
++  align-items: flex-start;
++  gap: 12px;
++}
++
++.hunt-review__head h2 {
++  margin: 0;
++  font-size: 21px;
++  line-height: 1.32;
++  letter-spacing: -0.02em;
++  overflow-wrap: anywhere;
++}
++
++.hunt-review__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  margin: 0;
++  color: var(--muted);
++  font-size: 12.5px;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++.hunt-review__actions {
++  gap: 8px;
++  flex-wrap: wrap;
++  margin-top: 2px;
++}
++
++.hunt-review__actions .danger {
++  /* Destructive action reads as quiet ghost text; red only on hover. */
++  border-color: transparent;
++  background: transparent;
++  color: var(--text-secondary);
++}
++
++.hunt-review__actions .danger:hover:not(:disabled) {
++  background: var(--hover-bg);
++  color: var(--status-danger-fg);
++}
++
++.hunt-review__actions .ghost {
++  padding: 0 12px;
++}
++
++.hunt-review__editor {
++  margin-top: 4px;
++}
++
++.hunt-review__form {
++  gap: 12px;
++}
++
++.hunt-review__grid {
++  gap: 10px 12px;
++}
++
++.hunt-review__hint {
++  font-size: 12.5px;
++}
++
++.hunt-card {
++  gap: 14px;
++}
++
++.hunt-card__head h2,
++.hunt-review__head h2 {
++  font-size: 21px;
++}
++
++.hunt-section {
++  border-top-color: var(--line);
++}
++
++.hunt-quote {
++  border-left: 2px solid var(--accent-border);
++  border-radius: 0 10px 10px 0;
++  background: var(--panel);
++}
++
++/* Reviews (/reviews) reuses the flat queue + sheet pattern */
++.workspace--with-drawer .library .intel-card {
++  background: transparent;
++  border: 0;
++  border-left: 3px solid transparent;
++  border-radius: 0;
++  box-shadow: none;
++  padding: 12px 14px;
++}
++
++.workspace--with-drawer .library .intel-card:hover {
++  background: var(--hover-bg);
++}
++
++.workspace--with-drawer .library .intel-card--selected,
++.workspace--with-drawer .library .intel-card--selected:hover {
++  border-left-color: var(--accent);
++  border-radius: 0 10px 10px 0;
++  background: var(--accent-soft);
++  box-shadow: none;
++}
++
++.workspace--with-drawer .library .intel-card + .intel-card {
++  border-top: 1px solid var(--line);
++  border-radius: 0;
++}
++
++.workspace--with-drawer .library .intel-card--selected + .intel-card,
++.workspace--with-drawer .library .intel-card + .intel-card--selected {
++  border-top-color: transparent;
++}
++
++.workspace--with-drawer .library .intel-list {
++  gap: 0;
++}
++
++.review-card__meta {
++  gap: 4px 8px;
++  font-size: 12px;
++}
++
++.review-queue-title {
++  font-size: 14px;
++  font-weight: 600;
++  line-height: 1.4;
++  color: var(--text);
++}
++
++.review-sheet__head {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  padding: 22px 24px 6px;
++}
++
++.review-sheet__head h2 {
++  font-size: 21px;
++  letter-spacing: -0.02em;
++}
++
++.review-sheet__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  color: var(--muted);
++  font-size: 12.5px;
++}
++
++.review-sheet__section {
++  margin-top: 10px;
++  padding-top: 12px;
++  border-top: 1px solid var(--line);
++}
++
++.review-sheet__section h3 {
++  margin: 0 0 6px;
++  font-size: 13.5px;
++}
++
++.review-sheet__actions {
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.review__danger {
++  border-color: transparent;
++  background: transparent;
++  color: var(--text-secondary);
++}
++
++.review__danger:hover:not(:disabled) {
++  background: var(--hover-bg);
++  color: var(--status-danger-fg);
++}
++
++.hunt-sheet__top {
++  margin-top: 0;
++}
++
++.hunt-sheet__top .ghost {
++  height: 30px;
++  padding: 0 8px;
++  margin-right: -8px;
++  color: var(--accent);
++  font-size: 12.5px;
++  text-decoration: none;
++}
++
++.hunt-sheet__top .ghost:hover {
++  color: var(--accent-hover);
++  text-decoration: underline;
++  text-underline-offset: 2px;
++}
++
++.copilot-tool-calls > summary,
++.needs-context > summary {
++  list-style: none;
++}
++
++.copilot-tool-calls > summary {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.needs-context > summary {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.harness-origin-note > .tech-details {
++  margin-top: 0;
++}
++
++@media (max-width: 1000px) {
++  .workspace--with-drawer {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .library {
++    padding: 22px 20px 32px;
++  }
++}
++
++@media (max-width: 720px) {
++  .shell {
++    grid-template-columns: minmax(0, 1fr);
++    height: auto;
++    min-height: 100vh;
++    overflow: visible;
++  }
++
++  .sidebar {
++    flex-direction: row;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 8px 12px;
++    padding: 12px;
++    border-right: 0;
++    border-bottom: 1px solid var(--line);
++  }
++
++  .sidebar nav {
++    flex-direction: row;
++    flex-wrap: wrap;
++    gap: 8px 12px;
++    width: 100%;
++  }
++
++  .nav-group {
++    flex: 1 1 auto;
++    max-width: 100%;
++  }
++
++  .nav-group + .nav-group {
++    padding-top: 0;
++    border-top: 0;
++  }
++
++  .nav-group__label {
++    padding: 0 2px;
++  }
++
++  .nav-group__list {
++    flex-direction: row;
++    flex-wrap: wrap;
++    gap: 4px;
++  }
++
++  .nav-item {
++    min-height: 44px;
++    padding: 8px 10px;
++    border-left-width: 1px;
++    border-left-color: transparent;
++  }
++
++  .nav-item--active,
++  .nav-item--active:hover {
++    border-left-color: var(--accent);
++  }
++
++  .sidebar-footer {
++    display: none;
++  }
++
++  .main {
++    overflow: visible;
++  }
++
++  .topbar {
++    flex-wrap: wrap;
++    padding: 10px 12px;
++    gap: 8px 10px;
++  }
++
++  .topbar__actions {
++    margin-left: auto;
++    flex-wrap: nowrap;
++  }
++
++  .scope,
++  .identity-switcher {
++    flex-wrap: wrap;
++  }
++
++  .scope select {
++    max-width: 100%;
++  }
++
++  .page,
++  .library {
++    padding: 18px 14px 32px;
++  }
++
++  .page {
++    gap: 14px;
++  }
++
++  h1 {
++    font-size: 26px;
++  }
++
++  .workspace--with-drawer .library {
++    padding: 0;
++  }
++
++  .drawer {
++    width: 100%;
++    background: var(--panel);
++  }
++
++  .drawer__head,
++  .drawer__body,
++  .drawer__foot,
++  .review-sheet__head {
++    padding-left: 16px;
++    padding-right: 16px;
++  }
++
++  .drawer .tabs {
++    padding: 0 16px;
++  }
++
++  .hunt-queue-panel,
++  .hunt-sheet,
++  .org-detail {
++    padding: 14px;
++  }
++
++  .search-panel__form {
++    flex-wrap: wrap;
++  }
++
++  .search-panel__form input {
++    flex: 1 1 180px;
++  }
++
++  button,
++  .button-link,
++  .nav-item,
++  .tab,
++  .chip,
++  select,
++  summary {
++    min-height: 44px;
++  }
++
++  .theme-toggle {
++    min-height: 36px;
++    width: 36px;
++    height: 36px;
++  }
++
++  .primary,
++  .secondary,
++  .ghost,
++  button.danger {
++    min-height: 44px;
++  }
++
++  .tabs {
++    gap: 0 14px;
++  }
++
++  .tab,
++  .chip {
++    padding: 9px 10px;
++  }
++}
+diff --git a/apps/analyst-web/src/theme.test.ts b/apps/analyst-web/src/theme.test.ts
+new file mode 100644
+index 0000000..94c483b
+--- /dev/null
++++ b/apps/analyst-web/src/theme.test.ts
+@@ -0,0 +1,81 @@
++import { describe, expect, it } from "vitest";
++
++import {
++  applyTheme,
++  parseTheme,
++  readStoredTheme,
++  storeTheme,
++  THEME_STORAGE_KEY,
++} from "./theme";
++
++function memoryStorage(initial: Record<string, string> = {}) {
++  const values = new Map(Object.entries(initial));
++  return {
++    values,
++    getItem: (key: string) => values.get(key) ?? null,
++    setItem: (key: string, value: string) => {
++      values.set(key, value);
++    },
++  };
++}
++
++function memoryRoot() {
++  const attributes = new Map<string, string>();
++  return {
++    attributes,
++    setAttribute: (name: string, value: string) => {
++      attributes.set(name, value);
++    },
++    removeAttribute: (name: string) => {
++      attributes.delete(name);
++    },
++  };
++}
++
++describe("theme state", () => {
++  it("defaults to light for missing or unknown values", () => {
++    expect(parseTheme(null)).toBe("light");
++    expect(parseTheme(undefined)).toBe("light");
++    expect(parseTheme("")).toBe("light");
++    expect(parseTheme("light")).toBe("light");
++    expect(parseTheme("dark")).toBe("dark");
++    expect(readStoredTheme(memoryStorage())).toBe("light");
++  });
++
++  it("reads the stored dark preference and persists the toggle", () => {
++    const storage = memoryStorage();
++    expect(readStoredTheme(storage)).toBe("light");
++    storeTheme("dark", storage);
++    expect(storage.values.get(THEME_STORAGE_KEY)).toBe("dark");
++    expect(readStoredTheme(storage)).toBe("dark");
++    storeTheme("light", storage);
++    expect(storage.values.get(THEME_STORAGE_KEY)).toBe("light");
++  });
++
++  it("falls back to light when storage throws", () => {
++    const broken = {
++      getItem: () => {
++        throw new Error("denied");
++      },
++      setItem: () => {
++        throw new Error("denied");
++      },
++    };
++    expect(readStoredTheme(broken)).toBe("light");
++    expect(() => storeTheme("dark", broken)).not.toThrow();
++  });
++
++  it("sets data-theme=dark on the root only for dark and removes it for light", () => {
++    const root = memoryRoot();
++    applyTheme("light", root);
++    expect(root.attributes.has("data-theme")).toBe(false);
++    applyTheme("dark", root);
++    expect(root.attributes.get("data-theme")).toBe("dark");
++    applyTheme("light", root);
++    expect(root.attributes.has("data-theme")).toBe(false);
++  });
++
++  it("is a no-op without a document root (SSR)", () => {
++    expect(() => applyTheme("dark", null)).not.toThrow();
++  });
++});
+diff --git a/apps/analyst-web/src/theme.ts b/apps/analyst-web/src/theme.ts
+new file mode 100644
+index 0000000..9db6089
+--- /dev/null
++++ b/apps/analyst-web/src/theme.ts
+@@ -0,0 +1,47 @@
++export type Theme = "light" | "dark";
++
++export const THEME_STORAGE_KEY = "cyberjab.theme";
++
++type StorageLike = Pick<Storage, "getItem" | "setItem">;
++type ThemeRoot = Pick<Element, "setAttribute" | "removeAttribute">;
++
++export function parseTheme(value: string | null | undefined): Theme {
++  return value === "dark" ? "dark" : "light";
++}
++
++function defaultStorage(): StorageLike | null {
++  try {
++    return typeof localStorage !== "undefined" ? localStorage : null;
++  } catch {
++    return null;
++  }
++}
++
++export function readStoredTheme(storage?: StorageLike | null): Theme {
++  try {
++    return parseTheme((storage ?? defaultStorage())?.getItem(THEME_STORAGE_KEY));
++  } catch {
++    return "light";
++  }
++}
++
++export function storeTheme(theme: Theme, storage?: StorageLike | null): void {
++  try {
++    (storage ?? defaultStorage())?.setItem(THEME_STORAGE_KEY, theme);
++  } catch {
++    // Storage can be unavailable (private mode, quota); the toggle still works in memory.
++  }
++}
++
++export function applyTheme(theme: Theme, root?: ThemeRoot | null): void {
++  const target =
++    root ?? (typeof document !== "undefined" ? document.documentElement : null);
++  if (!target) {
++    return;
++  }
++  if (theme === "dark") {
++    target.setAttribute("data-theme", "dark");
++  } else {
++    target.removeAttribute("data-theme");
++  }
++}

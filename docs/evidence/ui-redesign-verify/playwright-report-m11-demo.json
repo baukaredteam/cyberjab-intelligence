@@ -1,0 +1,224 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-evidence/art-m11-demo/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m11-demo.spec.ts",
+      "file": "m11-demo.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no SIEM execution",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 24521,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Run page: terms, report picker, launch and cancel controls",
+                      "duration": 1242
+                    },
+                    {
+                      "title": "Cancel path: a second report run can be cancelled from the Run sheet",
+                      "duration": 805
+                    },
+                    {
+                      "title": "Launch run for the external report; S0 pins context and G0 PASS",
+                      "duration": 930
+                    },
+                    {
+                      "title": "S1–S4: analyst advances through G1-G4 PASS to the H1 human gate",
+                      "duration": 2355
+                    },
+                    {
+                      "title": "H1 default after clean reload: details closed, no identifiers, one primary CTA",
+                      "duration": 3597
+                    },
+                    {
+                      "title": "H1 queue: reviewer accepts one harness card and rejects the other with a note",
+                      "duration": 2710
+                    },
+                    {
+                      "title": "Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology",
+                      "duration": 918
+                    },
+                    {
+                      "title": "Outcome form: copy AQL, enter hits/dispositions, first line is escalation row",
+                      "duration": 1478
+                    },
+                    {
+                      "title": "H2 queue tab: a different reviewer accepts the outcome",
+                      "duration": 1709
+                    },
+                    {
+                      "title": "S7 draft: analyst generates report with artifactRefs, disclaimer and memory candidates",
+                      "duration": 1982
+                    },
+                    {
+                      "title": "H3 report draft: reviewer publishes with manual memory revision, 0 deliveries",
+                      "duration": 1311
+                    },
+                    {
+                      "title": "360px viewport: Run and review queue have no horizontal scroll",
+                      "duration": 2435
+                    },
+                    {
+                      "title": "Repeat launch of the same report returns the same run; SQL shows no duplicates",
+                      "duration": 1356
+                    },
+                    {
+                      "title": "Tenant isolation: foreign customer timeline is 404 with no data",
+                      "duration": 169
+                    }
+                  ],
+                  "startTime": "2026-12-26T18:58:27.696Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\playwright\\m11-demo-M11-08-Run-timeli-2a0fc-draft-and-no-SIEM-execution-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a59b1122fe4b3c2dc146-5911803a323f425a0b55",
+          "file": "m11-demo.spec.ts",
+          "line": 544,
+          "column": 1
+        },
+        {
+          "title": "M11-08: OpenAPI is additive and generated.ts is byte-stable",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2463,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-26T18:58:59.406Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m11-demo\\playwright\\m11-demo-M11-08-OpenAPI-is-8bf6b-generated-ts-is-byte-stable-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a59b1122fe4b3c2dc146-42da87b8c8663c97d2fd",
+          "file": "m11-demo.spec.ts",
+          "line": 1010,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T18:58:25.246Z",
+    "duration": 38704.206000000006,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

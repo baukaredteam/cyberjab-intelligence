@@ -1,0 +1,174 @@
+{
+  "generatedAt": "2026-12-26T19:07:24.157Z",
+  "m12": {
+    "network": {
+      "identicalNormalized": true,
+      "diff": null,
+      "baseApiRequestCount": 31,
+      "candApiRequestCount": 31,
+      "baseCopilotPaths": 5,
+      "candCopilotPaths": 5,
+      "baseExternal": 0,
+      "candExternal": 0
+    },
+    "apiJson": {
+      "baseFiles": 17,
+      "candFiles": 17,
+      "identical": 17,
+      "different": [],
+      "files": [
+        {
+          "file": "m12-customers.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-def-approve-hypothesis_generator.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-def-approve-intel_ingest_triager.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-def-create-hypothesis_generator.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-def-create-intel_ingest_triager.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-advance-S0.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-advance-S1.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-advance-S2.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-advance-S3.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-advance-S4.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-harness-run-create.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-hunt-queue.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-me-analyst.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-me-reviewer.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-onboarding-thread.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-report-run-context.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m12-reviewer-cannot-read-analyst-session.json",
+          "identical": true,
+          "diff": null
+        }
+      ]
+    }
+  },
+  "m11": {
+    "networkLog": {
+      "baseCalls": 134,
+      "candCalls": 134,
+      "multisetIdentical": true,
+      "onlyBase": [],
+      "onlyCand": [],
+      "baseStatusCounts": {
+        "200": 14,
+        "201": 1
+      },
+      "candStatusCounts": {
+        "200": 14,
+        "201": 1
+      },
+      "externalBase": [],
+      "externalCand": [],
+      "nonApiBase": [],
+      "nonApiCand": [],
+      "distinctBase": 15,
+      "distinctCand": 15
+    },
+    "apiJson": {
+      "baseFiles": 5,
+      "candFiles": 5,
+      "identical": 4,
+      "different": [
+        {
+          "file": "m11-08-own-timeline.json",
+          "identical": false,
+          "diff": "$.response.body.artifacts[4].artifactType: \"HUNT_HYPOTHESIS_CARD_VIEW\" != \"QUERY_DRAFT\"",
+          "baseSize": 97179,
+          "candSize": 97179
+        }
+      ],
+      "files": [
+        {
+          "file": "m11-08-customers.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m11-08-foreign-timeline.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m11-08-me-analyst.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m11-08-me-reviewer.json",
+          "identical": true,
+          "diff": null
+        },
+        {
+          "file": "m11-08-own-timeline.json",
+          "identical": false,
+          "diff": "$.response.body.artifacts[4].artifactType: \"HUNT_HYPOTHESIS_CARD_VIEW\" != \"QUERY_DRAFT\"",
+          "baseSize": 97179,
+          "candSize": 97179
+        }
+      ]
+    }
+  }
+}

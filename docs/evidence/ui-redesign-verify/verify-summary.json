@@ -1,0 +1,99 @@
+{
+  "generated_at": "2026-12-26T19:35:00Z",
+  "verifier": "Verifier (independent runtime/API/denylist verification)",
+  "candidate": {
+    "ref": "origin/ui-redesign",
+    "commit": "b15199e1c5e82524bd32faf206179ffe317078ff",
+    "base": "72c513f12421b1b8f4923a829ffe9cf9a2f91dae",
+    "main": "2c2edf5",
+    "worktree": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify",
+    "branch": "ui-redesign-verify"
+  },
+  "environment": {
+    "os": "Windows",
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "uv": "0.11.26",
+    "postgres": "18 (disposable cyberjab_test)",
+    "python_deps": "uv sync --frozen --offline exit 0",
+    "node_deps": "pnpm install --frozen-lockfile --offline exit 0",
+    "playwright": "@playwright/test 1.57.0 chromium",
+    "db_prepare": "EXPECTED_HEAD=0048 node scripts/m3-e2e-prepare.mjs before every spec (exit 0 each)"
+  },
+  "static": {
+    "web_unit": { "command": "pnpm --dir apps/analyst-web test", "exit": 0, "result": "30 files passed, 279 tests passed" },
+    "web_lint": { "command": "pnpm --dir apps/analyst-web lint", "exit": 0 },
+    "web_build": { "command": "pnpm --dir apps/analyst-web build", "exit": 0 },
+    "api_diff_bytes": 0,
+    "forbidden_paths_changed": 0,
+    "src_added_network_calls": 0
+  },
+  "playwright_candidate": [
+    { "spec": "e2e/ui-pass.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "24.8s", "status_after": "clean" },
+    { "spec": "e2e/m11-demo.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "38.7s", "status_after": "clean" },
+    { "spec": "e2e/m11-runtime.probe.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "25.0s", "status_after": "clean" },
+    { "spec": "e2e/m12-copilot.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "19.9s", "status_after": "clean" },
+    { "spec": "e2e/m1-runtime.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "27.9s", "status_after": "clean" },
+    { "spec": "e2e/m10-hunt-ui.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 5, "passed": 5, "duration": "27.5s", "status_after": "clean" },
+    { "spec": "e2e/m10-demo.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 3, "passed": 3, "duration": "23.3s", "status_after": "clean" },
+    { "spec": "e2e/m13-cti-loop.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "21.7s", "status_after": "clean" },
+    { "spec": "temporary independent smoke (not committed; removed after run)", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "28.3s" }
+  ],
+  "playwright_base_72c513f": [
+    { "spec": "e2e/m12-copilot.spec.ts", "attempt": 1, "prepare_exit": 0, "playwright_exit": 1, "note": "ECONNRESET during API seeding (base-only transient); artifacts discarded" },
+    { "spec": "e2e/m12-copilot.spec.ts", "attempt": 2, "prepare_exit": 0, "playwright_exit": 0, "tests": "1 passed (18.9s)" },
+    { "spec": "e2e/m11-demo.spec.ts", "attempt": 1, "prepare_exit": 0, "playwright_exit": 0, "tests": "2 passed (40.4s)" }
+  ],
+  "m11_demo": {
+    "verdict": "PASS",
+    "steps": "14/14 passed",
+    "network": { "total": 134, "failed": 0, "http_4xx": 0, "http_5xx": 0 },
+    "console": { "total": 33, "errors": 0 },
+    "sql_ok": true,
+    "unexpected_errors": 0,
+    "gate_failures": 0
+  },
+  "m11_runtime_probe": { "verdict": "PASS", "steps": "11/11 passed", "issues": 0 },
+  "api_compare_vs_72c513f": {
+    "script": "compare-artifacts.mjs",
+    "normalization": "UUID -> <UUID>, ISO timestamps -> <TS>, HTTP date -> <HTTP_DATE>, 32+ hex -> <HEX>; drop headers date, x-request-id, content-length",
+    "m12_network": { "identical_normalized": true, "apiRequestCount": "31/31", "copilotPaths": "5/5", "externalRequests": "0/0" },
+    "m12_api_json": { "identical": "17/17", "base_files": 17, "cand_files": 17 },
+    "m11_network_log": { "base_calls": 134, "cand_calls": 134, "normalized_multiset_identical": true, "distinct_patterns": "15/15", "non_api_identical": true },
+    "m11_api_json": {
+      "identical": "4/5",
+      "base_files": 5,
+      "cand_files": 5,
+      "only_difference": "m11-08-own-timeline.json: response.body.artifacts top-level order (S4 QUERY_DRAFT vs two S4_VIEW HUNT_HYPOTHESIS_CARD_VIEW rows sharing one createdAt timestamp); sorted normalized artifacts identical; events/gateResults/run sets identical; eventType/gate counts identical"
+    }
+  },
+  "denylist": {
+    "command": "DENYLIST_FILE=<main repo .denylist-terms> node scripts/denylist-scan.mjs --require-all --out denylist-report.json apps/analyst-web/src apps/analyst-web/e2e",
+    "exit": 0,
+    "terms_loaded": 5,
+    "files_scanned": 127,
+    "total_hits": 0,
+    "missing_targets": []
+  },
+  "screenshots": {
+    "audit_script": "inline PNG IHDR check (saved by verifier)",
+    "total_checked": 52,
+    "bad_dimensions": 0,
+    "ui_pass_after_refreshed": 21,
+    "ui_redesign_before": 4,
+    "ui_redesign_after": 12,
+    "verify_frames": 15,
+    "notes": [
+      "after/copilot-1440.png (= ui-pass/after-copilot-suggestion-1440.png) and after/copilot-360.png are scrolled to the suggestion card; topbar/brand/Copilot h1 are outside the frame",
+      "after/review-360.png and after/run-360.png start below the topbar (shell/topbar clipped)",
+      "after/home-360.png and ui-pass 360 empty-state frames use hideSidebarForMobileFold staging; true default 360 stacks nav (see screenshots/verify-home-light-360.png)"
+    ]
+  },
+  "verdict": {
+    "status": "READY",
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3_advisory": 5
+  }
+}

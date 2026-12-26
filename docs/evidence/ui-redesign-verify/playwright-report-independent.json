@@ -1,0 +1,202 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-independent\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-independent\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-evidence/art-independent/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "zz-verify-redesign.spec.ts",
+      "file": "zz-verify-redesign.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "VERIFY independent: light default, dark toggle/persist, home, Copilot S-scenarios",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 11945,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Light is default; dark toggle persists; home cards are calm",
+                      "duration": 3970
+                    },
+                    {
+                      "title": "Report entry -> pinned session; tool-calls disclosure; exact full-text expand",
+                      "duration": 2266
+                    },
+                    {
+                      "title": "Exact 200/201 char threshold through the rendered thread",
+                      "duration": 1562
+                    },
+                    {
+                      "title": "HUNT_HYPOTHESIS: PROPOSED -> Apply -> APPLIED/Применено/link; one primary",
+                      "duration": 963
+                    },
+                    {
+                      "title": "Archive filter, reviewer isolation, 422 secret, same-origin, 360",
+                      "duration": 2330
+                    }
+                  ],
+                  "startTime": "2026-12-26T19:22:34.186Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-independent\\playwright\\zz-verify-redesign-VERIFY--8d166-st-home-Copilot-S-scenarios-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "d6b4cf32ee17c432db4f-2f6c9c1694392805af65",
+          "file": "zz-verify-redesign.spec.ts",
+          "line": 508,
+          "column": 1
+        },
+        {
+          "title": "VERIFY independent: Run H1 default state, review disclosures, H1 accept, SQL/audit, 360",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5830,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Run H1 WAITING_HUMAN: light, status+code, stage, one primary, closed details/terms",
+                      "duration": 1618
+                    },
+                    {
+                      "title": "Run H1 at 360: no overflow, default details closed, single primary",
+                      "duration": 1165
+                    },
+                    {
+                      "title": "H1 review: origin hidden by default, note disclosure, accept, SQL/audit",
+                      "duration": 2449
+                    }
+                  ],
+                  "startTime": "2026-12-26T19:22:53.338Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-independent\\playwright\\zz-verify-redesign-VERIFY--6643f-res-H1-accept-SQL-audit-360-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "d6b4cf32ee17c432db4f-cda2c80f36b1c1083bbe",
+          "file": "zz-verify-redesign.spec.ts",
+          "line": 871,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T19:22:31.887Z",
+    "duration": 28261.79,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

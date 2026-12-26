@@ -1,0 +1,190 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m1-runtime\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m1-runtime\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-evidence/art-m1-runtime/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m1-runtime.spec.ts",
+      "file": "m1-runtime.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M1-07 runtime release gate",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 300000,
+              "annotations": [
+                {
+                  "type": "artifacts",
+                  "description": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m1-runtime"
+                }
+              ],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 16535,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "step 1: clean start, /health and /ready, seeded scope",
+                      "duration": 1498
+                    },
+                    {
+                      "title": "step 2: library A shows R1 and not R2",
+                      "duration": 231
+                    },
+                    {
+                      "title": "step 3: switch to B, R2 in feed, R1 only in needs-context as UNKNOWN",
+                      "duration": 290
+                    },
+                    {
+                      "title": "step 4: detail drawer shows four tabs and cited relevance reasons",
+                      "duration": 518
+                    },
+                    {
+                      "title": "step 5: edit hypothesis creates a new revision (CAS)",
+                      "duration": 586
+                    },
+                    {
+                      "title": "step 6: submit sends the exact revision to review",
+                      "duration": 211
+                    },
+                    {
+                      "title": "step 7: reviewer approves the exact revision",
+                      "duration": 990
+                    },
+                    {
+                      "title": "step 8: analyst sees APPROVED and review history",
+                      "duration": 721
+                    },
+                    {
+                      "title": "step 9: product draft references the approved revision; no send control",
+                      "duration": 367
+                    },
+                    {
+                      "title": "step 10: negative - stale approval and author self-approval",
+                      "duration": 586
+                    },
+                    {
+                      "title": "step 11: isolation - limited identity gets no Organization B data",
+                      "duration": 744
+                    },
+                    {
+                      "title": "step 12: restart persistence with cleared localStorage (AC-10/AC-11)",
+                      "duration": 7747
+                    },
+                    {
+                      "title": "step 13: console and network are clean",
+                      "duration": 1152
+                    }
+                  ],
+                  "startTime": "2026-12-26T19:00:56.472Z",
+                  "annotations": [
+                    {
+                      "type": "artifacts",
+                      "description": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m1-runtime"
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-evidence\\art-m1-runtime\\playwright\\m1-runtime-M1-07-runtime-release-gate-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "721ed4192256067f39a7-d8b4afc5019f4355a264",
+          "file": "m1-runtime.spec.ts",
+          "line": 138,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T19:00:53.870Z",
+    "duration": 27939.605,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}
