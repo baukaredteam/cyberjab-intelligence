@@ -1,3 +1,7 @@
+import { useId, useState } from "react";
+
+import { CopyValue } from "../../components/CopyValue";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, LoadingState } from "../../components/states";
 import type { CopilotAgent, CopilotMessage, CopilotSession, CopilotSuggestion } from "./api";
 import { CopilotComposer } from "./CopilotComposer";
@@ -6,18 +10,102 @@ import {
   COPILOT_AGENT_ROLE_LABELS,
   contextChipText,
   formatCopilotDate,
+  formatCopilotDay,
   shortId,
 } from "./labels";
 
-function authorLabel(message: CopilotMessage, agents: readonly CopilotAgent[]): string {
+const COMPACT_CHAR_THRESHOLD = 240;
+const COMPACT_LINE_THRESHOLD = 4;
+const SUMMARY_TARGET = 220;
+
+function authorParts(
+  message: CopilotMessage,
+  agents: readonly CopilotAgent[],
+): { readonly name: string; readonly role: string | null; readonly version: number | null } {
   if (!message.agentKey || message.agentKey === "copilot") {
-    return "Copilot";
+    return { name: "Copilot", role: null, version: null };
   }
   const agent = agents.find((item) => item.agentKey === message.agentKey);
-  const name = agent?.displayName ?? message.agentKey;
-  const role = COPILOT_AGENT_ROLE_LABELS[message.agentKey] ?? message.agentKey;
-  const version = message.agentDefinitionVersion ? ` · v${message.agentDefinitionVersion}` : "";
-  return `${name} · ${role}${version}`;
+  return {
+    name: agent?.displayName ?? message.agentKey,
+    role: COPILOT_AGENT_ROLE_LABELS[message.agentKey] ?? message.agentKey,
+    version: message.agentDefinitionVersion ?? null,
+  };
+}
+
+export function isLongCopilotMessage(content: string): boolean {
+  return (
+    content.length > COMPACT_CHAR_THRESHOLD ||
+    content.split("\n").length > COMPACT_LINE_THRESHOLD
+  );
+}
+
+/**
+ * Builds the collapsed preview from the assistant's own words: the hypothesis
+ * sentence when present, otherwise the first sentences up to the budget.
+ * The full server text is never edited and is shown unchanged on expand.
+ */
+export function compactCopilotSummary(content: string): string {
+  const sentences = content
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const hypothesis = sentences.find(
+    (sentence) => /гипотез/i.test(sentence) && /предложен/i.test(sentence),
+  );
+  if (hypothesis) {
+    return hypothesis.length > SUMMARY_TARGET + 60
+      ? `${hypothesis.slice(0, SUMMARY_TARGET + 60)}…`
+      : hypothesis;
+  }
+  const parts: string[] = [];
+  let total = 0;
+  for (const sentence of sentences) {
+    if (parts.length > 0 && total + sentence.length > SUMMARY_TARGET) {
+      break;
+    }
+    if (parts.length === 0 && sentence.length > SUMMARY_TARGET) {
+      parts.push(`${sentence.slice(0, SUMMARY_TARGET)}…`);
+      break;
+    }
+    parts.push(sentence);
+    total += sentence.length + 1;
+    if (total >= SUMMARY_TARGET) {
+      break;
+    }
+  }
+  return parts.join(" ");
+}
+
+function MessageText({ content }: { readonly content: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  if (!isLongCopilotMessage(content)) {
+    return <div className="copilot-msg__text">{content}</div>;
+  }
+  const summary = compactCopilotSummary(content);
+  return (
+    <div className="copilot-msg__body">
+      {!expanded ? (
+        <div className="copilot-msg__text copilot-msg__text--summary" id={bodyId}>
+          {summary}
+        </div>
+      ) : null}
+      <div className="copilot-msg__text" id={expanded ? bodyId : undefined} hidden={!expanded}>
+        {content}
+      </div>
+      <button
+        type="button"
+        className="copilot-msg__toggle"
+        data-testid="copilot-message-toggle"
+        aria-expanded={expanded}
+        aria-controls={bodyId}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {expanded ? "Свернуть" : "Показать полностью"}
+      </button>
+    </div>
+  );
 }
 
 function ToolCalls({ message }: { readonly message: CopilotMessage }) {
@@ -27,7 +115,7 @@ function ToolCalls({ message }: { readonly message: CopilotMessage }) {
   }
   return (
     <details className="copilot-tool-calls" data-testid="copilot-tool-calls">
-      <summary>Инструменты ({toolCalls.length})</summary>
+      <summary>Инструменты · {toolCalls.length}</summary>
       <ul className="copilot-tool-calls__list">
         {toolCalls.map((call, index) => (
           <li
@@ -43,13 +131,21 @@ function ToolCalls({ message }: { readonly message: CopilotMessage }) {
               </span>
               <span className="mono muted">{call.durationMs} ms</span>
             </div>
-            <div className="mono muted copilot-tool-call__digests">
-              <span title={call.argsDigest}>args {shortId(call.argsDigest)}</span>
-              {call.resultDigest && (
-                <span title={call.resultDigest}>result {shortId(call.resultDigest)}</span>
-              )}
-              {call.errorCode && <span>error {call.errorCode}</span>}
-            </div>
+            <TechnicalDetails summary="Digest аргументов и результата">
+              <CopyValue
+                value={call.argsDigest}
+                label="digest аргументов"
+                display={`args ${shortId(call.argsDigest)}`}
+              />
+              {call.resultDigest ? (
+                <CopyValue
+                  value={call.resultDigest}
+                  label="digest результата"
+                  display={`result ${shortId(call.resultDigest)}`}
+                />
+              ) : null}
+              {call.errorCode ? <span className="muted">error {call.errorCode}</span> : null}
+            </TechnicalDetails>
           </li>
         ))}
       </ul>
@@ -94,23 +190,29 @@ export function CopilotThread({
 }: CopilotThreadProps) {
   const ordered = [...messages].sort((left, right) => left.seq - right.seq);
   const archived = session?.status === "ARCHIVED";
+  const hasPrimarySuggestion = ordered.some((message) =>
+    (message.suggestions ?? []).some(
+      (suggestion) =>
+        suggestion.status === "PROPOSED" &&
+        (suggestion.availableActions ?? []).includes("APPLY"),
+    ),
+  );
   return (
     <section className="copilot-thread" data-testid="copilot-thread" aria-label="Диалог Copilot">
       <header className="copilot-thread__head">
         <div className="copilot-thread__heading">
-          <p className="eyebrow">Диалог · детерминированный роутер</p>
+          <p className="eyebrow">Диалог</p>
           <h2 data-testid="copilot-thread-title">{session?.title ?? "Новый диалог"}</h2>
           <div className="copilot-thread__meta">
             <span
-              className="pill pill--not_applicable"
+              className="secondary-chip"
               data-testid="copilot-context-chip"
             >
               {contextChipText(session?.context)}
             </span>
             {session && (
               <span className="muted copilot-retention-hint" data-testid="copilot-retention-hint">
-                Хранится {session.retentionDays} дней; удаляется после{" "}
-                {formatCopilotDate(session.expiresAt)}
+                {session.retentionDays} дней · до {formatCopilotDay(session.expiresAt)}
               </span>
             )}
           </div>
@@ -158,6 +260,7 @@ export function CopilotThread({
           {ordered.map((message) => {
             const isAssistant = message.role === "assistant";
             const suggestions = message.suggestions ?? [];
+            const author = authorParts(message, agents);
             return (
               <li
                 key={message.id}
@@ -171,7 +274,11 @@ export function CopilotThread({
                 <header className="copilot-msg__head">
                   {isAssistant && (
                     <strong data-testid="copilot-msg-author">
-                      {authorLabel(message, agents)}
+                      {author.name}
+                      {author.role ? ` · ${author.role}` : ""}
+                      {author.version !== null ? (
+                        <span className="copilot-msg__version"> · v{author.version}</span>
+                      ) : null}
                     </strong>
                   )}
                   <time
@@ -182,7 +289,11 @@ export function CopilotThread({
                     {formatCopilotDate(message.createdAt)}
                   </time>
                 </header>
-                <div className="copilot-msg__text">{message.content}</div>
+                {isAssistant ? (
+                  <MessageText content={message.content} />
+                ) : (
+                  <div className="copilot-msg__text">{message.content}</div>
+                )}
                 {isAssistant && <ToolCalls message={message} />}
                 {suggestions.length > 0 && (
                   <div className="copilot-suggestions" data-testid="copilot-suggestions">
@@ -218,6 +329,7 @@ export function CopilotThread({
         sending={sending}
         archived={archived}
         onSubmit={onSubmit}
+        submitVariant={hasPrimarySuggestion ? "secondary" : "primary"}
       />
     </section>
   );

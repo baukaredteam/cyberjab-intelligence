@@ -74,6 +74,7 @@ export type CopilotComposerProps = {
   readonly sending: boolean;
   readonly archived: boolean;
   readonly onSubmit: () => void;
+  readonly submitVariant?: "primary" | "secondary" | undefined;
 };
 
 export function CopilotComposer({
@@ -85,6 +86,7 @@ export function CopilotComposer({
   sending,
   archived,
   onSubmit,
+  submitVariant = "primary",
 }: CopilotComposerProps) {
   const disabled = sending || archived;
   const canSend = !disabled && input.trim().length > 0;
@@ -108,7 +110,7 @@ export function CopilotComposer({
           maxLength={4000}
           value={input}
           disabled={archived}
-          placeholder="Спросите: почему relevance = … / какие поля под T1059 / упрости AQL / сгенерируй гипотезу по отчёту / статус run"
+          placeholder="Спросите Copilot…"
           onChange={(event) => onInputChange(event.target.value)}
         />
       </label>
@@ -125,7 +127,7 @@ export function CopilotComposer({
         </span>
         <button
           type="submit"
-          className="primary copilot-send"
+          className={`${submitVariant} copilot-send`}
           data-testid="copilot-send"
           disabled={!canSend}
         >
@@ -139,11 +141,16 @@ export function CopilotComposer({
         </p>
       )}
 
-      <p className="copilot-composer-hint muted" data-testid="copilot-composer-hint">
-        <strong>Что умеет:</strong> объяснить relevance · подобрать поля · упростить AQL ·
-        сгенерировать гипотезу · сопоставить поля · статус объекта или заметка. Без
-        свободного диалога с LLM.
-      </p>
+      <div className="copilot-composer-hint" data-testid="copilot-composer-hint">
+        <span className="muted">Что умеет:</span>
+        <ul className="copilot-capability-chips" aria-label="Возможности Copilot">
+          <li>relevance</li>
+          <li>поля</li>
+          <li>AQL</li>
+          <li>гипотеза</li>
+          <li>статус run</li>
+        </ul>
+      </div>
     </form>
   );
 }

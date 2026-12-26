@@ -1,10 +1,6 @@
 import { EmptyState } from "../../components/states";
 import type { CopilotSession } from "./api";
-import {
-  CONTEXT_KIND_LABELS,
-  formatCopilotDate,
-  shortId,
-} from "./labels";
+import { CONTEXT_KIND_LABELS, formatCopilotDate } from "./labels";
 
 export type CopilotSessionFilter = "all" | "open" | "archived";
 
@@ -51,7 +47,7 @@ export function CopilotSessionList({
         </div>
         <button
           type="button"
-          className="primary copilot-new-session"
+          className="secondary copilot-new-session"
           data-testid="copilot-new-session"
           onClick={onNewSession}
         >
@@ -94,21 +90,19 @@ export function CopilotSessionList({
                   }
                   data-testid="copilot-session-item"
                   aria-current={active ? "page" : undefined}
+                  title={session.id}
                   onClick={() => onSelect(session.id)}
                 >
                   <span className="copilot-session-item__title">{session.title}</span>
                   <span className="copilot-session-item__meta">
-                    <span className="pill pill--not_applicable copilot-kind-pill">
-                      {session.context.kind}
-                    </span>
                     <small className="muted">
                       {CONTEXT_KIND_LABELS[session.context.kind] ?? session.context.kind}
                     </small>
+                    <span className="status-code">{session.context.kind}</span>
                   </span>
                   <span className="copilot-session-item__foot mono muted">
                     <span>{formatCopilotDate(session.lastMessageAt)}</span>
                     <span>{session.messageCount} сообщ.</span>
-                    <span title={session.id}>{shortId(session.id)}</span>
                   </span>
                 </button>
               </li>

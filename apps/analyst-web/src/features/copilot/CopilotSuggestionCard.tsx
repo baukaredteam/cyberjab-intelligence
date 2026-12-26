@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
+import { CopyValue } from "../../components/CopyValue";
 import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { copilotSuggestionStatus } from "../../components/status";
 import type { CopilotSuggestion, CopilotSuggestionTargetKind } from "./api";
 import {
@@ -243,6 +245,64 @@ function SuggestionBody({ suggestion }: { readonly suggestion: CopilotSuggestion
   }
 }
 
+function suggestionSummary(suggestion: CopilotSuggestion): {
+  readonly title: string;
+  readonly detail: string | null;
+} {
+  const { body, targetKind } = suggestion;
+  switch (targetKind) {
+    case "HUNT_HYPOTHESIS": {
+      const preview = asObject(body.preview);
+      const technique = asString(preview.techniqueId, "");
+      const logSource = asString(preview.logSourceType, "");
+      const detail = [technique, logSource].filter((part) => part.length > 0).join(" · ");
+      return {
+        title: asString(preview.statement, technique || "Гипотеза охоты"),
+        detail: detail || null,
+      };
+    }
+    case "HUNT_PLAN": {
+      const plan = asObject(body.plan);
+      const window = asObject(plan.window);
+      return {
+        title: `План охоты · ${asString(plan.feasibility)}`,
+        detail: `Окно: ${asString(window.start)} — ${asString(window.end)}`,
+      };
+    }
+    case "QUERY_DRAFT": {
+      const draft = asObject(body.draft);
+      return {
+        title: `Черновик AQL · static-check ${asString(draft.staticCheck)}`,
+        detail: "Запрос и маппинг полей — в деталях предложения.",
+      };
+    }
+    case "FIELD_MAPPING": {
+      const fields = asArray(body.fields);
+      return {
+        title: `Маппинг полей · ${asString(body.logSourceType)}`,
+        detail: `Полей: ${fields.length}`,
+      };
+    }
+    case "REPORT_DRAFT":
+      return {
+        title: asString(body.title, "Черновик отчёта"),
+        detail: `Вердикт: ${asString(body.verdict)} · секций: ${asString(body.sectionCount)}`,
+      };
+    case "MEMORY_CANDIDATE":
+      return {
+        title: asString(body.statement, "Кандидат в память"),
+        detail: `${asString(body.candidateKind)} · ${asString(body.retentionDays)} дней`,
+      };
+    case "NOTE":
+      return {
+        title: `Заметка к объекту ${asString(body.targetKind)}`,
+        detail: null,
+      };
+    default:
+      return { title: targetKind, detail: null };
+  }
+}
+
 type ResultLink = { readonly href: string; readonly label: string };
 
 function resultLink(kind: string, resultRef: JsonObject): ResultLink | null {
@@ -324,6 +384,7 @@ export function CopilotSuggestionCard({
   const targetLabel: string =
     SUGGESTION_TARGET_LABELS[suggestion.targetKind as CopilotSuggestionTargetKind] ??
     suggestion.targetKind;
+  const summary = suggestionSummary(suggestion);
   return (
     <article
       className={`copilot-suggestion copilot-suggestion--${suggestion.targetKind.toLowerCase()}`}
@@ -336,16 +397,15 @@ export function CopilotSuggestionCard({
           <span className="secondary-chip copilot-suggestion__kind">{targetLabel}</span>
           <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} />
         </div>
-        <span
-          className="mono muted copilot-suggestion-digest"
-          data-testid="copilot-suggestion-digest"
-          title={suggestion.contentDigest}
-        >
-          {shortId(suggestion.contentDigest)}
-        </span>
       </header>
 
-      <SuggestionBody suggestion={suggestion} />
+      <div className="copilot-suggestion__summary">
+        <p className="copilot-suggestion__title">{summary.title}</p>
+        {summary.detail ? (
+          <p className="copilot-suggestion__detail muted">{summary.detail}</p>
+        ) : null}
+      </div>
+
       <ResultLine suggestion={suggestion} />
 
       {(canApply || canDiscard) && (
@@ -364,7 +424,7 @@ export function CopilotSuggestionCard({
           {canDiscard && (
             <button
               type="button"
-              className="ghost copilot-suggestion__discard"
+              className="secondary copilot-suggestion__discard"
               data-testid="copilot-discard"
               disabled={busy}
               onClick={() => onDiscard?.(suggestion)}
@@ -380,6 +440,19 @@ export function CopilotSuggestionCard({
           Применить может {applyRoleHint(suggestion.targetKind)}
         </p>
       )}
+
+      <TechnicalDetails summary="Детали предложения" testId="copilot-suggestion-details">
+        <SuggestionBody suggestion={suggestion} />
+        <div className="copilot-suggestion-digest-row">
+          <span className="muted">Digest предложения</span>
+          <CopyValue
+            value={suggestion.contentDigest}
+            label="digest предложения"
+            display={shortId(suggestion.contentDigest)}
+            testId="copilot-suggestion-digest"
+          />
+        </div>
+      </TechnicalDetails>
     </article>
   );
 }

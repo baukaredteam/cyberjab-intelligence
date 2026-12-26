@@ -31,7 +31,7 @@ export const COPILOT_AGENT_ROLE_LABELS: Record<string, string> = {
 };
 
 export const SUGGESTION_TARGET_LABELS: Record<CopilotSuggestionTargetKind, string> = {
-  HUNT_HYPOTHESIS: "Гипотеза H1",
+  HUNT_HYPOTHESIS: "Гипотеза охоты H1",
   HUNT_PLAN: "План охоты",
   QUERY_DRAFT: "Черновик AQL",
   FIELD_MAPPING: "Маппинг полей",
@@ -107,12 +107,31 @@ export function formatCopilotDate(value: string | null | undefined, fallback = "
   }
 }
 
+export function formatCopilotDay(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  try {
+    return new Intl.DateTimeFormat("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(date);
+  } catch {
+    return value;
+  }
+}
+
 export function contextChipText(context: CopilotContextRef | null | undefined): string {
   if (!context || context.kind === "CLIENT") {
     return "Без объекта";
   }
   if (context.kind === "REPORT") {
-    return `Отчёт · rev ${shortId(context.reportRevisionId)} · digest ${shortId(context.reportDigest)}`;
+    return `Отчёт · rev ${shortId(context.reportRevisionId)}`;
   }
   if (context.kind === "HUNT_HYPOTHESIS") {
     return `Гипотеза H-${shortId(context.huntHypothesisId)}`;

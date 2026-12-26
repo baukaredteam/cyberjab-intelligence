@@ -40,7 +40,11 @@ import { CopilotComposer } from "./CopilotComposer";
 import { CopilotEntryButton } from "./CopilotEntryButton";
 import { CopilotSessionList } from "./CopilotSessionList";
 import { CopilotSuggestionCard } from "./CopilotSuggestionCard";
-import { CopilotThread } from "./CopilotThread";
+import {
+  compactCopilotSummary,
+  CopilotThread,
+  isLongCopilotMessage,
+} from "./CopilotThread";
 import { DetailDrawerHead } from "../../pages/IntelligencePage";
 import { HuntHypothesisPage } from "../../pages/HuntHypothesisPage";
 import { HuntRunPage } from "../../pages/HuntRunPage";
@@ -453,7 +457,8 @@ describe("CopilotThread and composer", () => {
     );
     expect(html).toContain('data-testid="copilot-tool-calls"');
     expect(html).toContain("<details");
-    expect(html).toContain("Инструменты (1)");
+    expect(html).toContain("Инструменты · 1");
+    expect(html).toContain("Digest аргументов и результата");
     expect(html).toContain("explain_relevance");
     expect(html).toContain("READ");
     expect(html).toContain("ALLOW");
@@ -462,6 +467,116 @@ describe("CopilotThread and composer", () => {
     expect(html).toContain('title="' + "2".repeat(64) + '"');
     expect(html).not.toContain("sk-");
     expect(html).not.toContain("vault://");
+  });
+
+  it("collapses long assistant answers to their gist and keeps the full text unedited", () => {
+    const longContent =
+      "Запущен run `30000000-0000-4000-8000-000000000004` (idempotency key `" +
+      "b".repeat(64) +
+      "`). Статус: WAITING_HUMAN · H1. Гипотеза H1 предложена в очередь H1 — решение за REVIEWER. " +
+      "Дополнительные технические детали ответа генератора занимают ещё много места, " +
+      "чтобы сообщение гарантированно превысило порог компактного показа. ".repeat(2);
+    expect(isLongCopilotMessage(longContent)).toBe(true);
+    expect(isLongCopilotMessage("relevance = MATCH")).toBe(false);
+    expect(compactCopilotSummary(longContent)).toBe(
+      "Гипотеза H1 предложена в очередь H1 — решение за REVIEWER.",
+    );
+    expect(compactCopilotSummary(longContent)).not.toContain("idempotency");
+    const html = renderToStaticMarkup(
+      <CopilotThread
+        session={SESSION}
+        messages={[{ ...ASSISTANT, content: longContent, suggestions: [] }]}
+        agents={AGENTS}
+        agentKey="copilot"
+        onAgentChange={vi.fn()}
+        input=""
+        onInputChange={vi.fn()}
+        onSubmit={vi.fn()}
+        sending={false}
+      />,
+    );
+    expect(html).toContain('data-testid="copilot-message-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Показать полностью");
+    const summaryStart = html.indexOf("copilot-msg__text--summary");
+    const summaryBlock = html.slice(summaryStart, html.indexOf("</div>", summaryStart));
+    expect(summaryBlock).toContain("Гипотеза H1 предложена в очередь H1");
+    expect(summaryBlock).not.toContain("idempotency");
+    expect(summaryBlock).not.toContain("WAITING_HUMAN");
+    expect(html).toContain("hidden");
+    expect(html).toContain("idempotency key");
+    expect(html).toContain("WAITING_HUMAN");
+  });
+
+  it("does not show a toggle for short assistant messages", () => {
+    const html = renderToStaticMarkup(
+      <CopilotThread
+        session={SESSION}
+        messages={[ASSISTANT]}
+        agents={AGENTS}
+        agentKey="copilot"
+        onAgentChange={vi.fn()}
+        input=""
+        onInputChange={vi.fn()}
+        onSubmit={vi.fn()}
+        sending={false}
+      />,
+    );
+    expect(html).not.toContain('data-testid="copilot-message-toggle"');
+    expect(html).toContain("relevance = MATCH, потому что сектор и география совпали.");
+  });
+
+  it("keeps the composer send button non-primary while an applyable suggestion is present", () => {
+    const withSuggestion = renderToStaticMarkup(
+      <CopilotThread
+        session={SESSION}
+        messages={[ASSISTANT]}
+        agents={AGENTS}
+        agentKey="copilot"
+        onAgentChange={vi.fn()}
+        input=""
+        onInputChange={vi.fn()}
+        onSubmit={vi.fn()}
+        sending={false}
+      />,
+    );
+    expect(withSuggestion).toContain('class="secondary copilot-send"');
+    const withoutSuggestion = renderToStaticMarkup(
+      <CopilotThread
+        session={SESSION}
+        messages={[message(), { ...ASSISTANT, suggestions: [] }]}
+        agents={AGENTS}
+        agentKey="copilot"
+        onAgentChange={vi.fn()}
+        input=""
+        onInputChange={vi.fn()}
+        onSubmit={vi.fn()}
+        sending={false}
+      />,
+    );
+    expect(withoutSuggestion).toContain('class="primary copilot-send"');
+  });
+
+  it("renders the suggestion as a compact summary with fields and digest inside details", () => {
+    const html = renderToStaticMarkup(
+      <CopilotSuggestionCard
+        suggestion={SUGGESTIONS.HUNT_HYPOTHESIS}
+        onApply={vi.fn()}
+        onDiscard={vi.fn()}
+      />,
+    );
+    const detailsIndex = html.indexOf('data-testid="copilot-suggestion-details"');
+    expect(detailsIndex).toBeGreaterThan(0);
+    const beforeDetails = html.slice(0, detailsIndex);
+    expect(beforeDetails).toContain('class="copilot-suggestion__title">PowerShell spawned by a service<');
+    expect(beforeDetails).toContain("T1059.001 · Windows Sysmon");
+    expect(beforeDetails).toContain('data-testid="copilot-apply"');
+    expect(beforeDetails).toContain('data-testid="copilot-discard"');
+    expect(beforeDetails).not.toContain("copilot-suggestion-digest");
+    expect(html).toContain("Детали предложения");
+    expect(html).toContain('class="code-block copilot-suggestion-aql"');
+    expect(html).toContain('data-testid="copilot-suggestion-digest"');
+    expect(html).toContain("c".repeat(8));
   });
 
   it("shows an empty state for a session without messages", () => {
@@ -590,6 +705,24 @@ describe("CopilotSessionList", () => {
     );
     expect(archived).toContain("Архивный диалог");
     expect(archived).not.toContain("Почему relevance = MATCH");
+  });
+
+  it("keeps the session digest/id out of the visible row and uses a secondary new-chat button", () => {
+    const html = renderToStaticMarkup(
+      <CopilotSessionList
+        sessions={[SESSION]}
+        activeSessionId={null}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onNewSession={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(html).toContain('class="secondary copilot-new-session"');
+    expect(html).toContain(`title="${SESSION_ID}"`);
+    expect(html).not.toContain("40000000…");
+    expect(html).not.toContain("digest");
+    expect(html).toContain("2 сообщ.");
   });
 });
 

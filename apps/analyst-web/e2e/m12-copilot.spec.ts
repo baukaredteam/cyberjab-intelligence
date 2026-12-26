@@ -551,6 +551,14 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(page.getByTestId("copilot-tool-calls")).toBeVisible();
     await expect(page.getByTestId("copilot-tool-calls")).toContainText("explain_relevance");
     await expect(page.getByTestId("copilot-tool-calls")).toContainText("ALLOW");
+    const firstAssistant = page.getByTestId("copilot-message").nth(1);
+    const firstToggle = firstAssistant.getByTestId("copilot-message-toggle");
+    await expect(firstToggle).toBeVisible();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(firstToggle).toContainText("Показать полностью");
+    await firstToggle.click();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(firstAssistant).toContainText("Источник:");
     await screenshot(page, "m12-copilot-report-session");
   });
 
@@ -571,6 +579,25 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card.getByTestId("copilot-apply")).toBeVisible();
     await expect(card.getByTestId("copilot-discard")).toBeVisible();
     await expect(card).toContainText("PowerShell");
+    await expect(card.getByTestId("copilot-suggestion-details")).not.toHaveAttribute("open", "");
+    await expect(card.getByTestId("copilot-suggestion-details")).toContainText("Детали предложения");
+    await expect(card.getByTestId("copilot-apply")).toHaveClass(/primary/);
+    await expect(page.getByTestId("copilot-send")).not.toHaveClass(/\bprimary\b/);
+
+    const generatorReply = page.getByTestId("copilot-message").nth(3);
+    const generatorToggle = generatorReply.getByTestId("copilot-message-toggle");
+    await expect(generatorToggle).toBeVisible();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    const collapsedReply = await generatorReply.innerText();
+    expect(collapsedReply).toContain("Гипотеза H1 предложена");
+    expect(collapsedReply).not.toContain("idempotency");
+    expect(collapsedReply).not.toContain("WAITING_HUMAN");
+    await generatorToggle.click();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(generatorReply).toContainText("idempotency key");
+    await expect(generatorReply).toContainText("WAITING_HUMAN");
+    await generatorToggle.click();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
 
     await page.setViewportSize({ width: 360, height: 800 });
     await assertNoHorizontalOverflow(page, "copilot session with suggestion");

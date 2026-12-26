@@ -280,6 +280,38 @@
   overflow-wrap: anywhere;
 }
 
+.copilot-msg__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.copilot-msg__text--summary {
+  color: var(--text-primary);
+}
+
+.copilot-msg__toggle {
+  padding: 2px 0;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--focus-ring);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.copilot-msg__toggle:hover {
+  color: var(--text-primary);
+}
+
+.copilot-msg__version {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .copilot-tool-calls {
   min-width: 0;
   padding: 8px 10px;
@@ -390,6 +422,42 @@
 .copilot-suggestion-digest {
   font-size: 10px;
   overflow-wrap: anywhere;
+}
+
+.copilot-suggestion__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.copilot-suggestion__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.copilot-suggestion__detail {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.copilot-suggestion-digest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.copilot-suggestion-details {
+  margin-top: 2px;
 }
 
 .copilot-kv {
@@ -578,10 +646,32 @@
 }
 
 .copilot-composer-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin: 0;
   font-size: 11px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.copilot-capability-chips {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+}
+
+.copilot-capability-chips li {
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .copilot-session-missing {
