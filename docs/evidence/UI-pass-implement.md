@@ -1,5 +1,7 @@
 # UI-pass — implementation evidence (UI-01…UI-06) + evidence REWORK
 
+> **2026-12-26 · ui-redesign:** все файлы `after-*.png` в `docs/evidence/ui-pass/` перезаписаны свежими viewport-кадрами **светлой темы** из ветки `ui-redesign` (от `ui-pass @ 72c513f`); см. `docs/evidence/UI-redesign.md`. Файлы `before-*.png` и текстовые описания ниже относятся к исходному проходу UI-pass (тёмная тема 72c513f) и сохранены как история.
+
 - **Date:** 2026-12-26
 - **Branch:** `ui-pass` → pushed to `origin/ui-pass`
 - **Base:** `main @ 2c2edf5` (M13 loop closure); UI-pass docs commits `4b3d65d`, `deeaf75`
