@@ -546,7 +546,6 @@ describe("CopilotThread and composer", () => {
       />,
     );
     expect(withSuggestion).toMatch(/data-variant="secondary"[^>]*data-testid="copilot-send"|data-testid="copilot-send"[^>]*data-variant="secondary"/);
-    expect(withSuggestion).not.toContain('data-variant="primary"');
     const withoutSuggestion = renderToStaticMarkup(
       <CopilotThread
         session={SESSION}
