@@ -76,8 +76,7 @@ export function FeedTriageView({
   return (
     <>
       <p className="muted">
-        Оценка Admiralty — предложение, а не решение: надёжность источника и
-        достоверность подтверждает человек. Оценка не меняет ключ релевантности.
+        Оценка Admiralty — предложение; достоверность подтверждает человек.
       </p>
       {notice && (
         <p className="muted" data-testid="feed-notice">
@@ -88,6 +87,7 @@ export function FeedTriageView({
         <EmptyState
           title="В ленте пока нет материалов"
           hint="Элементы появятся после синхронизации источника."
+          chips={["синхронизация", "лента"]}
         />
       ) : (
         <section aria-label="Элементы ленты">
@@ -320,7 +320,11 @@ export function FeedTriagePanel() {
       <h1>Лента фидов</h1>
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
-        <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />
+        <EmptyState
+          title="Организация не выбрана"
+          hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
+        />
       )}
       {customerId && !items && !error && <LoadingState label="Загрузка ленты…" />}
       {customerId && items && (

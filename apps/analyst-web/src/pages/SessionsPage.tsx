@@ -145,6 +145,7 @@ export function SessionsPage() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       )}
       {customerId && (
@@ -171,11 +172,14 @@ export function SessionsPage() {
             </button>
           </div>
           <p className="muted">
-            Одна сессия на запуск: токены, наличие ссылки ключа, digest выхода и
-            статус. Значение ключа не хранится и не отображается.
+            Одна сессия на запуск: токены, статус и результат. Ключ не отображается.
           </p>
           {sessions.length === 0 ? (
-            <EmptyState title="Сессий пока нет" hint="Запустите агента на вкладке «Агенты»." />
+            <EmptyState
+              title="Сессий пока нет"
+              hint="Запустите агента на вкладке «Агенты»."
+              chips={["агенты", "тестовый запуск"]}
+            />
           ) : (
             <div className="intel-list" data-testid="sessions-list">
               {sessions.map((session) => (

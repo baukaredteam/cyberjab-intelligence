@@ -8,11 +8,44 @@ export function LoadingState({ label = "Загрузка…" }: { label?: string
   );
 }
 
-export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+export type EmptyStateAction = {
+  readonly label: string;
+  readonly href?: string | undefined;
+  readonly onClick?: (() => void) | undefined;
+};
+
+export type EmptyStateProps = {
+  readonly title: string;
+  readonly hint?: string | undefined;
+  /** Two to four short hint chips; they are text, never buttons. */
+  readonly chips?: readonly string[] | undefined;
+  /** At most one quiet action. */
+  readonly action?: EmptyStateAction | null | undefined;
+};
+
+export function EmptyState({ title, hint, chips, action }: EmptyStateProps) {
   return (
     <div className="state state--empty" data-testid="empty-state" role="status">
-      <strong>{title}</strong>
-      {hint && <span>{hint}</span>}
+      <strong className="state__title">{title}</strong>
+      {hint && <span className="state__hint">{hint}</span>}
+      {chips && chips.length > 0 ? (
+        <ul className="state__chips" aria-label="Подсказки">
+          {chips.map((chip) => (
+            <li key={chip}>{chip}</li>
+          ))}
+        </ul>
+      ) : null}
+      {action ? (
+        action.href ? (
+          <a className="state__action" href={action.href}>
+            {action.label}
+          </a>
+        ) : (
+          <button type="button" className="secondary state__action" onClick={action.onClick}>
+            {action.label}
+          </button>
+        )
+      ) : null}
     </div>
   );
 }

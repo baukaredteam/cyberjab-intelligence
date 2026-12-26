@@ -29,8 +29,7 @@ export function HuntHypothesisPage() {
         <div>
           <h1>Карточка гипотезы</h1>
           <p className="muted">
-            Проверяемая хант-гипотеза из репорта: цитаты сверены кодом, поля AQL — по
-            инвентарю клиента. Черновик запроса в QRadar не выполняется.
+            Цитаты сверены кодом, запрос в QRadar не выполняется.
           </p>
         </div>
       </header>
@@ -48,7 +47,8 @@ export function HuntHypothesisPage() {
           {queue.status === "success" && rows.length === 0 ? (
             <EmptyState
               title="Очередь гипотез пуста"
-              hint="Когда ИИ предложит гипотезу по релевантному отчёту, она появится здесь."
+              hint="Гипотезы появятся после генерации по релевантному отчёту."
+              chips={["генерация", "проверка цитат"]}
             />
           ) : null}
           {rows.length > 0 ? (
@@ -91,6 +91,7 @@ export function HuntHypothesisPage() {
             <EmptyState
               title="Выберите гипотезу"
               hint="Слева — гипотезы, ожидающие решения ревьюера."
+              chips={["выберите гипотезу"]}
             />
           ) : null}
           {selectedId && detail.status === "pending" && !queuedCard ? (

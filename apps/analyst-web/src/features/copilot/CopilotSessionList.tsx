@@ -74,6 +74,7 @@ export function CopilotSessionList({
         <EmptyState
           title="Диалогов пока нет"
           hint="Начните новый диалог или измените фильтр."
+          chips={["новый диалог", "фильтр"]}
         />
       ) : (
         <ul className="copilot-session-list" data-testid="copilot-session-list">

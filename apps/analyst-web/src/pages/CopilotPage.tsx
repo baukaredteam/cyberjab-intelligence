@@ -315,6 +315,7 @@ export function CopilotPage() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       ) : (
         <>
@@ -339,6 +340,7 @@ export function CopilotPage() {
                 <EmptyState
                   title="Сессия не найдена"
                   hint="Проверьте ссылку или откройте список своих диалогов."
+                  chips={["список диалогов"]}
                 />
                 <Link className="button-link" to="/copilot">
                   К списку диалогов

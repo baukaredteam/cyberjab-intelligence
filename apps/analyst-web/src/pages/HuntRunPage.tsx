@@ -309,8 +309,9 @@ export function HuntRunPage() {
             {runsQuery.status === "error" ? <ErrorBanner error={runsQuery.error} /> : null}
             {runsQuery.status === "success" && runs.length === 0 ? (
               <EmptyState
-                title="Run’ов пока нет"
-                hint="Выберите отчёт и нажмите «Запустить run»."
+                title="Запусков пока нет"
+                hint="Выберите MATCH-отчёт и запустите проверку."
+                chips={["выберите отчёт", "запустите run", "ревью H1"]}
               />
             ) : null}
             <ul className="harness-run-list" data-testid="harness-run-list">
@@ -350,7 +351,8 @@ export function HuntRunPage() {
             <div className="harness-panel">
               <EmptyState
                 title="Выберите run или запустите новый"
-                hint="Таймлайн стадий, гейтов и артефактов появится здесь."
+                hint="Здесь появятся статус, следующий шаг и детали выполнения."
+                chips={["выберите run", "запустите run"]}
               />
             </div>
           ) : null}

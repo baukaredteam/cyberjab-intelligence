@@ -110,7 +110,11 @@ export function FieldOnboardingView({
       <section aria-label="Предложенные поля">
         <h2>Предложение полей</h2>
         {!suggestion ? (
-          <p className="muted">Предложения ещё нет.</p>
+          <EmptyState
+            title="Предложения ещё нет"
+            hint="Загрузите пример лога и запустите анализ."
+            chips={["пример лога", "анализ"]}
+          />
         ) : (
           <div className="panel" data-testid="onboarding-suggestion">
             <div className="row spread">
@@ -338,7 +342,11 @@ export function FieldOnboardingPanel() {
       <FieldOnboardingHeader threadId={thread?.id ?? null} />
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
-        <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />
+        <EmptyState
+          title="Организация не выбрана"
+          hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
+        />
       )}
       {customerId && !thread && !error && <LoadingState label="Загрузка тредов…" />}
       {customerId && (

@@ -123,10 +123,7 @@ export function HypothesisPanel() {
   return (
     <div className="page">
       <h1>Гипотезы</h1>
-      <p className="muted">
-        Модель предлагает только <span className="mono">PROPOSED</span>; решение
-        принимает человек. Автоматических действий, уведомлений и рассылок нет.
-      </p>
+      <p className="muted">Модель предлагает — решение принимает человек.</p>
       {cloudModel && (
         <p className="muted mono" data-testid="cloud-model-status">
           cloud model {cloudModel.alias} / {cloudModel.modelRef} | egress{" "}
@@ -137,6 +134,7 @@ export function HypothesisPanel() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       )}
       {error && <ErrorBanner error={new Error(error)} />}
@@ -149,7 +147,8 @@ export function HypothesisPanel() {
       {customerId && rows && proposed.length === 0 && decided.length === 0 && (
         <EmptyState
           title="Предложений пока нет"
-          hint="Новые гипотезы появятся здесь после запуска генерации."
+          hint="Новые гипотезы появятся после запуска генерации."
+          chips={["генерация", "ревью"]}
         />
       )}
       {proposed.length > 0 && (

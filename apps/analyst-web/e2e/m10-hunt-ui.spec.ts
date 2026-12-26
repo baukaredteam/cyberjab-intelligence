@@ -277,7 +277,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
     await page.goto("/hunt-reviews");
     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Очередь на ревью", level: 1 }),
+      page.getByRole("heading", { name: "Ревью охоты", level: 1 }),
     ).toBeVisible();
     await expect(page.getByTestId("hunt-review-item")).toHaveCount(2);
     await page.getByTestId("hunt-review-item").filter({ hasText: acceptStatement }).click();

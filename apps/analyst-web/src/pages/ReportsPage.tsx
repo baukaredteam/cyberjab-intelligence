@@ -72,8 +72,9 @@ export function ReportsView({ items, error, devEmail }: ReportsViewProps) {
       {!items && !error && <LoadingState />}
       {items && items.length === 0 && (
         <EmptyState
-          title="Пока нет отчётов и уведомлений"
-          hint="Утверди гипотезу, создай уведомление из разведданных или заверши хант с H3 ACCEPT — результаты появятся здесь."
+          title="Отчётов пока нет"
+          hint="Утвердите гипотезу, создайте уведомление или завершите хант с H3 ACCEPT."
+          chips={["гипотеза", "уведомление", "HUNT_REPORT"]}
         />
       )}
       <div className="intel-list" data-testid="product-list">

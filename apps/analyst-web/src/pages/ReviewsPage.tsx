@@ -58,15 +58,18 @@ export function ReviewsPage() {
 
   return (
     <div className="page">
-      <h1>На ревью</h1>
+      <h1>Ревью анализа</h1>
       <p className="muted">
-        Независимая проверка переданных ревизий. Решение привязывается к точной ревизии;
-        автор не может утвердить свою гипотезу. Текущая роль: {identity}.
+        Независимая проверка ревизий. Автор не может утвердить свою гипотезу. Роль: {identity}.
       </p>
       {error && <ErrorBanner error={new Error(error)} />}
       {!items && !error && <LoadingState />}
       {items && items.length === 0 && (
-        <EmptyState title="Очередь пуста" hint="Переданные на ревью материалы появятся здесь." />
+        <EmptyState
+          title="Очередь пуста"
+          hint="Переданные на ревью ревизии появятся здесь."
+          chips={["ревизия", "решение ревьюера"]}
+        />
       )}
       {items && items.length > 0 && (
         <div className="workspace workspace--with-drawer">
@@ -91,7 +94,13 @@ export function ReviewsPage() {
             </div>
           </section>
           <aside className="drawer" aria-label="Решение ревью" data-testid="review-drawer">
-            {!current && <EmptyState title="Выбери ревизию из очереди" />}
+            {!current && (
+              <EmptyState
+                title="Выберите ревизию"
+                hint="Слева — ревизии, ожидающие решения."
+                chips={["выберите ревизию"]}
+              />
+            )}
             {current && (
               <>
                 <header className="drawer__head">

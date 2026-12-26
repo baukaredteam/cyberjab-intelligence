@@ -183,9 +183,7 @@ export function HuntLogOnboardingPanel() {
     <section className="page" data-testid="hunt-log-onboarding">
       <h1>Онбординг логов QRadar</h1>
       <p className="muted">
-        Ручная загрузка по типу источника: код маскирует PII и секреты до сохранения,
-        ревьюер подтверждает редакцию, ИИ получает только структуру (имена полей, типы,
-        «***»), а ревизию инвентаря создаёт одобрение человека.
+        Загрузите лог: PII маскируется кодом, ИИ видит только структуру.
       </p>
       {error ? <ErrorBanner error={new Error(error)} /> : null}
 
@@ -193,6 +191,7 @@ export function HuntLogOnboardingPanel() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       ) : (
         <>

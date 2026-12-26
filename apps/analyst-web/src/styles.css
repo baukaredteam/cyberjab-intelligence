@@ -853,7 +853,55 @@ input[type="search"] {
 }
 
 .state--empty {
-  background: transparent;
+  max-width: 560px;
+  padding: 14px 16px;
+  gap: 6px;
+  border-style: solid;
+  border-color: var(--border-subtle);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+}
+
+.state__title {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.state__hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.state__chips {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.state__chips li {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.state__action {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+a.state__action {
+  color: var(--focus-ring);
+  font-size: 13px;
+  text-underline-offset: 2px;
 }
 
 .state--error {

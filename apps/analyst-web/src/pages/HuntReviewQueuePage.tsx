@@ -32,7 +32,7 @@ type ReviewTab = "h1" | "h2" | "h3";
 const REVIEW_TABS: readonly { key: ReviewTab; label: string; testId: string }[] = [
   { key: "h1", label: "Гипотезы · H1", testId: "harness-review-tab-h1" },
   { key: "h2", label: "Итоги охоты · H2", testId: "harness-review-tab-h2" },
-  { key: "h3", label: "Черновик отчёта · H3", testId: "harness-review-tab-h3" },
+  { key: "h3", label: "Отчёт · H3", testId: "harness-review-tab-h3" },
 ];
 
 export function huntReviewControls({
@@ -216,12 +216,9 @@ export function HuntReviewQueuePage() {
     <div className="page harness-review-page" data-testid="hunt-review-queue-page">
       <header className="page-head">
         <div>
-          <p className="eyebrow">Единая очередь ревью · M10 + M11 harness</p>
-          <h1>Очередь на ревью</h1>
+          <h1>Ревью охоты</h1>
           <p className="muted">
-            Человек принимает или отклоняет карточку, добавляет заметку и привязку к
-            клиенту/активу. Автор не может ревьюировать свою гипотезу; harness-карточки
-            решаются через H1, итоги охоты — через H2, черновик отчёта — через H3.
+            Примите или отклоните гипотезу, добавьте заметку и привязку к клиенту или активу.
           </p>
         </div>
       </header>
@@ -266,8 +263,8 @@ export function HuntReviewQueuePage() {
         >
           <aside className="hunt-queue-panel" aria-label="Гипотезы на ревью">
             <div className="hunt-queue-panel__head">
-              <h2>На ревью</h2>
-              <small className="muted">PROPOSED / IN_REVIEW · {rows.length}</small>
+              <h2>Гипотезы на ревью</h2>
+              <small className="muted">{rows.length} в очереди</small>
             </div>
             {queue.status === "pending" ? <LoadingState label="Загрузка очереди…" /> : null}
             {queue.status === "error" ? <ErrorBanner error={queue.error} /> : null}
@@ -275,7 +272,8 @@ export function HuntReviewQueuePage() {
               <div data-testid="hunt-review-empty">
                 <EmptyState
                   title="Очередь пуста"
-                  hint="Новые гипотезы появятся здесь после генерации и проверки цитат."
+                  hint="Новые гипотезы появятся после генерации и проверки цитат."
+                  chips={["проверка цитат", "ревью H1"]}
                 />
               </div>
             ) : null}
@@ -413,6 +411,7 @@ export function HuntReviewQueuePage() {
               <EmptyState
                 title="Выберите гипотезу из очереди"
                 hint="Слева — карточки, ожидающие решения ревьюера."
+                chips={["выберите карточку"]}
               />
             )}
           </section>

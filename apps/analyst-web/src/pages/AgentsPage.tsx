@@ -267,6 +267,7 @@ export function AgentsPage() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       )}
       {customerId && (
@@ -294,7 +295,11 @@ export function AgentsPage() {
             </p>
           )}
           {groups.length === 0 ? (
-            <EmptyState title="Агентов пока нет" hint="Создайте первую версию определения." />
+            <EmptyState
+              title="Агентов пока нет"
+              hint="Создайте первую версию определения."
+              chips={["новый агент", "approval"]}
+            />
           ) : (
             <div className="intel-list" data-testid="agent-registry-list">
               {groups.map((group) => (

@@ -146,14 +146,17 @@ describe("ReportsView", () => {
     expect(html).not.toContain("Гипотеза");
   });
 
-  it("renders an empty state when there are no deliverables", () => {
+  it("renders a compact empty state with hint chips when there are no deliverables", () => {
     const html = render([]);
-    expect(html).toContain("Пока нет отчётов и уведомлений");
-    expect(html).not.toContain("Отчётов и уведомлений пока нет");
+    expect(html).toContain("Отчётов пока нет");
+    expect(html).not.toContain("Пока нет отчётов и уведомлений");
     expect(html).toContain('data-testid="empty-state"');
-    expect(html).toContain("Утверди гипотезу");
-    expect(html).toContain("уведомление из разведданных");
-    expect(html).toContain("хант с H3 ACCEPT");
+    expect(html).toContain("Утвердите гипотезу");
+    expect(html).toContain("уведомление");
+    expect(html).toContain("H3 ACCEPT");
+    expect(html).toContain("<li>гипотеза</li>");
+    expect(html).toContain("<li>уведомление</li>");
+    expect(html).toContain("<li>HUNT_REPORT</li>");
     expect(html).not.toContain('data-testid="product-card"');
   });
 

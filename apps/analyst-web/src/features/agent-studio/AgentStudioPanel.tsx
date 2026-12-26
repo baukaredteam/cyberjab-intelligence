@@ -128,12 +128,7 @@ export function AgentStudioView({
   const groups = useMemo(() => groupVersions(versions), [versions]);
   return (
     <>
-      <p className="muted">
-        Версия определения неизменяема: новая версия — новая строка, а решение
-        об одобрении принимает человек. Агент не получает прямой доступ к SQL и
-        файлам, а каждый запуск хранит digest входа, версию промпта, модель и
-        бюджет.
-      </p>
+      <p className="muted">Версия неизменяема; одобрение принимает человек.</p>
       {notice && (
         <p className="muted" data-testid="agent-notice">
           {notice}
@@ -152,7 +147,11 @@ export function AgentStudioView({
           </button>
         </div>
         {groups.length === 0 ? (
-          <EmptyState title="Агентов пока нет" hint="Создайте первую версию определения." />
+          <EmptyState
+            title="Агентов пока нет"
+            hint="Создайте первую версию определения."
+            chips={["новый агент", "approval"]}
+          />
         ) : (
           <div className="intel-list" data-testid="agent-definition-list">
             {groups.map((group) => {
@@ -571,7 +570,11 @@ export function AgentStudioPanel() {
       <h1>Agent Studio</h1>
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
-        <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />
+        <EmptyState
+          title="Организация не выбрана"
+          hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
+        />
       )}
       {customerId && !definitions && !error && <LoadingState label="Загрузка агентов…" />}
       {customerId && definitions && (
