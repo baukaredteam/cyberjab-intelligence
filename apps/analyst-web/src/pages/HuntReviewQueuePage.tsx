@@ -3,10 +3,8 @@ import { Link } from "react-router";
 
 import { useMe } from "../api/hooks";
 import { CopyValue } from "../components/CopyValue";
-import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
-import { huntStatus } from "../components/status";
 import type { H1DecisionRequest } from "../features/harness/api";
 import {
   useDecideHarnessH1,
@@ -218,7 +216,7 @@ export function HuntReviewQueuePage() {
         <div>
           <h1>Ревью охоты</h1>
           <p className="muted">
-            Примите или отклоните гипотезу, добавьте заметку и привязку к клиенту или активу.
+            Очереди H1–H3: принять, доработать или отклонить с заметкой и привязкой.
           </p>
         </div>
       </header>
@@ -294,15 +292,17 @@ export function HuntReviewQueuePage() {
                         aria-pressed={row.id === selectedId}
                         onClick={() => select(row.id)}
                       >
-                        <span className="hunt-list-item__top">
-                          <span className="mono">{row.techniqueId}</span>
-                          <StatusBadge spec={huntStatus(row.status)} />
-                        </span>
-                        <strong>{row.statement}</strong>
-                        <small className="muted">
-                          {row.logSourceType} · уверенность{" "}
-                          {CONFIDENCE_LABELS[row.admiralty.confidence]}
-                          {cardBinding ? " · harness H1" : " · M10"}
+                        <strong className="hunt-list-item__title">{row.statement}</strong>
+                        <small className="hunt-list-item__meta">
+                          <span>{row.techniqueId}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{row.logSourceType}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            уверенность {CONFIDENCE_LABELS[row.admiralty.confidence]}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{cardBinding ? "harness H1" : "M10"}</span>
                         </small>
                       </button>
                     </li>
@@ -315,13 +315,13 @@ export function HuntReviewQueuePage() {
           <section className="hunt-sheet" aria-label="Решение ревью">
             {selected ? (
               <>
-                <div className="row spread">
+                <div className="row spread hunt-sheet__top">
                   <small className="muted">
                     Карточка гипотезы целиком — на отдельном листе.
                   </small>
                   <Link
                     to={`/hunt-hypotheses/${selected.id}`}
-                    className="button-link"
+                    className="ghost"
                     data-testid="hunt-review-open-card"
                   >
                     Открыть карточку
@@ -329,19 +329,16 @@ export function HuntReviewQueuePage() {
                 </div>
                 {binding ? (
                   <div className="harness-origin-note" data-testid="harness-origin-note">
-                    <p className="harness-origin-note__summary">
-                      <strong>Источник:</strong> Run охоты · H1 · гипотеза ·{" "}
-                      <Link
-                        to={`/run?run=${binding.runId}`}
-                        data-testid="harness-origin-run-link"
-                      >
-                        открыть run
-                      </Link>
-                    </p>
-                    <p className="muted">
-                      Автор не может ревьюировать свою гипотезу.
-                    </p>
-                    <TechnicalDetails summary="Автор, ревьюер и digest">
+                    <TechnicalDetails summary="Источник, автор и digest">
+                      <p className="harness-origin-note__summary">
+                        <strong>Источник:</strong> Run охоты · H1 · гипотеза ·{" "}
+                        <Link
+                          to={`/run?run=${binding.runId}`}
+                          data-testid="harness-origin-run-link"
+                        >
+                          открыть run
+                        </Link>
+                      </p>
                       <span>
                         Артефакт:{" "}
                         <CopyValue
@@ -373,9 +370,9 @@ export function HuntReviewQueuePage() {
                         </span>
                       </span>
                       <p className="muted">
-                        Автор ≠ ревьюер: self-review запрещён, сервер вернёт 403, и это
-                        покажется как ошибка, а не как успех. Решение H1 привязано к
-                        artifact id/digest и ревизии гипотезы.
+                        Автор не может ревьюировать свою гипотезу. Автор ≠ ревьюер: self-review
+                        запрещён, сервер вернёт 403, и это покажется как ошибка, а не как успех.
+                        Решение H1 привязано к artifact id/digest и ревизии гипотезы.
                       </p>
                     </TechnicalDetails>
                     {binding.artifactStatus !== "PROPOSED" ? (

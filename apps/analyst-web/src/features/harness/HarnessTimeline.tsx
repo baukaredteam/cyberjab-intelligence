@@ -62,24 +62,22 @@ export function HarnessRunSummary({
       data-run-id={run.id}
     >
       <div className="harness-run-summary__head">
-        <div className="harness-run-summary__title">
-          <p className="eyebrow">Run охоты</p>
-          <h2 data-testid="harness-run-title">{title}</h2>
-        </div>
-        <div className="harness-run-summary__pills">
-          <StatusBadge
-            spec={runStatus(run.status, run.currentStage)}
-            testId="harness-run-status"
-          />
-          <span className="harness-stage-label" data-testid="harness-run-stage">
-            <strong>{run.currentStage}</strong> · {stageLabel}
-          </span>
-        </div>
+        <h2 data-testid="harness-run-title">{title}</h2>
       </div>
-      <p className="harness-run-summary__line" data-testid="harness-run-summary-line">
-        Этап: {run.currentStage} · {stageLabel} · Этапов: {run.budgetSpent.maxStages} из{" "}
-        {run.budgetLimits.maxStages} · Инструментов: {run.budgetSpent.maxToolCalls} из{" "}
-        {run.budgetLimits.maxToolCalls}
+      <p className="harness-run-summary__meta">
+        <span className="harness-stage-label" data-testid="harness-run-stage">
+          <strong>{run.currentStage}</strong> · {stageLabel}
+        </span>
+        <span aria-hidden="true">·</span>
+        <StatusBadge
+          spec={runStatus(run.status, run.currentStage)}
+          testId="harness-run-status"
+        />
+        <span aria-hidden="true">·</span>
+        <span className="harness-run-summary__line" data-testid="harness-run-summary-line">
+          Этапов: {run.budgetSpent.maxStages} из {run.budgetLimits.maxStages} · Инструментов:{" "}
+          {run.budgetSpent.maxToolCalls} из {run.budgetLimits.maxToolCalls}
+        </span>
       </p>
       <TechnicalDetails summary="Технические детали" testId="harness-run-technical">
         <dl className="harness-meta">

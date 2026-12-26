@@ -8,14 +8,14 @@ import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { reviewQueueStatus } from "../components/status";
 import { useWorkspace } from "../workspace";
 
-const DECISIONS: { key: Decision; label: string }[] = [
-  { key: "APPROVE", label: "Утвердить" },
-  { key: "REQUEST_CHANGES", label: "Нужны изменения" },
-  { key: "REJECT", label: "Отклонить" },
+const DECISIONS: { key: Decision; label: string; className: string }[] = [
+  { key: "APPROVE", label: "Утвердить", className: "primary" },
+  { key: "REQUEST_CHANGES", label: "Нужны изменения", className: "ghost" },
+  { key: "REJECT", label: "Отклонить", className: "ghost review__danger" },
 ];
 
 export function ReviewsPage() {
-  const { identity, devEmail } = useWorkspace();
+  const { devEmail } = useWorkspace();
   const [items, setItems] = useState<ReviewQueueItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -26,6 +26,8 @@ export function ReviewsPage() {
     let cancelled = false;
     setItems(null);
     setError(null);
+    setSelected(null);
+    setRationale("");
     fetchReviewQueue({ devEmail })
       .then((rows) => {
         if (!cancelled) setItems(rows);
@@ -57,11 +59,15 @@ export function ReviewsPage() {
   };
 
   return (
-    <div className="page">
-      <h1>Ревью анализа</h1>
-      <p className="muted">
-        Независимая проверка ревизий. Автор не может утвердить свою гипотезу. Роль: {identity}.
-      </p>
+    <div className="page" data-testid="reviews-page">
+      <header className="page-head">
+        <div>
+          <h1>Ревью анализа</h1>
+          <p className="muted">
+            Независимая проверка ревизий. Автор не может утвердить свою гипотезу.
+          </p>
+        </div>
+      </header>
       {error && <ErrorBanner error={new Error(error)} />}
       {!items && !error && <LoadingState />}
       {items && items.length === 0 && (
@@ -83,11 +89,12 @@ export function ReviewsPage() {
                   className={`intel-card${selected === item.revision_id ? " intel-card--selected" : ""}`}
                   onClick={() => setSelected(item.revision_id)}
                 >
-                  <span className="review-card__meta">
-                    <StatusBadge spec={reviewQueueStatus()} />
-                    <small className="muted">Ревизия {item.revision_no}</small>
+                  <span className="review-card__meta muted">
+                    <span>Ревизия {item.revision_no}</span>
+                    <span aria-hidden="true">·</span>
+                    <StatusBadge spec={reviewQueueStatus()} showCode={false} />
                   </span>
-                  <strong>{item.report_title ?? "Материал"}</strong>
+                  <span className="review-queue-title">{item.report_title ?? "Материал"}</span>
                   <span className="intel-card__summary">{item.statement}</span>
                 </button>
               ))}
@@ -103,18 +110,33 @@ export function ReviewsPage() {
             )}
             {current && (
               <>
-                <header className="drawer__head">
-                  <div>
-                    <small>Ревизия {current.revision_no}</small>
-                    <h2>{current.report_title ?? "Материал"}</h2>
-                  </div>
+                <header className="review-sheet__head">
+                  <h2>{current.report_title ?? "Материал"}</h2>
+                  <p className="review-sheet__meta">
+                    <span>Ревизия {current.revision_no}</span>
+                    <span aria-hidden="true">·</span>
+                    <StatusBadge spec={reviewQueueStatus()} showCode={false} />
+                  </p>
                 </header>
                 <div className="drawer__body">
                   <h3>Формулировка</h3>
                   <p>{current.statement}</p>
-                  <h3>Обоснование</h3>
-                  <p>{current.rationale}</p>
-                  <TechnicalDetails summary="Технические детали">
+                  <TechnicalDetails
+                    summary="Комментарий и привязка"
+                    testId="review-comment-details"
+                  >
+                    <h3>Обоснование</h3>
+                    <p className="muted">{current.rationale}</p>
+                    <label className="field">
+                      Комментарий ревьюера
+                      <textarea
+                        data-testid="review-rationale"
+                        value={rationale}
+                        onChange={(event) => setRationale(event.target.value)}
+                      />
+                    </label>
+                  </TechnicalDetails>
+                  <TechnicalDetails summary="Подробности" testId="review-technical-details">
                     <CopyValue
                       value={current.content_digest}
                       label="digest ревизии"
@@ -126,23 +148,15 @@ export function ReviewsPage() {
                       display={`ревизия ${current.revision_id.slice(0, 8)}…`}
                     />
                   </TechnicalDetails>
-                  <label className="field">
-                    Комментарий ревьюера
-                    <textarea
-                      data-testid="review-rationale"
-                      value={rationale}
-                      onChange={(event) => setRationale(event.target.value)}
-                    />
-                  </label>
                 </div>
                 <footer className="drawer__foot">
-                  <div className="row">
+                  <div className="row review-sheet__actions">
                     {DECISIONS.map((entry) => (
                       <button
                         key={entry.key}
                         type="button"
                         data-testid={`review-${entry.key.toLowerCase()}`}
-                        className={entry.key === "APPROVE" ? "primary" : undefined}
+                        className={entry.className}
                         disabled={busy || rationale.trim().length === 0}
                         onClick={() => submit(entry.key)}
                       >

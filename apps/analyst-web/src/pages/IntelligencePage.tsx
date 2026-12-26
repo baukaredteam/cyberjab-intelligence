@@ -85,8 +85,12 @@ function ItemButton({
       onClick={onSelect}
       aria-pressed={selected}
     >
-      <span className={`pill pill--${item.outcome.toLowerCase()}`}>{outcomeLabel(item.outcome)}</span>
       <strong>{item.title}</strong>
+      <span className="intel-card__meta">
+        <span className={`pill pill--${item.outcome.toLowerCase()}`}>
+          {outcomeLabel(item.outcome)}
+        </span>
+      </span>
       <span className="intel-card__summary">{item.summary}</span>
     </button>
   );

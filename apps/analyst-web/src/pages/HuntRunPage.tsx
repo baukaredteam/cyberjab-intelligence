@@ -39,7 +39,6 @@ import {
   shortId,
 } from "../features/harness/mappers";
 import { useWorkspace } from "../workspace";
-import "../features/harness/harness.css";
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : "Неизвестная ошибка";
@@ -246,14 +245,14 @@ export function HuntRunPage() {
           <section className="harness-panel" aria-labelledby="harness-start-title">
             <div className="harness-panel__head">
               <h2 id="harness-start-title">Запуск</h2>
-              <small className="muted">REPORT_REVISION · ANALYST</small>
+              <small className="muted">Только MATCH-отчёты</small>
             </div>
             {feedQuery.status === "pending" ? (
               <LoadingState label="Загрузка отчётов…" />
             ) : null}
             {feedQuery.status === "error" ? <ErrorBanner error={feedQuery.error} /> : null}
             <label className="field" htmlFor="harness-report-select">
-              Отчёт внешнего источника (только MATCH)
+              Отчёт (MATCH)
               <select
                 id="harness-report-select"
                 data-testid="harness-report-select"
@@ -397,7 +396,7 @@ export function HuntRunPage() {
                 ) : null}
                 <button
                   type="button"
-                  className="danger"
+                  className="ghost harness-cancel"
                   data-testid="harness-cancel-run"
                   disabled={
                     cancelRun.isPending ||
