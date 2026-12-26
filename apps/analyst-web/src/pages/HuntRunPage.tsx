@@ -271,7 +271,7 @@ export function HuntRunPage() {
       </header>
 
       <div className="harness-layout grid min-h-0 min-w-0 items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
-        <aside className="harness-sidebar flex min-h-0 min-w-0 flex-col gap-3">
+        <aside className="harness-sidebar flex shrink-0 min-w-0 flex-col gap-3">
           <Card
             className="harness-panel gap-2.5 rounded-[20px] p-4 shadow-[var(--shadow-card)] ring-0"
             aria-labelledby="harness-start-title"
@@ -437,7 +437,7 @@ export function HuntRunPage() {
           </Card>
         </aside>
 
-        <div className="harness-main flex min-h-0 min-w-0 flex-col gap-3">
+        <div className="harness-main flex shrink-0 min-w-0 flex-col gap-3">
           {notice ? (
             <p className="notice" data-testid="harness-run-notice" role="status">
               {notice}

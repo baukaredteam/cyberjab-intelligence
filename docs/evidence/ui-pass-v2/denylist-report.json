@@ -1,0 +1,12 @@
+{
+  "generated_at": "2026-12-26T23:10:19.675Z",
+  "terms_loaded": 5,
+  "targets": [
+    "apps\\analyst-web\\src",
+    "apps\\analyst-web\\e2e"
+  ],
+  "missing_targets": [],
+  "files_scanned": 147,
+  "total_hits": 0,
+  "hits": []
+}

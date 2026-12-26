@@ -1,0 +1,134 @@
+{
+  "candidate": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\<latest per spec>",
+  "specs": {
+    "m1-runtime": {
+      "candidate": "test-results/2026-12-26T23-06-04-638Z",
+      "vsA6a8765": {
+        "baseFiles": 34,
+        "candFiles": 34,
+        "identical": 34,
+        "orderOnly": 0,
+        "different": []
+      }
+    },
+    "m10-hunt-ui": {
+      "candidate": "test-results/2026-12-26T23-06-55-153Z",
+      "vsA6a8765": {
+        "baseFiles": 4,
+        "candFiles": 4,
+        "identical": 4,
+        "orderOnly": 0,
+        "different": []
+      }
+    },
+    "m10-demo": {
+      "candidate": "test-results/2026-12-26T23-07-48-615Z",
+      "vsA6a8765": {
+        "baseFiles": 10,
+        "candFiles": 10,
+        "identical": 10,
+        "orderOnly": 0,
+        "different": []
+      }
+    },
+    "m11-runtime.probe": {
+      "candidate": "test-results/2026-12-26T23-19-07-052Z",
+      "vsA6a8765": {
+        "baseFiles": 4,
+        "candFiles": 4,
+        "identical": 4,
+        "orderOnly": 0,
+        "different": []
+      }
+    },
+    "m11-demo": {
+      "candidate": "test-results/2026-12-26T23-15-22-445Z",
+      "vsA6a8765": {
+        "baseFiles": 5,
+        "candFiles": 5,
+        "identical": 4,
+        "orderOnly": 0,
+        "different": [
+          {
+            "file": "m11-08-own-timeline.json",
+            "identical": false,
+            "orderOnly": false,
+            "diff": "$.response.body.artifacts[4].artifactType: \"QUERY_DRAFT\" != \"HUNT_HYPOTHESIS_CARD_VIEW\""
+          }
+        ]
+      },
+      "vs72c513f": {
+        "baseFiles": 5,
+        "candFiles": 5,
+        "identical": 4,
+        "orderOnly": 1,
+        "different": [
+          {
+            "file": "m11-08-own-timeline.json",
+            "identical": false,
+            "orderOnly": true,
+            "diff": "$.response.body.artifacts[8].artifactType: \"HUNT_REPORT_DRAFT\" != \"MEMORY_CANDIDATE\""
+          }
+        ]
+      }
+    },
+    "m12-copilot": {
+      "candidate": "test-results/2026-12-26T23-05-17-747Z",
+      "vsA6a8765": {
+        "baseFiles": 17,
+        "candFiles": 17,
+        "identical": 17,
+        "orderOnly": 0,
+        "different": []
+      },
+      "vs72c513f": {
+        "baseFiles": 11,
+        "candFiles": 17,
+        "identical": 11,
+        "orderOnly": 0,
+        "different": [
+          {
+            "file": "m12-harness-advance-S1.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S2.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S3.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S4.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-hunt-queue.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-reviewer-cannot-read-analyst-session.json",
+            "identical": false,
+            "diff": "missing on base"
+          }
+        ]
+      }
+    },
+    "m13-cti-loop": {
+      "candidate": "test-results/2026-12-26T23-08-36-458Z",
+      "vsA6a8765": {
+        "baseFiles": 28,
+        "candFiles": 28,
+        "identical": 28,
+        "orderOnly": 0,
+        "different": []
+      }
+    }
+  }
+}

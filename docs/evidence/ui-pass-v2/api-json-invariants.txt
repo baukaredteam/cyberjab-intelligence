@@ -1,0 +1,19 @@
+HEAD: 003b4c6e8ebb9de82bf7d8098f141b456d85c5a9
+openapi+generated vs 72c513f exit=0
+openapi+generated vs a6a8765 exit=0
+blobs openapi 72c513f=2487b68080ce48f15a8056c1a952f9ed91021ecc HEAD=2487b68080ce48f15a8056c1a952f9ed91021ecc
+blobs generated.ts 72c513f=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45 HEAD=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45
+forbidden diff names: (none - 0 files)
+dependency delta:
++    "@fontsource-variable/geist": "^6.0.0",
++    "class-variance-authority": "^0.7.1",
++    "cn": "^0.5.2",
++    "lucide-react": "^1.96.0",
++    "motion": "^15.0.3",
++    "radix-ui": "^1.10.0",
+-    "react-router": "8.5.3"
++    "react-router": "8.5.3",
++    "shadcn": "^4.24.1",
++    "tw-animate-css": "^1.5.0"
++    "@tailwindcss/vite": "^4.3.5",
++    "tailwindcss": "^4.3.5",

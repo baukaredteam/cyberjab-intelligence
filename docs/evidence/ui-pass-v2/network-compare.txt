@@ -1,0 +1,9 @@
+UI-pass v2 network comparison (normalized UUID / hex32 / ISO timestamps)
+Candidate runs: m11-demo=test-results/2026-12-26T23-03-16-193Z, m12-copilot=test-results/2026-12-26T23-05-17-747Z
+bases: 72c513f=ui-redesign-verify-evidence/base-art-*, a6a8765=ui-redesign-verify-r2-evidence/r2-art-*
+m11-demo vs a6a8765: base=132 cand=134 multisetDiffs=1 [["GET 200 http://127.0.0.1:5173/api/analyst/v1/customers/<UUID>/harness/runs/<UUID>/timeline",30,32]]
+m11-demo vs 72c513f: base=134 cand=134 multisetDiffs=0 []
+m12-copilot vs a6a8765: baseApiRequests=31 candApiRequests=36 (+5 from the intentionally added second suggestion + Discard E2E step)
+m12 externalRequests base=0 cand=0
+m12 copilotPaths base=["/api/analyst/v1/customers/<UUID>/copilot/agents","/api/analyst/v1/customers/<UUID>/copilot/sessions","/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>","/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>/messages","/api/analyst/v1/customers/<UUID>/copilot/suggestions/<UUID>/apply"]
+m12 copilotPaths cand=["/api/analyst/v1/customers/<UUID>/copilot/agents","/api/analyst/v1/customers/<UUID>/copilot/sessions","/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>","/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>/messages","/api/analyst/v1/customers/<UUID>/copilot/suggestions/<UUID>/apply","/api/analyst/v1/customers/<UUID>/copilot/suggestions/<UUID>/discard"]
