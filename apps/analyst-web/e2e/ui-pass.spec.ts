@@ -108,6 +108,65 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
+  await test.step("Light is the default; the topbar toggle switches to dark, persists, and returns to light", async () => {
+    await page.goto("/intelligence");
+    const html = page.locator("html");
+    const toggle = page.getByTestId("theme-toggle");
+    await expect(toggle).toBeVisible();
+    await expect(html).not.toHaveAttribute("data-theme", "dark");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toHaveAttribute("aria-label", "Тёмная тема");
+    const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(lightBg).toBe("rgb(247, 247, 248)");
+    await toggle.click();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("dark");
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(darkBg).toBe("rgb(16, 17, 20)");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByTestId("loading-state")).toHaveCount(0);
+    await page.screenshot({ path: path.join(SHOTS, "after-theme-dark-1440.png") });
+    await toggle.click();
+    await expect(html).not.toHaveAttribute("data-theme", "dark");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("light");
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
+      "rgb(247, 247, 248)",
+    );
+  });
+
+  await test.step("Home redirects to /intelligence and shows calm light report cards at 1440/360", async () => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/intelligence$/);
+    const list = page.getByTestId("intel-list");
+    await expect(list).toBeVisible();
+    const cards = list.getByTestId("intel-card");
+    await expect(cards.first()).toBeVisible();
+    const firstCard = cards.first();
+    await expect(firstCard.locator(".pill")).toHaveCount(1);
+    const pillStyle = await firstCard.locator(".pill").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { bg: style.backgroundColor, radius: style.borderRadius };
+    });
+    expect(pillStyle.bg).toBe("rgba(0, 0, 0, 0)");
+    expect(pillStyle.radius).toBe("0px");
+    await expect(page.locator(".pill .status-dot, .pill")).not.toHaveCount(0);
+    await page.screenshot({ path: path.join(SHOTS, "after-home-1440.png") });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
+    await expect(list).toBeVisible();
+    await expect(cards.first()).toBeVisible();
+    await assertNoHorizontalOverflow(page, "intelligence home 360");
+    await hideSidebarForMobileFold(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(SHOTS, "after-home-360.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
   await test.step("Run, Copilot, Hunt review and Reports empty states are short with chips", async () => {
     await page.goto("/run");
     const runEmpty = page.getByTestId("hunt-run-page").getByTestId("empty-state").first();
@@ -135,7 +194,6 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "relevance",
       "поля",
       "AQL",
-      "гипотеза",
     ]);
     await expect(page.getByTestId("copilot-composer-hint").locator("li")).toHaveText([
       "relevance",

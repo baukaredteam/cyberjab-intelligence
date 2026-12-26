@@ -137,6 +137,17 @@ async function fillField(page: Page, label: string, value: string): Promise<void
   await field.fill(value);
 }
 
+async function openReviewNoteDetails(page: Page): Promise<void> {
+  const details = page.getByTestId("hunt-review-note-details");
+  await expect(details).toBeVisible();
+  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!open) {
+    await details.locator(":scope > summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -290,6 +301,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
     await page.getByTestId("auth-switch-reviewer").click();
     const accept = page.getByTestId("hunt-review-accept");
     await expect(accept).toBeEnabled();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("Подтверждено по инвентарю QRadar.");
     await page.getByTestId("hunt-review-linked-customer").selectOption(customerId);
     await page.getByTestId("hunt-review-asset-name").fill("dc-01");
@@ -302,6 +314,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
 
   await runStep("Review queue: reviewer rejects the second card with a note", async () => {
     await page.getByTestId("hunt-review-item").filter({ hasText: rejectStatement }).click();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("Не соответствует ландшафту клиента.");
     await page.getByTestId("hunt-review-reject").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/отклонена/i);

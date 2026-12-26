@@ -17,7 +17,7 @@ import { startAll, stopAll } from "./support/servers";
 /**
  * M10-08 end-to-end demo on MINIMAL SYNTHETIC TEST DATA.
  *
- * The owner's real QRadar log, Threadlinqs MCP token and cloud LLM key are
+ * The owner's real QRadar log, external MCP token and cloud LLM key are
  * not available (A-10). Every report, feed payload, log line and canary here
  * is synthetic test data, never a real customer observation. The path is the
  * real one: profile -> onboarding/redaction -> authorized feed report ->
@@ -151,6 +151,17 @@ async function fillField(page: Page, label: string, value: string): Promise<void
   await field.fill(value);
 }
 
+async function openReviewNoteDetails(page: Page): Promise<void> {
+  const details = page.getByTestId("hunt-review-note-details");
+  await expect(details).toBeVisible();
+  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!open) {
+    await details.locator(":scope > summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
+}
+
 async function generateViaHttp(
   context: APIRequestContext,
   label: string,
@@ -225,7 +236,7 @@ BEGIN
   VALUES (
     CAST(${sqlString(MCP_SOURCE)} AS uuid), CAST(${sqlString(customerId)} AS uuid),
     ${sqlString(`customer:${customerId}`)},
-    ${sqlString(`https://intel.threadlinqs.example/mcp/m10-08-${run}`)},
+    ${sqlString(`https://intel.synthetic.example/mcp/m10-08-${run}`)},
     'token_header', 'vault://m10-08/synthetic/demo-ref',
     ARRAY['get_report'], 'interval:15m', false, 'B', 'ACTIVE');
 
@@ -594,6 +605,7 @@ test("M10-08: authorized report generates a verified card with AQL; reviewer acc
     await page.getByTestId("auth-switch-reviewer").click();
     const accept = page.getByTestId("hunt-review-accept");
     await expect(accept).toBeEnabled();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("M10-08 synthetic demo: confirmed.");
     await page.getByTestId("hunt-review-linked-customer").selectOption(customerId);
     await page.getByTestId("hunt-review-asset-name").fill("dc-01");
@@ -649,6 +661,7 @@ test("M10-08: next generation reuses accepted few-shot; reviewer rejects with a 
     const item = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B });
     await expect(item).toHaveCount(1);
     await item.click();
+    await openReviewNoteDetails(page);
     await page
       .getByTestId("hunt-review-note")
       .fill("M10-08 synthetic demo: rejected as duplicate.");

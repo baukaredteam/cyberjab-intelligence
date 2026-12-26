@@ -344,6 +344,17 @@ async function clickStart(page: Page, previousId: string): Promise<string> {
   return id ?? "";
 }
 
+async function openReviewNoteDetails(page: Page): Promise<void> {
+  const details = page.getByTestId("hunt-review-note-details");
+  await expect(details).toBeVisible();
+  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!open) {
+    await details.locator(":scope > summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
+}
+
 async function assertNoSensitiveDom(page: Page): Promise<void> {
   const dom = await page.evaluate(
     () =>
@@ -717,6 +728,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     );
     await viewportScreenshot(page, "ui-pass-hunt-review-origin-open-1440");
     await screenshot(page, "m11-08-review-origin");
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
     await page.getByTestId("hunt-review-accept").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);
@@ -728,6 +740,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(cardB).toHaveCount(1);
     await cardB.click();
     await expect(page.getByTestId("harness-origin-note")).toBeVisible();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: duplicate narrative.");
     await page.getByTestId("hunt-review-reject").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/отклон/i);

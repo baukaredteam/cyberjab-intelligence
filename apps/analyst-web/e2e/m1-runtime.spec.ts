@@ -319,6 +319,10 @@ test("M1-07 runtime release gate", async ({ page }) => {
     await queue.click();
     await expect(page.getByTestId("review-drawer")).toBeVisible();
     await expect(page.getByTestId("review-drawer")).toContainText("Ревизия 2");
+    const commentDetails = page.getByTestId("review-comment-details");
+    await expect(commentDetails).not.toHaveAttribute("open", "");
+    await commentDetails.locator(":scope > summary").click();
+    await expect(commentDetails).toHaveAttribute("open", "");
 
     await page.getByTestId("review-rationale").fill("Independent runtime review: scope and revision verified.");
     const decisionPromise = waitForApi(page, "POST", `/review-decisions`);
