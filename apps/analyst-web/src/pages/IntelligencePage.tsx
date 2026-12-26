@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import {
@@ -29,13 +29,30 @@ import {
   type MatchDetail,
   type RequestContext,
 } from "../api/client";
-import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingState,
+} from "../components/states";
+import { Badge } from "../components/uistacks/badge";
+import { Button } from "../components/uistacks/button";
+import { EmptyState as UiEmptyState } from "../components/uistacks/empty-state";
+import { FilterChips } from "../components/uistacks/filter-chips";
+import { SearchInput } from "../components/uistacks/search-input";
+import { StatusIcon } from "../components/uistacks/status-icon";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import type { CopilotEntryContext } from "../features/copilot/api";
 import { fetchReportRunContext } from "../features/harness/api";
 import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
-import { SearchPanel } from "../features/search/SearchPanel";
 import { useWorkspace } from "../workspace";
 
 type Tab = "overview" | "analysis" | "evidence" | "history";
@@ -55,44 +72,198 @@ const ROUTE_LABEL: Record<string, string> = {
   ARCHIVE: "В архив",
 };
 
-function useDebounced<T>(value: T, delay = 300): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
-
 function outcomeLabel(outcome: string): string {
   return outcome === "MATCH" ? "Соответствие" : outcome === "UNKNOWN" ? "Неизвестно" : "Не соответствует";
 }
 
-function ItemButton({
-  item,
-  selected,
+function WhyRelevantPanel({
+  reportId,
+  customerId,
+  context,
+}: {
+  readonly reportId: string;
+  readonly customerId: string | null;
+  readonly context: { readonly identity: string; readonly devEmail: string };
+}) {
+  // Existing match-detail endpoint; the hook only mounts after the row is expanded,
+  // so opening /intelligence issues no per-report detail requests.
+  const match = useMatchDetail(reportId, customerId, context);
+  if (match.isPending) {
+    return <span className="text-[12px] text-fg-muted">Загрузка факторов релевантности…</span>;
+  }
+  if (match.isError) {
+    return <ErrorBanner error={match.error} />;
+  }
+  const factors = (match.data?.factors ?? []).slice(0, 3);
+  if (factors.length === 0) {
+    return <span className="text-[12px] text-fg-muted">Факторы релевантности не рассчитаны.</span>;
+  }
+  return (
+    <ul
+      className="intel-why-list m-0 flex list-none flex-col gap-1.5 p-0"
+      data-testid="relevance-reason-inline"
+    >
+      {factors.map((factor) => {
+        const state = factor.state.toUpperCase();
+        const tone = state === "MATCH" ? "success" : state === "NO_MATCH" ? "danger" : "warning";
+        return (
+          <li
+            key={factor.factor}
+            className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5 text-[12px] leading-4"
+          >
+            <Badge tone={tone} variant="soft" size="sm">
+              {factor.state}
+            </Badge>
+            <strong className="text-fg">{factor.factor}</strong>
+            <span className="min-w-0 text-fg-muted">{factor.explanation}</span>
+            <span className="text-fg-subtle">
+              {factor.evidence_field}: {factor.evidence_value}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function IntelTable({
+  items,
+  reportId,
+  customerId,
+  context,
+  expandedWhy,
+  onToggleWhy,
   onSelect,
 }: {
-  item: IntelligenceItem;
-  selected: boolean;
-  onSelect: () => void;
+  readonly items: readonly IntelligenceItem[];
+  readonly reportId: string | undefined;
+  readonly customerId: string | null;
+  readonly context: { readonly identity: string; readonly devEmail: string };
+  readonly expandedWhy: string | null;
+  readonly onToggleWhy: (reportId: string) => void;
+  readonly onSelect: (item: IntelligenceItem) => void;
 }) {
   return (
-    <button
-      type="button"
-      data-testid="intel-card"
-      className={`intel-card${selected ? " intel-card--selected" : ""}`}
-      onClick={onSelect}
-      aria-pressed={selected}
-    >
-      <strong>{item.title}</strong>
-      <span className="intel-card__meta">
-        <span className={`pill pill--${item.outcome.toLowerCase()}`}>
-          {outcomeLabel(item.outcome)}
-        </span>
-      </span>
-      <span className="intel-card__summary">{item.summary}</span>
-    </button>
+    <Table className="block w-full text-[13px] md:table">
+      <TableHeader className="hidden md:table-header-group">
+        <TableRow className="border-[var(--line)] hover:bg-transparent">
+          <TableHead className="h-8 text-[12px] font-medium text-fg-muted">Отчёт</TableHead>
+          <TableHead className="h-8 w-[150px] text-[12px] font-medium text-fg-muted">
+            Статус
+          </TableHead>
+          <TableHead className="h-8 w-[210px] text-[12px] font-medium text-fg-muted">
+            Почему релевантно
+          </TableHead>
+          <TableHead className="h-8 w-[110px] text-right text-[12px] font-medium text-fg-muted">
+            Действия
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody className="block md:table-row-group" data-testid="intel-list">
+        {items.map((item) => {
+          const active = item.report_id === reportId;
+          const expanded = expandedWhy === item.report_id;
+          const unknown = item.outcome === "UNKNOWN";
+          return (
+            <Fragment key={item.report_id}>
+              <TableRow
+                data-testid="intel-card"
+                data-outcome={item.outcome}
+                data-report-id={item.report_id}
+                onClick={() => onSelect(item)}
+                className={`intel-row group grid cursor-pointer grid-cols-1 gap-1.5 border-b border-[var(--line)] px-1 py-3 transition-colors md:table-row md:px-2 ${
+                  active
+                    ? "!bg-[var(--select-soft)]"
+                    : "hover:!bg-[var(--fill-muted)]"
+                }`}
+              >
+                <TableCell className="block min-w-0 p-0 align-top md:table-cell md:py-2 md:pr-4">
+                  <button
+                    type="button"
+                    className="block w-full rounded-[8px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(item);
+                    }}
+                  >
+                    <span className="block text-[15px] font-semibold leading-5 tracking-[-0.012em] text-fg">
+                      {item.title}
+                    </span>
+                    <span className="mt-0.5 line-clamp-1 block text-[12px] leading-4 text-fg-muted">
+                      {item.summary}
+                    </span>
+                  </button>
+                </TableCell>
+                <TableCell className="block p-0 align-top md:table-cell md:py-2 md:pr-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <StatusIcon
+                      status={unknown ? "todo" : "done"}
+                      size={16}
+                      label={outcomeLabel(item.outcome)}
+                      className="shrink-0"
+                    />
+                    <Badge
+                      tone={unknown ? "warning" : "success"}
+                      variant="soft"
+                      size="md"
+                    >
+                      {outcomeLabel(item.outcome)}
+                    </Badge>
+                  </span>
+                </TableCell>
+                <TableCell className="block p-0 align-top md:table-cell md:py-2 md:pr-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="intel-why-toggle !h-7 !px-2 !text-[12px]"
+                    data-testid="intel-why-toggle"
+                    aria-expanded={expanded}
+                    aria-controls={`intel-why-${item.report_id}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleWhy(item.report_id);
+                    }}
+                  >
+                    {expanded ? "Скрыть" : "Почему релевантно"}
+                  </Button>
+                </TableCell>
+                <TableCell className="block p-0 text-left align-top md:table-cell md:py-2 md:text-right">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="intel-analyze !h-7 !px-2 !text-[12px]"
+                    data-testid="intel-analyze"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(item);
+                    }}
+                  >
+                    Разобрать
+                  </Button>
+                </TableCell>
+              </TableRow>
+              {expanded ? (
+                <TableRow
+                  id={`intel-why-${item.report_id}`}
+                  className="intel-why-row block border-b border-[var(--line)] bg-bg hover:bg-bg md:table-row"
+                  data-testid="intel-why-row"
+                >
+                  <TableCell colSpan={4} className="block px-2 py-2 md:table-cell">
+                    <WhyRelevantPanel
+                      reportId={item.report_id}
+                      customerId={customerId}
+                      context={context}
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </Fragment>
+          );
+        })}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -1041,72 +1212,176 @@ function DetailDrawer() {
   );
 }
 
+type IntelFilter = "all" | "match" | "context";
+
 export function IntelligencePage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
   const { customerId, identity, devEmail, customersStatus, customersError, customers } = useWorkspace();
   const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounced(search);
+  const [submitted, setSubmitted] = useState("");
+  const [filter, setFilter] = useState<IntelFilter>("all");
+  const [expandedWhy, setExpandedWhy] = useState<string | null>(null);
   const context = { identity, devEmail };
   const ready = customersStatus === "success" && customers.length > 0;
-  const feed = useFeed(customerId, context, debouncedSearch, ready);
+  const feed = useFeed(customerId, context, submitted, ready);
   const needsContext = useNeedsContext(customerId, context, ready);
 
   const select = (item: IntelligenceItem) => navigate(`/intelligence/${item.report_id}`);
+  const toggleWhy = (id: string) =>
+    setExpandedWhy((current) => (current === id ? null : id));
+  const resetExpanded = () => setExpandedWhy(null);
+
+  const needle = search.trim().toLowerCase();
+  const serverQuery = submitted.trim();
+  // While typing (before Enter) the already loaded list is filtered locally on
+  // title/summary. After Enter the existing /intelligence?q= result is shown as is.
+  const localOnly = needle.length > 0 && needle !== serverQuery.toLowerCase();
+  const matchesLocal = (item: IntelligenceItem) =>
+    !localOnly ||
+    item.title.toLowerCase().includes(needle) ||
+    item.summary.toLowerCase().includes(needle);
+  const matchItems = (feed.data ?? []).filter(matchesLocal);
+  const contextItems = (needsContext.data ?? []).filter(matchesLocal);
+  const totalCount = matchItems.length + contextItems.length;
+  const showMatch = filter !== "context";
+  const showContext = filter !== "match";
+  const searching = needle.length > 0 || serverQuery.length > 0;
+
+  const filterOptions = [
+    { value: "match", label: "Соответствие", count: matchItems.length },
+    { value: "context", label: "Требует контекста", count: contextItems.length },
+  ];
 
   return (
     <div className={`workspace${reportId ? " workspace--with-drawer" : ""}`}>
-      <section className="library" aria-label="Библиотека разведки">
-        <header className="library__head">
-          <h1>Разведка</h1>
+      <section
+        className="library flex min-h-0 min-w-0 flex-col gap-3 overflow-auto p-3 md:p-4"
+        aria-label="Библиотека разведки"
+      >
+        <header className="library__head flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+          <div>
+            <h1>Разведка</h1>
+            <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
+              Отчёты, релевантные профилю клиента. «Почему релевантно» открывается по клику.
+            </p>
+          </div>
         </header>
-        <SearchPanel context={context} customerId={customerId} />
-        <div className="library__toolbar">
-          <input
-            type="search"
-            placeholder="Поиск по названию и описанию…"
-            value={search}
-            maxLength={200}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label="Поиск"
-          />
+
+        <div className="library__toolbar flex flex-wrap items-center gap-2">
+          <div className="min-w-[220px] flex-1" data-testid="intel-search">
+            <SearchInput
+              value={search}
+              onValueChange={(value) => {
+                setSearch(value);
+                if (value.trim() === "") {
+                  setSubmitted("");
+                }
+              }}
+              onSearch={(query) => {
+                setSubmitted(query.trim());
+              }}
+              recent={[]}
+              maxRecent={0}
+              shortcut={false}
+              loading={feed.isFetching && serverQuery.length > 0}
+              placeholder="Поиск по названию и описанию…"
+              size="md"
+              aria-label="Поиск по разведданным"
+            />
+          </div>
+          <div data-testid="intel-filters">
+            <FilterChips
+              options={filterOptions}
+              value={filter === "all" ? [] : [filter]}
+              onValueChange={(next) => {
+                const value = next[0];
+                setFilter(value === "match" || value === "context" ? value : "all");
+                resetExpanded();
+              }}
+              multiple={false}
+              all="Все"
+              allCount={totalCount}
+              clearLabel={false}
+              size="md"
+              locale="ru-RU"
+              aria-label="Фильтр разведданных"
+            />
+          </div>
         </div>
+
         {customersStatus === "error" && <ErrorBanner error={customersError} />}
         {customersStatus === "pending" && <LoadingState label="Загрузка организаций…" />}
         {customersStatus === "success" && customers.length === 0 && (
-          <EmptyState
+          <UiEmptyState
+            variant="first-use"
+            size="sm"
             title="Нет доступных организаций"
-            hint="У учётной записи нет доступа ни к одной организации."
+            description="У учётной записи нет доступа ни к одной организации."
           />
         )}
-        {ready && feed.isPending && <LoadingState />}
+        {ready && feed.isPending && <LoadingState label="Загрузка разведданных…" />}
         {feed.isError && <ErrorBanner error={feed.error} />}
-        {feed.data && feed.data.length === 0 && (
-          <EmptyState title="Нет релевантных материалов" hint="Измени организацию или запрос." />
+
+        {showMatch && feed.isSuccess && matchItems.length === 0 && (
+          <UiEmptyState
+            variant={searching ? "no-results" : "first-use"}
+            size="sm"
+            title={searching ? "Ничего не найдено" : "Нет релевантных материалов"}
+            description={
+              searching
+                ? "Измените запрос или очистите поиск, чтобы вернуться к списку организации."
+                : "Измените организацию или профиль клиента."
+            }
+          />
         )}
-        <div className="intel-list" data-testid="intel-list">
-          {feed.data?.map((item) => (
-            <ItemButton
-              key={item.report_id}
-              item={item}
-              selected={item.report_id === reportId}
-              onSelect={() => select(item)}
+
+        {showMatch && matchItems.length > 0 && (
+          <div className="min-w-0 overflow-hidden rounded-[20px] bg-surface px-2 shadow-[var(--shadow-card)] md:px-3">
+            <IntelTable
+              items={matchItems}
+              reportId={reportId}
+              customerId={customerId}
+              context={context}
+              expandedWhy={expandedWhy}
+              onToggleWhy={toggleWhy}
+              onSelect={select}
             />
-          ))}
-        </div>
-        {needsContext.isPending && ready && <LoadingState label="Загрузка вторичной очереди…" />}
+          </div>
+        )}
+
+        {needsContext.isPending && ready && (
+          <LoadingState label="Загрузка вторичной очереди…" />
+        )}
         {needsContext.isError && <ErrorBanner error={needsContext.error} />}
-        {needsContext.data && needsContext.data.length > 0 && (
-          <details className="needs-context" data-testid="needs-context">
-            <summary>Требует контекста ({needsContext.data.length})</summary>
-            {needsContext.data.map((item) => (
-              <ItemButton
-                key={item.report_id}
-                item={item}
-                selected={item.report_id === reportId}
-                onSelect={() => select(item)}
+        {showContext && needsContext.isSuccess && contextItems.length === 0 && filter === "context" && (
+          <UiEmptyState
+            variant="no-results"
+            size="sm"
+            title="Нет материалов, требующих контекста"
+            description="Для выбранной организации вторичная очередь пуста."
+          />
+        )}
+        {showContext && needsContext.data && contextItems.length > 0 && (
+          <details
+            className="needs-context min-w-0 overflow-hidden rounded-[20px] bg-surface p-1 shadow-[var(--shadow-card)]"
+            data-testid="needs-context"
+            open={filter === "context" ? true : undefined}
+          >
+            <summary className="cursor-pointer select-none rounded-[14px] px-2.5 py-2 text-[13px] font-medium text-fg-muted">
+              Требует контекста ({contextItems.length})
+            </summary>
+            <div className="mt-1 px-1 md:px-2">
+              <IntelTable
+                items={contextItems}
+                reportId={reportId}
+                customerId={customerId}
+                context={context}
+                expandedWhy={expandedWhy}
+                onToggleWhy={toggleWhy}
+                onSelect={select}
               />
-            ))}
+            </div>
           </details>
         )}
       </section>
