@@ -96,7 +96,7 @@ function Actions({ reduce, children, ref }: { reduce: boolean; children: ReactNo
 
 // Press tints a ::before layer under the label (the kit button language); focus gets the select-blue ring.
 const btn =
-  "relative isolate h-9 shrink-0 whitespace-nowrap rounded-full px-3 text-[14px] @[400px]:px-3.5 font-medium outline-none transition active:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-full before:opacity-0 before:transition-opacity focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]";
+  "relative isolate h-9 shrink-0 whitespace-nowrap rounded-full border-0 px-3 text-[14px] @[400px]:px-3.5 font-medium outline-none transition active:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-full before:opacity-0 before:transition-opacity focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]";
 const secondary = `${btn} bg-surface text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 before:bg-fg active:before:opacity-[0.08]`;
 const primary = `${btn} text-[var(--inverse-fg)] shadow-[var(--shadow-btn-primary)] before:bg-[var(--inverse-fg)] active:before:opacity-[0.14]`;
 
@@ -254,6 +254,7 @@ export function ApprovalRequest({
                 <button
                   type="button"
                   className={`${secondary} mr-auto`}
+                  data-variant="secondary"
                   data-testid={testIds?.deny}
                   disabled={busy}
                   onClick={() => {
@@ -274,6 +275,7 @@ export function ApprovalRequest({
                 <button
                   type="button"
                   className={secondary}
+                  data-variant="secondary"
                   data-testid={testIds?.rework}
                   disabled={busy || reworkDisabled}
                   onClick={() => {
@@ -288,10 +290,11 @@ export function ApprovalRequest({
               {showApprove ? (
                 <button
                   type="button"
+                  data-variant="primary"
                   data-testid={testIds?.approve}
                   disabled={busy}
                   onClick={() => approve("once")}
-                  className={`${primary} ${showDeny || onRework ? "" : "ml-auto"}`}
+                  className={`${primary} ml-auto`}
                   style={{ backgroundImage: "var(--grad-primary)" }}
                 >
                   {busy ? "…" : approveLabel}

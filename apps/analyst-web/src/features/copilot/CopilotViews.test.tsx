@@ -478,6 +478,11 @@ describe("CopilotThread and composer", () => {
       "чтобы сообщение гарантированно превысило порог компактного показа. ".repeat(2);
     expect(isLongCopilotMessage(longContent)).toBe(true);
     expect(isLongCopilotMessage("relevance = MATCH")).toBe(false);
+    // UI-pass v2 boundary: >200 characters or >3 lines collapses; 200 characters / 3 lines stays open.
+    expect(isLongCopilotMessage("a".repeat(200))).toBe(false);
+    expect(isLongCopilotMessage("a".repeat(201))).toBe(true);
+    expect(isLongCopilotMessage("a\nb\nc")).toBe(false);
+    expect(isLongCopilotMessage("a\nb\nc\nd")).toBe(true);
     expect(compactCopilotSummary(longContent)).toBe(
       "Гипотеза H1 предложена в очередь H1 — решение за REVIEWER.",
     );

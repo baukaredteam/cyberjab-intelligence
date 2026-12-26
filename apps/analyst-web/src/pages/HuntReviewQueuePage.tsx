@@ -324,7 +324,7 @@ export function HuntReviewQueuePage() {
         ) : null}
         {rows.length > 0 ? (
           <ScrollArea
-            className="max-h-[min(56vh,560px)] min-h-[120px] pr-1"
+            className="max-h-[168px] min-h-[120px] pr-1 lg:max-h-[min(56vh,560px)]"
             data-testid="hunt-review-queue"
           >
             <ul className="flex flex-col gap-1">

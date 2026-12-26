@@ -56,6 +56,19 @@ function render(overrides: Partial<HuntReviewDetailProps> = {}): string {
 }
 
 describe("HuntReviewDetail", () => {
+  it("disables Rework while the visible note is empty and enables it with a note", () => {
+    const empty = render({ showRequestChanges: true, onRequestChanges: () => undefined, note: "" });
+    const emptyButton = empty.match(/<button[^>]*data-testid="hunt-review-request-changes"[^>]*>/)?.[0] ?? "";
+    expect(emptyButton).toContain("disabled");
+    const withNote = render({
+      showRequestChanges: true,
+      onRequestChanges: () => undefined,
+      note: "Уточнить область охоты",
+    });
+    const enabledButton = withNote.match(/<button[^>]*data-testid="hunt-review-request-changes"[^>]*>/)?.[0] ?? "";
+    expect(enabledButton).not.toContain("disabled");
+  });
+
   it("shows the hypothesis summary and review controls", () => {
     const html = render();
     expect(html).toContain(CARD.statement);

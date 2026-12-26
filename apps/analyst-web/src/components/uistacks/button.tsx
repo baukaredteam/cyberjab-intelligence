@@ -55,7 +55,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   // In Dark the drop shadows that lift Secondary don't show, so Outline loses its fill there and keeps only the line.
   outline:
     "bg-surface text-fg shadow-[0_0_0_1px_var(--border-soft)] before:bg-fg active:before:opacity-[0.08] dark:bg-transparent dark:shadow-[0_0_0_1px_var(--border)]",
-  ghost: "text-fg before:bg-fg active:before:opacity-[0.1]",
+  ghost: "border-0 bg-transparent shadow-none text-fg before:bg-fg active:before:opacity-[0.1]",
   // A deeper mix of --danger keeps the white label at AA in light (5.2:1) and dark, where --danger is lighter (5.5:1).
   destructive:
     "bg-[color-mix(in_srgb,var(--danger)_85%,black)] text-white shadow-[0_0_0_1px_rgb(0_0_0/0.08)] before:bg-black active:before:opacity-[0.16] dark:bg-[color-mix(in_srgb,var(--danger)_72%,black)]",
@@ -114,7 +114,7 @@ export function Button({
       // Keep whileTap mounted: removing it mid-press (Enter starts loading) would leave the button scaled down.
       whileTap={reduce ? undefined : { scale: disabled || loading ? 1 : 0.97 }}
       transition={spring}
-      className={`relative isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round} ${VARIANTS[variant]} ${className}`}
+      className={`relative isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap border-0 font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round} ${VARIANTS[variant]} ${className}`}
     >
       {leadingIcon && (
         <span className={`grid shrink-0 place-items-center [&>*]:[grid-area:1/1] ${s.icon}`}>

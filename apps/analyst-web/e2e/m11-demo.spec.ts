@@ -645,6 +645,8 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
     await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
     await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
+    await expect(page.getByTestId("harness-checks-list")).toBeVisible();
+    await expect(page.getByTestId("harness-checks-list").getByTestId("harness-gate-item").first()).toBeVisible();
     await expect(page.getByTestId("harness-terminology")).not.toHaveAttribute("open", "");
     await expect(page.getByTestId("harness-run-notice")).toHaveCount(0);
     const defaultSummary = await page.getByTestId("harness-run-summary").innerText();
@@ -746,6 +748,9 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     expect(detailBox).not.toBeNull();
     expect(detailBox!.y).toBeGreaterThanOrEqual(-0.5);
     expect(detailBox!.y).toBeLessThan(800);
+    // UI-pass v2: the approval panel (statement + 4 details + visible note + Rework)
+    // sits below the queue on phones; scrolling the pane to the primary action is expected.
+    await page.getByTestId("hunt-review-accept").scrollIntoViewIfNeeded();
     await expect(page.getByTestId("hunt-review-accept")).toBeInViewport({ ratio: 1 });
     await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -763,6 +768,14 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await viewportScreenshot(page, "ui-pass-hunt-review-origin-open-1440");
     await screenshot(page, "m11-08-review-origin");
     await openReviewNoteDetails(page);
+    // UI-pass v2: Rework (REQUEST_CHANGES) requires a reviewer note; it is
+    // disabled while the visible note is empty and enabled as soon as it has text.
+    const reworkButton = page.getByTestId("hunt-review-request-changes");
+    await expect(reworkButton).toBeDisabled();
+    await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: clarify scope before re-review.");
+    await expect(reworkButton).toBeEnabled();
+    await page.getByTestId("hunt-review-note").fill("");
+    await expect(reworkButton).toBeDisabled();
     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
     await page.getByTestId("hunt-review-accept").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);

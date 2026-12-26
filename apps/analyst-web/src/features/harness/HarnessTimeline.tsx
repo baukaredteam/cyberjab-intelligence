@@ -382,6 +382,7 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
                     >
                       {spec.label}
                     </Badge>
+                    <span className="sr-only">{artifact.status}</span>
                   </div>
                   <p className="m-0 text-[12px] text-fg-muted">{artifactSummary(artifact)}</p>
                   <details className="tech-details text-[12px]">

@@ -134,6 +134,7 @@ function IntelTable({
   expandedWhy,
   onToggleWhy,
   onSelect,
+  listTestId = "intel-list",
 }: {
   readonly items: readonly IntelligenceItem[];
   readonly reportId: string | undefined;
@@ -142,6 +143,7 @@ function IntelTable({
   readonly expandedWhy: string | null;
   readonly onToggleWhy: (reportId: string) => void;
   readonly onSelect: (item: IntelligenceItem) => void;
+  readonly listTestId?: string | undefined;
 }) {
   return (
     <Table className="block w-full text-[13px] md:table">
@@ -159,7 +161,7 @@ function IntelTable({
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody className="block md:table-row-group" data-testid="intel-list">
+      <TableBody className="block md:table-row-group" data-testid={listTestId}>
         {items.map((item) => {
           const active = item.report_id === reportId;
           const expanded = expandedWhy === item.report_id;
@@ -180,7 +182,7 @@ function IntelTable({
                 <TableCell className="block min-w-0 p-0 align-top md:table-cell md:py-2 md:pr-4">
                   <button
                     type="button"
-                    className="block w-full rounded-[8px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2"
+                    className="block w-full rounded-[8px] border-0 bg-transparent p-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2"
                     onClick={(event) => {
                       event.stopPropagation();
                       onSelect(item);
@@ -1256,19 +1258,19 @@ export function IntelligencePage() {
   return (
     <div className={`workspace${reportId ? " workspace--with-drawer" : ""}`}>
       <section
-        className="library flex min-h-0 min-w-0 flex-col gap-3 overflow-auto p-3 md:p-4"
+        className="library flex min-h-0 min-w-0 flex-col gap-2 overflow-auto p-2 sm:gap-3 sm:p-3 md:p-4"
         aria-label="Библиотека разведки"
       >
         <header className="library__head flex flex-wrap items-baseline justify-between gap-2 px-0.5">
           <div>
             <h1>Разведка</h1>
-            <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
+            <p className="m-0 mt-0.5 hidden text-[13px] text-fg-muted sm:block">
               Отчёты, релевантные профилю клиента. «Почему релевантно» открывается по клику.
             </p>
           </div>
         </header>
 
-        <div className="library__toolbar flex flex-wrap items-center gap-2">
+        <div className="library__toolbar flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div className="min-w-[220px] flex-1" data-testid="intel-search">
             <SearchInput
               value={search}
@@ -1290,7 +1292,7 @@ export function IntelligencePage() {
               aria-label="Поиск по разведданным"
             />
           </div>
-          <div data-testid="intel-filters">
+          <div className="-m-0.5 max-w-full min-w-0 overflow-x-auto p-0.5" data-testid="intel-filters">
             <FilterChips
               options={filterOptions}
               value={filter === "all" ? [] : [filter]}
@@ -1306,6 +1308,7 @@ export function IntelligencePage() {
               size="md"
               locale="ru-RU"
               aria-label="Фильтр разведданных"
+              className="flex-nowrap"
             />
           </div>
         </div>
@@ -1380,6 +1383,7 @@ export function IntelligencePage() {
                 expandedWhy={expandedWhy}
                 onToggleWhy={toggleWhy}
                 onSelect={select}
+                listTestId="needs-context-list"
               />
             </div>
           </details>

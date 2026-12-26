@@ -1,4 +1,4 @@
-﻿import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -625,8 +625,8 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card).toContainText("PowerShell");
     await expect(card.getByTestId("copilot-suggestion-details")).not.toHaveAttribute("open", "");
     await expect(card.getByTestId("copilot-suggestion-details")).toContainText("Детали предложения");
-    await expect(card.getByTestId("copilot-apply")).toHaveClass(/primary/);
-    await expect(page.getByTestId("copilot-send")).not.toHaveClass(/\bprimary\b/);
+    await expect(card.getByTestId("copilot-apply")).toHaveAttribute("data-variant", "primary");
+    await expect(page.getByTestId("copilot-send")).not.toHaveAttribute("data-variant", "primary");
     await assertWindowLocked(page, "copilot suggestion 1440");
     await expect(page.locator(".sidebar")).toBeVisible();
     await expect(page.getByTestId("copilot-composer")).toBeVisible();
@@ -693,6 +693,25 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card.getByTestId("copilot-apply")).toHaveCount(0);
     await expect(page.getByTestId("copilot-notice")).toContainText("применено");
     await screenshot(page, "m12-copilot-applied");
+
+    // UI-pass v2: a second suggestion in the same session is discarded via the
+    // same installed ApprovalRequest card and shows the Russian result label.
+    await page.getByTestId("copilot-input").fill("сгенерируй гипотезу по отчёту");
+    await page.getByTestId("copilot-send").click();
+    const secondCard = page
+      .locator('[data-testid="copilot-suggestion"][data-target-kind="HUNT_HYPOTHESIS"]')
+      .filter({ hasText: "PowerShell" })
+      .last();
+    await expect(secondCard).toHaveAttribute("data-status", "PROPOSED");
+    await expect(secondCard.getByTestId("copilot-discard")).toBeVisible();
+    await expect(secondCard.getByTestId("copilot-apply")).toHaveAttribute("data-variant", "primary");
+    await secondCard.getByTestId("copilot-discard").click();
+    await expect(secondCard).toHaveAttribute("data-status", "DISCARDED");
+    await expect(secondCard.getByTestId("copilot-suggestion-result")).toContainText("Отклонено");
+    await expect(secondCard.getByTestId("copilot-apply")).toHaveCount(0);
+    await expect(secondCard.getByTestId("copilot-discard")).toHaveCount(0);
+    await page.getByTestId("copilot-suggestion").last().scrollIntoViewIfNeeded();
+    await viewportScreenshot(page, "ui-pass-copilot-discarded-1440");
   });
 
   await runStep("Session filters and reviewer isolation hide the analyst session", async () => {
@@ -730,7 +749,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(analystSession).toBeVisible();
     await analystSession.click();
     await expect(page).toHaveURL(new RegExp(`/copilot/${analystSessionId}$`));
-    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(page.getByTestId("copilot-message")).toHaveCount(6);
   });
 
   await runStep("422 secret rejection leaves no secret in the thread or DOM", async () => {
@@ -792,7 +811,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto(`/copilot/${analystSessionId}`);
     await expect(page.getByTestId("copilot-page")).toBeVisible();
-    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(page.getByTestId("copilot-message")).toHaveCount(6);
     await assertNoHorizontalOverflow(page, "/copilot at 360px");
     await assertWindowLocked(page, "/copilot at 360px");
     await expect(page.locator(".topbar")).toBeVisible();

@@ -220,14 +220,18 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     const cards = list.getByTestId("intel-card");
     await expect(cards.first()).toBeVisible();
     const firstCard = cards.first();
-    await expect(firstCard.locator(".pill")).toHaveCount(1);
-    const pillStyle = await firstCard.locator(".pill").evaluate((element) => {
+    // UI-pass v2: a dense table row with an installed UI Stacks Badge + StatusIcon,
+    // not the old hand-built .pill card chip.
+    await expect(firstCard.locator(".pill")).toHaveCount(0);
+    const statusBadge = firstCard.locator("span.rounded-full").first();
+    await expect(statusBadge).toBeVisible();
+    await expect(statusBadge).toContainText(/Соответствие|Неизвестно|Не соответствует/);
+    const badgeStyle = await statusBadge.evaluate((element) => {
       const style = getComputedStyle(element);
-      return { bg: style.backgroundColor, radius: style.borderRadius };
+      return { radius: style.borderRadius };
     });
-    expect(pillStyle.bg).toBe("rgba(0, 0, 0, 0)");
-    expect(pillStyle.radius).toBe("0px");
-    await expect(page.locator(".pill .status-dot, .pill")).not.toHaveCount(0);
+    expect(badgeStyle.radius).toBe("9999px");
+    await expect(firstCard.locator("svg").first()).toBeVisible();
     await waitSettled(page);
     await assertWindowLocked(page, "home 1440");
     await page.screenshot({ path: path.join(SHOTS, "after-home-1440.png") });

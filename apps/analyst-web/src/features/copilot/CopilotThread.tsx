@@ -252,16 +252,22 @@ export function CopilotThread({
       node.scrollTop = node.scrollHeight;
     };
     pinToLatest();
-    if (typeof ResizeObserver === "undefined") {
-      return;
+    const frame = requestAnimationFrame(pinToLatest);
+    window.addEventListener("resize", pinToLatest);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(pinToLatest);
+      observer.observe(node);
+      const content = node.firstElementChild;
+      if (content) {
+        observer.observe(content);
+      }
     }
-    const observer = new ResizeObserver(pinToLatest);
-    observer.observe(node);
-    const content = node.firstElementChild;
-    if (content) {
-      observer.observe(content);
-    }
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", pinToLatest);
+      observer?.disconnect();
+    };
   }, [messageSignature, session?.id]);
   const hasPrimarySuggestion = ordered.some((message) =>
     (message.suggestions ?? []).some(
@@ -346,7 +352,7 @@ export function CopilotThread({
         <div ref={scrollAreaRef} className="min-h-0 flex-1 overflow-hidden">
           <ScrollArea className="h-full min-h-0">
             <ol
-              className="flex flex-col gap-4 pr-2"
+              className="flex flex-col gap-4 pb-5 pr-2"
               data-testid="copilot-messages"
               role="log"
               aria-live="polite"
