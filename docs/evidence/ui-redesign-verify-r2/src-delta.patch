@@ -1,0 +1,1996 @@
+diff --git a/apps/analyst-web/src/App.tsx b/apps/analyst-web/src/App.tsx
+index 72573ff..5769677 100644
+--- a/apps/analyst-web/src/App.tsx
++++ b/apps/analyst-web/src/App.tsx
+@@ -1,7 +1,7 @@
++import { useEffect, useState } from "react";
+ import { NavLink, Navigate, Route, Routes } from "react-router";
+ 
+ import { ThemeToggle } from "./components/ThemeToggle";
+-
+ import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
+ import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
+ import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
+@@ -74,14 +74,14 @@ export const NAV_GROUPS: readonly NavGroup[] = [
+ 
+ export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
+ 
+-function Sidebar() {
++function Sidebar({ onNavigate }: { readonly onNavigate: () => void }) {
+   return (
+-    <aside className="sidebar">
++    <aside id="mobile-nav" className="sidebar">
+       <div className="brand">
+         <span className="brand-mark" aria-hidden="true">Γùê</span>
+         <div>
+           <strong>CyberJab</strong>
+-          <small>INTELLIGENCE CENTER</small>
++          <small>Intelligence Center</small>
+         </div>
+       </div>
+       <nav aria-label="╨₧╤ü╨╜╨╛╨▓╨╜╨░╤Å ╨╜╨░╨▓╨╕╨│╨░╤å╨╕╤Å">
+@@ -102,6 +102,7 @@ function Sidebar() {
+                     className={({ isActive }) =>
+                       isActive ? "nav-item nav-item--active" : "nav-item"
+                     }
++                    onClick={onNavigate}
+                   >
+                     {item.label}
+                   </NavLink>
+@@ -119,10 +120,45 @@ function Sidebar() {
+   );
+ }
+ 
+-function Topbar() {
++function Topbar({
++  navOpen,
++  onToggleNav,
++}: {
++  readonly navOpen: boolean;
++  readonly onToggleNav: () => void;
++}) {
+   const { identity, setIdentity, customers, customerId, setCustomerId } = useWorkspace();
+   return (
+     <header className="topbar">
++      <button
++        type="button"
++        className="mobile-nav-toggle"
++        data-testid="mobile-nav-toggle"
++        aria-label={navOpen ? "╨ù╨░╨║╤Ç╤ï╤é╤î ╨╝╨╡╨╜╤Ä" : "╨₧╤é╨║╤Ç╤ï╤é╤î ╨╝╨╡╨╜╤Ä"}
++        aria-expanded={navOpen}
++        aria-controls="mobile-nav"
++        onClick={onToggleNav}
++      >
++        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
++          {navOpen ? (
++            <path
++              fill="none"
++              stroke="currentColor"
++              strokeWidth="1.8"
++              strokeLinecap="round"
++              d="M6 6l12 12M18 6L6 18"
++            />
++          ) : (
++            <path
++              fill="none"
++              stroke="currentColor"
++              strokeWidth="1.8"
++              strokeLinecap="round"
++              d="M4 7h16M4 12h16M4 17h16"
++            />
++          )}
++        </svg>
++      </button>
+       <div className="scope">
+         <label htmlFor="scope-select">╨₧╤Ç╨│╨░╨╜╨╕╨╖╨░╤å╨╕╤Å</label>
+         <select
+@@ -138,35 +174,48 @@ function Topbar() {
+           ))}
+         </select>
+       </div>
+-      <div className="topbar__actions">
+-        {import.meta.env.DEV && (
+-          <div className="identity-switcher" aria-label="DEV identity">
+-            <span className="dev-badge">DEV</span>
+-            {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
+-              <button
+-                key={key}
+-                type="button"
+-                data-testid={`auth-switch-${key}`}
+-                className={identity === key ? "chip chip--active" : "chip"}
+-                onClick={() => setIdentity(key)}
+-              >
+-                {IDENTITIES[key].label}
+-              </button>
+-            ))}
+-          </div>
+-        )}
+-        <ThemeToggle />
+-      </div>
++      {import.meta.env.DEV && (
++        <div className="identity-switcher" aria-label="DEV identity">
++          <span className="dev-badge">DEV</span>
++          {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
++            <button
++              key={key}
++              type="button"
++              data-testid={`auth-switch-${key}`}
++              className={identity === key ? "chip chip--active" : "chip"}
++              onClick={() => setIdentity(key)}
++            >
++              {IDENTITIES[key].label}
++            </button>
++          ))}
++        </div>
++      )}
++      <ThemeToggle />
+     </header>
+   );
+ }
+ 
+ export function App() {
++  const [navOpen, setNavOpen] = useState(false);
++
++  useEffect(() => {
++    if (!navOpen) {
++      return;
++    }
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === "Escape") {
++        setNavOpen(false);
++      }
++    };
++    window.addEventListener("keydown", onKeyDown);
++    return () => window.removeEventListener("keydown", onKeyDown);
++  }, [navOpen]);
++
+   return (
+-    <div className="shell">
+-      <Sidebar />
++    <div className={navOpen ? "shell shell--nav-open" : "shell"}>
++      <Sidebar onNavigate={() => setNavOpen(false)} />
+       <main className="main">
+-        <Topbar />
++        <Topbar navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
+         <Routes>
+           <Route path="/" element={<Navigate to="/intelligence" replace />} />
+           <Route path="/copilot" element={<CopilotPage />} />
+@@ -197,6 +246,14 @@ export function App() {
+           />
+         </Routes>
+       </main>
++      {navOpen && (
++        <div
++          className="nav-backdrop"
++          data-testid="mobile-nav-backdrop"
++          aria-hidden="true"
++          onClick={() => setNavOpen(false)}
++        />
++      )}
+     </div>
+   );
+ }
+diff --git a/apps/analyst-web/src/components/ThemeToggle.tsx b/apps/analyst-web/src/components/ThemeToggle.tsx
+index c34ccea..46ae057 100644
+--- a/apps/analyst-web/src/components/ThemeToggle.tsx
++++ b/apps/analyst-web/src/components/ThemeToggle.tsx
+@@ -16,7 +16,7 @@ export function ThemeToggle() {
+       type="button"
+       className="theme-toggle"
+       data-testid="theme-toggle"
+-      aria-label="╨ó╤æ╨╝╨╜╨░╤Å ╤é╨╡╨╝╨░"
++      aria-label={dark ? "╨í╨▓╨╡╤é╨╗╨░╤Å ╤é╨╡╨╝╨░" : "╨ó╤æ╨╝╨╜╨░╤Å ╤é╨╡╨╝╨░"}
+       aria-pressed={dark}
+       title={dark ? "╨ƒ╨╡╤Ç╨╡╨║╨╗╤Ä╤ç╨╕╤é╤î ╨╜╨░ ╤ü╨▓╨╡╤é╨╗╤â╤Ä ╤é╨╡╨╝╤â" : "╨ƒ╨╡╤Ç╨╡╨║╨╗╤Ä╤ç╨╕╤é╤î ╨╜╨░ ╤é╤æ╨╝╨╜╤â╤Ä ╤é╨╡╨╝╤â"}
+       onClick={() => {
+diff --git a/apps/analyst-web/src/components/contrast.test.ts b/apps/analyst-web/src/components/contrast.test.ts
+new file mode 100644
+index 0000000..a3c09d1
+--- /dev/null
++++ b/apps/analyst-web/src/components/contrast.test.ts
+@@ -0,0 +1,126 @@
++import { readFileSync } from "node:fs";
++import { fileURLToPath } from "node:url";
++
++import { describe, expect, it } from "vitest";
++
++const css = readFileSync(fileURLToPath(new URL("../styles.css", import.meta.url)), "utf8");
++
++function tokenBlock(selector: string): Record<string, string> {
++  const start = css.indexOf(`${selector} {`);
++  const end = css.indexOf("}", start);
++  if (start === -1 || end === -1) {
++    throw new Error(`token block not found: ${selector}`);
++  }
++  const block = css.slice(start, end);
++  const tokens: Record<string, string> = {};
++  for (const match of block.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/gi)) {
++    tokens[match[1]!] = match[2]!.trim();
++  }
++  return tokens;
++}
++
++function luminance(hex: string): number {
++  const value = hex.replace("#", "");
++  const channels = [0, 2, 4].map((index) => parseInt(value.slice(index, index + 2), 16) / 255);
++  const linear = channels.map((channel) =>
++    channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4),
++  );
++  return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
++}
++
++function ratio(foreground: string, background: string): number {
++  const a = luminance(foreground);
++  const b = luminance(background);
++  const high = Math.max(a, b);
++  const low = Math.min(a, b);
++  return (high + 0.05) / (low + 0.05);
++}
++
++const LIGHT = tokenBlock(":root");
++const DARK = tokenBlock(':root[data-theme="dark"]');
++const SURFACES = ["--bg", "--side", "--panel", "--card", "--hover-bg", "--accent-soft"] as const;
++const TEXT_TOKENS = [
++  "--text",
++  "--text-secondary",
++  "--muted",
++  "--accent",
++  "--status-wait-fg",
++  "--status-success-fg",
++  "--status-danger-fg",
++  "--status-info-fg",
++  "--status-neutral-fg",
++] as const;
++const DOT_TOKENS = [
++  "--status-neutral-dot",
++  "--status-info-dot",
++  "--status-wait-dot",
++  "--status-success-dot",
++  "--status-danger-dot",
++] as const;
++
++const THEMES = [
++  { name: "light", tokens: LIGHT },
++  { name: "dark", tokens: DARK },
++] as const;
++
++describe("WCAG AA contrast contract (tokens pinned)", () => {
++  it.each(THEMES)("$name: text and status labels are >= 4.5:1 on every surface", ({ name, tokens }) => {
++    const failures: string[] = [];
++    for (const foreground of TEXT_TOKENS) {
++      for (const background of SURFACES) {
++        const value = ratio(tokens[foreground]!, tokens[background]!);
++        if (value < 4.5) {
++          failures.push(`${name} ${foreground} ${tokens[foreground]} on ${background} ${tokens[background]} = ${value.toFixed(2)}`);
++        }
++      }
++    }
++    expect(failures).toEqual([]);
++  });
++
++  it.each(THEMES)("$name: primary CTA text passes AA and interactive control borders >= 3:1", ({ name, tokens }) => {
++    const primary = ratio(tokens["--on-accent"]!, tokens["--primary-bg"]!);
++    expect(primary, `${name} on-accent on primary-bg`).toBeGreaterThanOrEqual(4.5);
++    const failures: string[] = [];
++    for (const background of SURFACES) {
++      const value = ratio(tokens["--control-border"]!, tokens[background]!);
++      if (value < 3) {
++        failures.push(`${name} control-border ${tokens["--control-border"]} on ${background} ${tokens[background]} = ${value.toFixed(2)}`);
++      }
++    }
++    expect(failures).toEqual([]);
++  });
++
++  it.each(THEMES)("$name: status dots are >= 3:1 on every surface", ({ name, tokens }) => {
++    const failures: string[] = [];
++    for (const dot of DOT_TOKENS) {
++      for (const background of SURFACES) {
++        const value = ratio(tokens[dot]!, tokens[background]!);
++        if (value < 3) {
++          failures.push(`${name} ${dot} ${tokens[dot]} on ${background} ${tokens[background]} = ${value.toFixed(2)}`);
++        }
++      }
++    }
++    expect(failures).toEqual([]);
++  });
++
++  it("pins the measured worst-case ratios and uses the dedicated control-border token on controls", () => {
++    // muted on the tinted selected-row surface and on hover rows (reviewer P2-3 failures before rework: 4.32/4.40)
++    expect(ratio(LIGHT["--muted"]!, LIGHT["--accent-soft"]!)).toBeGreaterThanOrEqual(4.5);
++    expect(ratio(LIGHT["--muted"]!, LIGHT["--hover-bg"]!)).toBeGreaterThanOrEqual(4.5);
++    expect(ratio(LIGHT["--muted"]!, LIGHT["--accent-soft"]!)).toBeCloseTo(5.01, 1);
++    expect(ratio(LIGHT["--muted"]!, LIGHT["--hover-bg"]!)).toBeCloseTo(5.1, 1);
++    // control border contrast (before rework: --line #E7E7EC on white = 1.23)
++    expect(ratio(LIGHT["--control-border"]!, LIGHT["--panel"]!)).toBeCloseTo(3.7, 1);
++    expect(ratio(LIGHT["--control-border"]!, LIGHT["--bg"]!)).toBeCloseTo(3.45, 1);
++    expect(ratio(DARK["--control-border"]!, DARK["--panel"]!)).toBeCloseTo(3.81, 1);
++    expect(ratio(DARK["--control-border"]!, DARK["--hover-bg"]!)).toBeCloseTo(3.45, 1);
++    // neutral dot (before rework: #A1A1AA on white = 2.56)
++    expect(ratio(LIGHT["--status-neutral-dot"]!, LIGHT["--panel"]!)).toBeCloseTo(4.24, 1);
++    expect(ratio(DARK["--status-neutral-dot"]!, DARK["--hover-bg"]!)).toBeCloseTo(3.71, 1);
++    // primary CTA pairs
++    expect(ratio(LIGHT["--on-accent"]!, LIGHT["--primary-bg"]!)).toBeCloseTo(7.1, 1);
++    expect(ratio(DARK["--on-accent"]!, DARK["--primary-bg"]!)).toBeCloseTo(5.7, 1);
++    // dedicated control border is actually wired into controls/buttons, not just defined
++    expect((css.match(/var\(--control-border\)/g) ?? []).length).toBeGreaterThanOrEqual(6);
++  });
++});
+diff --git a/apps/analyst-web/src/features/copilot/CopilotThread.tsx b/apps/analyst-web/src/features/copilot/CopilotThread.tsx
+index 8cdeb05..ae10459 100644
+--- a/apps/analyst-web/src/features/copilot/CopilotThread.tsx
++++ b/apps/analyst-web/src/features/copilot/CopilotThread.tsx
+@@ -1,4 +1,4 @@
+-import { useId, useState } from "react";
++import { useEffect, useId, useRef, useState } from "react";
+ 
+ import { CopyValue } from "../../components/CopyValue";
+ import { TechnicalDetails } from "../../components/TechnicalDetails";
+@@ -190,6 +190,26 @@ export function CopilotThread({
+ }: CopilotThreadProps) {
+   const ordered = [...messages].sort((left, right) => left.seq - right.seq);
+   const archived = session?.status === "ARCHIVED";
++  const messageListRef = useRef<HTMLOListElement>(null);
++  const messageSignature = ordered
++    .map((message) => `${message.id}:${message.seq}:${(message.suggestions ?? []).length}`)
++    .join("|");
++  useEffect(() => {
++    const node = messageListRef.current;
++    if (!node) {
++      return;
++    }
++    const pinToLatest = () => {
++      node.scrollTop = node.scrollHeight;
++    };
++    pinToLatest();
++    if (typeof ResizeObserver === "undefined") {
++      return;
++    }
++    const observer = new ResizeObserver(pinToLatest);
++    observer.observe(node);
++    return () => observer.disconnect();
++  }, [messageSignature, session?.id]);
+   const hasPrimarySuggestion = ordered.some((message) =>
+     (message.suggestions ?? []).some(
+       (suggestion) =>
+@@ -251,6 +271,7 @@ export function CopilotThread({
+         </div>
+       ) : (
+         <ol
++          ref={messageListRef}
+           className="copilot-messages"
+           data-testid="copilot-messages"
+           role="log"
+diff --git a/apps/analyst-web/src/features/copilot/copilot.css b/apps/analyst-web/src/features/copilot/copilot.css
+index 54f905b..812efb0 100644
+--- a/apps/analyst-web/src/features/copilot/copilot.css
++++ b/apps/analyst-web/src/features/copilot/copilot.css
+@@ -872,10 +872,17 @@
+    ===================================================================== */
+ 
+ .copilot-page {
++  flex: 1 1 auto;
+   gap: 20px;
++  min-height: 0;
++  overflow: hidden;
+   background: transparent;
+ }
+ 
++.copilot-page__head {
++  flex: 0 0 auto;
++}
++
+ .copilot-page__head h1 {
+   font-size: 30px;
+ }
+@@ -887,13 +894,17 @@
+ }
+ 
+ .copilot-layout {
++  flex: 1 1 auto;
+   grid-template-columns: 248px minmax(0, 1fr);
+   gap: 24px;
+-  align-items: start;
++  align-items: stretch;
++  min-height: 0;
+ }
+ 
+ .copilot-sessions {
+   gap: 14px;
++  min-height: 0;
++  overflow: hidden;
+   padding: 2px 16px 0 0;
+   border: 0;
+   border-right: 1px solid var(--line);
+@@ -901,6 +912,11 @@
+   background: transparent;
+ }
+ 
++.copilot-sessions__head,
++.copilot-filters {
++  flex: 0 0 auto;
++}
++
+ .copilot-sessions__head {
+   flex-direction: row;
+   align-items: center;
+@@ -936,8 +952,13 @@
+ }
+ 
+ .copilot-session-list {
++  flex: 1 1 auto;
+   gap: 0;
+-  max-height: calc(100vh - 290px);
++  min-height: 0;
++  max-height: none;
++  overflow-y: auto;
++  overscroll-behavior: contain;
++  padding-right: 4px;
+ }
+ 
+ .copilot-session-list > li + li {
+@@ -988,6 +1009,9 @@
+ }
+ 
+ .copilot-thread {
++  min-height: 0;
++  min-width: 0;
++  overflow: hidden;
+   gap: 16px;
+   padding: 0;
+   border: 0;
+@@ -996,12 +1020,25 @@
+ }
+ 
+ .copilot-thread__head {
++  flex: 0 0 auto;
+   align-items: flex-start;
+   gap: 12px;
+   padding-bottom: 14px;
+   border-bottom: 1px solid var(--line);
+ }
+ 
++.copilot-thread > [data-testid="copilot-empty"],
++.copilot-thread > [data-testid="copilot-pending"],
++.copilot-thread > .copilot-composer {
++  flex: 0 0 auto;
++}
++
++.copilot-thread > [data-testid="copilot-empty"] {
++  flex: 1 1 auto;
++  min-height: 0;
++  overflow-y: auto;
++}
++
+ .copilot-thread__heading h2 {
+   margin: 0 0 6px;
+   font-size: 20px;
+@@ -1026,7 +1063,7 @@
+ .copilot-thread__actions button {
+   min-height: 32px;
+   padding: 0 11px;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 8px;
+   background: var(--panel);
+   color: var(--text-secondary);
+@@ -1035,14 +1072,18 @@
+ }
+ 
+ .copilot-thread__actions button:hover:not(:disabled) {
+-  border-color: var(--line-strong);
++  border-color: var(--text-secondary);
+   background: var(--hover-bg);
+   color: var(--text);
+ }
+ 
+ .copilot-messages {
++  flex: 1 1 auto;
++  min-height: 0;
+   gap: 18px;
+-  padding: 4px 0;
++  padding: 4px 6px 4px 0;
++  overflow-y: auto;
++  overscroll-behavior: contain;
+ }
+ 
+ .copilot-msg {
+@@ -1362,10 +1403,11 @@
+ 
+ /* Composer: compact rounded box, textarea on top, quiet agent select + send below. */
+ .copilot-composer {
++  flex: 0 0 auto;
+   gap: 6px;
+   margin-top: 2px;
+   padding: 10px 12px 10px 14px;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 16px;
+   background: var(--panel);
+   box-shadow: var(--shadow-card);
+@@ -1409,12 +1451,12 @@
+ .copilot-composer__agent select {
+   width: auto;
+   max-width: 100%;
+-  height: 32px;
+-  min-height: 32px;
++  height: 36px;
++  min-height: 36px;
+   padding: 4px 8px;
+-  border: 0;
+-  border-radius: 8px;
+-  background: transparent;
++  border: 1px solid var(--control-border);
++  border-radius: 9px;
++  background: var(--panel);
+   color: var(--text-secondary);
+   font-size: 12.5px;
+ }
+@@ -1482,20 +1524,25 @@
+ @media (max-width: 1000px) {
+   .copilot-layout {
+     grid-template-columns: minmax(0, 1fr);
+-    gap: 16px;
++    grid-template-rows: auto minmax(0, 1fr);
++    gap: 12px;
+   }
+ 
+   .copilot-sessions {
+-    padding: 0 0 12px;
++    overflow: visible;
++    padding: 0 0 10px;
+     border-right: 0;
+     border-bottom: 1px solid var(--line);
+   }
+ 
+   .copilot-session-list {
++    flex: 0 0 auto;
+     flex-direction: row;
++    gap: 8px;
+     max-height: none;
++    padding: 2px 0;
+     overflow-x: auto;
+-    padding-bottom: 4px;
++    overflow-y: hidden;
+   }
+ 
+   .copilot-session-list > li {
+@@ -1512,53 +1559,142 @@
+ 
+ @media (max-width: 720px) {
+   .copilot-page {
+-    gap: 14px;
+-    padding: 16px 12px 32px;
++    gap: 10px;
++    padding: 10px;
+   }
+ 
+   .copilot-page__head h1 {
+-    font-size: 26px;
++    font-size: 24px;
++    line-height: 1.15;
+   }
+ 
+   .copilot-sessions {
+     position: static;
++    gap: 6px;
++    min-height: 0;
+     max-height: none;
++    padding: 0 0 8px;
+     overflow: visible;
+-    padding: 0 0 12px;
+     border-radius: 0;
+   }
+ 
++  .copilot-sessions__head {
++    flex-wrap: nowrap;
++  }
++
++  .copilot-sessions__head h2 {
++    font-size: 13px;
++  }
++
++  .copilot-new-session {
++    height: 44px;
++    min-height: 44px;
++    padding: 0 11px;
++    font-size: 12.5px;
++  }
++
++  .copilot-filters {
++    flex-wrap: nowrap;
++    overflow-x: auto;
++    scrollbar-width: none;
++  }
++
+   .copilot-session-list {
+-    flex-direction: column;
+-    overflow: visible;
++    flex: 0 0 auto;
++    flex-direction: row;
++    gap: 6px;
+     max-height: none;
++    padding: 2px 0;
++    overflow-x: auto;
++    overflow-y: hidden;
+   }
+ 
+   .copilot-session-list > li {
+-    flex: none;
+-    max-width: none;
++    flex: 0 0 196px;
++    max-width: 196px;
+   }
+ 
+   .copilot-session-list > li + li {
+-    border-top: 1px solid var(--line);
++    border-top: 0;
+     border-left: 0;
+   }
+ 
++  .copilot-session-item {
++    padding: 8px 10px;
++    border-left-width: 3px;
++  }
++
++  .copilot-session-item--active {
++    border-radius: 0 8px 8px 0;
++  }
++
++  .copilot-session-item__foot {
++    display: none;
++  }
++
++  .copilot-session-item__title {
++    -webkit-line-clamp: 1;
++    font-size: 12.5px;
++  }
++
+   .copilot-thread {
+     padding: 0;
+     border-radius: 0;
+   }
+ 
++  .copilot-thread__head {
++    flex-wrap: wrap;
++    align-items: flex-start;
++    gap: 6px 8px;
++    padding-bottom: 8px;
++  }
++
++  .copilot-thread__heading {
++    flex: 1 1 100%;
++    min-width: 0;
++  }
++
++  .copilot-thread__heading h2 {
++    margin-bottom: 2px;
++    font-size: 17px;
++  }
++
++  .copilot-thread__actions {
++    flex: 1 1 100%;
++    flex-wrap: nowrap;
++    gap: 6px;
++  }
++
++  .copilot-thread__actions button {
++    flex: 1 1 0;
++    height: 44px;
++    min-height: 44px;
++    padding: 0 9px;
++    font-size: 12px;
++  }
++
++  .copilot-messages {
++    gap: 12px;
++    padding: 2px 4px 2px 0;
++  }
++
+   .copilot-msg {
+     padding: 0;
+   }
+ 
+   .copilot-msg--user {
+-    padding: 9px 12px;
++    padding: 8px 11px;
+   }
+ 
+   .copilot-suggestion {
+-    padding: 16px;
++    padding: 14px;
++    border-radius: 14px;
++  }
++
++  .copilot-suggestion__actions button,
++  .copilot-suggestion__actions .copilot-suggestion__discard {
++    height: 44px;
++    min-height: 44px;
+   }
+ 
+   .copilot-kv {
+@@ -1566,22 +1702,41 @@
+   }
+ 
+   .copilot-composer {
+-    padding: 10px 10px 10px 12px;
++    gap: 4px;
++    padding: 8px 10px;
++    border-radius: 14px;
++  }
++
++  .copilot-composer__field textarea {
++    min-height: 40px;
+   }
+ 
+   .copilot-composer__row {
+     flex-direction: row;
+     align-items: center;
+-    flex-wrap: wrap;
++    flex-wrap: nowrap;
++    gap: 6px;
+   }
+ 
+   .copilot-composer__agent {
+-    flex: 1 1 140px;
++    flex: 1 1 auto;
+     width: auto;
++    min-width: 0;
++  }
++
++  .copilot-composer__agent select {
++    width: 100%;
++    max-width: 100%;
++    height: 44px;
++    min-height: 44px;
++    padding: 4px 8px;
+   }
+ 
+   .copilot-send {
+     width: auto;
+-    min-height: 40px;
++    height: 44px;
++    min-height: 44px;
++    margin-left: 0;
++    padding: 0 12px;
+   }
+ }
+diff --git a/apps/analyst-web/src/features/harness/harness.css b/apps/analyst-web/src/features/harness/harness.css
+index be30f9d..7a5882b 100644
+--- a/apps/analyst-web/src/features/harness/harness.css
++++ b/apps/analyst-web/src/features/harness/harness.css
+@@ -1521,6 +1521,7 @@
+ .harness-query-actions .button-link {
+   min-height: 32px;
+   padding: 4px 10px;
++  border: 1px solid var(--control-border);
+   border-radius: 8px;
+   background: var(--panel);
+   font-weight: 500;
+@@ -1653,7 +1654,7 @@
+   justify-content: center;
+   min-height: 36px;
+   padding: 0 14px;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   background: var(--panel);
+   color: var(--text);
+@@ -1717,7 +1718,7 @@
+ .harness-review-page input[type="text"],
+ .harness-page textarea,
+ .harness-review-page textarea {
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   padding: 8px 11px;
+   background: var(--panel);
+@@ -1755,13 +1756,27 @@
+ @media (max-width: 720px) {
+   .harness-page,
+   .harness-review-page {
+-    padding: 16px 12px 32px;
++    gap: 8px;
++    padding: 8px 12px 20px;
++  }
++
++  .harness-layout {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 8px;
++  }
++
++  .harness-sidebar,
++  .harness-main {
++    gap: 8px;
+   }
+ 
+   .harness-panel,
+-  .harness-run-summary,
+   .harness-outcome-result {
+-    padding: 16px;
++    padding: 12px;
++  }
++
++  .harness-run-summary {
++    padding: 14px;
+   }
+ 
+   .harness-run-actions button,
+diff --git a/apps/analyst-web/src/features/hunt-hypotheses/HuntHypothesisCardView.tsx b/apps/analyst-web/src/features/hunt-hypotheses/HuntHypothesisCardView.tsx
+index 72b3658..c531b8f 100644
+--- a/apps/analyst-web/src/features/hunt-hypotheses/HuntHypothesisCardView.tsx
++++ b/apps/analyst-web/src/features/hunt-hypotheses/HuntHypothesisCardView.tsx
+@@ -33,36 +33,21 @@ export function HuntHypothesisCardView({
+     <article className="hunt-card" data-testid="hunt-hypothesis-card">
+       <header className="hunt-card__head">
+         <div>
+-          <p className="eyebrow">╨ñ╨╛╤Ç╨╝╤â╨╗╨╕╤Ç╨╛╨▓╨║╨░ ╨│╨╕╨┐╨╛╤é╨╡╨╖╤ï</p>
+           <h2 data-testid="hunt-card-statement">{card.statement}</h2>
+-        </div>
+-        <StatusBadge spec={huntStatus(card.status)} testId="hunt-card-status" />
+-      </header>
+-
+-      <dl className="hunt-meta">
+-        <div className="hunt-meta__cell">
+-          <dt>ATT&amp;CK</dt>
+-          <dd>
++          <p className="hunt-card__meta">
+             <code data-testid="hunt-card-technique">{card.techniqueId}</code>
+-          </dd>
+-        </div>
+-        <div className="hunt-meta__cell">
+-          <dt>╨¢╨╛╨│-╨╕╤ü╤é╨╛╤ç╨╜╨╕╨║</dt>
+-          <dd data-testid="hunt-card-log-source">{card.logSourceType}</dd>
+-        </div>
+-        <div className="hunt-meta__cell">
+-          <dt>Admiralty</dt>
+-          <dd data-testid="hunt-card-admiralty">
+-            <span className="hunt-code">╨╕╤ü╤é╨╛╤ç╨╜╨╕╨║ {admiralty.sourceReliability ?? "ΓÇö"}</span>
+-            <span className="hunt-code">
+-              ╨┤╨╛╤ü╤é╨╛╨▓╨╡╤Ç╨╜╨╛╤ü╤é╤î {admiralty.informationCredibility ?? "ΓÇö"}
+-            </span>
+-            <span className="hunt-code">
+-              ╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î {CONFIDENCE_LABELS[admiralty.confidence]} ({admiralty.confidence})
++            <span aria-hidden="true">┬╖</span>
++            <span data-testid="hunt-card-log-source">{card.logSourceType}</span>
++            <span aria-hidden="true">┬╖</span>
++            <span data-testid="hunt-card-admiralty">
++              ╨╕╤ü╤é╨╛╤ç╨╜╨╕╨║ {admiralty.sourceReliability ?? "ΓÇö"} ┬╖ ╨┤╨╛╤ü╤é╨╛╨▓╨╡╤Ç╨╜╨╛╤ü╤é╤î{" "}
++              {admiralty.informationCredibility ?? "ΓÇö"} ┬╖ ╤â╨▓╨╡╤Ç╨╡╨╜╨╜╨╛╤ü╤é╤î{" "}
++              {CONFIDENCE_LABELS[admiralty.confidence]} ({admiralty.confidence})
+             </span>
+-          </dd>
++          </p>
+         </div>
+-      </dl>
++        <StatusBadge spec={huntStatus(card.status)} testId="hunt-card-status" />
++      </header>
+ 
+       <section className="hunt-section" data-testid="hunt-card-evidence">
+         <h3>╨ª╨╕╤é╨░╤é╤ï ╨╕╨╖ ╤Ç╨╡╨┐╨╛╤Ç╤é╨░</h3>
+@@ -100,69 +85,74 @@ export function HuntHypothesisCardView({
+         </ul>
+       </section>
+ 
+-      <section className="hunt-section" data-testid="hunt-card-aql">
+-        <div className="row spread hunt-section__head">
+-          <h3>╨º╨╡╤Ç╨╜╨╛╨▓╨╕╨║ AQL</h3>
+-          <span
+-            className={
+-              aqlDraft.staticCheck === "PASS" ? "pill pill--match" : "pill pill--no_match"
+-            }
+-            data-testid="hunt-aql-static-check"
+-          >
+-            static-check: {aqlDraft.staticCheck}
+-          </span>
+-        </div>
+-        <pre className="code-block" data-testid="hunt-aql-query">
+-          {aqlDraft.query}
+-        </pre>
+-        {aqlDraft.note ? <p className="muted">{aqlDraft.note}</p> : null}
++      <TechnicalDetails
++        summary="╨ö╨╡╤é╨░╨╗╨╕ ╨╖╨░╨┐╤Ç╨╛╤ü╨░: AQL, ╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨░ ╨╕ ╨╝╨░╨┐╨┐╨╕╨╜╨│ ╨┐╨╛╨╗╨╡╨╣"
++        testId="hunt-card-aql-details"
++      >
++        <section className="hunt-card__aql" data-testid="hunt-card-aql">
++          <div className="row spread hunt-section__head">
++            <h3>╨º╨╡╤Ç╨╜╨╛╨▓╨╕╨║ AQL</h3>
++            <span
++              className={
++                aqlDraft.staticCheck === "PASS" ? "pill pill--match" : "pill pill--no_match"
++              }
++              data-testid="hunt-aql-static-check"
++            >
++              static-check: {aqlDraft.staticCheck}
++            </span>
++          </div>
++          <pre className="code-block" data-testid="hunt-aql-query">
++            {aqlDraft.query}
++          </pre>
++          {aqlDraft.note ? <p className="muted">{aqlDraft.note}</p> : null}
+ 
+-        <div className="table-scroll">
+-          <table className="hunt-table" data-testid="hunt-aql-mapping">
+-            <thead>
+-              <tr>
+-                <th scope="col">╨ƒ╨╛╨╗╨╡ Sigma</th>
+-                <th scope="col">╨ƒ╨╛╨╗╨╡ QRadar</th>
+-                <th scope="col">╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║ ╨╝╨░╨┐╨┐╨╕╨╜╨│╨░</th>
+-              </tr>
+-            </thead>
+-            <tbody>
+-              {mapping.length === 0 ? (
++          <div className="table-scroll">
++            <table className="hunt-table" data-testid="hunt-aql-mapping">
++              <thead>
+                 <tr>
+-                  <td colSpan={3} className="muted">
+-                    ╨£╨░╨┐╨┐╨╕╨╜╨│ ╨┐╨╛╨╗╨╡╨╣ ╨╜╨╡ ╤ü╤ä╨╛╤Ç╨╝╨╕╤Ç╨╛╨▓╨░╨╜.
+-                  </td>
++                  <th scope="col">╨ƒ╨╛╨╗╨╡ Sigma</th>
++                  <th scope="col">╨ƒ╨╛╨╗╨╡ QRadar</th>
++                  <th scope="col">╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║ ╨╝╨░╨┐╨┐╨╕╨╜╨│╨░</th>
+                 </tr>
+-              ) : (
+-                mapping.map((row) => (
+-                  <tr
+-                    key={`${row.sigmaField}:${row.qradarField}:${row.source}`}
+-                    data-testid="hunt-aql-mapping-row"
+-                  >
+-                    <td className="mono">{row.sigmaField}</td>
+-                    <td className="mono">{row.qradarField}</td>
+-                    <td>
+-                      <span
+-                        className={
+-                          row.source === "DETERMINISTIC"
+-                            ? "pill pill--match"
+-                            : "pill pill--unknown"
+-                        }
+-                      >
+-                        {row.source}
+-                      </span>
+-                      <small className="muted"> {SOURCE_LABELS[row.source]}</small>
++              </thead>
++              <tbody>
++                {mapping.length === 0 ? (
++                  <tr>
++                    <td colSpan={3} className="muted">
++                      ╨£╨░╨┐╨┐╨╕╨╜╨│ ╨┐╨╛╨╗╨╡╨╣ ╨╜╨╡ ╤ü╤ä╨╛╤Ç╨╝╨╕╤Ç╨╛╨▓╨░╨╜.
+                     </td>
+                   </tr>
+-                ))
+-              )}
+-            </tbody>
+-          </table>
+-        </div>
+-        <p className="muted">
+-          ╨ù╨░╨┐╤Ç╨╛╤ü ╨╜╨╡ ╨▓╤ï╨┐╨╛╨╗╨╜╤Å╨╡╤é╤ü╤Å ╨▓ QRadar; ╤ì╤é╨╛ ╤ç╨╡╤Ç╨╜╨╛╨▓╨╕╨║ ╨┤╨╗╤Å ╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨╕ ╨░╨╜╨░╨╗╨╕╤é╨╕╨║╨╛╨╝.
+-        </p>
+-      </section>
++                ) : (
++                  mapping.map((row) => (
++                    <tr
++                      key={`${row.sigmaField}:${row.qradarField}:${row.source}`}
++                      data-testid="hunt-aql-mapping-row"
++                    >
++                      <td className="mono">{row.sigmaField}</td>
++                      <td className="mono">{row.qradarField}</td>
++                      <td>
++                        <span
++                          className={
++                            row.source === "DETERMINISTIC"
++                              ? "pill pill--match"
++                              : "pill pill--unknown"
++                          }
++                        >
++                          {row.source}
++                        </span>
++                        <small className="muted"> {SOURCE_LABELS[row.source]}</small>
++                      </td>
++                    </tr>
++                  ))
++                )}
++              </tbody>
++            </table>
++          </div>
++          <p className="muted">
++            ╨ù╨░╨┐╤Ç╨╛╤ü ╨╜╨╡ ╨▓╤ï╨┐╨╛╨╗╨╜╤Å╨╡╤é╤ü╤Å ╨▓ QRadar; ╤ì╤é╨╛ ╤ç╨╡╤Ç╨╜╨╛╨▓╨╕╨║ ╨┤╨╗╤Å ╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨╕ ╨░╨╜╨░╨╗╨╕╤é╨╕╨║╨╛╨╝.
++          </p>
++        </section>
++      </TechnicalDetails>
+ 
+       {hasReviewDetails ? (
+         <section className="hunt-section" data-testid="hunt-card-review">
+diff --git a/apps/analyst-web/src/pages/IntelligencePage.tsx b/apps/analyst-web/src/pages/IntelligencePage.tsx
+index 6723bfa..af3b81d 100644
+--- a/apps/analyst-web/src/pages/IntelligencePage.tsx
++++ b/apps/analyst-web/src/pages/IntelligencePage.tsx
+@@ -1057,6 +1057,9 @@ export function IntelligencePage() {
+   return (
+     <div className={`workspace${reportId ? " workspace--with-drawer" : ""}`}>
+       <section className="library" aria-label="╨æ╨╕╨▒╨╗╨╕╨╛╤é╨╡╨║╨░ ╤Ç╨░╨╖╨▓╨╡╨┤╨║╨╕">
++        <header className="library__head">
++          <h1>╨á╨░╨╖╨▓╨╡╨┤╨║╨░</h1>
++        </header>
+         <SearchPanel context={context} customerId={customerId} />
+         <div className="library__toolbar">
+           <input
+diff --git a/apps/analyst-web/src/styles.css b/apps/analyst-web/src/styles.css
+index 16568fa..3ecf5ea 100644
+--- a/apps/analyst-web/src/styles.css
++++ b/apps/analyst-web/src/styles.css
+@@ -7,9 +7,10 @@
+   --card: #FFFFFF;
+   --line: #E7E7EC;
+   --line-strong: #D4D4DC;
++  --control-border: #84848F;
+   --text: #18181B;
+   --text-secondary: #52525B;
+-  --muted: #71717A;
++  --muted: #67676F;
+   --accent: #6D28D9;
+   --accent-hover: #5B21B6;
+   --accent-active: #4C1D95;
+@@ -23,9 +24,9 @@
+   --shadow-card: 0 1px 2px rgb(24 24 27 / 4%), 0 8px 24px rgb(24 24 27 / 4%);
+   --shadow-float: 0 12px 32px rgb(24 24 27 / 10%);
+ 
+-  /* Status tones are text + dot only; never filled pills. */
+-  --status-wait-fg: #B45309;
+-  --status-success-fg: #15803D;
++  /* Status tones are text + dot only; never filled pills. AA (>=4.5:1) on every surface incl. accent-soft/hover. */
++  --status-wait-fg: #A44E05;
++  --status-success-fg: #147636;
+   --status-danger-fg: #B91C1C;
+   --status-info-fg: #4B5563;
+   --status-neutral-fg: #52525B;
+@@ -34,17 +35,18 @@
+   --status-wait-bg: transparent;
+   --status-success-bg: transparent;
+   --status-danger-bg: transparent;
+-  --status-neutral-dot: #A1A1AA;
++  --status-neutral-dot: #7A7A85;
+   --status-info-dot: #6B7280;
+-  --status-wait-dot: #D97706;
+-  --status-success-dot: #16A34A;
+-  --status-danger-dot: #DC2626;
++  --status-wait-dot: #A44E05;
++  --status-success-dot: #147636;
++  --status-danger-dot: #B91C1C;
+ 
+   --user-bg: #1F2026;
+   --user-fg: #FFFFFF;
+   --code-bg: #F4F4F5;
+   --code-fg: #3F3F46;
+   --hover-bg: #F4F4F5;
++  --backdrop: rgb(24 24 27 / 38%);
+ 
+   /* Legacy semantic aliases kept so unchanged component CSS resolves to the new theme. */
+   --surface-base: var(--bg);
+@@ -69,6 +71,7 @@
+   --card: #181A1F;
+   --line: #2A2D35;
+   --line-strong: #3B3F4A;
++  --control-border: #70758A;
+   --text: #F4F4F5;
+   --text-secondary: #C4C4CC;
+   --muted: #9A9AA6;
+@@ -99,6 +102,7 @@
+   --code-bg: #1F2228;
+   --code-fg: #D4D4D8;
+   --hover-bg: #20232A;
++  --backdrop: rgb(0 0 0 / 55%);
+ }
+ 
+ * {
+@@ -2132,18 +2136,50 @@ p {
+ 
+ /* ---------- Shell: sidebar, topbar ---------- */
+ 
++html,
++body,
++#root {
++  height: 100%;
++}
++
++body {
++  overflow: hidden;
++  overscroll-behavior: none;
++}
++
+ .shell {
+   grid-template-columns: 236px minmax(0, 1fr);
++  height: 100vh;
++  height: 100dvh;
++  overflow: hidden;
+   background: var(--bg);
+ }
+ 
+ .sidebar {
+   gap: 22px;
+   padding: 22px 14px 18px;
++  min-height: 0;
++  overflow-y: auto;
+   background: var(--side);
+   border-right: 1px solid var(--line);
+ }
+ 
++.mobile-nav-toggle {
++  display: none;
++  place-items: center;
++  width: 44px;
++  height: 44px;
++  padding: 0;
++  border: 1px solid var(--control-border);
++  border-radius: 10px;
++  background: var(--panel);
++  color: var(--text);
++}
++
++.nav-backdrop {
++  display: none;
++}
++
+ .brand {
+   gap: 10px;
+   padding: 0 6px;
+@@ -2234,13 +2270,26 @@ p {
+ }
+ 
+ .main {
++  display: flex;
++  flex-direction: column;
++  min-width: 0;
++  min-height: 0;
++  overflow: hidden;
++  position: relative;
+   background: var(--bg);
+ }
+ 
+ .topbar {
++  flex: 0 0 auto;
++  display: flex;
++  flex-wrap: nowrap;
++  align-items: center;
++  justify-content: flex-start;
+   min-height: 58px;
+   padding: 10px 24px;
+   gap: 12px;
++  position: relative;
++  z-index: 10;
+   background: var(--side);
+   border-bottom: 1px solid var(--line);
+ }
+@@ -2272,7 +2321,7 @@ input[type="search"],
+ input[type="text"],
+ textarea {
+   background: var(--panel);
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   padding: 8px 11px;
+   color: var(--text);
+@@ -2292,7 +2341,9 @@ textarea:focus-visible {
+ }
+ 
+ .identity-switcher {
++  margin-left: auto;
+   gap: 4px;
++  flex-wrap: nowrap;
+ }
+ 
+ .dev-badge {
+@@ -2338,10 +2389,11 @@ textarea:focus-visible {
+ .theme-toggle {
+   display: inline-grid;
+   place-items: center;
++  flex: 0 0 auto;
+   width: 34px;
+   height: 34px;
+   padding: 0;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   background: var(--panel);
+   color: var(--text-secondary);
+@@ -2350,16 +2402,19 @@ textarea:focus-visible {
+ 
+ .theme-toggle:hover {
+   color: var(--text);
+-  border-color: var(--line-strong);
++  border-color: var(--text-secondary);
+   background: var(--hover-bg);
+ }
+ 
+ /* ---------- Page rhythm ---------- */
+ 
+ .page {
++  position: relative;
+   display: flex;
++  flex: 1 1 auto;
+   flex-direction: column;
+   gap: 18px;
++  min-height: 0;
+   padding: 30px 34px 46px;
+   overflow: auto;
+   background: transparent;
+@@ -2393,7 +2448,12 @@ textarea:focus-visible {
+ }
+ 
+ .workspace {
++  position: relative;
+   flex: 1;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr);
++  min-height: 0;
++  overflow: hidden;
+   background: transparent;
+ }
+ 
+@@ -2402,9 +2462,20 @@ textarea:focus-visible {
+ }
+ 
+ .library {
++  position: relative;
++  min-height: 0;
++  overflow: auto;
+   padding: 30px 34px 46px;
+ }
+ 
++.library__head {
++  margin-bottom: 14px;
++}
++
++.library__head h1 {
++  margin: 0;
++}
++
+ .library__toolbar {
+   margin-bottom: 16px;
+ }
+@@ -2489,7 +2560,7 @@ button:disabled.primary {
+   gap: 6px;
+   height: 36px;
+   padding: 0 14px;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   background: var(--panel);
+   color: var(--text);
+@@ -2505,7 +2576,7 @@ button:disabled.primary {
+ .secondary:hover:not(:disabled),
+ .button-link:hover {
+   background: var(--hover-bg);
+-  border-color: var(--line-strong);
++  border-color: var(--text-secondary);
+ }
+ 
+ .secondary:active:not(:disabled) {
+@@ -2662,7 +2733,7 @@ button.danger:disabled,
+ .delivery-history textarea {
+   width: 100%;
+   min-width: 0;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   padding: 8px 11px;
+   background: var(--panel);
+@@ -2711,7 +2782,7 @@ button.danger:disabled,
+ 
+ .status {
+   display: inline-flex;
+-  flex-wrap: wrap;
++  flex-wrap: nowrap;
+   align-items: center;
+   gap: 4px 6px;
+   max-width: 100%;
+@@ -2759,8 +2830,8 @@ button.danger:disabled,
+   font-size: 12px;
+   font-weight: 500;
+   line-height: 1.4;
+-  overflow-wrap: anywhere;
+-  white-space: normal;
++  overflow-wrap: normal;
++  white-space: nowrap;
+ }
+ 
+ .status-badge--neutral {
+@@ -3025,6 +3096,9 @@ button.danger:disabled,
+ /* ---------- Drawer ---------- */
+ 
+ .drawer {
++  position: relative;
++  min-height: 0;
++  overflow: hidden;
+   border-left: 1px solid var(--line);
+   background: var(--panel);
+ }
+@@ -3064,10 +3138,10 @@ button.danger:disabled,
+   color: var(--muted);
+ }
+ 
+-.drawer__head .copilot-entry.ghost {
++.drawer .drawer__head .copilot-entry.ghost {
+   height: 34px;
+   padding: 0 11px;
+-  border: 1px solid var(--line);
++  border: 1px solid var(--control-border);
+   border-radius: 9px;
+   background: var(--panel);
+   color: var(--text-secondary);
+@@ -3094,6 +3168,9 @@ button.danger:disabled,
+ }
+ 
+ .drawer__body {
++  flex: 1 1 auto;
++  min-height: 0;
++  overflow: auto;
+   padding: 18px 24px 30px;
+ }
+ 
+@@ -3121,14 +3198,14 @@ button.danger:disabled,
+ 
+ /* One accent primary per drawer view: footer CTA keeps the fill, body CTAs read as secondary. */
+ .drawer__body .primary {
+-  border-color: var(--line);
++  border-color: var(--control-border);
+   background: var(--panel);
+   color: var(--text);
+ }
+ 
+ .drawer__body .primary:hover:not(:disabled) {
+   background: var(--hover-bg);
+-  border-color: var(--line-strong);
++  border-color: var(--text-secondary);
+ }
+ 
+ .drawer__body .primary:disabled {
+@@ -3724,6 +3801,61 @@ pre.code-block,
+   gap: 14px;
+ }
+ 
++.hunt-card__head {
++  align-items: flex-start;
++  gap: 12px;
++}
++
++.hunt-card__head > div,
++.hunt-review__head > div {
++  flex: 1 1 auto;
++  min-width: 0;
++}
++
++.hunt-card__head > .status,
++.hunt-review__head > .status {
++  flex: 0 0 auto;
++  margin-top: 2px;
++}
++
++.hunt-card__meta {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px 8px;
++  margin: 0;
++  color: var(--muted);
++  font-size: 12.5px;
++  line-height: 1.45;
++  overflow-wrap: anywhere;
++}
++
++.hunt-card__meta code {
++  font-size: 12px;
++  color: var(--text-secondary);
++}
++
++.hunt-card__aql {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  min-width: 0;
++}
++
++.hunt-card__aql .hunt-section__head {
++  margin-top: 0;
++}
++
++.hunt-card__aql h3 {
++  margin: 0;
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.hunt-card__aql .table-scroll {
++  background: transparent;
++}
++
+ .hunt-card__head h2,
+ .hunt-review__head h2 {
+   font-size: 21px;
+@@ -3883,57 +4015,82 @@ pre.code-block,
+   .library {
+     padding: 22px 20px 32px;
+   }
++
++  .drawer {
++    position: fixed;
++    inset: 0 0 0 auto;
++    width: min(560px, 100%);
++    z-index: 30;
++    box-shadow: var(--shadow-float);
++    background: var(--panel);
++  }
+ }
+ 
+ @media (max-width: 720px) {
+   .shell {
+     grid-template-columns: minmax(0, 1fr);
+-    height: auto;
+-    min-height: 100vh;
+-    overflow: visible;
++    height: 100vh;
++    height: 100dvh;
++    overflow: hidden;
+   }
+ 
++  /* Mobile shell: off-canvas navigation behind the topbar menu button. */
+   .sidebar {
+-    flex-direction: row;
+-    flex-wrap: wrap;
+-    align-items: center;
+-    gap: 8px 12px;
+-    padding: 12px;
+-    border-right: 0;
+-    border-bottom: 1px solid var(--line);
++    display: none;
++  }
++
++  .shell--nav-open .sidebar {
++    display: flex;
++    position: fixed;
++    inset: 0 auto 0 0;
++    width: min(300px, 86vw);
++    z-index: 50;
++    padding: 16px 12px 18px;
++    overflow-y: auto;
++    background: var(--side);
++    border-right: 1px solid var(--line);
++    box-shadow: var(--shadow-float);
++  }
++
++  .shell--nav-open .nav-backdrop {
++    display: block;
++    position: fixed;
++    inset: 0;
++    z-index: 40;
++    background: var(--backdrop);
+   }
+ 
+   .sidebar nav {
+-    flex-direction: row;
+-    flex-wrap: wrap;
+-    gap: 8px 12px;
+-    width: 100%;
++    flex-direction: column;
++    flex-wrap: nowrap;
++    gap: 14px;
++    width: auto;
+   }
+ 
+   .nav-group {
+-    flex: 1 1 auto;
+-    max-width: 100%;
++    flex: 0 0 auto;
++    max-width: none;
+   }
+ 
+   .nav-group + .nav-group {
+-    padding-top: 0;
++    padding-top: 14px;
+     border-top: 0;
+   }
+ 
+   .nav-group__label {
+-    padding: 0 2px;
++    padding: 0 10px;
+   }
+ 
+   .nav-group__list {
+-    flex-direction: row;
+-    flex-wrap: wrap;
+-    gap: 4px;
++    flex-direction: column;
++    flex-wrap: nowrap;
++    gap: 2px;
+   }
+ 
+   .nav-item {
+     min-height: 44px;
+-    padding: 8px 10px;
+-    border-left-width: 1px;
++    padding: 10px 12px;
++    border-left-width: 3px;
+     border-left-color: transparent;
+   }
+ 
+@@ -3943,44 +4100,111 @@ pre.code-block,
+   }
+ 
+   .sidebar-footer {
+-    display: none;
++    display: block;
++    margin-top: 8px;
++  }
++
++  .mobile-nav-toggle {
++    display: inline-grid;
+   }
+ 
+   .main {
+-    overflow: visible;
++    overflow: hidden;
+   }
+ 
+   .topbar {
+-    flex-wrap: wrap;
+-    padding: 10px 12px;
+-    gap: 8px 10px;
++    display: grid;
++    grid-template-columns: 44px minmax(0, 1fr) 44px;
++    grid-template-areas:
++      "menu scope theme"
++      "ident ident ident";
++    align-items: center;
++    gap: 6px 8px;
++    min-height: 0;
++    padding: 6px 10px 8px;
+   }
+ 
+-  .topbar__actions {
+-    margin-left: auto;
+-    flex-wrap: nowrap;
++  .topbar:not(:has(.identity-switcher)) {
++    grid-template-areas: "menu scope theme";
+   }
+ 
+-  .scope,
+-  .identity-switcher {
+-    flex-wrap: wrap;
++  .mobile-nav-toggle {
++    grid-area: menu;
++  }
++
++  .scope {
++    grid-area: scope;
++    gap: 6px;
++    min-width: 0;
++  }
++
++  .scope label {
++    display: none;
+   }
+ 
+   .scope select {
+-    max-width: 100%;
++    flex: 1 1 auto;
++    width: 100%;
++    height: 44px;
++    min-height: 44px;
++    padding: 6px 10px;
++  }
++
++  .theme-toggle {
++    grid-area: theme;
++    width: 44px;
++    height: 44px;
++    min-height: 44px;
++    border-radius: 10px;
++  }
++
++  .identity-switcher {
++    grid-area: ident;
++    display: flex;
++    align-items: center;
++    flex-wrap: nowrap;
++    gap: 4px;
++    min-width: 0;
++    margin-left: 0;
++    overflow-x: auto;
++    scrollbar-width: none;
++  }
++
++  .identity-switcher::-webkit-scrollbar {
++    display: none;
++  }
++
++  .identity-switcher .chip {
++    flex: 0 0 auto;
++    min-height: 44px;
++    padding: 8px 10px;
++    white-space: nowrap;
++  }
++
++  .identity-switcher .dev-badge {
++    flex: 0 0 auto;
+   }
+ 
+   .page,
+   .library {
+-    padding: 18px 14px 32px;
++    padding: 8px 12px 20px;
+   }
+ 
+   .page {
+-    gap: 14px;
++    gap: 10px;
+   }
+ 
+   h1 {
+-    font-size: 26px;
++    font-size: 25px;
++  }
++
++  .page-head {
++    gap: 2px;
++  }
++
++  .page-head p,
++  .copilot-page__subtitle {
++    display: none;
+   }
+ 
+   .workspace--with-drawer .library {
+@@ -4010,14 +4234,319 @@ pre.code-block,
+     padding: 14px;
+   }
+ 
++  .search-panel {
++    gap: 8px;
++    margin-bottom: 12px;
++  }
++
+   .search-panel__form {
+-    flex-wrap: wrap;
++    flex-wrap: nowrap;
+   }
+ 
+   .search-panel__form input {
+-    flex: 1 1 180px;
++    flex: 1 1 auto;
++    min-width: 0;
++  }
++
++  .search-panel__form .primary {
++    padding: 0 14px;
++  }
++
++  .library__toolbar {
++    margin-bottom: 12px;
++  }
++
++  .intel-card {
++    padding: 14px;
++  }
++
++  /* Review queues on phones: the selected sheet comes first, then the flat queue. */
++  .harness-review-page .harness-layout {
++    display: flex;
++    flex-direction: column;
++    gap: 12px;
++    align-items: stretch;
++  }
++
++  .harness-review-page .hunt-sheet {
++    order: 1;
++  }
++
++  .harness-review-page .hunt-queue-panel {
++    order: 2;
++  }
++
++  .hunt-sheet__top {
++    justify-content: flex-end;
++  }
++
++  .hunt-sheet__top small {
++    display: none;
++  }
++
++  .hunt-review__head h2 {
++    font-size: 19px;
++  }
++
++  .tabs {
++    flex-wrap: nowrap;
++    gap: 0 14px;
++    overflow-x: auto;
++    scrollbar-width: none;
++  }
++
++  .tabs::-webkit-scrollbar {
++    display: none;
+   }
+ 
++  .tab {
++    flex: 0 0 auto;
++    min-height: 44px;
++    padding: 10px 2px;
++    white-space: nowrap;
++  }
++
++  /* Run on phones: the active run summary comes first, launch controls below. */
++  .harness-layout {
++    display: flex;
++    flex-direction: column;
++    gap: 8px;
++  }
++
++  .harness-main {
++    order: 1;
++  }
++
++  .harness-sidebar {
++    order: 2;
++    gap: 8px;
++  }
++
++  .harness-page,
++  .harness-review-page {
++    gap: 8px;
++  }
++
++  .harness-page h1,
++  .harness-review-page h1 {
++    font-size: 24px;
++  }
++
++  .harness-panel,
++  .harness-run-summary,
++  .harness-outcome-result {
++    padding: 12px;
++  }
++
++  .harness-panel__head {
++    margin-bottom: 10px;
++  }
++
++  .harness-run-summary {
++    padding: 14px;
++  }
++
++  .harness-run-summary__head h2 {
++    font-size: 19px;
++  }
++
++  .state--empty {
++    padding: 12px 14px;
++  }
++
++  /* Copilot on phones: compact horizontal sessions strip; thread fills the viewport and the composer stays pinned. */
++  .copilot-page {
++    gap: 10px;
++    padding: 10px 10px 10px;
++    overflow: hidden;
++  }
++
++  .copilot-page h1 {
++    font-size: 24px;
++    line-height: 1.15;
++  }
++
++  .copilot-layout {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 8px;
++    flex: 1;
++    min-height: 0;
++    align-items: stretch;
++  }
++
++  .copilot-sessions {
++    gap: 6px;
++    max-height: none;
++    padding: 0 0 8px;
++    overflow: hidden;
++    border-right: 0;
++    border-bottom: 1px solid var(--line);
++  }
++
++  .copilot-sessions__head {
++    flex-wrap: nowrap;
++  }
++
++  .copilot-sessions__head h2 {
++    font-size: 13px;
++  }
++
++  .copilot-filters {
++    flex-wrap: nowrap;
++    overflow-x: auto;
++    scrollbar-width: none;
++  }
++
++  .copilot-filters::-webkit-scrollbar {
++    display: none;
++  }
++
++  .copilot-session-list {
++    flex-direction: row;
++    flex: 0 0 auto;
++    gap: 6px;
++    max-height: none;
++    padding-bottom: 2px;
++    overflow-x: auto;
++    overflow-y: hidden;
++  }
++
++  .copilot-session-list > li {
++    flex: 0 0 196px;
++    max-width: 196px;
++  }
++
++  .copilot-session-list > li + li {
++    border-top: 0;
++    border-left: 0;
++  }
++
++  .copilot-session-item {
++    padding: 8px 10px;
++    border-left-width: 3px;
++  }
++
++  .copilot-session-item--active {
++    border-radius: 0 8px 8px 0;
++  }
++
++  .copilot-session-item__foot {
++    display: none;
++  }
++
++  .copilot-session-item__title {
++    -webkit-line-clamp: 1;
++    font-size: 12.5px;
++  }
++
++  .copilot-thread {
++    padding: 0;
++    border-radius: 0;
++    min-height: 0;
++    overflow: hidden;
++  }
++
++  .copilot-thread__head {
++    flex-wrap: nowrap;
++    align-items: center;
++    gap: 8px;
++    padding-bottom: 8px;
++  }
++
++  .copilot-thread__heading h2 {
++    margin-bottom: 2px;
++    font-size: 17px;
++  }
++
++  .copilot-thread__meta {
++    gap: 2px 8px;
++  }
++
++  .copilot-thread__actions {
++    flex: 0 0 auto;
++    flex-wrap: nowrap;
++  }
++
++  .copilot-thread__actions button {
++    height: 44px;
++    min-height: 44px;
++    padding: 0 9px;
++    font-size: 12px;
++  }
++
++  .copilot-messages {
++    gap: 12px;
++    padding: 2px 4px 2px 0;
++  }
++
++  .copilot-msg {
++    padding: 0;
++  }
++
++  .copilot-msg--user {
++    padding: 8px 11px;
++  }
++
++  .copilot-suggestion {
++    padding: 14px;
++    border-radius: 14px;
++  }
++
++  .copilot-kv {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .copilot-composer {
++    gap: 4px;
++    padding: 8px 10px;
++    border-radius: 14px;
++  }
++
++  .copilot-composer__field textarea {
++    min-height: 40px;
++  }
++
++  .copilot-composer__row {
++    flex-direction: row;
++    align-items: center;
++    flex-wrap: nowrap;
++    gap: 6px;
++  }
++
++  .copilot-composer__agent {
++    flex: 1 1 auto;
++    width: auto;
++    min-width: 0;
++  }
++
++  .copilot-composer__agent select {
++    width: 100%;
++    max-width: 100%;
++    height: 44px;
++    min-height: 44px;
++    padding: 4px 8px;
++  }
++
++  .copilot-send {
++    width: auto;
++    height: 44px;
++    min-height: 44px;
++    margin-left: 0;
++    padding: 0 12px;
++  }
++
++  .hunt-log-structure,
++  .hunt-log-suggestion__card {
++    padding: 12px;
++  }
++
++  .profile-fields,
++  .hunt-meta,
++  .hunt-review-meta {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  /* Touch targets are at least 44px on phones. */
+   button,
+   .button-link,
+   .nav-item,
+@@ -4028,21 +4557,23 @@ pre.code-block,
+     min-height: 44px;
+   }
+ 
+-  .theme-toggle {
+-    min-height: 36px;
+-    width: 36px;
+-    height: 36px;
+-  }
+-
+   .primary,
+   .secondary,
+   .ghost,
+-  button.danger {
++  button.danger,
++  .harness-run-actions button,
++  .harness-run-actions .button-link,
++  .harness-review-actions button,
++  .copilot-new-session,
++  .copilot-suggestion__actions button,
++  .copilot-suggestion__actions .copilot-suggestion__discard {
+     min-height: 44px;
+   }
+ 
+-  .tabs {
+-    gap: 0 14px;
++  .copilot-new-session,
++  .copilot-suggestion__actions button,
++  .copilot-suggestion__actions .copilot-suggestion__discard {
++    height: 44px;
+   }
+ 
+   .tab,

@@ -1,0 +1,25 @@
+Candidate: origin/ui-redesign @ b0bf5112648089abb1c111dfcf06f7525d36bc2e (base 72c513f, main 2c2edf5)
+Worktree: C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-ui-redesign-verify-r2; evidence branch ui-redesign-verify-r2
+DB prepare before every spec: EXPECTED_HEAD=0048 node scripts/m3-e2e-prepare.mjs -> exit 0 every time ("M3 test database prepared at head 0048.")
+
+spec                      prepare  playwright  tests passed  status_after  notes
+ui-pass.spec.ts          0        0           1/1           clean         step incl. mobile nav, locked window 9 routes, light/dark aria
+m12-copilot.spec.ts      0        0           1/1           clean         first attempt hit concurrent port-5173 collision (frontend.err.log, 0ms beforeAll, no backend POST); clean retry passed (19.9s)
+m12-copilot (attempt 1)  0        1           -             clean         environment collision only; artifacts discarded
+m11-demo.spec.ts run 1   0        0           2/2           clean         37.2s; PASS 14/14 steps; network total 132 (timeline GET 30 vs base 32, timing); api-json own-timeline: artifact order + report-draft bullet order differed (see compare-result-run1)
+m11-demo.spec.ts run 2   0        0           2/2           clean         37.2s; PASS 14/14 steps; network 134 (multiset identical to base 134/134); api-json 4/5 identical, own-timeline top-level artifact order only (sorted set identical)
+m11-runtime.probe.spec   0        0           2/2           clean         25.3s; PASS 11/11 steps, issues 0
+m1-runtime.spec.ts       0        0           1/1           clean         27.2s
+m10-hunt-ui.spec.ts      0        0           5/5           clean         28.2s (incl. P2-4 visible text/no UUID/static-check + disclosed AQL)
+m10-demo.spec.ts         0        0           3/3           clean         23.7s
+m13-cti-loop.spec.ts     0        0           2/2           clean         20.3s
+independent R2 smoke     0        0           3/3           clean         42.6s (temporary zz-verify-r2.spec.ts, removed after run)
+
+Static on b0bf511:
+pnpm --dir apps/analyst-web test  -> exit 0: Test Files 31 passed (31), Tests 286 passed (286) (incl. contrast.test.ts)
+pnpm --dir apps/analyst-web lint  -> exit 0
+pnpm --dir apps/analyst-web build -> exit 0 (tsc --noEmit && vite build, built in 431ms)
+denylist-scan --require-all apps/analyst-web/src apps/analyst-web/e2e -> exit 0, terms 5, files 128, hits 0, missing_targets []
+git diff 72c513f..b0bf511 -- contracts/analyst/openapi.json apps/analyst-web/src/api/{generated.ts,hooks.ts,client.ts} -> 0 bytes
+forbidden paths diff 72c513f..b0bf511 (backend contracts scripts fixtures db .github package.json pnpm-lock.yaml pnpm-workspace.yaml apps/analyst-web/package.json) -> 0 files
+new network calls added in src -> 0 lines

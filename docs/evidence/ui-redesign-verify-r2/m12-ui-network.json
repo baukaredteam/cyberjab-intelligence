@@ -1,0 +1,11 @@
+{
+  "copilotPaths": [
+    "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/agents",
+    "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/sessions",
+    "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/sessions/8e206412-f55b-4e2e-a79d-b03c97b8f015",
+    "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/sessions/8e206412-f55b-4e2e-a79d-b03c97b8f015/messages",
+    "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/suggestions/a0ef700b-1141-461c-b4d5-d3fd464941de/apply"
+  ],
+  "externalRequests": [],
+  "apiRequestCount": 31
+}

@@ -1,0 +1,5 @@
+ demo_runs | cancelled_runs | hunt_products | deliveries | exports | memory_records | h1_accepts | h1_rejects | invalid_gates 
+-----------+----------------+---------------+------------+---------+----------------+------------+------------+---------------
+         1 |              1 |             1 |          0 |       0 |              2 |          1 |          1 |             0
+(1 row)
+
