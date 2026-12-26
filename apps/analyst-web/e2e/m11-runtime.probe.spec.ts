@@ -389,7 +389,7 @@ test("M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIE
     await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
     await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
     await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
-    await page.getByTestId("harness-details").locator("summary").click();
+    await page.getByTestId("harness-details").locator(":scope > summary").click();
     await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
 
     const advance = page.getByTestId("harness-advance-run");

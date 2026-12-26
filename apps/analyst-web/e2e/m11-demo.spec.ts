@@ -533,6 +533,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
   page,
 }) => {
   watchPage(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await runStep("Run page: terms, report picker, launch and cancel controls", async () => {
     await page.goto("/run");
@@ -580,7 +581,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
     await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
     await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
-    await page.getByTestId("harness-details").locator("summary").click();
+    await page.getByTestId("harness-details").locator(":scope > summary").click();
     await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
     await page.getByTestId("harness-advance-run").click();
     await expect(page.getByTestId("harness-run-stage")).toContainText("S1");
@@ -629,6 +630,18 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await expect(cardA).toHaveCount(1);
     await cardA.click();
     await expect(page.getByTestId("harness-origin-note")).toBeVisible();
+    const originVisible = await page.getByTestId("harness-origin-note").innerText();
+    expect(originVisible).not.toContain(analystId);
+    expect(originVisible).not.toContain(reviewerId);
+    expect(originVisible).not.toMatch(/[0-9a-f]{32,}/);
+    const originDetails = page
+      .getByTestId("harness-origin-note")
+      .locator(":scope > details")
+      .first();
+    await expect(originDetails).not.toHaveAttribute("open", "");
+    await originDetails.locator(":scope > summary").click();
+    await expect(page.getByTestId("harness-origin-author")).toBeVisible();
+    await expect(page.getByTestId("harness-origin-reviewer")).toBeVisible();
     await expect(page.getByTestId("harness-origin-note")).toContainText(analystId);
     await expect(page.getByTestId("harness-origin-note")).toContainText(reviewerId);
     await expect(page.getByTestId("harness-origin-note")).toContainText(/self-review|403/i);
@@ -636,6 +649,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
       "href",
       `/run?run=${demoRunId}`,
     );
+    await screenshot(page, "m11-08-review-origin");
     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
     await page.getByTestId("hunt-review-accept").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);

@@ -515,6 +515,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
   });
 
   let analystSessionId = "";
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await runStep("Report entry creates a pinned Copilot session and explains relevance", async () => {
     await page.goto(`/intelligence/${REPORT_ID}`);
@@ -589,7 +590,8 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(generatorToggle).toBeVisible();
     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
     const collapsedReply = await generatorReply.innerText();
-    expect(collapsedReply).toContain("Гипотеза H1 предложена");
+    expect(collapsedReply).toMatch(/Гипотеза H-?\d+ предложена/);
+    expect(collapsedReply).toContain("решение за REVIEWER");
     expect(collapsedReply).not.toContain("idempotency");
     expect(collapsedReply).not.toContain("WAITING_HUMAN");
     await generatorToggle.click();
@@ -598,6 +600,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(generatorReply).toContainText("WAITING_HUMAN");
     await generatorToggle.click();
     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    await screenshot(page, "m12-copilot-suggestion-1440");
 
     await page.setViewportSize({ width: 360, height: 800 });
     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
