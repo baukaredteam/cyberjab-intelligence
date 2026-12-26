@@ -1,11 +1,11 @@
+import { Fragment } from "react";
+
+import { CopyValue } from "../../components/CopyValue";
 import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { artifactStatus, gateStatus, runStatus } from "../../components/status";
 import type { RunTimelineView, RunView } from "./api";
-import {
-  ARTIFACT_TYPE_LABELS,
-  EVENT_TYPE_LABELS,
-  STAGE_LABELS,
-} from "./labels";
+import { ARTIFACT_TYPE_LABELS, EVENT_TYPE_LABELS, STAGE_LABELS } from "./labels";
 import {
   allowlistedEventDetails,
   artifactSummary,
@@ -14,10 +14,12 @@ import {
   sortedGates,
 } from "./mappers";
 
-const FLOW_STAGES = ["S0", "S1", "S2", "S3", "S4", "H1", "S6", "H2", "S7", "H3"] as const;
+export const FLOW_STAGES = ["S0", "S1", "S2", "S3", "S4", "H1", "S6", "H2", "S7", "H3"] as const;
 
-function stageState(
-  stage: (typeof FLOW_STAGES)[number],
+export type FlowStage = (typeof FLOW_STAGES)[number];
+
+export function stageState(
+  stage: FlowStage,
   timeline: RunTimelineView,
 ): "current" | "passed" | "waiting" {
   if (timeline.run.currentStage === stage) {
@@ -31,7 +33,28 @@ function stageState(
   return "waiting";
 }
 
-export function HarnessRunSummary({ run }: { readonly run: RunView }) {
+export function harnessTimelineStats(timeline: RunTimelineView): {
+  readonly stages: number;
+  readonly artifacts: number;
+  readonly events: number;
+} {
+  return {
+    stages: FLOW_STAGES.filter((stage) => stageState(stage, timeline) !== "waiting").length,
+    artifacts: timeline.artifacts.length,
+    events: timeline.events.length,
+  };
+}
+
+export function HarnessRunSummary({
+  run,
+  reportTitle,
+}: {
+  readonly run: RunView;
+  readonly reportTitle?: string | undefined;
+}) {
+  const title =
+    reportTitle && reportTitle.trim() !== "" ? reportTitle : "Run без отчёта";
+  const stageLabel = STAGE_LABELS[run.currentStage] ?? run.currentStage;
   return (
     <section
       className="harness-run-summary"
@@ -39,11 +62,9 @@ export function HarnessRunSummary({ run }: { readonly run: RunView }) {
       data-run-id={run.id}
     >
       <div className="harness-run-summary__head">
-        <div>
+        <div className="harness-run-summary__title">
           <p className="eyebrow">Run охоты</p>
-          <h2>
-            <code>{run.id}</code>
-          </h2>
+          <h2 data-testid="harness-run-title">{title}</h2>
         </div>
         <div className="harness-run-summary__pills">
           <StatusBadge
@@ -51,40 +72,56 @@ export function HarnessRunSummary({ run }: { readonly run: RunView }) {
             testId="harness-run-status"
           />
           <span className="harness-stage-label" data-testid="harness-run-stage">
-            <strong>{run.currentStage}</strong> ·{" "}
-            {STAGE_LABELS[run.currentStage] ?? run.currentStage}
+            <strong>{run.currentStage}</strong> · {stageLabel}
           </span>
         </div>
       </div>
-      <dl className="harness-meta">
-        <div className="harness-meta__cell">
-          <dt>Триггер</dt>
-          <dd>
-            <code>{run.triggerKind}</code>
-          </dd>
-        </div>
-        <div className="harness-meta__cell">
-          <dt>Отчёт (id / ревизия)</dt>
-          <dd>
-            <code>{run.triggerRef.reportId ?? "—"}</code>
-            <br />
-            <code>{run.triggerRef.reportRevisionId ?? "—"}</code>
-          </dd>
-        </div>
-        <div className="harness-meta__cell">
-          <dt>idempotency key</dt>
-          <dd>
-            <code className="harness-wrap">{run.idempotencyKey}</code>
-          </dd>
-        </div>
-        <div className="harness-meta__cell">
-          <dt>Бюджет (стадии / tools)</dt>
-          <dd>
-            {run.budgetSpent.maxStages} / {run.budgetLimits.maxStages} ·{" "}
-            {run.budgetSpent.maxToolCalls} / {run.budgetLimits.maxToolCalls}
-          </dd>
-        </div>
-      </dl>
+      <p className="harness-run-summary__line" data-testid="harness-run-summary-line">
+        Этап: {run.currentStage} · {stageLabel} · Этапов: {run.budgetSpent.maxStages} из{" "}
+        {run.budgetLimits.maxStages} · Инструментов: {run.budgetSpent.maxToolCalls} из{" "}
+        {run.budgetLimits.maxToolCalls}
+      </p>
+      <TechnicalDetails summary="Технические детали" testId="harness-run-technical">
+        <dl className="harness-meta">
+          <div className="harness-meta__cell">
+            <dt>ID run</dt>
+            <dd>
+              <CopyValue
+                value={run.id}
+                label="ID run"
+                display={`run ${run.id.slice(0, 8)}…`}
+              />
+            </dd>
+          </div>
+          <div className="harness-meta__cell">
+            <dt>Триггер</dt>
+            <dd>
+              <code>{run.triggerKind}</code>
+            </dd>
+          </div>
+          <div className="harness-meta__cell">
+            <dt>Отчёт (id / ревизия)</dt>
+            <dd>
+              <code>{run.triggerRef.reportId ?? "—"}</code>
+              <br />
+              <code>{run.triggerRef.reportRevisionId ?? "—"}</code>
+            </dd>
+          </div>
+          <div className="harness-meta__cell">
+            <dt>idempotency key</dt>
+            <dd>
+              <code className="harness-wrap">{run.idempotencyKey}</code>
+            </dd>
+          </div>
+          <div className="harness-meta__cell">
+            <dt>Бюджет (стадии / tools)</dt>
+            <dd>
+              {run.budgetSpent.maxStages} / {run.budgetLimits.maxStages} ·{" "}
+              {run.budgetSpent.maxToolCalls} / {run.budgetLimits.maxToolCalls}
+            </dd>
+          </div>
+        </dl>
+      </TechnicalDetails>
     </section>
   );
 }
@@ -105,17 +142,31 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
           {FLOW_STAGES.map((stage) => {
             const state = stageState(stage, timeline);
             return (
-              <li
-                key={stage}
-                className={`harness-stage harness-stage--${state}`}
-                data-testid="harness-stage-item"
-                data-stage={stage}
-                data-state={state}
-              >
-                <strong>{stage}</strong>
-                <span>{STAGE_LABELS[stage]}</span>
-                <small>{state === "current" ? "текущая" : state === "passed" ? "пройдена" : "ожидает"}</small>
-              </li>
+              <Fragment key={stage}>
+                {stage === "H1" ? (
+                  <li className="harness-stage-sep" aria-hidden="true">
+                    Ревью человека
+                  </li>
+                ) : null}
+                <li
+                  className={`harness-stage harness-stage--${state}${
+                    stage.startsWith("H") ? " harness-stage--human" : ""
+                  }`}
+                  data-testid="harness-stage-item"
+                  data-stage={stage}
+                  data-state={state}
+                >
+                  <strong>{stage}</strong>
+                  <span>{STAGE_LABELS[stage]}</span>
+                  <small>
+                    {state === "current"
+                      ? "текущая"
+                      : state === "passed"
+                        ? "пройдена"
+                        : "ожидает"}
+                  </small>
+                </li>
+              </Fragment>
             );
           })}
         </ol>
@@ -142,7 +193,7 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
       <section className="harness-panel" aria-labelledby="harness-artifacts-title">
         <div className="harness-panel__head">
           <h3 id="harness-artifacts-title">Артефакты</h3>
-          <small className="muted">{artifacts.length} immutable</small>
+          <small className="muted">{artifacts.length} артефактов</small>
         </div>
         {artifacts.length === 0 ? (
           <p className="muted">Артефактов пока нет: выполните S0.</p>
@@ -158,58 +209,93 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
               >
                 <div className="harness-artifact-item__top">
                   <strong>{ARTIFACT_TYPE_LABELS[artifact.artifactType]}</strong>
-                  <StatusBadge
-                    spec={artifactStatus(
-                      artifact.status,
-                      artifact.artifactType === "HUNT_HYPOTHESIS_CARD_VIEW",
-                    )}
-                  />
+                  <span className="row-tight">
+                    <small className="muted">{artifact.stage}</small>
+                    <StatusBadge
+                      spec={artifactStatus(
+                        artifact.status,
+                        artifact.artifactType === "HUNT_HYPOTHESIS_CARD_VIEW",
+                      )}
+                    />
+                  </span>
                 </div>
                 <p className="muted">{artifactSummary(artifact)}</p>
-                <small className="harness-id-line">
-                  <span>{artifact.stage}</span> ·{" "}
-                  <code className="harness-wrap">id {artifact.id}</code> ·{" "}
-                  <code className="harness-wrap">digest {artifact.digest}</code>
-                </small>
+                <TechnicalDetails summary="ID и digest артефакта">
+                  <CopyValue
+                    value={artifact.id}
+                    label="ID артефакта"
+                    display={`id ${artifact.id.slice(0, 8)}…`}
+                  />
+                  <CopyValue
+                    value={artifact.digest}
+                    label="digest артефакта"
+                    display={`digest ${artifact.digest.slice(0, 12)}…`}
+                  />
+                </TechnicalDetails>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className="harness-panel" aria-labelledby="harness-events-title">
-        <div className="harness-panel__head">
-          <h3 id="harness-events-title">События run</h3>
-          <small className="muted">{events.length} append-only</small>
-        </div>
-        <ol className="harness-event-list">
-          {events.map((event) => {
-            const details = allowlistedEventDetails(event.payload);
-            return (
-              <li key={event.id} className="harness-event-item" data-testid="harness-event-item">
-                <div className="harness-event-item__top">
-                  <span className="mono">#{event.seq}</span>
-                  <strong>{EVENT_TYPE_LABELS[event.eventType]}</strong>
-                  <span className="status-code">{event.eventType}</span>
-                </div>
-                <small className="muted">
-                  {event.stage ?? "ORCH"} · {event.occurredAt} · {event.actorKind}
-                </small>
-                {details.length > 0 ? (
-                  <div className="harness-event-details">
-                    {details.map((detail) => (
-                      <span key={detail.key} className="harness-event-detail">
-                        <span>{detail.key}</span>
-                        <code>{detail.value}</code>
-                      </span>
-                    ))}
+      <details
+        className="tech-details harness-events-details"
+        data-testid="harness-events-details"
+      >
+        <summary>События run · {events.length}</summary>
+        <div className="tech-details__body">
+          <ol className="harness-event-list">
+            {events.map((event) => {
+              const details = allowlistedEventDetails(event.payload);
+              return (
+                <li
+                  key={event.id}
+                  className="harness-event-item"
+                  data-testid="harness-event-item"
+                >
+                  <div className="harness-event-item__top">
+                    <span className="mono">#{event.seq}</span>
+                    <strong>{EVENT_TYPE_LABELS[event.eventType]}</strong>
+                    <span className="status-code">{event.eventType}</span>
                   </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
-      </section>
+                  <small className="muted">
+                    {event.stage ?? "ORCH"} · {event.occurredAt} · {event.actorKind}
+                  </small>
+                  {details.length > 0 ? (
+                    <div className="harness-event-details">
+                      {details.map((detail) => (
+                        <span key={detail.key} className="harness-event-detail">
+                          <span>{detail.key}</span>
+                          <code>{detail.value}</code>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </details>
     </div>
+  );
+}
+
+/** Stages, gates, artifacts and events stay in the DOM but closed by default. */
+export function HarnessRunDetails({
+  timeline,
+}: {
+  readonly timeline: RunTimelineView;
+}) {
+  const stats = harnessTimelineStats(timeline);
+  return (
+    <details className="tech-details harness-details" data-testid="harness-details">
+      <summary>
+        Детали выполнения · {stats.stages} этапов · {stats.artifacts} артефактов
+      </summary>
+      <div className="tech-details__body harness-details__body">
+        <HarnessTimeline timeline={timeline} />
+      </div>
+    </details>
   );
 }

@@ -386,6 +386,11 @@ test("M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIE
     await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
     await expect(page.getByTestId("harness-run-stage")).toContainText("S0");
     await expect(page.getByTestId("harness-context-pins")).toContainText("MATCH");
+    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
+    await page.getByTestId("harness-details").locator("summary").click();
+    await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
 
     const advance = page.getByTestId("harness-advance-run");
     await advance.click();
@@ -406,7 +411,13 @@ test("M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIE
     await expect(page.getByTestId("harness-run-stage")).toContainText("S4");
     await advance.click();
     await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    await expect(page.getByTestId("harness-run-status")).toContainText("Ждёт ревью");
     await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
+    const visibleSummary = await page.getByTestId("harness-run-summary").innerText();
+    expect(visibleSummary).not.toContain(probeRunId);
+    expect(visibleSummary).not.toMatch(/[0-9a-f]{32,}/);
+    await expect(page.getByTestId("harness-open-review")).toHaveClass(/primary/);
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
     for (const gate of ["G0", "G1", "G2", "G3", "G4"]) {
       await expect(
         page.getByTestId("harness-gate-item").filter({ hasText: gate }).first(),

@@ -127,6 +127,62 @@ export const TYPED_OUTCOME_LABELS: Record<HuntOutcomeType, string> = {
   HUNT_OPPORTUNITY: "Возможность новой охоты",
 };
 
+export type RunPrimaryAction = "review" | "advance" | "outcome" | "none";
+
+/** Exactly one primary next action for each Run state (UI-pass §5.4). */
+export function runPrimaryAction(run: {
+  readonly status: RunView["status"];
+  readonly currentStage: string;
+}): RunPrimaryAction {
+  if (run.status === "WAITING_HUMAN") {
+    return ["H1", "H2", "H3"].includes(run.currentStage) ? "review" : "none";
+  }
+  if (run.status !== "RUNNING") {
+    return "none";
+  }
+  if (run.currentStage === "S6") {
+    return "outcome";
+  }
+  return ["S0", "S1", "S2", "S3", "S4", "S7"].includes(run.currentStage)
+    ? "advance"
+    : "none";
+}
+
+export function advanceLabel(stage: string): string {
+  if (stage === "S0") {
+    return "Зафиксировать контекст";
+  }
+  if (stage === "S7") {
+    return "Сформировать черновик отчёта";
+  }
+  return "Следующий этап";
+}
+
+export function nextStepText(run: {
+  readonly status: RunView["status"];
+  readonly currentStage: string;
+}): string {
+  if (run.status === "WAITING_HUMAN") {
+    switch (run.currentStage) {
+      case "H1":
+        return "ревьюер принимает или отклоняет хант-гипотезы в очереди ревью";
+      case "H2":
+        return "ревьюер принимает итоги охоты в очереди ревью";
+      case "H3":
+        return "ревьюер публикует черновик отчёта; память — только после ручного H3";
+      default:
+        return "run ждёт решения человека";
+    }
+  }
+  if (run.status === "RUNNING" && run.currentStage === "S6") {
+    return "внесите итоги охоты в форму ниже";
+  }
+  if (run.status === "RUNNING") {
+    return "выполните следующий этап";
+  }
+  return "действий не требуется";
+}
+
 export const VERDICT_LABELS: Record<string, string> = {
   SUPPORTED: "SUPPORTED · подтверждена",
   REFUTED: "REFUTED · опровергнута",

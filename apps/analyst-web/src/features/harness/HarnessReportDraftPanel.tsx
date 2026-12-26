@@ -25,6 +25,7 @@ export function HarnessReportDraftPanel({
   currentUserId,
   canReview,
   onDecided,
+  primaryAction = true,
 }: {
   readonly customerId: string;
   readonly context: HarnessQueryContext;
@@ -33,6 +34,8 @@ export function HarnessReportDraftPanel({
   readonly currentUserId: string | null;
   readonly canReview: boolean;
   readonly onDecided?: (out: H3DecisionOut) => void;
+  /** False when the panel is embedded on the Run page, where "Перейти к ревью" is the primary action. */
+  readonly primaryAction?: boolean | undefined;
 }) {
   const reportArtifact = latestArtifact(timeline.artifacts, "HUNT_REPORT_DRAFT", "S7");
   const candidateArtifact = latestArtifact(timeline.artifacts, "MEMORY_CANDIDATE", "S7");
@@ -373,7 +376,7 @@ export function HarnessReportDraftPanel({
           <div className="harness-review-actions">
             <button
               type="button"
-              className="primary"
+              className={primaryAction ? "primary" : "secondary"}
               data-testid="harness-h3-accept"
               disabled={!canReview || busy}
               onClick={() => submit("ACCEPT")}

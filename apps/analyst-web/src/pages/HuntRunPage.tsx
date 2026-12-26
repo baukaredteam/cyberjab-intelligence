@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 
 import type { IntelligenceItem } from "../api/client";
 import { useFeed, useMe } from "../api/hooks";
+import { CopyValue } from "../components/CopyValue";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import { copilotTitle } from "../features/copilot/api";
@@ -23,8 +25,14 @@ import {
 import { HarnessOutcomeForm } from "../features/harness/HarnessOutcomeForm";
 import { HarnessOutcomeResult } from "../features/harness/HarnessOutcomeResult";
 import { HarnessReportDraftPanel } from "../features/harness/HarnessReportDraftPanel";
-import { HarnessRunSummary, HarnessTimeline } from "../features/harness/HarnessTimeline";
-import { RUN_STATUS_LABELS, STAGE_LABELS } from "../features/harness/labels";
+import { HarnessRunDetails, HarnessRunSummary } from "../features/harness/HarnessTimeline";
+import {
+  RUN_STATUS_LABELS,
+  STAGE_LABELS,
+  advanceLabel,
+  nextStepText,
+  runPrimaryAction,
+} from "../features/harness/labels";
 import {
   latestArtifact,
   parseHuntOutcome,
@@ -42,24 +50,7 @@ function reportTitle(
   run: RunView,
 ): string {
   const reportId = run.triggerRef.reportId;
-  return reportId ? (titles.get(reportId) ?? `Отчёт ${shortId(reportId)}`) : "Без отчёта";
-}
-
-function advanceLabel(run: RunView): string {
-  if (run.currentStage === "S0") {
-    return "Зафиксировать контекст (S0 → S1)";
-  }
-  if (run.currentStage === "S7") {
-    return "Сформировать черновик отчёта (S7)";
-  }
-  return `Следующий этап (${run.currentStage})`;
-}
-
-function canAdvance(run: RunView): boolean {
-  if (run.status !== "RUNNING") {
-    return false;
-  }
-  return ["S0", "S1", "S2", "S3", "S4", "S7"].includes(run.currentStage);
+  return reportId ? (titles.get(reportId) ?? "Отчёт без названия") : "Run без отчёта";
 }
 
 export function HuntRunPage() {
@@ -126,6 +117,7 @@ export function HuntRunPage() {
     timeline && latestArtifact(timeline.artifacts, "HUNT_REPORT_DRAFT", "S7"),
   );
   const selectedReport = reportOptions.find((item) => item.report_id === selectedReportId);
+  const primaryAction = selectedRun ? runPrimaryAction(selectedRun) : "none";
 
   const selectRun = (runId: string) => {
     setSearchParams({ run: runId }, { replace: true });
@@ -151,9 +143,7 @@ export function HuntRunPage() {
         },
       });
       setSearchParams({ run: run.id }, { replace: true });
-      setNotice(
-        `Run ${shortId(run.id)} готов. idempotency key зафиксирован; повторный запуск того же отчёта вернёт этот же run.`,
-      );
+      setNotice("Run готов. Повторный запуск того же отчёта вернёт этот же run.");
     } catch (cause) {
       setStartError(messageOf(cause));
     }
@@ -229,27 +219,27 @@ export function HuntRunPage() {
 
   return (
     <div className="page harness-page" data-testid="hunt-run-page">
-      <header className="page-head">
+      <header className="page-head harness-page__head">
         <div>
-          <p className="eyebrow">M11 · Threat-Intelligence / Hunt-Hypothesis Harness</p>
           <h1>Run охоты</h1>
           <p className="muted">
-            Один run — один tenant, один пинованный отчёт и человеческие гейты. Harness
-            ничего не исполняет в SIEM: AQL-черновик аналитик копирует и выполняет вручную,
-            итоги вносит формой.
+            Один run — один отчёт и человеческие гейты. Запрос в SIEM не выполняется.
           </p>
         </div>
+        <TechnicalDetails
+          summary="Термины и правила"
+          testId="harness-terminology"
+          className="harness-terminology-details"
+        >
+          <strong>Термины:</strong>{" "}
+          <span>
+            <em>аналитическая гипотеза</em> — <code>analysis.hypotheses</code> (отдельный
+            контур анализа); <em>хант-гипотеза</em> —{" "}
+            <code>hunting.hunt_hypotheses</code> (карточка harness/M10). Статус{" "}
+            <strong>«Принята к охоте»</strong> = <code>ACCEPTED</code> (H1).
+          </span>
+        </TechnicalDetails>
       </header>
-
-      <div className="harness-terminology" data-testid="harness-terminology">
-        <strong>Термины:</strong>{" "}
-        <span>
-          <em>аналитическая гипотеза</em> — <code>analysis.hypotheses</code> (отдельный
-          контур анализа); <em>хант-гипотеза</em> —{" "}
-          <code>hunting.hunt_hypotheses</code> (карточка harness/M10). Статус{" "}
-          <strong>«Принята к охоте»</strong> = <code>ACCEPTED</code> (H1).
-        </span>
-      </div>
 
       <div className="harness-layout">
         <aside className="harness-sidebar">
@@ -298,7 +288,7 @@ export function HuntRunPage() {
             <div className="row">
               <button
                 type="button"
-                className="primary"
+                className={selectedRun ? "secondary" : "primary"}
                 data-testid="harness-start-run"
                 disabled={startDisabled}
                 onClick={() => {
@@ -373,27 +363,36 @@ export function HuntRunPage() {
 
           {selectedRun ? (
             <>
-              <HarnessRunSummary run={selectedRun} />
+              <HarnessRunSummary
+                run={selectedRun}
+                reportTitle={reportTitle(reportTitles, selectedRun)}
+              />
               {error ? <ErrorBanner error={new Error(error)} /> : null}
-              <div className="harness-run-actions">
-                <button
-                  type="button"
-                  className="primary"
-                  data-testid="harness-advance-run"
-                  disabled={!canAdvance(selectedRun) || advanceRun.isPending}
-                  title={
-                    canAdvance(selectedRun)
-                      ? undefined
-                      : selectedRun.currentStage === "S6"
-                        ? "S6 вводится формой итогов охоты"
-                        : "Шаг недоступен: ожидает человека или run завершён"
-                  }
-                  onClick={() => {
-                    void advance();
-                  }}
-                >
-                  {advanceRun.isPending ? "Выполняется…" : advanceLabel(selectedRun)}
-                </button>
+              <div className="harness-run-actions" data-testid="harness-run-actions">
+                {primaryAction === "review" ? (
+                  <Link
+                    to="/hunt-reviews"
+                    className="button-link primary"
+                    data-testid="harness-open-review"
+                  >
+                    Перейти к ревью
+                  </Link>
+                ) : null}
+                {primaryAction === "advance" ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    data-testid="harness-advance-run"
+                    disabled={advanceRun.isPending}
+                    onClick={() => {
+                      void advance();
+                    }}
+                  >
+                    {advanceRun.isPending
+                      ? "Выполняется…"
+                      : advanceLabel(selectedRun.currentStage)}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="danger"
@@ -411,21 +410,19 @@ export function HuntRunPage() {
                 <CopilotEntryButton
                   context={{ kind: "HARNESS_RUN", harnessRunId: selectedRun.id }}
                   title={copilotTitle(
-                    `Run: ${shortId(selectedRun.id)} · ${selectedRun.currentStage}`,
+                    `Run: ${reportTitle(reportTitles, selectedRun)} · ${selectedRun.currentStage}`,
                   )}
                 />
-                <small className="muted">
-                  Текущая стадия: {selectedRun.currentStage}
-                </small>
               </div>
+              <p className="harness-next-step muted" data-testid="harness-run-next-step">
+                Что дальше: {nextStepText(selectedRun)}.
+              </p>
 
               {selectedRun.currentStage === "S0" && selectedRun.status === "RUNNING" ? (
                 <section className="harness-panel harness-context-panel">
                   <h3>S0 · Пины контекста</h3>
                   {runContextQuery.status === "pending" ? (
-                    <p className="muted" data-testid="harness-context-pins">
-                      Загрузка серверных пинов…
-                    </p>
+                    <p className="muted">Загрузка серверных пинов…</p>
                   ) : null}
                   {runContextQuery.status === "error" ? (
                     <ErrorBanner error={runContextQuery.error} />
@@ -438,57 +435,47 @@ export function HuntRunPage() {
                         {runContextQuery.data.relevance.ruleVersion} · факторов{" "}
                         {runContextQuery.data.relevance.factors.length}
                       </p>
-                      <dl className="harness-meta">
-                        <div className="harness-meta__cell">
-                          <dt>profile revision</dt>
-                          <dd>
-                            <code>{runContextQuery.data.profileRevisionId}</code>
-                            <br />
-                            <code className="harness-wrap">
-                              digest {runContextQuery.data.profileDigest}
-                            </code>
-                          </dd>
-                        </div>
-                        <div className="harness-meta__cell">
-                          <dt>inventory revision</dt>
-                          <dd>
-                            <code>{runContextQuery.data.inventoryRevisionId}</code>
-                            <br />
-                            <code className="harness-wrap">
-                              digest {runContextQuery.data.inventoryDigest}
-                            </code>
-                          </dd>
-                        </div>
-                        <div className="harness-meta__cell">
-                          <dt>report digest</dt>
-                          <dd>
-                            <code className="harness-wrap">
-                              {runContextQuery.data.reportDigest}
-                            </code>
-                          </dd>
-                        </div>
-                      </dl>
+                      <TechnicalDetails summary="Технические детали">
+                        <dl className="harness-meta">
+                          <div className="harness-meta__cell">
+                            <dt>profile revision</dt>
+                            <dd>
+                              <code>{runContextQuery.data.profileRevisionId}</code>
+                              <br />
+                              <CopyValue
+                                value={runContextQuery.data.profileDigest}
+                                label="digest профиля"
+                                display={`digest ${runContextQuery.data.profileDigest.slice(0, 12)}…`}
+                              />
+                            </dd>
+                          </div>
+                          <div className="harness-meta__cell">
+                            <dt>inventory revision</dt>
+                            <dd>
+                              <code>{runContextQuery.data.inventoryRevisionId}</code>
+                              <br />
+                              <CopyValue
+                                value={runContextQuery.data.inventoryDigest}
+                                label="digest инвентаря"
+                                display={`digest ${runContextQuery.data.inventoryDigest.slice(0, 12)}…`}
+                              />
+                            </dd>
+                          </div>
+                          <div className="harness-meta__cell">
+                            <dt>report digest</dt>
+                            <dd>
+                              <CopyValue
+                                value={runContextQuery.data.reportDigest}
+                                label="digest отчёта"
+                                display={`digest ${runContextQuery.data.reportDigest.slice(0, 12)}…`}
+                              />
+                            </dd>
+                          </div>
+                        </dl>
+                      </TechnicalDetails>
                     </>
                   ) : null}
                 </section>
-              ) : null}
-
-              {selectedRun.status === "WAITING_HUMAN" ? (
-                <div className="harness-human-banner" data-testid="harness-human-gate">
-                  <strong>
-                    {selectedRun.currentStage} ждёт решения человека
-                  </strong>
-                  <span>
-                    {selectedRun.currentStage === "H1"
-                      ? "H1: ревьюер принимает или отклоняет хант-гипотезы в очереди ревью."
-                      : selectedRun.currentStage === "H2"
-                        ? "H2: ревьюер (не автор ввода) принимает итоги охоты в очереди ревью."
-                        : "H3: ревьюер публикует черновик отчёта; память — только после ручного H3."}
-                  </span>
-                  <Link to="/hunt-reviews" className="button-link" data-testid="harness-open-review">
-                    Открыть очередь ревью
-                  </Link>
-                </div>
               ) : null}
 
               {selectedRun.currentStage === "S6" && selectedRun.status === "RUNNING" && timeline ? (
@@ -511,6 +498,7 @@ export function HuntRunPage() {
                   timeline={timeline}
                   currentUserId={currentUserId}
                   canReview={canReview}
+                  primaryAction={false}
                 />
               ) : null}
 
@@ -520,7 +508,7 @@ export function HuntRunPage() {
               {timelineQuery.status === "error" ? (
                 <ErrorBanner error={timelineQuery.error} />
               ) : null}
-              {timeline ? <HarnessTimeline timeline={timeline} /> : null}
+              {timeline ? <HarnessRunDetails timeline={timeline} /> : null}
             </>
           ) : null}
         </div>
