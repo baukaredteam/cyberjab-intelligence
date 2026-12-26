@@ -1,0 +1,123 @@
+{
+  "verifier": "Verifier (openmausbot)",
+  "date": "2026-12-26",
+  "round": "R2 (rework-delta confirmation)",
+  "verdict": "READY",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 4
+  },
+  "candidate": {
+    "branch": "origin/ui-pass",
+    "head": "d27bc34ff3149e4c6a5f32e9d911aaf5b86d0043",
+    "previousVerified": "dfafbe9b8404c20337f4a8cb679e67f2bf2a0859",
+    "base": "2c2edf5ca00b99db6f2963102bcc1f576e0a8971"
+  },
+  "evidenceBranch": "ui-pass-verify-r2",
+  "worktree": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify-r2",
+  "delta": {
+    "range": "dfafbe9..d27bc34",
+    "commits": [
+      "71284ba test(ui-pass): capture default-state evidence without writing tracked docs",
+      "d27bc34 docs(ui-pass): refresh evidence manifest after rework"
+    ],
+    "filesChanged": 24,
+    "scope": "apps/analyst-web/e2e/** and docs/evidence/** only",
+    "srcBackendContractsScriptsFixturesDbPackageLockChanged": 0,
+    "e2eNumstat": {
+      "m11-demo.spec.ts": "+80/-1 (BOM)",
+      "m12-copilot.spec.ts": "+32/-4 (BOM + loop replaces 2 applyBox x-checks with stronger 4-edge checks)",
+      "support/evidence.ts": "+6/-0",
+      "ui-pass.spec.ts": "+52/-16"
+    },
+    "oldStepsRemoved": 0,
+    "sqlAuditChecksWeakened": false
+  },
+  "environment": {
+    "os": "Windows",
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "db": "PostgreSQL 18 disposable cyberjab_test",
+    "browser": "Playwright Chromium (bundled)",
+    "expectedHead": "0048"
+  },
+  "runs": [
+    {
+      "spec": "e2e/ui-pass.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 21.3,
+      "worktreeCleanBefore": true,
+      "worktreeCleanAfter": true,
+      "screenshotsDir": "artifactsDir/ui-pass-shots (11 PNG, not tracked)"
+    },
+    {
+      "spec": "e2e/m11-demo.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "durationSec": 36.9,
+      "steps": 14,
+      "sqlOk": true,
+      "verdict": "PASS"
+    },
+    {
+      "spec": "e2e/m12-copilot.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 19.4,
+      "stepsApiRequestCount": 31
+    },
+    {
+      "spec": "e2e/m11-runtime.probe.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "durationSec": 23.7,
+      "stepsPassed": 11,
+      "verdict": "PASS"
+    }
+  ],
+  "worktreeCleanAfterAllRuns": true,
+  "apiBehavior": {
+    "unchangedVsDfafbe9AndBase": true,
+    "evidence": [
+      "git diff --name-only dfafbe9..d27bc34 -- apps/analyst-web/src backend contracts scripts fixtures -> empty",
+      "m12-ui-network.json: same 5 copilot paths, externalRequests [], apiRequestCount 31 (identical to dfafbe9 and base 2c2edf5)",
+      "m11-demo summary network {total:134,failed:0,http_4xx:0,http_5xx:0}, console {total:33,errors:0}, unexpected_errors [], sql.ok true",
+      "m11-runtime.probe PASS 11/11, issues [], SQL hunt_products=1, deliveries=0, exports=0, memory_records=0, deferred_gate=1",
+      "R1 src diff/API-json/network comparisons on dfafbe9 remain valid because production src is byte-identical in d27bc34"
+    ]
+  },
+  "review": {
+    "h1DefaultStep": "m11-demo.spec.ts runStep H1 default after clean reload: page.goto(/run?run=id) full reload at 1440 and 360; asserts details closed, timeline hidden, terminology closed, notice count 0, summary no run id/digest/idempotency, open-review text Перейти к ревью + primary, exactly 1 visible primary, 360 no-overflow; then opens details and asserts timeline/H1 stage visible",
+    "m12BoundedChecks": "bounding boxes of copilot-suggestion/copilot-apply/copilot-discard within 1440x900; copilot-apply/copilot-discard within 360x800; all prior assertions kept",
+    "uiPassShots": "SHOTS = artifactsDir/ui-pass-shots; viewport screenshots with scrollTo(0,0)/scrollIntoViewIfNeeded; no tracked docs writes; worktree status empty after run",
+    "hideSidebarForMobileFold": "sets inline display:none on .sidebar ONLY after reload + empty-state visibility and assertNoHorizontalOverflow ran with sidebar visible; called at run/copilot/hunt/reports 360 steps (lines 126/152/173/191) before assertLocatorInViewport + evidence screenshot; next step sets viewport 1440 and navigates (fresh document); no functional assertion runs after it except viewport-fit of the empty-state block"
+  },
+  "advisories": [
+    "P3: Copilot compact threshold 240 chars vs spec ~280 (documented by Engineer, unchanged)",
+    "P3: hidden technical values remain in DOM inside closed <details> (not visible; innerText clean, by design for test-id/toContainText)",
+    "P3: 360 empty-state assertLocatorInViewport runs after hideSidebarForMobileFold (frame without stacked nav); functional no-overflow and nav visibility are checked before the style mutation with sidebar visible",
+    "P3: UTF-8 BOM added at start of m11-demo.spec.ts and m12-copilot.spec.ts (cosmetic only)"
+  ],
+  "closedFromR1": [
+    "P3 after-run-h1-1440.png showed details open -> fixed: curated screenshots refreshed from default-state run steps",
+    "P3 H1 closed details checked only at S0 -> fixed: explicit H1 clean-reload step in m11-demo",
+    "P3 ui-pass.spec wrote to tracked docs/evidence/ui-pass -> fixed: screenshots now under artifactsDir/ui-pass-shots; worktree clean"
+  ],
+  "unverified": [
+    "merge to main / push to ui-pass (not performed by verifier)",
+    "deploy/release/live services",
+    "full all-spec Playwright in one process",
+    "Reviewer UX review (separate role)"
+  ]
+}

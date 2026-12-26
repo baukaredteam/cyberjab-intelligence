@@ -1,0 +1,62 @@
+{
+  "ticket": "M11-H-09",
+  "run_id": "cf87b145-1a9c-47ab-963d-3e564912940b",
+  "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
+  "steps": [
+    {
+      "name": "Run page: terminology, clean DOM and no Run in QRadar",
+      "status": "passed"
+    },
+    {
+      "name": "Launch run; G0..G4 PASS and timeline artifacts to H1",
+      "status": "passed"
+    },
+    {
+      "name": "360px viewport: Run page has no horizontal scroll",
+      "status": "passed"
+    },
+    {
+      "name": "No console errors, page errors or failed API responses",
+      "status": "passed"
+    },
+    {
+      "name": "H1 queue: reviewer accepts both harness cards",
+      "status": "passed"
+    },
+    {
+      "name": "Outcome form: FP/BENIGN safe cell yields REFUTED on the Run page",
+      "status": "passed"
+    },
+    {
+      "name": "H2 queue: reviewer accepts the outcome",
+      "status": "passed"
+    },
+    {
+      "name": "S7 draft: DRAFT label, disclaimer, artifactRefs and memory candidates",
+      "status": "passed"
+    },
+    {
+      "name": "H3 ACCEPT without memory revision: DRAFT, 0 deliveries, deferred memory",
+      "status": "passed"
+    },
+    {
+      "name": "SQL: 1 HUNT_REPORT draft, 0 deliveries/exports/memory, deferred H3 gate",
+      "status": "passed"
+    },
+    {
+      "name": "No console errors, page errors or failed API responses",
+      "status": "passed"
+    }
+  ],
+  "issues": [],
+  "sql": {
+    "mobile_360": {
+      "doc": 360,
+      "body": 360,
+      "client": 360
+    },
+    "h3_deferred": "hunt_products | deliveries | exports | memory_records | deferred_gate \r\n---------------+------------+---------+----------------+---------------\r\n             1 |          0 |       0 |              0 |             1\r\n(1 row)",
+    "legacy_products_status": 200
+  },
+  "verdict": "PASS"
+}

@@ -1,0 +1,177 @@
+{
+  "verifier": "Verifier (openmausbot)",
+  "date": "2026-12-26",
+  "verdict": "READY",
+  "counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 5
+  },
+  "candidate": {
+    "branch": "origin/ui-pass",
+    "head": "dfafbe9b8404c20337f4a8cb679e67f2bf2a0859",
+    "base": "2c2edf5ca00b99db6f2963102bcc1f576e0a8971",
+    "mergeBase": "2c2edf5ca00b99db6f2963102bcc1f576e0a8971"
+  },
+  "evidenceBranch": "ui-pass-verify",
+  "worktree": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify",
+  "environment": {
+    "os": "Windows",
+    "db": "PostgreSQL 18 disposable cyberjab_test",
+    "browser": "Playwright Chromium (bundled)",
+    "backend": "uvicorn app.main:create_app --factory 127.0.0.1:8000",
+    "frontend": "vite 127.0.0.1:5173",
+    "expectedHead": "0048"
+  },
+  "diff": {
+    "filesChanged": 81,
+    "nonWebOrDocsChanged": 0,
+    "backendContractsScriptsFixturesDbGithubPackageLockChanged": 0,
+    "apiTsHooksApiDirChanged": 0,
+    "addedFetchOrApiPathLines": 0,
+    "testWeakening": "none; m11-demo +27/-0, m11-runtime.probe +11/-0, m12-copilot +30/-0, m13-cti-loop +14/-0; m1-runtime and m10 label-only updates"
+  },
+  "static": {
+    "vitest": {
+      "cmd": "pnpm --dir apps/analyst-web test",
+      "exit": 0,
+      "files": 29,
+      "tests": 272
+    },
+    "lint": {
+      "cmd": "pnpm --dir apps/analyst-web lint",
+      "exit": 0
+    },
+    "build": {
+      "cmd": "pnpm --dir apps/analyst-web build",
+      "exit": 0
+    }
+  },
+  "playwright": [
+    {
+      "spec": "e2e/m12-copilot.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 24.4
+    },
+    {
+      "spec": "e2e/m11-demo.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "durationSec": 33.9
+    },
+    {
+      "spec": "e2e/m11-runtime.probe.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "durationSec": 23.7
+    },
+    {
+      "spec": "e2e/ui-pass.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 16.3
+    },
+    {
+      "spec": "e2e/m1-runtime.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 25.3
+    },
+    {
+      "spec": "e2e/m13-cti-loop.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "durationSec": 19.8
+    },
+    {
+      "spec": "e2e/m10-hunt-ui.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 5,
+      "failed": 0,
+      "durationSec": 26
+    },
+    {
+      "spec": "e2e/m10-demo.spec.ts",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 3,
+      "failed": 0,
+      "durationSec": 22
+    },
+    {
+      "spec": "independent smoke (m11-demo copy + H1 reload & review default assertions)",
+      "prepareExit": 0,
+      "exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "durationSec": 33.2
+    }
+  ],
+  "prepare": {
+    "cmd": "EXPECTED_HEAD=0048 node scripts/m3-e2e-prepare.mjs",
+    "runs": 9,
+    "allExit0": true,
+    "head": "0048 (head)"
+  },
+  "apiBehaviorUnchanged": {
+    "answer": true,
+    "evidence": [
+      "src/api, api.ts/hooks.ts unchanged; no added fetch()/api path in src diff",
+      "m12-copilot observed network.json identical to base 2c2edf5: same 5 copilot paths, externalRequests [], apiRequestCount 31",
+      "m11-demo observed network.log: 116 calls on base and candidate, identical method/status/path multiset (normalized UUIDs), 0 non-/api requests, initial bootstrap order race only",
+      "api-json artifacts: 17/17 m12 + 5/5 m11 canonically identical to base after normalizing run UUIDs/timestamps/request ids and date/content-length headers"
+    ]
+  },
+  "independentSmoke": {
+    "h1DefaultReload": {
+      "detailsOpen": null,
+      "timelineVisible": false,
+      "visiblePrimaryCount": 1,
+      "statusText": "Ждёт ревью / WAITING_HUMAN",
+      "stageText": "H1 · Ревью гипотез",
+      "ctaText": "Перейти к ревью",
+      "visibleHasUuid": false,
+      "visibleHasDigest": false
+    },
+    "reviewDefault": {
+      "originOpen": null,
+      "visiblePrimaryCount": 1,
+      "visibleHasAnalystId": false,
+      "visibleHasReviewerId": false,
+      "visibleHasDigest": false
+    },
+    "copilot": {
+      "collapsedReplyToggle": "m12-copilot.spec.ts:588-603",
+      "expandedReveals": "Источник: / idempotency key / WAITING_HUMAN",
+      "apply": "m12-copilot.spec.ts:614-621 APPLIED/Применено//hunt-reviews"
+    }
+  },
+  "advisories": [
+    "P3: docs/evidence/ui-pass/after-run-h1-1440.png shows details expanded (captured mid-flow); default collapsed H1 state is proven by verify-h1-default-reload.png.",
+    "P3: repo m11-demo asserts harness-details closed at S0 only; H1 default-closed verified by independent reload smoke, not by committed spec.",
+    "P3: ui-pass.spec.ts writes screenshots into tracked docs/evidence/ui-pass/*.png; rerun dirtied 4 tracked PNGs in worktree (reverted by verifier).",
+    "P3: Copilot compact threshold 240 chars vs spec ~280 (documented by Engineer).",
+    "P3: hidden technical values remain in DOM inside closed details (not visible; innerText clean)."
+  ],
+  "unverified": [
+    "merge to main / push to ui-pass (not performed by verifier)",
+    "deploy/release/live services (QRadar/Threadlinqs/LLM/Vault/PII)",
+    "full all-spec Playwright in one process",
+    "Reviewer UX review (separate role)"
+  ]
+}

@@ -1,0 +1,122 @@
+﻿
+== reset disposable data ==
+
+== alembic downgrade base ==
+node : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:1 char:265
++ ... pass'; Push-Location $w; node scripts/m3-e2e-prepare.mjs 2>&1 | Out-F ...
++                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+
+== alembic upgrade 0048 ==
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, Initial domain schemas and least-privilege grants.
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, Identity, organizations, customer scope and RLS.
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, Profile and report revisions with immutability 
+triggers and RLS.
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, Matches, immutable match revisions, reasons and the 
+authorized report feed.
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, Analysis workflow, review decisions and audit events.
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, Review fixes for the analysis workflow: mutable 
+digest, audit hardening.
+INFO  [alembic.runtime.migration] Running upgrade 0006 -> 0007, Tenant-tied insert policies for the analysis workflow.
+INFO  [alembic.runtime.migration] Running upgrade 0007 -> 0008, Complete tenant ties for analyses and review decisions.
+INFO  [alembic.runtime.migration] Running upgrade 0008 -> 0009, Products and product revisions (notification drafts).
+INFO  [alembic.runtime.migration] Running upgrade 0009 -> 0010, Expose the report revision digest through the 
+authorized feed.
+INFO  [alembic.runtime.migration] Running upgrade 0010 -> 0011, Exact report revision metadata and tenant-tied product 
+inserts.
+INFO  [alembic.runtime.migration] Running upgrade 0011 -> 0012, Customer knowledge approvals and the CUSTOMER_STEWARD 
+role.
+INFO  [alembic.runtime.migration] Running upgrade 0012 -> 0013, Profile revision write grant and history indexes 
+(M2-02).
+INFO  [alembic.runtime.migration] Running upgrade 0013 -> 0014, PIR revisions: immutable append-only customer context 
+(M2-03).
+INFO  [alembic.runtime.migration] Running upgrade 0014 -> 0015, Inventory revisions and the field catalog (M2-04).
+INFO  [alembic.runtime.migration] Running upgrade 0015 -> 0016, Relevance v2: reassessment provenance and the 
+effective revision (M2-05).
+INFO  [alembic.runtime.migration] Running upgrade 0016 -> 0017, Authorized match/report helper functions for relevance 
+v2 (M2-05 fix).
+INFO  [alembic.runtime.migration] Running upgrade 0017 -> 0018, Tie relevance pointers to the same match and tenant 
+(M2-07 hardening).
+INFO  [alembic.runtime.migration] Running upgrade 0018 -> 0019, Tie relevance INSERTs to the report they claim (M2-07 
+hardening).
+INFO  [alembic.runtime.migration] Running upgrade 0019 -> 0020, Tie approvals, reasons and current-revision pointers 
+to their owners (M2-07).
+INFO  [alembic.runtime.migration] Running upgrade 0020 -> 0021, Tie hypothesis/product INSERT pointers and mutable 
+parent FKs (M2-07).
+INFO  [alembic.runtime.migration] Running upgrade 0021 -> 0022, Make customer_id immutable on the two mutable entity 
+rows (M3-01 T1).
+INFO  [alembic.runtime.migration] Running upgrade 0022 -> 0023, Operations schema: durable intake jobs, adapter 
+ledger, outbox, commit helper.
+INFO  [alembic.runtime.migration] Running upgrade 0023 -> 0024, Budget account and append-only ledger for the operator 
+intake.
+INFO  [alembic.runtime.migration] Running upgrade 0024 -> 0025, Narrow the runtime budget-account grant (follow-up to 
+0024, P3-1).
+INFO  [alembic.runtime.migration] Running upgrade 0025 -> 0026, Self-approval guard on revision approvals (M3-02 T1).
+INFO  [alembic.runtime.migration] Running upgrade 0026 -> 0027, Assessment schema: versioned claims, evidence and 
+Admiralty ratings (M4-A).
+INFO  [alembic.runtime.migration] Running upgrade 0027 -> 0028, Hypothesis validation lifecycle: six states, 
+observations and outcomes (M4-C).
+INFO  [alembic.runtime.migration] Running upgrade 0028 -> 0029, Provider budget readiness: Toronto reset windows, cost 
+codes, terminal errors.
+INFO  [alembic.runtime.migration] Running upgrade 0029 -> 0030, Approved export artifacts for head product revisions 
+(M5-A).
+INFO  [alembic.runtime.migration] Running upgrade 0030 -> 0031, Human-recorded delivery history and the feedback task 
+it opens (M5-B).
+INFO  [alembic.runtime.migration] Running upgrade 0031 -> 0032, Scoped full-text search over authorized revisions 
+(M5-C).
+INFO  [alembic.runtime.migration] Running upgrade 0032 -> 0033, Relational memory: human-accepted decisions, typed 
+links and scope history (M5-D).
+INFO  [alembic.runtime.migration] Running upgrade 0033 -> 0034, Environment declarations and hypothesis-generation 
+storage (M6-R4-A).
+INFO  [alembic.runtime.migration] Running upgrade 0034 -> 0035, Generic MCP feed sources, immutable feed items and 
+Admiralty ratings (M7-A).
+INFO  [alembic.runtime.migration] Running upgrade 0035 -> 0036, Raw-log onboarding: chat, bounded uploads, field 
+suggestions (M7-B).
+INFO  [alembic.runtime.migration] Running upgrade 0036 -> 0037, Agent studio and append-only runner storage (M7-C).
+INFO  [alembic.runtime.migration] Running upgrade 0037 -> 0038, Definer projection for a proposal author's current 
+customer access.
+INFO  [alembic.runtime.migration] Running upgrade 0038 -> 0039, M7-D hardening: bounded feed bodies and id-scoped 
+onboarding projections.
+INFO  [alembic.runtime.migration] Running upgrade 0039 -> 0040, M8-A egress control plane: per-source policy and 
+append-only audit.
+INFO  [alembic.runtime.migration] Running upgrade 0040 -> 0041, M8-C feed/report link: one server-side commit path and 
+an append-only audit.
+INFO  [alembic.runtime.migration] Running upgrade 0041 -> 0042, M8-F: tenant-safe report revision projection (P2-3).
+INFO  [alembic.runtime.migration] Running upgrade 0042 -> 0043, M9 agent control layer: sessions, analyst keys and the 
+enabled flag.
+INFO  [alembic.runtime.migration] Running upgrade 0043 -> 0044, M10 hunt hypotheses: cards, verified evidence and 
+append-only feedback.
+INFO  [alembic.runtime.migration] Running upgrade 0044 -> 0045, M11 harness schema: runs, events, artifacts and gate 
+results.
+INFO  [alembic.runtime.migration] Running upgrade 0045 -> 0046, HUNT_REPORT product type for the harness report draft.
+INFO  [alembic.runtime.migration] Running upgrade 0046 -> 0047, AI Analyst Copilot schema: sessions, append-only 
+messages and suggestions.
+INFO  [alembic.runtime.migration] Running upgrade 0047 -> 0048, INTEL_NOTIFICATION product type and append-only 
+feedback triage (M13).
+
+== seed ==
+seed complete
+
+== import fixtures ==
+profile m7c_synthetic_agents.yaml: 834f57a8-d04b-5c08-b551-21bc387c59b1 new revision
+profile m8a_synthetic_egress.yaml: 85bab212-5788-55f0-8473-cc9458481c2a new revision
+profile m8d_synthetic_cloud_metadata.yaml: 2ac1d4ca-c335-58e6-9395-13a4074a16ff new revision
+profile meridian-fintech.yaml: 185fbc6c-e185-5672-a63d-87776eb518dd new revision
+profile northwind-aviation.yaml: 0c74040a-7420-54db-81a6-ae82da757b64 new revision
+profile with-unknown-keys.yaml: dbb7dec3-7773-54ab-b717-75fd53cfe136 new revision
+report  R1.yaml: 5e9bb900-7bc7-5fd3-9efb-46e61f459f93 new revision
+report  R2.yaml: e049b725-e308-5ca9-a3b0-36f77ba27b53 new revision
+
+== recompute relevance ==
+new match revisions: 12
+
+== alembic current ==
+0048 (head)
+
+M3 test database prepared at head 0048.
