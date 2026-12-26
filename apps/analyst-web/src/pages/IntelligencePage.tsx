@@ -146,7 +146,7 @@ function IntelTable({
   readonly listTestId?: string | undefined;
 }) {
   return (
-    <Table className="block w-full text-[13px] md:table">
+    <Table className="block w-full table-fixed text-[13px] md:table">
       <TableHeader className="hidden md:table-header-group">
         <TableRow className="border-[var(--line)] hover:bg-transparent">
           <TableHead className="h-8 text-[12px] font-medium text-fg-muted">Отчёт</TableHead>
@@ -188,10 +188,10 @@ function IntelTable({
                       onSelect(item);
                     }}
                   >
-                    <span className="block text-[15px] font-semibold leading-5 tracking-[-0.012em] text-fg">
+                    <span className="block break-words whitespace-normal text-[15px] font-semibold leading-5 tracking-[-0.012em] text-fg">
                       {item.title}
                     </span>
-                    <span className="mt-0.5 line-clamp-1 block text-[12px] leading-4 text-fg-muted">
+                    <span className="mt-0.5 line-clamp-1 block break-words whitespace-normal text-[12px] leading-4 text-fg-muted">
                       {item.summary}
                     </span>
                   </button>

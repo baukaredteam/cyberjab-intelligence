@@ -368,7 +368,7 @@ export function CopilotThread({
                     className={
                       isAssistant
                         ? "copilot-msg copilot-msg--assistant flex min-w-0 flex-col gap-1"
-                        : "copilot-msg copilot-msg--user ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1"
+                        : "copilot-msg copilot-msg--user ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1 !bg-transparent !p-0"
                     }
                     data-testid="copilot-message"
                     data-role={message.role}
@@ -394,7 +394,7 @@ export function CopilotThread({
                         </strong>
                       )}
                       <time
-                        className="font-mono text-[12px] text-fg-subtle"
+                        className="font-mono text-[12px] text-fg-subtle opacity-100"
                         data-testid="copilot-msg-time"
                         dateTime={message.createdAt}
                       >

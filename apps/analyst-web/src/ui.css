@@ -80,6 +80,8 @@
     --shadow-card: var(--shadow-card);
     --color-inverse-fg: var(--inverse-fg);
     --color-select: var(--select);
+    --color-user-bg: var(--user-bg);
+    --color-user-fg: var(--user-fg);
 }
 
 :root {

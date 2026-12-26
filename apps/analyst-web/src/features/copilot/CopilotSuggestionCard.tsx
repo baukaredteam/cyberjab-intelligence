@@ -423,7 +423,7 @@ function ResultLine({ suggestion }: { readonly suggestion: CopilotSuggestion }) 
     const link = resultLink(kind, resultRef);
     return (
       <span
-        className="inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] font-medium"
+        className="inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] font-medium text-fg"
         data-testid="copilot-suggestion-result"
       >
         Применено · {formatCopilotDate(suggestion.appliedAt)} ·{" "}
@@ -435,7 +435,7 @@ function ResultLine({ suggestion }: { readonly suggestion: CopilotSuggestion }) 
           <span>Записано в журнал от вашего имени (human)</span>
         ) : link ? (
           <a
-            className="copilot-result-link font-medium text-[var(--select-text)] underline underline-offset-2"
+            className="copilot-result-link inline-flex min-h-6 items-center py-0.5 font-medium text-[var(--select-text)] underline underline-offset-2"
             href={link.href}
           >
             {link.label} · {kind}
@@ -448,14 +448,14 @@ function ResultLine({ suggestion }: { readonly suggestion: CopilotSuggestion }) 
   }
   if (suggestion.status === "DISCARDED") {
     return (
-      <span className="text-[13px] font-medium" data-testid="copilot-suggestion-result">
+      <span className="text-[13px] font-medium text-fg" data-testid="copilot-suggestion-result">
         Отклонено · {formatCopilotDate(suggestion.discardedAt)}
       </span>
     );
   }
   if (suggestion.status === "SUPERSEDED") {
     return (
-      <span className="text-[13px] font-medium" data-testid="copilot-suggestion-result">
+      <span className="text-[13px] font-medium text-fg" data-testid="copilot-suggestion-result">
         Заменено новым предложением
       </span>
     );
