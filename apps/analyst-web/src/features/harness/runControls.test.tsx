@@ -131,10 +131,16 @@ describe("HarnessRunSummary", () => {
     expect(html).toContain("Ждёт ревью");
     expect(html).toContain("WAITING_HUMAN");
     expect(html).toContain("data-testid=\"harness-run-stage\"");
-    expect(html).toContain("<strong>H1</strong> · Ревью гипотез");
+    expect(html).toMatch(/<strong[^>]*>H1<\/strong> · Ревью гипотез/);
     expect(html).toContain("Этапов: 5 из 20");
     expect(html).toContain("Инструментов: 13 из 60");
-    expect(html.match(/status-badge status-badge--/g)).toHaveLength(1);
+    expect(html.match(/data-testid="harness-run-status"/g)).toHaveLength(1);
+
+    const withTimeline = renderToStaticMarkup(
+      <HarnessRunSummary run={run()} reportTitle="Отчёт" timeline={timeline()} />,
+    );
+    expect(withTimeline).toContain('data-testid="harness-gate-item"');
+    expect(withTimeline).toContain('data-testid="harness-checks-list"');
   });
 
   it("keeps the run UUID, digest and idempotency key behind closed technical details", () => {
@@ -174,7 +180,6 @@ describe("HarnessRunDetails", () => {
     expect(html).toContain("артефактов");
     expect(html).toContain('data-testid="harness-timeline"');
     expect(html).toContain('data-testid="harness-stage-item"');
-    expect(html).toContain('data-testid="harness-gate-item"');
     expect(html).toContain('data-testid="harness-artifact-item"');
     expect(html).toContain('data-testid="harness-event-item"');
     expect(html).toContain('data-testid="harness-events-details"');
