@@ -1,10 +1,17 @@
 import { useState } from "react";
 
+import {
+  formatApiFailure,
+  type ErrorBody,
+  type HarnessArtifactRefOut,
+  type SourceRefOut,
+} from "../../api/deliverables";
+
 const API = "/api/analyst/v1";
 
 type ExportFormat = "md" | "json";
 
-type ExportOut = {
+export type ExportOut = {
   id: string;
   product_id: string;
   revision_id: string;
@@ -12,19 +19,28 @@ type ExportOut = {
   format: ExportFormat;
   actor_id: string;
   created_at: string;
+  source_refs: (SourceRefOut | HarnessArtifactRefOut)[];
 };
 
 type Props = {
   productId: string;
   revisionId: string;
-  devEmail?: string;
+  devEmail?: string | undefined;
 };
 
-type ExportState =
+export type ExportState =
   | { status: "idle" }
   | { status: "exporting" }
   | { status: "done"; artifact: ExportOut }
   | { status: "error"; message: string };
+
+export type ExportPanelViewProps = {
+  readonly productId: string;
+  readonly format: ExportFormat;
+  readonly state: ExportState;
+  readonly onFormatChange: (format: ExportFormat) => void;
+  readonly onCreate: () => void;
+};
 
 function headers(devEmail?: string, json = false): Record<string, string> {
   const result: Record<string, string> = { Accept: "application/json" };
@@ -33,11 +49,73 @@ function headers(devEmail?: string, json = false): Record<string, string> {
   return result;
 }
 
+const EXPORT_ERROR_LABELS: Record<string, string> = {
+  PROVENANCE_MISMATCH: "Провенанс не подтверждён",
+  NOT_APPROVED: "Экспорт не одобрен",
+  STALE_REVISION: "Ревизия устарела",
+  FORBIDDEN: "Экспорт доступен только второму человеку",
+  NOT_FOUND: "Продукт, ревизия или экспорт не найдены",
+};
+
+function exportReason(status: number, body: ErrorBody | null): string | null {
+  if (status === 403) return "FORBIDDEN";
+  if (status === 404) return "NOT_FOUND";
+  if (body?.message && EXPORT_ERROR_LABELS[body.message]) return body.message;
+  if (body?.code && EXPORT_ERROR_LABELS[body.code]) return body.code;
+  return null;
+}
+
+export function exportErrorMessage(status: number, body: ErrorBody | null): string {
+  const reason = exportReason(status, body);
+  if (!reason) return formatApiFailure(status, body, "Ошибка экспорта");
+  const text = `${EXPORT_ERROR_LABELS[reason]} (${reason})`;
+  return body?.correlation_id ? `${text} · ${body.correlation_id}` : text;
+}
+
 async function failure(response: Response): Promise<string> {
-  const body = (await response.json().catch(() => null)) as
-    | { code?: string; message?: string }
-    | null;
-  return body?.message ?? body?.code ?? `Ошибка ${response.status}`;
+  const body = (await response.json().catch(() => null)) as ErrorBody | null;
+  return exportErrorMessage(response.status, body);
+}
+
+export function ExportPanelView({
+  productId,
+  format,
+  state,
+  onFormatChange,
+  onCreate,
+}: ExportPanelViewProps) {
+  return (
+    <div className="export-panel" data-testid="export-panel">
+      <label htmlFor={`export-format-${productId}`}>Формат экспорта</label>
+      <select
+        id={`export-format-${productId}`}
+        data-testid="export-format"
+        value={format}
+        onChange={(event) => onFormatChange(event.target.value as ExportFormat)}
+      >
+        <option value="md">Markdown</option>
+        <option value="json">JSON</option>
+      </select>
+      <button
+        type="button"
+        data-testid="export-create"
+        disabled={state.status === "exporting"}
+        onClick={onCreate}
+      >
+        {state.status === "exporting" ? "Экспорт…" : "Скачать экспорт"}
+      </button>
+      {state.status === "done" && (
+        <small className="muted" data-testid="export-status">
+          Экспорт {state.artifact.id}: {state.artifact.content_digest.slice(0, 12)}…
+        </small>
+      )}
+      {state.status === "error" && (
+        <small className="muted" data-testid="export-error" role="alert">
+          {state.message}
+        </small>
+      )}
+    </div>
+  );
 }
 
 export function ExportPanel({ productId, revisionId, devEmail }: Props) {
@@ -88,37 +166,14 @@ export function ExportPanel({ productId, revisionId, devEmail }: Props) {
   }
 
   return (
-    <div className="export-panel" data-testid="export-panel">
-      <label htmlFor={`export-format-${productId}`}>Формат экспорта</label>
-      <select
-        id={`export-format-${productId}`}
-        data-testid="export-format"
-        value={format}
-        onChange={(event) => setFormat(event.target.value as ExportFormat)}
-      >
-        <option value="md">Markdown</option>
-        <option value="json">JSON</option>
-      </select>
-      <button
-        type="button"
-        data-testid="export-create"
-        disabled={state.status === "exporting"}
-        onClick={() => {
-          void createAndDownload();
-        }}
-      >
-        {state.status === "exporting" ? "Экспорт…" : "Скачать экспорт"}
-      </button>
-      {state.status === "done" && (
-        <small className="muted" data-testid="export-status">
-          Экспорт {state.artifact.id}: {state.artifact.content_digest.slice(0, 12)}…
-        </small>
-      )}
-      {state.status === "error" && (
-        <small className="muted" data-testid="export-error" role="alert">
-          {state.message}
-        </small>
-      )}
-    </div>
+    <ExportPanelView
+      productId={productId}
+      format={format}
+      state={state}
+      onFormatChange={setFormat}
+      onCreate={() => {
+        void createAndDownload();
+      }}
+    />
   );
 }

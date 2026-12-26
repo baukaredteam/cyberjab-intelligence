@@ -1256,6 +1256,194 @@ input[type="search"] {
   overflow-wrap: anywhere;
 }
 
+.intel-notification-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.intel-notification-entry .muted {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.intel-notification {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.intel-notification .field input,
+.intel-notification .field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.intel-notification__result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.intel-notification__result p {
+  margin: 0;
+}
+
+.drawer__head h2 {
+  overflow-wrap: anywhere;
+}
+
+.badge,
+.deliverable-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #8271b7;
+  background: #2b2440;
+  color: #d1baff;
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.deliverable-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deliverable-card__head {
+  margin-top: 0;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.deliverable-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deliverable-refs {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deliverable-ref {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.export-panel,
+.delivery-history {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.export-panel h3,
+.delivery-history h3 {
+  margin: 0;
+}
+
+.export-panel select,
+.delivery-history select,
+.delivery-history textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  background: #16171c;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--text);
+  font: inherit;
+}
+
+.delivery-history textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.delivery-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.delivery-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.triage-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.triage-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.triage-form .field {
+  width: 100%;
+  margin-top: 0;
+}
+
+.triage-status {
+  overflow-wrap: anywhere;
+}
+
 .hunt-list-item:focus-visible,
 .field input:focus-visible,
 .field select:focus-visible,
