@@ -1,0 +1,53 @@
+﻿== m12 network.json ==
+base: {"copilotPaths":["/api/analyst/v1/customers/{uuid}/copilot/agents","/api/analyst/v1/customers/{uuid}/copilot/sessions","/api/analyst/v1/customers/{uuid}/copilot/sessions/{uuid}","/api/analyst/v1/customers/{uuid}/copilot/sessions/{uuid}/messages","/api/analyst/v1/customers/{uuid}/copilot/suggestions/{uuid}/apply"],"externalRequests":[],"apiRequestCount":31}
+cand: {"copilotPaths":["/api/analyst/v1/customers/{uuid}/copilot/agents","/api/analyst/v1/customers/{uuid}/copilot/sessions","/api/analyst/v1/customers/{uuid}/copilot/sessions/{uuid}","/api/analyst/v1/customers/{uuid}/copilot/sessions/{uuid}/messages","/api/analyst/v1/customers/{uuid}/copilot/suggestions/{uuid}/apply"],"externalRequests":[],"apiRequestCount":31}
+m12 network equal: true
+
+== m11-demo network.log ==
+base calls: 116  cand calls: 116
+sequence equal: false
+multiset diffs: none
+non-/api requests: base= 116 cand= 116 [
+  'GET 200 /api/analyst/v1/me',
+  'GET 200 /api/analyst/v1/customers',
+  'GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0',
+  'GET 200 /api/analyst/v1/intelligence?customer_id={uuid}',
+  'GET 200 /api/analyst/v1/customers/{uuid}/harness/report-run-context?report_id={uuid}'
+]
+first differences:
+  #0: base=GET 200 /api/analyst/v1/me | cand=GET 200 /api/analyst/v1/customers
+  #1: base=GET 200 /api/analyst/v1/customers | cand=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0
+  #2: base=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0 | cand=GET 200 /api/analyst/v1/me
+  #27: base=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0 | cand=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs/{uuid}/timeline
+  #28: base=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs/{uuid}/timeline | cand=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0
+  #30: base=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0 | cand=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs/{uuid}/timeline
+  #31: base=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs/{uuid}/timeline | cand=GET 200 /api/analyst/v1/customers/{uuid}/harness/runs?limit=50&offset=0
+  #32: base=GET 200 /api/analyst/v1/customers | cand=GET 200 /api/analyst/v1/me
+
+== api-json m12 ==
+files base: 17 cand: 17 onlyBase: [] onlyCand: []
+SAME m12-customers.json (base 648B / cand 648B)
+SAME m12-def-approve-hypothesis_generator.json (base 1167B / cand 1167B)
+SAME m12-def-approve-intel_ingest_triager.json (base 1165B / cand 1165B)
+SAME m12-def-create-hypothesis_generator.json (base 1086B / cand 1086B)
+SAME m12-def-create-intel_ingest_triager.json (base 1084B / cand 1084B)
+SAME m12-harness-advance-S0.json (base 5616B / cand 5616B)
+SAME m12-harness-advance-S1.json (base 5514B / cand 5514B)
+SAME m12-harness-advance-S2.json (base 6313B / cand 6313B)
+SAME m12-harness-advance-S3.json (base 5960B / cand 5960B)
+SAME m12-harness-advance-S4.json (base 5055B / cand 5055B)
+SAME m12-harness-run-create.json (base 1575B / cand 1575B)
+SAME m12-hunt-queue.json (base 2609B / cand 2609B)
+SAME m12-me-analyst.json (base 676B / cand 676B)
+SAME m12-me-reviewer.json (base 679B / cand 679B)
+SAME m12-onboarding-thread.json (base 633B / cand 633B)
+SAME m12-report-run-context.json (base 1990B / cand 1990B)
+SAME m12-reviewer-cannot-read-analyst-session.json (base 619B / cand 619B)
+
+== api-json m11 ==
+files base: 5 cand: 5 onlyBase: [] onlyCand: []
+SAME m11-08-customers.json (base 648B / cand 648B)
+SAME m11-08-foreign-timeline.json (base 591B / cand 591B)
+SAME m11-08-me-analyst.json (base 676B / cand 676B)
+SAME m11-08-me-reviewer.json (base 679B / cand 679B)
+SAME m11-08-own-timeline.json (base 96424B / cand 96424B)
