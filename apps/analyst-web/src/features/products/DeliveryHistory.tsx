@@ -39,6 +39,12 @@ export type TriageDraft = {
 
 const DEFAULT_TRIAGE_DRAFT: TriageDraft = { verdict: "USEFUL", note: "" };
 
+const VERDICT_LABELS: Record<TriageVerdict, string> = {
+  USEFUL: "Полезно",
+  NOT_USEFUL: "Бесполезно",
+  NEEDS_FOLLOWUP: "Нужно уточнить/продолжить",
+};
+
 export type TriageOutcome = {
   readonly ok: boolean;
   readonly deliveries: DeliveryOut[];
@@ -106,7 +112,8 @@ export function buildDeliveryRequest(
 }
 
 export function triageStatusText(feedback: FeedbackOut): string {
-  return `TRIAGED · ${feedback.verdict ?? "—"} · ${
+  const verdict = feedback.verdict ? VERDICT_LABELS[feedback.verdict] : "—";
+  return `TRIAGED · ${verdict} · ${
     feedback.triaged_at ? when(feedback.triaged_at) : "—"
   } · ${feedback.triaged_by ?? "—"}`;
 }
@@ -219,9 +226,9 @@ export function FeedbackTriageBlock({
                   })
                 }
               >
-                <option value="USEFUL">Полезно</option>
-                <option value="NOT_USEFUL">Бесполезно</option>
-                <option value="NEEDS_FOLLOWUP">Нужно уточнить/продолжить</option>
+                <option value="USEFUL">{VERDICT_LABELS.USEFUL}</option>
+                <option value="NOT_USEFUL">{VERDICT_LABELS.NOT_USEFUL}</option>
+                <option value="NEEDS_FOLLOWUP">{VERDICT_LABELS.NEEDS_FOLLOWUP}</option>
               </select>
             </label>
             <label className="field">

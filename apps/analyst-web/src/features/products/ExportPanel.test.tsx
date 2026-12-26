@@ -53,8 +53,16 @@ describe("ExportPanel", () => {
 
 describe("exportErrorMessage", () => {
   it.each([
-    [403, { code: "FORBIDDEN", message: "Forbidden" }, "Недостаточно прав (FORBIDDEN)"],
-    [404, { code: "NOT_FOUND", message: "Product not found" }, "Не найдено (NOT_FOUND)"],
+    [
+      403,
+      { code: "FORBIDDEN", message: "Forbidden" },
+      "Экспорт доступен только второму человеку (FORBIDDEN)",
+    ],
+    [
+      404,
+      { code: "NOT_FOUND", message: "Product not found" },
+      "Продукт, ревизия или экспорт не найдены (NOT_FOUND)",
+    ],
     [
       409,
       { code: "CONFLICT", message: "PROVENANCE_MISMATCH" },
@@ -63,7 +71,7 @@ describe("exportErrorMessage", () => {
     [
       409,
       { code: "CONFLICT", message: "NOT_APPROVED" },
-      "Ревизия не утверждена человеком (NOT_APPROVED)",
+      "Экспорт не одобрен (NOT_APPROVED)",
     ],
     [
       409,
@@ -74,6 +82,15 @@ describe("exportErrorMessage", () => {
     expect(exportErrorMessage(status, body)).toBe(expected);
   });
 
+  it("maps 403 and 404 even without a server body", () => {
+    expect(exportErrorMessage(403, null)).toBe(
+      "Экспорт доступен только второму человеку (FORBIDDEN)",
+    );
+    expect(exportErrorMessage(404, null)).toBe(
+      "Продукт, ревизия или экспорт не найдены (NOT_FOUND)",
+    );
+  });
+
   it("appends correlation ids and falls back to a generic export error", () => {
     expect(
       exportErrorMessage(409, {
@@ -82,6 +99,13 @@ describe("exportErrorMessage", () => {
         correlation_id: "cid-x",
       }),
     ).toBe("Ревизия устарела (STALE_REVISION) · cid-x");
+    expect(
+      exportErrorMessage(403, {
+        code: "FORBIDDEN",
+        message: "Forbidden",
+        correlation_id: "cid-403",
+      }),
+    ).toBe("Экспорт доступен только второму человеку (FORBIDDEN) · cid-403");
     expect(exportErrorMessage(500, null)).toBe("Ошибка экспорта");
     expect(exportErrorMessage(500, { code: "INTERNAL", message: "Internal server error" })).toBe(
       "Internal server error (INTERNAL)",

@@ -49,8 +49,27 @@ function headers(devEmail?: string, json = false): Record<string, string> {
   return result;
 }
 
+const EXPORT_ERROR_LABELS: Record<string, string> = {
+  PROVENANCE_MISMATCH: "Провенанс не подтверждён",
+  NOT_APPROVED: "Экспорт не одобрен",
+  STALE_REVISION: "Ревизия устарела",
+  FORBIDDEN: "Экспорт доступен только второму человеку",
+  NOT_FOUND: "Продукт, ревизия или экспорт не найдены",
+};
+
+function exportReason(status: number, body: ErrorBody | null): string | null {
+  if (status === 403) return "FORBIDDEN";
+  if (status === 404) return "NOT_FOUND";
+  if (body?.message && EXPORT_ERROR_LABELS[body.message]) return body.message;
+  if (body?.code && EXPORT_ERROR_LABELS[body.code]) return body.code;
+  return null;
+}
+
 export function exportErrorMessage(status: number, body: ErrorBody | null): string {
-  return formatApiFailure(status, body, "Ошибка экспорта");
+  const reason = exportReason(status, body);
+  if (!reason) return formatApiFailure(status, body, "Ошибка экспорта");
+  const text = `${EXPORT_ERROR_LABELS[reason]} (${reason})`;
+  return body?.correlation_id ? `${text} · ${body.correlation_id}` : text;
 }
 
 async function failure(response: Response): Promise<string> {

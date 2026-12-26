@@ -132,9 +132,40 @@ describe("FeedbackTriageBlock", () => {
       }),
     );
     expect(html).toContain('data-testid="triage-status"');
-    expect(html).toMatch(/TRIAGED · USEFUL · .+ · 00000000-0000-4000-8000-000000000008/);
+    expect(html).toMatch(
+      /TRIAGED · Полезно · .+ · 00000000-0000-4000-8000-000000000008/,
+    );
+    expect(html).not.toContain("TRIAGED · USEFUL");
     expect(html).not.toContain('data-testid="triage-form"');
     expect(html).not.toContain('data-testid="triage-submit"');
+  });
+
+  it.each([
+    ["USEFUL", "Полезно"],
+    ["NOT_USEFUL", "Бесполезно"],
+    ["NEEDS_FOLLOWUP", "Нужно уточнить/продолжить"],
+  ] as const)("renders the Russian verdict label for %s", (verdict, label) => {
+    const html = renderBlock(
+      feedback({
+        status: "TRIAGED",
+        verdict,
+        triaged_at: "2026-12-25T11:30:00Z",
+        triaged_by: OTHER_ACTOR_ID,
+      }),
+    );
+    expect(html).toMatch(
+      new RegExp(
+        `TRIAGED · ${label.replace("/", "\\/")} · .+ · ${OTHER_ACTOR_ID}`,
+      ),
+    );
+    expect(html).not.toContain(`· ${verdict} ·`);
+  });
+
+  it("uses a dash when a triaged feedback has no verdict", () => {
+    const html = renderBlock(
+      feedback({ status: "TRIAGED", verdict: null }),
+    );
+    expect(html).toMatch(/TRIAGED · — · — · —/);
   });
 
   it("shows a readable triage error banner with the code even after reload", () => {

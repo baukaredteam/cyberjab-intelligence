@@ -66,7 +66,7 @@ export function ReportsView({ items, error, devEmail }: ReportsViewProps) {
       {!items && !error && <LoadingState />}
       {items && items.length === 0 && (
         <EmptyState
-          title="Отчётов и уведомлений пока нет"
+          title="Пока нет отчётов и уведомлений"
           hint="Утверди гипотезу, создай уведомление из разведданных или заверши хант с H3 ACCEPT — результаты появятся здесь."
         />
       )}

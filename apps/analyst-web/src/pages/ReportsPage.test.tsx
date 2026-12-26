@@ -148,8 +148,12 @@ describe("ReportsView", () => {
 
   it("renders an empty state when there are no deliverables", () => {
     const html = render([]);
-    expect(html).toContain("Отчётов и уведомлений пока нет");
+    expect(html).toContain("Пока нет отчётов и уведомлений");
+    expect(html).not.toContain("Отчётов и уведомлений пока нет");
     expect(html).toContain('data-testid="empty-state"');
+    expect(html).toContain("Утверди гипотезу");
+    expect(html).toContain("уведомление из разведданных");
+    expect(html).toContain("хант с H3 ACCEPT");
     expect(html).not.toContain('data-testid="product-card"');
   });
 
