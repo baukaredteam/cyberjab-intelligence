@@ -12,14 +12,22 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.core.auth import Identity
+from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.modules.audit import service as audit
 
 SLA_BUSINESS_HOURS = 2
 WORKDAY_START = time(9, 0)
 WORKDAY_END = time(17, 0)
 STATUS_DRAFT = "DRAFT"
+STATUS_TRIAGED = "TRIAGED"
+TRIAGE_VERDICTS = ("USEFUL", "NOT_USEFUL", "NEEDS_FOLLOWUP")
 P1_SEVERITY = "P1"
 
 _FEEDBACK_COLUMNS = (
@@ -223,3 +231,125 @@ def open_draft(
             f"Feedback task for delivery {delivery_id} is missing (inserted={inserted})"
         )
     return dict(row)
+
+
+def _has_triage(session: Session, feedback_id: uuid.UUID) -> bool:
+    return (
+        session.execute(
+            text(
+                "SELECT 1 FROM products.feedback_triage "
+                "WHERE feedback_id = :feedback_id"
+            ),
+            {"feedback_id": feedback_id},
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
+def _is_duplicate_triage(exc: IntegrityError) -> bool:
+    orig = exc.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    return sqlstate == "23505" and constraint == "uq_feedback_triage_feedback"
+
+
+def triage_feedback(
+    session: Session,
+    identity: Identity,
+    *,
+    feedback_id: uuid.UUID,
+    verdict: str,
+    note: str | None,
+) -> dict[str, Any]:
+    """Append one triage verdict and its audit event to the delivery chain."""
+    if verdict not in TRIAGE_VERDICTS:
+        raise ValidationError("Unsupported feedback verdict")
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"products.feedback_triage:{feedback_id}"},
+    )
+    feedback_row = (
+        session.execute(
+            text(
+                f"SELECT {_FEEDBACK_COLUMNS} FROM products.authorized_feedback_feed() "
+                "WHERE id = :feedback_id"
+            ),
+            {"feedback_id": feedback_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if feedback_row is None or feedback_row["customer_id"] not in identity.customer_ids:
+        raise NotFoundError("Feedback task not found")
+    if _has_triage(session, feedback_id):
+        raise ConflictError(
+            "Feedback task is already triaged", message="FEEDBACK_ALREADY_TRIAGED"
+        )
+    from app.modules.products import delivery
+
+    clean_note = delivery.sanitize_note(note)
+    delivery_row = (
+        session.execute(
+            text(
+                "SELECT id, customer_id, product_id, revision_id "
+                "FROM products.authorized_delivery_feed() "
+                "WHERE id = :delivery_id AND customer_id = :customer_id"
+            ),
+            {
+                "delivery_id": feedback_row["delivery_id"],
+                "customer_id": feedback_row["customer_id"],
+            },
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if delivery_row is None:
+        raise NotFoundError("Delivery not found")
+    try:
+        created_at = session.execute(
+            text(
+                "INSERT INTO products.feedback_triage "
+                "(id, customer_id, feedback_id, verdict, note, actor_id) "
+                "VALUES (:id, :customer_id, :feedback_id, :verdict, :note, "
+                ":actor_id) RETURNING created_at"
+            ),
+            {
+                "id": uuid4(),
+                "customer_id": feedback_row["customer_id"],
+                "feedback_id": feedback_id,
+                "verdict": verdict,
+                "note": clean_note,
+                "actor_id": identity.user_id,
+            },
+        ).scalar_one()
+    except IntegrityError as exc:
+        if _is_duplicate_triage(exc):
+            raise ConflictError(
+                "Feedback task is already triaged",
+                message="FEEDBACK_ALREADY_TRIAGED",
+            ) from exc
+        raise
+    audit.record(
+        session,
+        actor_id=identity.user_id,
+        action="product.feedback.triaged",
+        object_type="product",
+        object_id=delivery_row["product_id"],
+        customer_id=feedback_row["customer_id"],
+        revision_id=delivery_row["revision_id"],
+        payload={
+            "feedback_id": str(feedback_id),
+            "delivery_id": str(delivery_row["id"]),
+            "verdict": verdict,
+        },
+    )
+    return {
+        "id": feedback_row["id"],
+        "delivery_id": feedback_row["delivery_id"],
+        "status": STATUS_TRIAGED,
+        "due_at": feedback_row["due_at"],
+        "occurred_at": feedback_row["occurred_at"],
+        "verdict": verdict,
+        "triaged_at": created_at,
+        "triaged_by": identity.user_id,
+    }

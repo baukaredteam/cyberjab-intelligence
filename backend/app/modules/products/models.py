@@ -40,6 +40,9 @@ class Product(Base):
     harness_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    match_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("identity.users.id", name="fk_products_author")
     )
@@ -121,6 +124,38 @@ class ProductRevision(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("identity.users.id", name="fk_product_revisions_author"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class FeedbackTriage(Base):
+    """Append-only verdict on one feedback task."""
+
+    __tablename__ = "feedback_triage"
+    __table_args__ = (
+        UniqueConstraint("feedback_id", name="uq_feedback_triage_feedback"),
+        {"schema": "products"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.organizations.id", name="fk_feedback_triage_customer"),
+        nullable=False,
+    )
+    feedback_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("products.feedback_tasks.id", name="fk_feedback_triage_feedback"),
+        nullable=False,
+    )
+    verdict: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("identity.users.id", name="fk_feedback_triage_actor"),
+        nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

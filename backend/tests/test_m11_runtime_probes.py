@@ -1397,9 +1397,13 @@ def test_probe_memory_only_after_h3_and_hunt_report_zero_deliveries(
         assert product["revision_no"] == 1
         assert "DRAFT" in product["body"]
         assert product["source_refs"]
+        assert str(product["created_by"]) == str(REVIEWER_A)
 
         # Legacy /products stays healthy for a HUNT_REPORT row: list 200,
-        # by-id 404, exports/deliveries empty, export request refused with 409.
+        # by-id 404, exports/deliveries empty. H-05/OQ-05: H3 ACCEPT is the
+        # export gate for HUNT_REPORT and two-person export still holds, so
+        # the revision author (the H3 reviewer) is refused 403 FORBIDDEN
+        # before any artifact is created.
         product_id = decision["productId"]
         legacy_list = client.get("/api/analyst/v1/products", headers=analyst)
         assert legacy_list.status_code == 200, legacy_list.text
@@ -1418,17 +1422,17 @@ def test_probe_memory_only_after_h3_and_hunt_report_zero_deliveries(
         assert legacy_deliveries.status_code == 200, legacy_deliveries.text
         assert legacy_deliveries.json() == []
         product_revision_id = decision["productRevisionId"]
-        refused_export = client.post(
+        author_export = client.post(
             f"/api/analyst/v1/products/{product_id}/exports",
-            headers=analyst,
+            headers=reviewer,
             json={
                 "revision_id": product_revision_id,
                 "expected_revision_id": product_revision_id,
                 "format": "md",
             },
         )
-        assert refused_export.status_code == 409, refused_export.text
-        assert refused_export.json()["message"] == "NOT_APPROVED"
+        assert author_export.status_code == 403, author_export.text
+        assert author_export.json()["code"] == "FORBIDDEN"
         refused_delivery = client.post(
             f"/api/analyst/v1/products/{product_id}/deliveries",
             headers=_headers(SELF_A),
@@ -1640,6 +1644,6 @@ def test_probe_downgrade_guards_0046_0045_0044(
                 is not None
             )
     finally:
-        if _version(migrator) != "0047":
+        if _version(migrator) != "0048":
             restored = _alembic("upgrade", "head")
             assert restored.returncode == 0, restored.stdout + restored.stderr

@@ -1,0 +1,69 @@
+# M13 H-03 — D-02 backend: `intel_notifications.py`, DTO, три маршрута, аудит, OpenAPI
+
+- **Статус:** реализовано, targeted + регресс зелёные; CLEAN → VERIFY → REVIEW — следующие шаги.
+- **База:** `origin/m13-integration @ 2d84db4751c42b83b8d0b29d4cc88ec3c3866250` (merge H-02, дерево = H-02, head `0048`).
+- **Ветка / worktree:** `m13-03-intel-notifications` / `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-m13-03`.
+- **Коммит:** `38f106a8fa0330bbcd31ed4abbae16a798226ae8` — `feat(M13-H-03): intel notifications from match revision with audit` (код + тесты + OpenAPI + `generated.ts`).
+- **Спецификация:** `M13-tickets.md` §0/§1/H-03; `M13-H-01-cti-loop-schema-design.md` §2.1–§2.2, §2.3.1, §2.4, §6. `main` и `m13-integration` не изменялись; merge не выполнялся.
+
+## Что сделано (строго scope H-03)
+
+- `backend/app/modules/products/intel_notifications.py` (new):
+  - `create_intel_notification(session, identity, *, customer_id, match_revision_id, title, body) -> (Product, ProductRevision)`:
+    доступ к клиенту (`customer_id in identity.customer_ids`, иначе 404) → `MatchRevision` по id и `mr.customer_id == customer_id` (иначе 404) → проверка `mr.content_digest` на `^[0-9a-f]{64}$` → `intelligence.report_revision_meta(mr.report_revision_id)` (нет строки / `id` не совпал / digest не 64-hex → 409 `INVALID_PROVENANCE`) → `source_refs` ровно `[report, match]` только из БД → `canonical_digest({"title","body","source_refs"})` → `pg_advisory_xact_lock(hashtextextended('products.intel_notification:{customer_id}:{match_revision_id}', 0))` → `SELECT ... FOR UPDATE` по `Product.match_revision_id` → при совпадении digest с текущей ревизией возврат без записи и без аудита; иначе новая `ProductRevision` с `revision_no = max + 1`, `created_by = identity.user_id`, обновление `product.current_revision_id`, аудит `product.intel_notification.draft_created` (`object_type="product"`, `object_id=product.id`, `customer_id`, `revision_id`, payload `{"match_revision_id", "revision_no", "product_type": "INTEL_NOTIFICATION"}`). Новый продукт: `Product(product_type="INTEL_NOTIFICATION", hypothesis_id=None, harness_run_id=None, match_revision_id=..., created_by=identity.user_id)`. `outcome` не проверяется; `Analysis`/`Hypothesis` не читаются и не создаются; экспорт/доставка/outbox/LLM/сеть не вызываются.
+    При существующем продукте с тем же `match_revision_id`, но чужим `customer_id` или `product_type != INTEL_NOTIFICATION` — безопасный `ConflictError` (409, стандартное сообщение `Conflict`), без нового кода ошибки.
+  - `list_intel_notifications(session, identity, *, customer_id) -> list[(Product, ProductRevision)]`: доступ к клиенту → 404; `Product.product_type == 'INTEL_NOTIFICATION'`, `customer_id == customer_id`, join текущей ревизии по `id/product_id/customer_id`, сортировка `created_at DESC, id DESC`; продукты без текущей ревизии не отдаются.
+  - `get_intel_notification(session, identity, *, customer_id, notification_id) -> (Product, ProductRevision)`: доступ к клиенту → 404; нет продукта / чужой tenant / не `INTEL_NOTIFICATION` / нет текущей ревизии → 404.
+- `backend/app/interfaces/analyst_api/analysis_schemas.py`: в конец дописаны `IntelNotificationRequest` (`extra="forbid"`, `match_revision_id: uuid.UUID`, `title: 1..300`, `body: 1..20000`) и `IntelNotificationOut` (`extra="forbid"`, `id`, `customer_id`, `match_revision_id`, `product_type: Literal["INTEL_NOTIFICATION"]`, `current_revision: ProductRevisionOut`). Существующие DTO не изменены.
+- `backend/app/interfaces/analyst_api/intel_notification_routes.py` (new): `APIRouter(prefix="/api/analyst/v1", tags=["intel-notifications"])`, `RESPONSES` как в `delivery_routes.py` (401/403/404/409/422/500/503):
+  - `POST /customers/{customer_id}/intel-notifications` → 200 `IntelNotificationOut` (идемпотентный create-or-extend, `session.commit()` после маппинга);
+  - `GET /customers/{customer_id}/intel-notifications` → 200 `list[IntelNotificationOut]`;
+  - `GET /customers/{customer_id}/intel-notifications/{notification_id}` → 200 `IntelNotificationOut` (404 для чужого клиента/продукта/не-`INTEL_NOTIFICATION`).
+  - Маппинг `ProductRevisionOut`/`IntelNotificationOut` без `hypothesis_id`/`harness_run_id`.
+- `backend/app/interfaces/analyst_api/router.py`: импорт `intel_notification_router` и `router.routes.extend(intel_notification_router.routes)` (абсолютный префикс не удваивается; `include_router` не используется).
+- `contracts/analyst/openapi.json` и `apps/analyst-web/src/api/generated.ts`: пересобраны и закоммичены тем же коммитом.
+- `backend/tests/test_m13_intel_notifications.py` (new): 12 тестов (2 pure + 10 DB).
+- `docs/evidence/M13-03-intel-notifications.md` (new): этот файл.
+
+## TDD RED → GREEN
+
+- **RED** (до реализации, фикстура БД уже рабочая): `uv run pytest -q tests/test_m13_intel_notifications.py` → **exit 1**, `12 failed, 2 warnings in 10.83s` (OpenAPI без путей/схем; файлы сервиса/роутов отсутствуют; все DB-кейсы получают 404 вместо 200).
+- **GREEN**: `12 passed, 1 warning in 10.54s` (exit 0); после финальных правок стиля тестов — `12 passed` в составе targeted-прогона ниже.
+
+## Покрытие acceptance criteria H-03
+
+1. Создание для `MATCH`/`NO_MATCH`/`UNKNOWN` без Analysis/Hypothesis: `test_create_from_match_revision_for_all_outcomes_uses_db_provenance` — 200, `product_type=INTEL_NOTIFICATION`, `revision_no=1`, точные `source_refs=[report, match]` с digest'ами из БД (`report_revision_meta` и `mr.content_digest`), `content_digest == canonical_digest(...)`; строки `products`/`product_revisions` проверены SQL; число `analysis.analyses`/`analysis.hypotheses` не изменилось, для outcome-ревизий анализов нет.
+2. Идемпотентность и новые ревизии: `test_repeat_same_body_is_idempotent_and_changed_content_appends_revision` — повтор с тем же телом: та же ревизия, 0 новых строк ревизий, 0 нового аудита; изменённый title → `revision_no=2`, затем изменённый body → `revision_no=3`, `current_revision` переведён, старые ревизии побайтно неизменны (SQL-снимки), аудит по одному событию на ревизию.
+3. Tenant/RLS: `test_tenant_isolation_rls_listing_and_detail_404` — POST/list/detail чужого клиента → 404; чужой `match_revision_id` и несуществующий UUID → 404; список возвращает только `INTEL_NOTIFICATION` своего клиента; detail чужого продукта, не-`INTEL_NOTIFICATION` (seed `ANALYSIS_BRIEF`) и несуществующего → 404; прямой SQL-запрос под `cyberjab_app` с `app.customer_ids = tenant A` не видит строк tenant B в `products.products`/`products.product_revisions`; `GET /products` остаётся `ANALYSIS_BRIEF`-only и не отдаёт intel-черновик (404).
+4. Provenance/аудит/откат: `test_missing_report_meta_and_bad_digest_return_409_invalid_provenance` — SQL-фикстура `MATCH_REV_NO_META` (`mr.customer_id=A`, `match_id=MATCH_B` с `matches.customer_id=B`, `report_revision_id=REPORT_REV_MISSING`) даёт отсутствие строки `report_revision_meta` для tenant A → 409 `{code:"CONFLICT", message:"INVALID_PROVENANCE"}`; `MATCH_REV_BAD_DIGEST` (digest `z*64`) → те же 409; 0 продуктов/ревизий/аудита. `test_audit_payload_is_exact_and_no_export_delivery_feedback_or_outbox_rows` — ровно одно событие `product.intel_notification.draft_created` с точными `actor_id/action/object_type/object_id/customer_id/revision_id/payload`; 0 новых строк в `export_artifacts`/`deliveries`/`feedback_tasks`/`feedback_triage`/`operations.outbox_events`. `test_service_failure_after_flushed_writes_rolls_back_product_revision_and_audit` — инъекция ошибки в `record` после flush продукта и ревизии → откат: 0 продуктов/ревизий/аудита.
+5. Конкурентный POST: `test_concurrent_same_payload_creates_one_product_one_revision_one_audit` (2 сессии, одинаковое тело → одна строка `products`, одна ревизия `revision_no=1`, один аудит) и `test_concurrent_different_payloads_share_one_product_with_unique_revisions` (2 сессии, разные тела → одна строка `products`, ревизии `(1,1),(2,1)` без дублей, 2 аудита с разными `revision_id`).
+6. Ноль экспорта/доставки/LLM/сети: runtime-проверка нулевых side-effect таблиц (п. 4) + `test_service_and_routes_have_zero_network_llm_release_or_delivery_imports` (AST импортов/вызовов и токены: нет `httpx/requests/urllib/aiohttp/socket/openai/anthropic/...`, нет импортов/вызовов `products.release/delivery/feedback`, `harness/hunting/copilot/memory`, `outbox`, `create_export`, `record_human_delivery`, `triage_feedback`).
+7. Валидация 422: `test_validation_422_and_boundary_lengths` — пустые/`None` title/body, title 301, body 20001, лишние `analysis_id/hypothesis_id/digest/product_type/outcome`, невалидный UUID в теле и `notification_id` в пути → 422 `VALIDATION`; 0 строк/аудита после отказов; граничные значения title 300 / body 20000 → 200.
+8. OpenAPI/контракт: `test_openapi_adds_intel_notification_contract_and_preserves_base_dtos` — 3 операции (2 пути: коллекция GET/POST + detail GET), `IntelNotificationRequest`/`IntelNotificationOut` с ожидаемыми свойствами/лимитами/`additionalProperties:false`, все коды ошибок с `ErrorEnvelope`, префикс не удвоен, `/api/operator` и operator-only свойства отсутствуют, `ProductOut`/`ProductRevisionOut`/`SourceRefOut`/`ProductDraftRequest` равны базовым схемам. Плюс `test_openapi_contract.py` и `test_analyst_contract_has_no_operator_surface.py` — зелёные.
+
+## Проверки (фактические exit codes и счётчики)
+
+| # | Команда | Exit | Результат |
+| --- | --- | --- | --- |
+| G1 | `$env:EXPECTED_HEAD='0048'; node scripts\m3-e2e-prepare.mjs` | **0** | `alembic current` → `0048 (head)`; `M3 test database prepared at head 0048.` |
+| G2 | `uv run --directory backend pytest -q tests/test_m13_intel_notifications.py tests/test_0048_intel_notification.py` | **0** | `23 passed, 2 warnings in 21.52s` |
+| G3 | `uv run --directory backend pytest -q tests/test_m12_api.py tests/test_openapi_contract.py tests/test_analyst_contract_has_no_operator_surface.py` | **0** | `44 passed, 1 warning in 35.66s` |
+| G4 | `uv run --directory backend ruff check .` | **0** | `All checks passed!` |
+| G5 | `uv run --directory backend mypy app` | **0** | `Success: no issues found in 208 source files` |
+| G6 | `uv run --directory backend lint-imports` | **0** | `Analyzed 208 files, 831 dependencies.`; `Contracts: 2 kept, 0 broken.` |
+| G7 | `git diff --exit-code 2d84db4 -- <замороженные пути>` | **0** | 0 изменений: `0043`–`0048`, `harness/*`, `hunting/*`, `copilot/*`, `memory/*`, `relevance/*`, `customers/field_onboarding.py`, `products/{service,release,delivery,feedback,models}.py`, `export_routes.py`, `delivery_routes.py`, `review_routes.py`, `apps/analyst-web/**` кроме `generated.ts`, `scripts/test.ps1`, `scripts/m3-e2e-prepare.mjs`, `.github/workflows/ci.yml`, `docs/evidence/M13-02*`, `contracts/operator` |
+| G8 | `uv run --directory backend python export_openapi.py`; `pnpm --dir apps/analyst-web run generate:api`; `git diff --exit-code -- contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts` (после коммита) | **0 / 0 / 0** | повторная генерация не даёт diff |
+| G9 | byte-stability `generated.ts`: SHA-256 до/после повторного `generate:api` | **0** | `14A70F33303586FCF51FC582B468075381D6AD3CAE77155EED5EADA99ED69282` = `14A70F33303586FCF51FC582B468075381D6AD3CAE77155EED5EADA99ED69282` (`BYTE_STABLE=YES`) |
+| G10 | OpenAPI delta (скрипт сравнения `git show 2d84db4:contracts/analyst/openapi.json` с новым снимком) | **0** | `removed_paths=0`; `added_paths=2` (`…/intel-notifications`: `get,post`, `…/intel-notifications/{notification_id}`: `get`); `removed_schemas=0`; `added_schemas=2` (`IntelNotificationOut`, `IntelNotificationRequest`); `changed_existing_schemas=0`; `frozen_dtos_identical=True`; `operator_snapshot_untouched=True` |
+| G11 | `git diff --numstat -- contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts backend/app/interfaces/analyst_api/analysis_schemas.py backend/app/interfaces/analyst_api/router.py` | **0** | только добавления, 0 удалений: `generated.ts 331/0`, `analysis_schemas.py 18/0`, `router.py 4/0`, `openapi.json 397/0` |
+
+Хэши `frozen_dto_hashes` (sha256 канонического JSON, первые 16 hex): `ProductOut ae3b48f819ae3c73`, `ProductRevisionOut 70ab4166e8cdbbb1`, `SourceRefOut 0510006ad1b549b0`, `ProductDraftRequest 5466bf05e20ff7ff` — база и текущее дерево совпадают.
+
+## Отклонения / примечания
+
+1. **OpenAPI для `Literal["INTEL_NOTIFICATION"]`:** Pydantic v2 сериализует одиночный литерал как `"const": "INTEL_NOTIFICATION"` (а не `"enum"`). Контракт H-01 §2.1.2 — `Literal["INTEL_NOTIFICATION"]`; тест проверяет `const` (и допускает `enum`, если генератор его добавит). Функционально поле запрещает любое другое значение.
+2. **Ветка «нарушение инварианта» в `create_intel_notification`:** если существующий продукт с `match_revision_id` имеет чужой `customer_id`/`product_type != INTEL_NOTIFICATION`, поднимается `ConflictError` с дефолтным сообщением `Conflict` — новый код ошибки не вводился (H-01 §2.3.1 «безопасный 409»). Штатно недостижимо из-за `UNIQUE(match_revision_id)`, composite FK и shape-CHECK.
+3. **Восстановление после отсутствующей/битой текущей ревизии:** если указатель `current_revision_id` отсутствует/не консистентен, создаётся новая ревизия с `revision_no = max + 1` (по H-01 §2.3.1 шаг 8); такие продукты не отдаются list/get (join/проверка требуют консистентную текущую ревизию).
+4. **Тестовая фикстура:** для проверки 404 на не-`INTEL_NOTIFICATION` и регресса `GET /products` в tenant A засевается один `ANALYSIS_BRIEF` продукт (analysis/hypothesis/profile_revision); это не меняет acceptance создания — количество анализов/гипотез до/после POST не меняется, для outcome-ревизий анализов нет.
+5. **Фикстуры БД изолированы** уникальным диапазоном UUID `…13a0xx/13b0xx/131xxx–137xxx`; cleanup удаляет только свои строки и восстанавливает все immutable-триггеры.
+6. **Не проверялось в H-03:** полный backend-гейт и Playwright/vitest (это H-08), живой CI, push в `main`/`m13-integration`, merge. Ветка пушится только в `origin/m13-03-intel-notifications`.

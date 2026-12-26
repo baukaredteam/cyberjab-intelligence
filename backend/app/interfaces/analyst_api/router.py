@@ -16,6 +16,9 @@ from app.interfaces.analyst_api.assessment_routes import router as assessment_ro
 from app.interfaces.analyst_api.cloud_routes import router as cloud_router
 from app.interfaces.analyst_api.copilot_routes import router as copilot_router
 from app.interfaces.analyst_api.customer_routes import router as customer_router
+from app.interfaces.analyst_api.deliverables_routes import (
+    router as deliverables_router,
+)
 from app.interfaces.analyst_api.delivery_routes import router as delivery_router
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.interfaces.analyst_api.egress_routes import router as egress_router
@@ -30,6 +33,9 @@ from app.interfaces.analyst_api.hunt_generation_routes import (
 )
 from app.interfaces.analyst_api.hunt_routes import router as hunt_router
 from app.interfaces.analyst_api.hunting_routes import router as hunting_router
+from app.interfaces.analyst_api.intel_notification_routes import (
+    router as intel_notification_router,
+)
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
 from app.interfaces.analyst_api.memory_routes import router as memory_router
@@ -94,6 +100,8 @@ router.include_router(cloud_router)
 # route table registers them here without applying this router's prefix twice.
 router.routes.extend(export_router.routes)
 router.routes.extend(delivery_router.routes)
+router.routes.extend(intel_notification_router.routes)
+router.routes.extend(deliverables_router.routes)
 router.include_router(harness_router)
 router.include_router(copilot_router)
 
