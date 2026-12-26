@@ -47,7 +47,7 @@ export function CopilotAgentSelect({
     : (options[0]?.agentKey ?? "copilot");
   return (
     <label className="field copilot-composer__agent">
-      <span>Агент</span>
+      <span className="sr-only">Агент</span>
       <select
         data-testid="copilot-agent-select"
         aria-label="Агент"
@@ -102,11 +102,11 @@ export function CopilotComposer({
       }}
     >
       <label className="field copilot-composer__field" htmlFor="copilot-input">
-        <span>Сообщение</span>
+        <span className="sr-only">Сообщение</span>
         <textarea
           id="copilot-input"
           data-testid="copilot-input"
-          rows={3}
+          rows={2}
           maxLength={4000}
           value={input}
           disabled={archived}
@@ -122,7 +122,11 @@ export function CopilotComposer({
           onChange={onAgentChange}
           disabled={disabled}
         />
-        <span className="copilot-composer__count mono muted" data-testid="copilot-input-count">
+        <span
+          className="copilot-composer__count mono muted sr-only"
+          data-testid="copilot-input-count"
+          title={`${input.length} / 4000`}
+        >
           {input.length} / 4000
         </span>
         <button
@@ -141,8 +145,7 @@ export function CopilotComposer({
         </p>
       )}
 
-      <div className="copilot-composer-hint" data-testid="copilot-composer-hint">
-        <span className="muted">Что умеет:</span>
+      <div className="copilot-composer-hint sr-only" data-testid="copilot-composer-hint">
         <ul className="copilot-capability-chips" aria-label="Возможности Copilot">
           <li>relevance</li>
           <li>поля</li>

@@ -19,7 +19,6 @@ import {
   usePatchCopilotSession,
   useSendCopilotMessage,
 } from "../features/copilot/hooks";
-import "../features/copilot/copilot.css";
 import { useWorkspace } from "../workspace";
 
 function newUuid(): string {

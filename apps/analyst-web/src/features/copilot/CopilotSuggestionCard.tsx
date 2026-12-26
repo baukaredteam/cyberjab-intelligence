@@ -392,18 +392,16 @@ export function CopilotSuggestionCard({
       data-target-kind={suggestion.targetKind}
       data-status={suggestion.status}
     >
-      <header className="copilot-suggestion__head">
-        <div className="row copilot-suggestion__pills">
-          <span className="secondary-chip copilot-suggestion__kind">{targetLabel}</span>
-          <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} />
-        </div>
+      <header className="copilot-suggestion__meta">
+        <span className="copilot-suggestion__kind">{targetLabel}</span>
+        <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} showCode={false} />
+        {summary.detail ? (
+          <span className="copilot-suggestion__detail muted">{summary.detail}</span>
+        ) : null}
       </header>
 
       <div className="copilot-suggestion__summary">
         <p className="copilot-suggestion__title">{summary.title}</p>
-        {summary.detail ? (
-          <p className="copilot-suggestion__detail muted">{summary.detail}</p>
-        ) : null}
       </div>
 
       <ResultLine suggestion={suggestion} />
@@ -424,7 +422,7 @@ export function CopilotSuggestionCard({
           {canDiscard && (
             <button
               type="button"
-              className="secondary copilot-suggestion__discard"
+              className="ghost copilot-suggestion__discard"
               data-testid="copilot-discard"
               disabled={busy}
               onClick={() => onDiscard?.(suggestion)}

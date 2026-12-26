@@ -41,10 +41,7 @@ export function CopilotSessionList({
   return (
     <aside className="copilot-sessions" data-testid="copilot-sessions" aria-label="Мои диалоги">
       <div className="copilot-sessions__head">
-        <div>
-          <p className="eyebrow">Только ваши сессии</p>
-          <h2>Мои диалоги</h2>
-        </div>
+        <h2>Мои диалоги</h2>
         <button
           type="button"
           className="secondary copilot-new-session"

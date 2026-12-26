@@ -14,9 +14,9 @@ import {
   shortId,
 } from "./labels";
 
-const COMPACT_CHAR_THRESHOLD = 240;
-const COMPACT_LINE_THRESHOLD = 4;
-const SUMMARY_TARGET = 220;
+const COMPACT_CHAR_THRESHOLD = 200;
+const COMPACT_LINE_THRESHOLD = 3;
+const SUMMARY_TARGET = 200;
 
 function authorParts(
   message: CopilotMessage,
@@ -201,7 +201,6 @@ export function CopilotThread({
     <section className="copilot-thread" data-testid="copilot-thread" aria-label="Диалог Copilot">
       <header className="copilot-thread__head">
         <div className="copilot-thread__heading">
-          <p className="eyebrow">Диалог</p>
           <h2 data-testid="copilot-thread-title">{session?.title ?? "Новый диалог"}</h2>
           <div className="copilot-thread__meta">
             <span
@@ -247,11 +246,7 @@ export function CopilotThread({
                 ? "Задайте вопрос по запиненному объекту."
                 : "Опишите вопрос или откройте объект и нажмите „Спросить Copilot“."
             }
-            chips={
-              session
-                ? ["relevance", "поля", "AQL"]
-                : ["relevance", "поля", "AQL", "гипотеза"]
-            }
+            chips={["relevance", "поля", "AQL"]}
           />
         </div>
       ) : (
