@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { CopyValue } from "../components/CopyValue";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { sessionStatus } from "../components/status";
 import {
@@ -50,21 +52,50 @@ export function SessionRow({
       <strong data-testid="session-agent">
         {names.get(session.agentId) ?? short(session.agentId)}
       </strong>
-      <small className="mono muted" data-testid="session-user">
-        пользователь {short(session.userId)}
-      </small>
       <small className="mono muted" data-testid="session-tokens">
         токены: {session.costTokens}
-      </small>
-      <small className="mono muted" data-testid="session-ref">
-        ссылка ключа: {session.apiKeyRefPresent ? "есть" : "нет"}
-      </small>
-      <small className="mono muted" data-testid="session-output">
-        output: {session.outputDigest ? `${session.outputDigest.slice(0, 12)}…` : "нет"}
       </small>
       <small className="mono muted" data-testid="session-created">
         создано: {created(session.createdAt)}
       </small>
+      <TechnicalDetails summary="Технические детали">
+        <small className="mono muted" data-testid="session-user">
+          пользователь {short(session.userId)}
+        </small>
+        <CopyValue
+          value={session.userId}
+          label="ID пользователя"
+          display={`пользователь ${short(session.userId)}`}
+        />
+        <small className="mono muted" data-testid="session-ref">
+          ссылка ключа: {session.apiKeyRefPresent ? "есть" : "нет"}
+        </small>
+        <small className="mono muted" data-testid="session-output">
+          output: {session.outputDigest ? `${session.outputDigest.slice(0, 12)}…` : "нет"}
+        </small>
+        {session.outputDigest ? (
+          <CopyValue
+            value={session.outputDigest}
+            label="digest выхода"
+            display={`digest ${session.outputDigest.slice(0, 12)}…`}
+          />
+        ) : null}
+        <CopyValue
+          value={session.id}
+          label="ID сессии"
+          display={`сессия ${short(session.id)}`}
+        />
+        <CopyValue
+          value={session.agentId}
+          label="ID агента"
+          display={`агент ${short(session.agentId)}`}
+        />
+        <CopyValue
+          value={session.runId}
+          label="ID запуска"
+          display={`run ${short(session.runId)}`}
+        />
+      </TechnicalDetails>
     </article>
   );
 }

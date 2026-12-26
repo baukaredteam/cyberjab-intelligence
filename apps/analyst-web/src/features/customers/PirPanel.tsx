@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import type { PirResponse, PirRequirement, RevisionDetailOut } from "../../api/client";
+import { CopyValue } from "../../components/CopyValue";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import { ApprovalBar } from "./ApprovalBar";
 import { APPROVAL_LABELS } from "./profileFormat";
@@ -314,7 +316,13 @@ export function PirPanel({
       </div>
 
       <RequirementsTable requirements={requirements} />
-      <p className="mono muted">digest: {current.content_digest}</p>
+      <TechnicalDetails summary="Технические детали">
+        <CopyValue
+          value={current.content_digest}
+          label="digest ревизии PIR"
+          display={`digest: ${current.content_digest.slice(0, 12)}…`}
+        />
+      </TechnicalDetails>
 
       {canWrite && !editing ? (
         <button type="button" className="secondary" onClick={openEditor}>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { ErrorBanner } from "../../components/states";
 import type { H2DecisionOut, RunTimelineView, RunView } from "./api";
 import type { HarnessQueryContext } from "./hooks";
@@ -81,32 +82,34 @@ export function HarnessH2Panel({
       <div className="harness-panel__head">
         <div>
           <p className="eyebrow">H2 · решение человека</p>
-          <h3>Итоги охоты · run {run.id}</h3>
+          <h3>Итоги охоты</h3>
         </div>
-        <span className="pill pill--unknown">REVIEWER ≠ автор</span>
+        <span className="secondary-chip">REVIEWER ≠ автор</span>
       </div>
-      <dl className="harness-review-meta">
-        <div>
-          <dt>Автор ввода</dt>
-          <dd>
-            <code data-testid="harness-h2-author">{authorId ?? "—"}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Текущий ревьюер</dt>
-          <dd>
-            <code data-testid="harness-h2-reviewer">{currentUserId ?? "—"}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Артефакт</dt>
-          <dd>
-            <code className="harness-wrap">{artifact.id}</code>
-            <br />
-            <code className="harness-wrap">{artifact.digest}</code>
-          </dd>
-        </div>
-      </dl>
+      <TechnicalDetails summary="Автор, ревьюер и digest">
+        <dl className="harness-review-meta">
+          <div>
+            <dt>Автор ввода</dt>
+            <dd>
+              <code data-testid="harness-h2-author">{authorId ?? "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Текущий ревьюер</dt>
+            <dd>
+              <code data-testid="harness-h2-reviewer">{currentUserId ?? "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Артефакт</dt>
+            <dd>
+              <code className="harness-wrap">{artifact.id}</code>
+              <br />
+              <code className="harness-wrap">{artifact.digest}</code>
+            </dd>
+          </div>
+        </dl>
+      </TechnicalDetails>
       {selfReview ? (
         <p className="harness-warning" data-testid="harness-h2-self-review-hint">
           Вы автор этого итога: self-review запрещён, сервер вернёт 403 — это будет

@@ -1,5 +1,8 @@
 import { useState } from "react";
 
+import { CopyValue } from "../../components/CopyValue";
+import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { ErrorBanner } from "../../components/states";
 import type { H3DecisionOut, RunTimelineView, RunView } from "./api";
 import type { HarnessQueryContext } from "./hooks";
@@ -97,10 +100,12 @@ export function HarnessReportDraftPanel({
             <h3>{report.title}</h3>
           </div>
           <div className="harness-report__pills">
-            <span className="pill pill--no_match" data-testid="harness-report-draft-label">
-              REJECTED · 0 доставок
-            </span>
-            <span className="pill pill--not_applicable">{reportArtifact.status}</span>
+            <StatusBadge
+              spec={{ code: "REJECTED", label: "REJECTED · 0 доставок", tone: "danger" }}
+              testId="harness-report-draft-label"
+              showCode={false}
+            />
+            <span className="status-code">{reportArtifact.status}</span>
           </div>
         </header>
         <p className="notice" data-testid="harness-h3-status">
@@ -124,10 +129,12 @@ export function HarnessReportDraftPanel({
           <h3>{report.title}</h3>
         </div>
         <div className="harness-report__pills">
-          <span className="pill pill--unknown" data-testid="harness-report-draft-label">
-            Черновик · 0 доставок
-          </span>
-          <span className="pill pill--not_applicable">{reportArtifact.status}</span>
+          <StatusBadge
+            spec={{ code: "DRAFT", label: "Черновик · 0 доставок", tone: "wait" }}
+            testId="harness-report-draft-label"
+            showCode={false}
+          />
+          <span className="status-code">{reportArtifact.status}</span>
         </div>
       </header>
 
@@ -176,17 +183,21 @@ export function HarnessReportDraftPanel({
             >
               <h5>{section.heading}</h5>
               <p className="harness-report-body">{section.body}</p>
-              <div className="harness-ref-list" aria-label="artifactRefs тезиса">
-                {section.artifactRefs.map((ref) => (
-                  <code
-                    key={`${ref.artifactId}:${ref.digest}`}
-                    className="harness-ref harness-wrap"
-                    data-testid="harness-report-ref"
-                  >
-                    artifactRef {ref.artifactId} · digest {ref.digest}
-                  </code>
-                ))}
-              </div>
+              <TechnicalDetails
+                summary={`Ссылки на артефакты · ${section.artifactRefs.length}`}
+              >
+                <div className="harness-ref-list" aria-label="artifactRefs тезиса">
+                  {section.artifactRefs.map((ref) => (
+                    <code
+                      key={`${ref.artifactId}:${ref.digest}`}
+                      className="harness-ref harness-wrap"
+                      data-testid="harness-report-ref"
+                    >
+                      artifactRef {ref.artifactId} · digest {ref.digest}
+                    </code>
+                  ))}
+                </div>
+              </TechnicalDetails>
             </section>
           ))}
         </div>
@@ -236,16 +247,20 @@ export function HarnessReportDraftPanel({
                   <span className="muted">retention {candidate.retentionDays} дн.</span>
                 </div>
                 <p>{candidate.statement}</p>
-                <div className="harness-ref-list">
-                  {candidate.sourceRefs.map((ref) => (
-                    <code
-                      key={`${ref.artifactId}:${ref.digest}`}
-                      className="harness-ref harness-wrap"
-                    >
-                      sourceRef {ref.artifactId} · {ref.digest}
-                    </code>
-                  ))}
-                </div>
+                <TechnicalDetails
+                  summary={`Источники кандидата · ${candidate.sourceRefs.length}`}
+                >
+                  <div className="harness-ref-list">
+                    {candidate.sourceRefs.map((ref) => (
+                      <code
+                        key={`${ref.artifactId}:${ref.digest}`}
+                        className="harness-ref harness-wrap"
+                      >
+                        sourceRef {ref.artifactId} · {ref.digest}
+                      </code>
+                    ))}
+                  </div>
+                </TechnicalDetails>
                 {candidate.linkCandidates.length > 0 ? (
                   <small className="muted">
                     link candidates: {candidate.linkCandidates.map((link) => link.type).join(", ")}
@@ -259,36 +274,42 @@ export function HarnessReportDraftPanel({
         )}
       </section>
 
-      <dl className="harness-review-meta">
-        <div>
-          <dt>Автор артефакта S7</dt>
-          <dd>
-            <code data-testid="harness-h3-author">{authorId ?? "—"}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Текущий пользователь</dt>
-          <dd>
-            <code data-testid="harness-h3-reviewer">{currentUserId ?? "—"}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Артефакт отчёта</dt>
-          <dd>
-            <code className="harness-wrap">{reportArtifact.id}</code>
-            <br />
-            <code className="harness-wrap">{reportArtifact.digest}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Кандидаты памяти</dt>
-          <dd>
-            <code className="harness-wrap">{candidateArtifact?.id ?? "—"}</code>
-            <br />
-            <code className="harness-wrap">{candidateArtifact?.digest ?? "—"}</code>
-          </dd>
-        </div>
-      </dl>
+      <TechnicalDetails summary="Автор, ревьюер и digest">
+        <dl className="harness-review-meta">
+          <div>
+            <dt>Автор артефакта S7</dt>
+            <dd>
+              <code data-testid="harness-h3-author">{authorId ?? "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Текущий пользователь</dt>
+            <dd>
+              <code data-testid="harness-h3-reviewer">{currentUserId ?? "—"}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Артефакт отчёта</dt>
+            <dd>
+              <code className="harness-wrap">{reportArtifact.id}</code>
+              <br />
+              <CopyValue
+                value={reportArtifact.digest}
+                label="digest артефакта отчёта"
+                display={`digest ${reportArtifact.digest.slice(0, 12)}…`}
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>Кандидаты памяти</dt>
+            <dd>
+              <code className="harness-wrap">{candidateArtifact?.id ?? "—"}</code>
+              <br />
+              <code className="harness-wrap">{candidateArtifact?.digest ?? "—"}</code>
+            </dd>
+          </div>
+        </dl>
+      </TechnicalDetails>
 
       {reportArtifact.status !== "PROPOSED" ? (
         <p className="notice" data-testid="harness-h3-status">

@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { useMe } from "../api/hooks";
+import { CopyValue } from "../components/CopyValue";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { huntStatus } from "../components/status";
 import type { H1DecisionRequest } from "../features/harness/api";
@@ -329,36 +331,55 @@ export function HuntReviewQueuePage() {
                 </div>
                 {binding ? (
                   <div className="harness-origin-note" data-testid="harness-origin-note">
-                    <div>
-                      <strong>Источник harness H1:</strong>{" "}
+                    <p className="harness-origin-note__summary">
+                      <strong>Источник:</strong> Run охоты · H1 · гипотеза ·{" "}
                       <Link
                         to={`/run?run=${binding.runId}`}
                         data-testid="harness-origin-run-link"
                       >
-                        run {shortId(binding.runId)}
-                      </Link>{" "}
-                      · artifact <code>{shortId(binding.artifactId)}</code> · digest{" "}
-                      <code className="harness-wrap">{binding.artifactDigest}</code>
-                    </div>
-                    <div className="harness-origin-note__people">
-                      <span>
-                        Автор артефакта:{" "}
-                        <code data-testid="harness-origin-author">
-                          {binding.authorId ?? "—"}
-                        </code>
-                      </span>
-                      <span>
-                        Ревьюер сейчас:{" "}
-                        <code data-testid="harness-origin-reviewer">
-                          {currentUserId ?? "—"}
-                        </code>
-                      </span>
-                    </div>
-                    <p className="muted">
-                      Автор ≠ ревьюер: self-review запрещён, сервер вернёт 403, и это
-                      покажется как ошибка, а не как успех. Решение H1 привязано к
-                      artifact id/digest и ревизии гипотезы.
+                        открыть run
+                      </Link>
                     </p>
+                    <p className="muted">
+                      Автор не может ревьюировать свою гипотезу.
+                    </p>
+                    <TechnicalDetails summary="Автор, ревьюер и digest">
+                      <span>
+                        Артефакт:{" "}
+                        <CopyValue
+                          value={binding.artifactId}
+                          label="ID артефакта"
+                          display={`artifact ${shortId(binding.artifactId)}`}
+                        />
+                      </span>
+                      <span>
+                        Digest:{" "}
+                        <CopyValue
+                          value={binding.artifactDigest}
+                          label="digest артефакта"
+                          display={`digest ${shortId(binding.artifactDigest)}`}
+                        />
+                      </span>
+                      <span className="harness-origin-note__people">
+                        <span>
+                          Автор артефакта:{" "}
+                          <code data-testid="harness-origin-author">
+                            {binding.authorId ?? "—"}
+                          </code>
+                        </span>
+                        <span>
+                          Ревьюер сейчас:{" "}
+                          <code data-testid="harness-origin-reviewer">
+                            {currentUserId ?? "—"}
+                          </code>
+                        </span>
+                      </span>
+                      <p className="muted">
+                        Автор ≠ ревьюер: self-review запрещён, сервер вернёт 403, и это
+                        покажется как ошибка, а не как успех. Решение H1 привязано к
+                        artifact id/digest и ревизии гипотезы.
+                      </p>
+                    </TechnicalDetails>
                     {binding.artifactStatus !== "PROPOSED" ? (
                       <p className="harness-warning">
                         Последняя карточка H1 имеет статус {binding.artifactStatus}:

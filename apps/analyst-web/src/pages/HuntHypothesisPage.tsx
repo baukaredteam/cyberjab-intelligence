@@ -7,7 +7,7 @@ import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import { copilotTitle } from "../features/copilot/api";
 import { HuntHypothesisCardView } from "../features/hunt-hypotheses/HuntHypothesisCardView";
 import { useHuntHypothesis, useHuntQueue } from "../features/hunt-hypotheses/hooks";
-import { CONFIDENCE_LABELS, shortId } from "../features/hunt-hypotheses/labels";
+import { CONFIDENCE_LABELS } from "../features/hunt-hypotheses/labels";
 import { useWorkspace } from "../workspace";
 
 export function HuntHypothesisPage() {
@@ -115,9 +115,7 @@ export function HuntHypothesisPage() {
                     context={{ kind: "HUNT_HYPOTHESIS", huntHypothesisId: card.id }}
                     title={copilotTitle(`Гипотеза: ${card.statement.slice(0, 60)}`)}
                   />
-                  <small className="muted">
-                    id {shortId(card.id)} · решение принимает REVIEWER
-                  </small>
+                  <small className="muted">решение принимает REVIEWER</small>
                 </div>
               ) : null}
             </>

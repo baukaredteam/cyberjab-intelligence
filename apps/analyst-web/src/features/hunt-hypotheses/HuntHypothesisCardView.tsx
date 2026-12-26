@@ -1,4 +1,6 @@
+import { CopyValue } from "../../components/CopyValue";
 import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { huntStatus } from "../../components/status";
 import type { HuntHypothesisCard } from "./api";
 import { CONFIDENCE_LABELS, shortId } from "./labels";
@@ -79,10 +81,20 @@ export function HuntHypothesisCardView({
                 <span className="pill pill--match" data-testid="hunt-evidence-verified">
                   Проверено кодом
                 </span>
-                <span className="mono muted">
-                  ревизия {shortId(item.reportRevisionId)} · digest {shortId(item.reportDigest)}
-                </span>
+                <span className="muted">цитата из одобренной ревизии отчёта</span>
               </div>
+              <TechnicalDetails summary="Ревизия и digest цитаты">
+                <CopyValue
+                  value={item.reportRevisionId}
+                  label="ID ревизии отчёта"
+                  display={`ревизия ${shortId(item.reportRevisionId)}`}
+                />
+                <CopyValue
+                  value={item.reportDigest}
+                  label="digest отчёта"
+                  display={`digest ${shortId(item.reportDigest)}`}
+                />
+              </TechnicalDetails>
             </li>
           ))}
         </ul>
@@ -176,10 +188,21 @@ export function HuntHypothesisCardView({
         </section>
       ) : null}
 
-      <footer className="hunt-card__foot mono muted">
-        id {shortId(card.id)} · digest {shortId(card.contentDigest)} · создана{" "}
-        {card.createdAt}
+      <footer className="hunt-card__foot muted">
+        создана {card.createdAt}
       </footer>
+      <TechnicalDetails summary="Технические детали" testId="hunt-card-technical">
+        <CopyValue
+          value={card.id}
+          label="ID гипотезы"
+          display={`id ${shortId(card.id)}`}
+        />
+        <CopyValue
+          value={card.contentDigest}
+          label="digest гипотезы"
+          display={`digest ${shortId(card.contentDigest)}`}
+        />
+      </TechnicalDetails>
     </article>
   );
 }

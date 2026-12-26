@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
 import { decide, fetchReviewQueue, type Decision, type ReviewQueueItem } from "../api/review";
+import { CopyValue } from "../components/CopyValue";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { reviewQueueStatus } from "../components/status";
 import { useWorkspace } from "../workspace";
@@ -103,7 +105,18 @@ export function ReviewsPage() {
                   <p>{current.statement}</p>
                   <h3>Обоснование</h3>
                   <p>{current.rationale}</p>
-                  <p className="mono muted">digest: {current.content_digest.slice(0, 16)}…</p>
+                  <TechnicalDetails summary="Технические детали">
+                    <CopyValue
+                      value={current.content_digest}
+                      label="digest ревизии"
+                      display={`digest: ${current.content_digest.slice(0, 12)}…`}
+                    />
+                    <CopyValue
+                      value={current.revision_id}
+                      label="ID ревизии"
+                      display={`ревизия ${current.revision_id.slice(0, 8)}…`}
+                    />
+                  </TechnicalDetails>
                   <label className="field">
                     Комментарий ревьюера
                     <textarea

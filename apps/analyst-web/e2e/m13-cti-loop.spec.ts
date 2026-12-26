@@ -594,7 +594,15 @@ test("M13 H-08: D-02 intel notification, two-person export, human delivery and f
     await expect(card).toBeVisible();
     await expect(card).toContainText(REPORT_TITLE);
     await expect(card.getByTestId("deliverable-type-badge")).toHaveText("Из разведданных");
+    await expect(card.getByTestId("deliverable-sources-summary")).toContainText(
+      "Источники: отчёт · матч",
+    );
     const refsList = card.getByTestId("deliverable-refs");
+    await expect(card.getByTestId("deliverable-refs-details")).not.toHaveAttribute("open", "");
+    const visibleReportText = await card.innerText();
+    expect(visibleReportText).not.toContain(refs[0]!.digest);
+    expect(visibleReportText).not.toContain(refs[0]!.revision_id);
+    await card.getByTestId("deliverable-refs-details").locator("summary").click();
     await expect(refsList.locator("li")).toHaveCount(2);
     await expect(refsList.locator("li").nth(0)).toContainText("Отчёт");
     await expect(refsList.locator("li").nth(1)).toContainText("Матч");
@@ -1015,10 +1023,16 @@ test("M13 H-08: HUNT_REPORT H3 ACCEPT export, refusals and 360px/DOM hygiene", a
     await expect(broken).toBeVisible();
     await expect(valid.getByTestId("deliverable-type-badge")).toHaveText("Отчёт ханта");
     await expect(broken.getByTestId("deliverable-type-badge")).toHaveText("Отчёт ханта");
+    await expect(valid.getByTestId("deliverable-sources-summary")).toContainText(
+      "Источники: артефакт · артефакт",
+    );
+    expect(await valid.innerText()).not.toContain(HUNT_STORED_REFS[0]!.artifactId);
+    await valid.getByTestId("deliverable-refs-details").locator("summary").click();
     const validRefs = valid.getByTestId("deliverable-refs").locator("li");
     await expect(validRefs).toHaveCount(2);
     expect((await validRefs.nth(0).innerText()).trim()).toBe(artifactLine(HUNT_STORED_REFS[0]!));
     expect((await validRefs.nth(1).innerText()).trim()).toBe(artifactLine(HUNT_STORED_REFS[1]!));
+    await broken.getByTestId("deliverable-refs-details").locator("summary").click();
     const brokenRefs = broken.getByTestId("deliverable-refs").locator("li");
     await expect(brokenRefs).toHaveCount(1);
     expect((await brokenRefs.nth(0).innerText()).trim()).toBe(artifactLine(HUNT_BROKEN_REFS[0]!));

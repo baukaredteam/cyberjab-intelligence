@@ -7,6 +7,8 @@ import {
   type ProductType,
   type SourceRefOut,
 } from "../api/deliverables";
+import { CopyValue } from "../components/CopyValue";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { DeliveryHistory } from "../features/products/DeliveryHistory";
 import { ExportPanel } from "../features/products/ExportPanel";
@@ -48,6 +50,10 @@ function refText(ref: SourceRefOut | HarnessArtifactRefOut): string {
   return `${ENTITY_LABELS[ref.entity]} ${ref.revision_id.slice(0, 8)}… · ${ref.digest.slice(0, 12)}…`;
 }
 
+function refSummaryLabel(ref: SourceRefOut | HarnessArtifactRefOut): string {
+  return isArtifactRef(ref) ? "артефакт" : ENTITY_LABELS[ref.entity].toLowerCase();
+}
+
 export type ReportsViewProps = {
   readonly items: DeliverableOut[] | null;
   readonly error: unknown;
@@ -73,6 +79,7 @@ export function ReportsView({ items, error, devEmail }: ReportsViewProps) {
       <div className="intel-list" data-testid="product-list">
         {items?.map((deliverable) => {
           const revision = deliverable.current_revision;
+          const refs = visibleRefs(deliverable);
           return (
             <article
               key={deliverable.id}
@@ -88,13 +95,38 @@ export function ReportsView({ items, error, devEmail }: ReportsViewProps) {
               </div>
               <h2>{revision.title}</h2>
               <p className="deliverable-body">{revision.body}</p>
-              <ul className="deliverable-refs" data-testid="deliverable-refs">
-                {visibleRefs(deliverable).map((ref, index) => (
-                  <li key={`${ref.digest}-${index}`} className="deliverable-ref">
-                    {refText(ref)}
-                  </li>
-                ))}
-              </ul>
+              {refs.length > 0 ? (
+                <>
+                  <p
+                    className="deliverable-sources"
+                    data-testid="deliverable-sources-summary"
+                  >
+                    Источники: {refs.map(refSummaryLabel).join(" · ")}
+                  </p>
+                  <TechnicalDetails
+                    summary="Источники и digest"
+                    testId="deliverable-refs-details"
+                  >
+                    <ul className="deliverable-refs" data-testid="deliverable-refs">
+                      {refs.map((ref, index) => (
+                        <li key={`${ref.digest}-${index}`} className="deliverable-ref">
+                          {refText(ref)}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="deliverable-ref-copy">
+                      {refs.map((ref, index) => (
+                        <CopyValue
+                          key={`copy-${ref.digest}-${index}`}
+                          value={ref.digest}
+                          label={`digest источника ${index + 1}`}
+                          display={`digest ${ref.digest.slice(0, 12)}…`}
+                        />
+                      ))}
+                    </div>
+                  </TechnicalDetails>
+                </>
+              ) : null}
               <ExportPanel
                 productId={deliverable.id}
                 revisionId={revision.id}

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
+import { CopyValue } from "../../components/CopyValue";
 import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import { agentDefinitionStatus, agentRunStatus } from "../../components/status";
 import { useWorkspace } from "../../workspace";
@@ -305,9 +307,21 @@ export function AgentStudioView({
                   />
                   <small className="muted">{worker.trigger}</small>
                 </div>
-                <small className="mono muted">
-                  definition {worker.definitionId} v{worker.definitionVersion}
-                </small>
+                <TechnicalDetails summary="Технические детали">
+                  <small className="mono muted">
+                    definition {worker.definitionId} v{worker.definitionVersion}
+                  </small>
+                  <CopyValue
+                    value={worker.definitionId}
+                    label="ID определения"
+                    display={`definition ${worker.definitionId.slice(0, 8)}…`}
+                  />
+                  <CopyValue
+                    value={worker.id}
+                    label="ID воркера"
+                    display={`worker ${worker.id.slice(0, 8)}…`}
+                  />
+                </TechnicalDetails>
                 <button
                   type="button"
                   className="secondary"
@@ -334,7 +348,19 @@ export function AgentStudioView({
                 <small className="mono muted">
                   {run.model} · {run.tokens} токенов · {run.cost} · {run.reason}
                 </small>
-                <small className="mono muted">input {run.inputDigest.slice(0, 12)}…</small>
+                <TechnicalDetails summary="Технические детали">
+                  <small className="mono muted">input {run.inputDigest.slice(0, 12)}…</small>
+                  <CopyValue
+                    value={run.inputDigest}
+                    label="digest входа"
+                    display={`digest ${run.inputDigest.slice(0, 12)}…`}
+                  />
+                  <CopyValue
+                    value={run.id}
+                    label="ID запуска"
+                    display={`run ${run.id.slice(0, 8)}…`}
+                  />
+                </TechnicalDetails>
               </article>
             ))}
           </div>

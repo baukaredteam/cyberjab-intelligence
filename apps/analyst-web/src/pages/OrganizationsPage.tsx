@@ -1,5 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 
+import { CopyValue } from "../components/CopyValue";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import {
   useApproveRevision,
@@ -232,7 +234,15 @@ export function OrganizationsPage() {
                 <h2>{selected.name}</h2>
                 <p className="muted">Отрасль: {selected.sector ?? "неизвестно"}</p>
               </div>
-              <small className="mono">{selected.id}</small>
+              <div className="org-detail__id">
+                <TechnicalDetails summary="ID организации">
+                  <CopyValue
+                    value={selected.id}
+                    label="ID организации"
+                    display={`ID ${selected.id.slice(0, 8)}…`}
+                  />
+                </TechnicalDetails>
+              </div>
             </header>
 
             <div className="tabs" role="tablist" aria-label="Разделы организации">

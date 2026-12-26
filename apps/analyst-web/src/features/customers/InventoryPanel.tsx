@@ -8,6 +8,8 @@ import type {
   InventoryResponse,
   InventoryRevisionDetailOut,
 } from "../../api/client";
+import { CopyValue } from "../../components/CopyValue";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import { ApprovalBar } from "./ApprovalBar";
 import type { PanelStatus } from "./ProfilePanel";
@@ -550,7 +552,13 @@ export function InventoryPanel({
         <p className="muted">{PROVENANCE_HINT}</p>
         <FieldsTable fields={current.field_catalog} />
       </section>
-      <p className="mono muted">digest: {current.content_digest}</p>
+      <TechnicalDetails summary="Технические детали">
+        <CopyValue
+          value={current.content_digest}
+          label="digest ревизии инвентаря"
+          display={`digest: ${current.content_digest.slice(0, 12)}…`}
+        />
+      </TechnicalDetails>
 
       {canWrite && !editing ? (
         <button type="button" className="secondary" onClick={openEditor}>
