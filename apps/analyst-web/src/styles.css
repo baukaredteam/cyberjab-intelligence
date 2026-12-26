@@ -11,6 +11,7 @@
   --text: #18181B;
   --text-secondary: #52525B;
   --muted: #67676F;
+  --text-muted: var(--muted);
   --accent: #6D28D9;
   --accent-hover: #5B21B6;
   --accent-active: #4C1D95;
@@ -55,7 +56,6 @@
   --border-subtle: var(--line);
   --border-strong: var(--line-strong);
   --text-primary: var(--text);
-  --text-muted: var(--muted);
   --purple: var(--accent);
   --green: var(--status-success-fg);
   --amber: var(--status-wait-fg);
@@ -619,7 +619,7 @@ input[type="search"] {
 
 .copy-value__button:hover:not(:disabled) {
   color: var(--text-primary);
-  border-color: var(--text-muted);
+  border-color: var(--muted);
 }
 
 .copy-value__status {
@@ -863,7 +863,7 @@ input[type="search"] {
 
 .secondary:hover:not(:disabled) {
   background: var(--surface-panel);
-  border-color: var(--text-muted);
+  border-color: var(--muted);
 }
 
 .secondary:active:not(:disabled) {
@@ -1601,7 +1601,7 @@ a.state__action {
 }
 
 .button-link:hover {
-  border-color: var(--text-muted);
+  border-color: var(--muted);
 }
 
 .button-link.primary {

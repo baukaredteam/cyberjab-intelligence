@@ -308,7 +308,7 @@
 }
 
 .copilot-msg__version {
-  color: var(--text-muted);
+  color: var(--muted);
   font-weight: 400;
 }
 
@@ -729,7 +729,7 @@
 }
 
 .copilot-entry.ghost:hover:not(:disabled) {
-  border-color: var(--text-muted);
+  border-color: var(--muted);
   background: var(--surface-panel);
 }
 

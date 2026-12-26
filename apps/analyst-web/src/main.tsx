@@ -6,7 +6,7 @@ import { BrowserRouter } from "react-router";
 import { App } from "./App";
 import { applyTheme, readStoredTheme } from "./theme";
 import { WorkspaceProvider } from "./workspace";
-import "./styles.css";
+import "./ui.css";
 import "./features/copilot/copilot.css";
 import "./features/harness/harness.css";
 
