@@ -7,8 +7,6 @@ import { App } from "./App";
 import { applyTheme, readStoredTheme } from "./theme";
 import { WorkspaceProvider } from "./workspace";
 import "./ui.css";
-import "./features/copilot/copilot.css";
-import "./features/harness/harness.css";
 
 applyTheme(readStoredTheme());
 

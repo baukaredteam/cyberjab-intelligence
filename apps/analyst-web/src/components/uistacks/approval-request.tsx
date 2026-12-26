@@ -29,6 +29,8 @@ export interface ApprovalRequestProps {
   /* ---- Local CLI-free extension (MIT): labels, note slot and the Rework action ---- */
   approveLabel?: string;
   denyLabel?: string;
+  showApprove?: boolean;
+  showDeny?: boolean;
   reworkLabel?: string;
   reworkDisabled?: boolean;
   onRework?: () => void;
@@ -115,6 +117,8 @@ export function ApprovalRequest({
   className = "",
   approveLabel = "Allow once",
   denyLabel = "Deny",
+  showApprove = true,
+  showDeny = true,
   reworkLabel = "Rework",
   reworkDisabled = false,
   onRework,
@@ -246,19 +250,21 @@ export function ApprovalRequest({
           {status === "pending" ? (
             // Deny on the left, the approvals on the right.
             <Actions key="pending" reduce={reduce}>
-              <button
-                type="button"
-                className={`${secondary} mr-auto`}
-                data-testid={testIds?.deny}
-                disabled={busy}
-                onClick={() => {
-                  decided.current = true;
-                  setInner("denied");
-                  onDeny?.();
-                }}
-              >
-                {denyLabel}
-              </button>
+              {showDeny ? (
+                <button
+                  type="button"
+                  className={`${secondary} mr-auto`}
+                  data-testid={testIds?.deny}
+                  disabled={busy}
+                  onClick={() => {
+                    decided.current = true;
+                    setInner("denied");
+                    onDeny?.();
+                  }}
+                >
+                  {denyLabel}
+                </button>
+              ) : null}
               {allowAlways && !high && (
                 <button type="button" className={secondary} onClick={() => approve("always")}>
                   Always allow
@@ -279,16 +285,18 @@ export function ApprovalRequest({
                   {reworkLabel}
                 </button>
               ) : null}
-              <button
-                type="button"
-                data-testid={testIds?.approve}
-                disabled={busy}
-                onClick={() => approve("once")}
-                className={primary}
-                style={{ backgroundImage: "var(--grad-primary)" }}
-              >
-                {busy ? "…" : approveLabel}
-              </button>
+              {showApprove ? (
+                <button
+                  type="button"
+                  data-testid={testIds?.approve}
+                  disabled={busy}
+                  onClick={() => approve("once")}
+                  className={`${primary} ${showDeny || onRework ? "" : "ml-auto"}`}
+                  style={{ backgroundImage: "var(--grad-primary)" }}
+                >
+                  {busy ? "…" : approveLabel}
+                </button>
+              ) : null}
             </Actions>
           ) : (
             <motion.div

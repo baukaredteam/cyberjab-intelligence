@@ -503,9 +503,9 @@ describe("CopilotThread and composer", () => {
     expect(summaryBlock).toContain("Гипотеза H1 предложена в очередь H1");
     expect(summaryBlock).not.toContain("idempotency");
     expect(summaryBlock).not.toContain("WAITING_HUMAN");
-    expect(html).toContain("hidden");
-    expect(html).toContain("idempotency key");
-    expect(html).toContain("WAITING_HUMAN");
+    // The full server text stays untouched and is rendered only after expanding.
+    expect(html).not.toContain("idempotency key");
+    expect(html).toContain("line-clamp-3");
   });
 
   it("does not show a toggle for short assistant messages", () => {
@@ -540,7 +540,8 @@ describe("CopilotThread and composer", () => {
         sending={false}
       />,
     );
-    expect(withSuggestion).toContain('class="secondary copilot-send"');
+    expect(withSuggestion).toMatch(/data-variant="secondary"[^>]*data-testid="copilot-send"|data-testid="copilot-send"[^>]*data-variant="secondary"/);
+    expect(withSuggestion).not.toContain('data-variant="primary"');
     const withoutSuggestion = renderToStaticMarkup(
       <CopilotThread
         session={SESSION}
@@ -554,7 +555,7 @@ describe("CopilotThread and composer", () => {
         sending={false}
       />,
     );
-    expect(withoutSuggestion).toContain('class="primary copilot-send"');
+    expect(withoutSuggestion).toMatch(/data-variant="primary"[^>]*data-testid="copilot-send"|data-testid="copilot-send"[^>]*data-variant="primary"/);
   });
 
   it("renders the suggestion as a compact summary with fields and digest inside details", () => {
@@ -568,13 +569,15 @@ describe("CopilotThread and composer", () => {
     const detailsIndex = html.indexOf('data-testid="copilot-suggestion-details"');
     expect(detailsIndex).toBeGreaterThan(0);
     const beforeDetails = html.slice(0, detailsIndex);
-    expect(beforeDetails).toContain('class="copilot-suggestion__title">PowerShell spawned by a service<');
-    expect(beforeDetails).toContain("T1059.001 · Windows Sysmon");
-    expect(beforeDetails).toContain('data-testid="copilot-apply"');
-    expect(beforeDetails).toContain('data-testid="copilot-discard"');
+    expect(beforeDetails).toContain("PowerShell spawned by a service");
+    expect(beforeDetails).toContain("T1059.001");
+    expect(beforeDetails).toContain("Windows Sysmon");
+    expect(html).toContain('data-testid="copilot-apply"');
+    expect(html).toContain('data-testid="copilot-discard"');
     expect(beforeDetails).not.toContain("copilot-suggestion-digest");
     expect(html).toContain("Детали предложения");
-    expect(html).toContain('class="code-block copilot-suggestion-aql"');
+    expect(html).toContain("copilot-suggestion-aql");
+    expect(html).toContain("SELECT * FROM events WHERE LOWER");
     expect(html).toContain('data-testid="copilot-suggestion-digest"');
     expect(html).toContain("c".repeat(8));
   });
@@ -718,11 +721,12 @@ describe("CopilotSessionList", () => {
         onSelect={vi.fn()}
       />,
     );
-    expect(html).toContain('class="secondary copilot-new-session"');
+    expect(html).toContain('data-testid="copilot-new-session"');
+    expect(html).toContain('data-variant="secondary"');
     expect(html).toContain(`title="${SESSION_ID}"`);
     expect(html).not.toContain("40000000…");
     expect(html).not.toContain("digest");
-    expect(html).toContain("2 сообщ.");
+    expect(html).toContain("2 сообщений");
   });
 });
 

@@ -1,16 +1,19 @@
 import type { ReactNode } from "react";
 
 import { CopyValue } from "../../components/CopyValue";
-import { StatusBadge } from "../../components/StatusBadge";
-import { TechnicalDetails } from "../../components/TechnicalDetails";
-import { copilotSuggestionStatus } from "../../components/status";
-import type { CopilotSuggestion, CopilotSuggestionTargetKind } from "./api";
+import { ApprovalRequest } from "../../components/uistacks/approval-request";
+import { Badge } from "../../components/uistacks/badge";
+import { CodeBlock } from "../../components/uistacks/code-block";
 import {
-  applyRoleHint,
-  formatCopilotDate,
-  shortId,
-  SUGGESTION_TARGET_LABELS,
-} from "./labels";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../components/ui/table";
+import type { CopilotSuggestion, CopilotSuggestionTargetKind } from "./api";
+import { applyRoleHint, formatCopilotDate, shortId, SUGGESTION_TARGET_LABELS } from "./labels";
 
 type JsonObject = Record<string, unknown>;
 
@@ -34,12 +37,25 @@ function asString(value: unknown, fallback = "—"): string {
   return fallback;
 }
 
-function Kv({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+function FactRows({ rows }: { readonly rows: readonly { label: string; value: ReactNode }[] }) {
   return (
-    <div className="copilot-kv__cell">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+    <dl className="m-0 grid gap-1.5 rounded-[14px] bg-bg px-3 py-2.5 text-[13px]">
+      {rows.map((row) => (
+        <div key={row.label} className="grid grid-cols-[104px_minmax(0,1fr)] gap-2">
+          <dt className="text-fg-muted">{row.label}</dt>
+          <dd className="m-0 min-w-0 break-words text-fg">{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function CheckBadge({ value }: { readonly value: string }) {
+  const ok = value === "PASS";
+  return (
+    <Badge tone={ok ? "success" : "danger"} variant="soft" size="sm">
+      static-check: {value || "—"}
+    </Badge>
   );
 }
 
@@ -53,29 +69,30 @@ function SuggestionBody({ suggestion }: { readonly suggestion: CopilotSuggestion
       const query = asString(aql.query, "");
       const staticCheck = asString(aql.staticCheck, "");
       return (
-        <>
-          <dl className="copilot-kv">
-            <Kv label="Техника">
-              <code>{asString(preview.techniqueId)}</code>
-            </Kv>
-            <Kv label="Лог-источник">{asString(preview.logSourceType)}</Kv>
-            <Kv label="Заявление">{asString(preview.statement)}</Kv>
-            <Kv label="Admiralty">
-              {asString(admiralty.reliability)} · достоверность{" "}
-              {asString(admiralty.credibility)}
-            </Kv>
-          </dl>
-          {query && <pre className="code-block copilot-suggestion-aql">{query}</pre>}
-          {staticCheck && (
-            <span
-              className={
-                staticCheck === "PASS" ? "pill pill--match" : "pill pill--no_match"
-              }
-            >
-              static-check: {staticCheck}
-            </span>
+        <div className="flex min-w-0 flex-col gap-2">
+          <FactRows
+            rows={[
+              { label: "Техника", value: <code>{asString(preview.techniqueId)}</code> },
+              { label: "Лог-источник", value: asString(preview.logSourceType) },
+              { label: "Заявление", value: asString(preview.statement) },
+              {
+                label: "Admiralty",
+                value: `${asString(admiralty.reliability)} · достоверность ${asString(admiralty.credibility)}`,
+              },
+            ]}
+          />
+          {query && (
+            <CodeBlock
+              className="copilot-suggestion-aql"
+              language="text"
+              code={query}
+              lineNumbers={false}
+              copyLabel="Копировать"
+              copiedLabel="Скопировано"
+            />
           )}
-        </>
+          {staticCheck && <CheckBadge value={staticCheck} />}
+        </div>
       );
     }
     case "HUNT_PLAN": {
@@ -84,40 +101,43 @@ function SuggestionBody({ suggestion }: { readonly suggestion: CopilotSuggestion
       const requirements = asArray(plan.requirements).map(asObject);
       const gaps = asArray(plan.telemetryGaps).map((gap) => asString(gap));
       return (
-        <>
-          <dl className="copilot-kv">
-            <Kv label="Feasibility">{asString(plan.feasibility)}</Kv>
-            <Kv label="Окно">
-              {asString(window.start)} — {asString(window.end)}
-            </Kv>
-            <Kv label="Retention bound">{asString(window.retentionBound)}</Kv>
-          </dl>
-          <div>
+        <div className="flex min-w-0 flex-col gap-2">
+          <FactRows
+            rows={[
+              { label: "Feasibility", value: asString(plan.feasibility) },
+              {
+                label: "Окно",
+                value: `${asString(window.start)} — ${asString(window.end)}`,
+              },
+              { label: "Retention bound", value: asString(window.retentionBound) },
+            ]}
+          />
+          <div className="text-[13px]">
             <strong>Требования</strong>
-            <ul className="copilot-suggestion-list">
+            <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">
               {requirements.length === 0 ? (
-                <li className="muted">Требования не заданы.</li>
+                <li className="text-fg-muted">Требования не заданы.</li>
               ) : (
                 requirements.map((item, index) => (
                   <li key={`${asString(item.code)}:${index}`}>
                     <code>{asString(item.code)}</code> — {asString(item.statement)}{" "}
-                    <span className="muted">({asString(item.status)})</span>
+                    <span className="text-fg-muted">({asString(item.status)})</span>
                   </li>
                 ))
               )}
             </ul>
           </div>
-          <div>
+          <div className="text-[13px]">
             <strong>Пробелы телеметрии</strong>
-            <ul className="copilot-suggestion-list">
+            <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">
               {gaps.length === 0 ? (
-                <li className="muted">Пробелы не указаны.</li>
+                <li className="text-fg-muted">Пробелы не указаны.</li>
               ) : (
                 gaps.map((gap, index) => <li key={`${gap}:${index}`}>{gap}</li>)
               )}
             </ul>
           </div>
-        </>
+        </div>
       );
     }
     case "QUERY_DRAFT": {
@@ -126,119 +146,128 @@ function SuggestionBody({ suggestion }: { readonly suggestion: CopilotSuggestion
       const staticCheck = asString(draft.staticCheck);
       const mapping = asArray(draft.mapping).map(asObject);
       return (
-        <>
-          {query && <pre className="code-block copilot-suggestion-aql">{query}</pre>}
-          <span
-            className={
-              staticCheck === "PASS" ? "pill pill--match" : "pill pill--no_match"
-            }
-          >
-            static-check: {staticCheck}
-          </span>
-          <div className="table-scroll">
-            <table className="hunt-table copilot-suggestion-table">
-              <thead>
-                <tr>
-                  <th scope="col">Поле</th>
-                  <th scope="col">Источник маппинга</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mapping.length === 0 ? (
-                  <tr>
-                    <td colSpan={2} className="muted">
-                      Маппинг не сформирован.
-                    </td>
-                  </tr>
-                ) : (
-                  mapping.map((item, index) => (
-                    <tr key={`${asString(item.field)}:${index}`}>
-                      <td className="mono">{asString(item.field)}</td>
-                      <td>{asString(item.source)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+        <div className="flex min-w-0 flex-col gap-2">
+          {query && (
+            <CodeBlock
+              className="copilot-suggestion-aql"
+              language="text"
+              code={query}
+              lineNumbers={false}
+              copyLabel="Копировать"
+              copiedLabel="Скопировано"
+            />
+          )}
+          <div>
+            <CheckBadge value={staticCheck} />
           </div>
-        </>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Поле</TableHead>
+                <TableHead>Источник маппинга</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {mapping.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={2} className="text-fg-muted">
+                    Маппинг не сформирован.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                mapping.map((item, index) => (
+                  <TableRow key={`${asString(item.field)}:${index}`}>
+                    <TableCell className="font-mono">{asString(item.field)}</TableCell>
+                    <TableCell>{asString(item.source)}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
       );
     }
     case "FIELD_MAPPING": {
       const fields = asArray(body.fields).map(asObject);
       return (
-        <>
-          <dl className="copilot-kv">
-            <Kv label="Лог-источник">{asString(body.logSourceType)}</Kv>
-          </dl>
-          <div className="table-scroll">
-            <table className="hunt-table copilot-suggestion-table">
-              <thead>
-                <tr>
-                  <th scope="col">Поле</th>
-                  <th scope="col">Тип</th>
-                  <th scope="col">PII</th>
-                  <th scope="col">Пример</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fields.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted">
-                      Поля не предложены.
-                    </td>
-                  </tr>
-                ) : (
-                  fields.map((field, index) => (
-                    <tr key={`${asString(field.name)}:${index}`}>
-                      <td className="mono">{asString(field.name)}</td>
-                      <td className="mono">{asString(field.type)}</td>
-                      <td>{field.pii === true ? "да" : "нет"}</td>
-                      <td className="mono">{asString(field.example, "***")}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </>
+        <div className="flex min-w-0 flex-col gap-2">
+          <FactRows rows={[{ label: "Лог-источник", value: asString(body.logSourceType) }]} />
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Поле</TableHead>
+                <TableHead>Тип</TableHead>
+                <TableHead>PII</TableHead>
+                <TableHead>Пример</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {fields.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-fg-muted">
+                    Поля не предложены.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                fields.map((field, index) => (
+                  <TableRow key={`${asString(field.name)}:${index}`}>
+                    <TableCell className="font-mono">{asString(field.name)}</TableCell>
+                    <TableCell className="font-mono">{asString(field.type)}</TableCell>
+                    <TableCell>{field.pii === true ? "да" : "нет"}</TableCell>
+                    <TableCell className="font-mono">{asString(field.example, "***")}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
       );
     }
     case "REPORT_DRAFT": {
       const disclaimer = asString(body.disclaimer, "DRAFT · 0 доставок");
       const coverage = asObject(body.coverage);
+      const rows: { label: string; value: ReactNode }[] = [
+        { label: "Заголовок", value: asString(body.title) },
+        { label: "Verdict", value: asString(body.verdict) },
+        { label: "Секции", value: asString(body.sectionCount) },
+      ];
+      if (coverage.hits !== undefined) {
+        rows.push({ label: "Hits", value: asString(coverage.hits) });
+      }
       return (
-        <>
-          <dl className="copilot-kv">
-            <Kv label="Заголовок">{asString(body.title)}</Kv>
-            <Kv label="Verdict">{asString(body.verdict)}</Kv>
-            <Kv label="Секции">{asString(body.sectionCount)}</Kv>
-            {coverage.hits !== undefined && <Kv label="Hits">{asString(coverage.hits)}</Kv>}
-          </dl>
-          <p className="copilot-suggestion__disclaimer">{disclaimer}</p>
-        </>
+        <div className="flex min-w-0 flex-col gap-2">
+          <FactRows rows={rows} />
+          <p className="m-0 text-[12px] text-fg-muted">{disclaimer}</p>
+        </div>
       );
     }
     case "MEMORY_CANDIDATE":
       return (
-        <dl className="copilot-kv">
-          <Kv label="Kind">{asString(body.candidateKind)}</Kv>
-          <Kv label="Statement">{asString(body.statement)}</Kv>
-          <Kv label="Retention">
-            {asString(body.retentionDays)} дней
-          </Kv>
-        </dl>
+        <FactRows
+          rows={[
+            { label: "Kind", value: asString(body.candidateKind) },
+            { label: "Statement", value: asString(body.statement) },
+            { label: "Retention", value: `${asString(body.retentionDays)} дней` },
+          ]}
+        />
       );
     case "NOTE":
       return (
-        <>
-          <dl className="copilot-kv">
-            <Kv label="Цель">
-              {asString(body.targetKind)} · <code>{shortId(asString(body.targetId))}</code>
-            </Kv>
-          </dl>
-          <p className="copilot-suggestion-text">{asString(body.text)}</p>
-        </>
+        <div className="flex min-w-0 flex-col gap-2">
+          <FactRows
+            rows={[
+              {
+                label: "Цель",
+                value: (
+                  <>
+                    {asString(body.targetKind)} · <code>{shortId(asString(body.targetId))}</code>
+                  </>
+                ),
+              },
+            ]}
+          />
+          <p className="m-0 text-[13px] leading-5 text-fg">{asString(body.text)}</p>
+        </div>
       );
     default:
       return null;
@@ -303,6 +332,69 @@ function suggestionSummary(suggestion: CopilotSuggestion): {
   }
 }
 
+/** 2–3 key facts rendered as the installed ApprovalRequest `details` block. */
+function suggestionFacts(suggestion: CopilotSuggestion): { label: string; value: string; mono?: boolean }[] {
+  const { body, targetKind } = suggestion;
+  switch (targetKind) {
+    case "HUNT_HYPOTHESIS": {
+      const preview = asObject(body.preview);
+      const admiralty = asObject(preview.admiralty);
+      return [
+        { label: "Техника", value: asString(preview.techniqueId), mono: true },
+        { label: "Лог-источник", value: asString(preview.logSourceType) },
+        {
+          label: "Admiralty",
+          value: `${asString(admiralty.reliability)} · достоверность ${asString(admiralty.credibility)}`,
+        },
+      ];
+    }
+    case "HUNT_PLAN": {
+      const plan = asObject(body.plan);
+      const window = asObject(plan.window);
+      return [
+        { label: "Feasibility", value: asString(plan.feasibility) },
+        { label: "Окно", value: `${asString(window.start)} — ${asString(window.end)}` },
+        { label: "Retention", value: asString(window.retentionBound) },
+      ];
+    }
+    case "QUERY_DRAFT": {
+      const draft = asObject(body.draft);
+      return [
+        { label: "Static-check", value: asString(draft.staticCheck), mono: true },
+        { label: "Полей маппинга", value: String(asArray(draft.mapping).length) },
+      ];
+    }
+    case "FIELD_MAPPING":
+      return [
+        { label: "Лог-источник", value: asString(body.logSourceType) },
+        { label: "Полей", value: String(asArray(body.fields).length) },
+      ];
+    case "REPORT_DRAFT": {
+      const coverage = asObject(body.coverage);
+      const facts = [
+        { label: "Вердикт", value: asString(body.verdict) },
+        { label: "Секций", value: asString(body.sectionCount) },
+      ];
+      if (coverage.hits !== undefined) {
+        facts.push({ label: "Hits", value: asString(coverage.hits) });
+      }
+      return facts;
+    }
+    case "MEMORY_CANDIDATE":
+      return [
+        { label: "Kind", value: asString(body.candidateKind) },
+        { label: "Retention", value: `${asString(body.retentionDays)} дней` },
+      ];
+    case "NOTE":
+      return [
+        { label: "Цель", value: asString(body.targetKind) },
+        { label: "Объект", value: shortId(asString(body.targetId)) },
+      ];
+    default:
+      return [];
+  }
+}
+
 type ResultLink = { readonly href: string; readonly label: string };
 
 function resultLink(kind: string, resultRef: JsonObject): ResultLink | null {
@@ -330,36 +422,42 @@ function ResultLine({ suggestion }: { readonly suggestion: CopilotSuggestion }) 
     const kind = asString(resultRef.kind, "");
     const link = resultLink(kind, resultRef);
     return (
-      <p className="copilot-suggestion-result" data-testid="copilot-suggestion-result">
+      <span
+        className="inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] font-medium"
+        data-testid="copilot-suggestion-result"
+      >
         Применено · {formatCopilotDate(suggestion.appliedAt)} ·{" "}
-        <span className="mono" title={suggestion.appliedBy ?? undefined}>
+        <span className="font-mono" title={suggestion.appliedBy ?? undefined}>
           {shortId(suggestion.appliedBy)}
         </span>{" "}
         →{" "}
         {kind === "AUDIT_NOTE" ? (
           <span>Записано в журнал от вашего имени (human)</span>
         ) : link ? (
-          <a className="copilot-result-link" href={link.href}>
+          <a
+            className="copilot-result-link font-medium text-[var(--select-text)] underline underline-offset-2"
+            href={link.href}
+          >
             {link.label} · {kind}
           </a>
         ) : (
           <span>{kind || "—"}</span>
         )}
-      </p>
+      </span>
     );
   }
   if (suggestion.status === "DISCARDED") {
     return (
-      <p className="copilot-suggestion-result" data-testid="copilot-suggestion-result">
+      <span className="text-[13px] font-medium" data-testid="copilot-suggestion-result">
         Отклонено · {formatCopilotDate(suggestion.discardedAt)}
-      </p>
+      </span>
     );
   }
   if (suggestion.status === "SUPERSEDED") {
     return (
-      <p className="copilot-suggestion-result" data-testid="copilot-suggestion-result">
+      <span className="text-[13px] font-medium" data-testid="copilot-suggestion-result">
         Заменено новым предложением
-      </p>
+      </span>
     );
   }
   return null;
@@ -372,6 +470,11 @@ export type CopilotSuggestionCardProps = {
   readonly onDiscard?: ((suggestion: CopilotSuggestion) => void) | undefined;
 };
 
+/**
+ * Suggestion = installed UI Stacks ApprovalRequest. Apply/Deny are wired to the
+ * existing Copilot mutations; body fields, AQL/table, static-check and digest
+ * live inside a closed native disclosure with CodeBlock.
+ */
 export function CopilotSuggestionCard({
   suggestion,
   busy = false,
@@ -385,72 +488,71 @@ export function CopilotSuggestionCard({
     SUGGESTION_TARGET_LABELS[suggestion.targetKind as CopilotSuggestionTargetKind] ??
     suggestion.targetKind;
   const summary = suggestionSummary(suggestion);
+  const facts = suggestionFacts(suggestion);
+  const pending = suggestion.status === "PROPOSED";
+  const approvalStatus = suggestion.status === "APPLIED"
+    ? "approved"
+    : suggestion.status === "DISCARDED" || suggestion.status === "SUPERSEDED"
+      ? "denied"
+      : "pending";
+  const resultNode = <ResultLine suggestion={suggestion} />;
+
   return (
     <article
-      className={`copilot-suggestion copilot-suggestion--${suggestion.targetKind.toLowerCase()}`}
+      className={`copilot-suggestion copilot-suggestion--${suggestion.targetKind.toLowerCase()} w-full min-w-0`}
       data-testid="copilot-suggestion"
       data-target-kind={suggestion.targetKind}
       data-status={suggestion.status}
     >
-      <header className="copilot-suggestion__meta">
-        <span className="copilot-suggestion__kind">{targetLabel}</span>
-        <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} showCode={false} />
-        {summary.detail ? (
-          <span className="copilot-suggestion__detail muted">{summary.detail}</span>
+      <ApprovalRequest
+        allowAlways={false}
+        risk="low"
+        riskLabelLow="Низкий риск"
+        overline={targetLabel}
+        title={summary.title}
+        {...(summary.detail ? { description: summary.detail } : {})}
+        details={facts}
+        status={approvalStatus}
+        showApprove={pending && canApply}
+        showDeny={pending && canDiscard}
+        approveLabel="Применить"
+        denyLabel="Отклонить"
+        busy={busy}
+        onApprove={() => onApply?.(suggestion)}
+        onDeny={() => onDiscard?.(suggestion)}
+        resultLabels={{ approved: "Применено", denied: "Отклонено", rework: "На доработке" }}
+        resultOverride={{ approved: resultNode, denied: resultNode }}
+        testIds={{ approve: "copilot-apply", deny: "copilot-discard" }}
+        className="max-w-none"
+      >
+        {pending && !canApply ? (
+          <p
+            className="m-0 text-[12px] text-fg-muted"
+            data-testid="copilot-suggestion-hint"
+          >
+            Применить может {applyRoleHint(suggestion.targetKind)}
+          </p>
         ) : null}
-      </header>
 
-      <div className="copilot-suggestion__summary">
-        <p className="copilot-suggestion__title">{summary.title}</p>
-      </div>
-
-      <ResultLine suggestion={suggestion} />
-
-      {(canApply || canDiscard) && (
-        <div className="row copilot-suggestion__actions">
-          {canApply && (
-            <button
-              type="button"
-              className="primary"
-              data-testid="copilot-apply"
-              disabled={busy}
-              onClick={() => onApply?.(suggestion)}
-            >
-              {busy ? "Применение…" : "Применить"}
-            </button>
-          )}
-          {canDiscard && (
-            <button
-              type="button"
-              className="ghost copilot-suggestion__discard"
-              data-testid="copilot-discard"
-              disabled={busy}
-              onClick={() => onDiscard?.(suggestion)}
-            >
-              Отклонить
-            </button>
-          )}
-        </div>
-      )}
-
-      {suggestion.status === "PROPOSED" && !canApply && (
-        <p className="muted copilot-suggestion__hint" data-testid="copilot-suggestion-hint">
-          Применить может {applyRoleHint(suggestion.targetKind)}
-        </p>
-      )}
-
-      <TechnicalDetails summary="Детали предложения" testId="copilot-suggestion-details">
-        <SuggestionBody suggestion={suggestion} />
-        <div className="copilot-suggestion-digest-row">
-          <span className="muted">Digest предложения</span>
-          <CopyValue
-            value={suggestion.contentDigest}
-            label="digest предложения"
-            display={shortId(suggestion.contentDigest)}
-            testId="copilot-suggestion-digest"
-          />
-        </div>
-      </TechnicalDetails>
+        <details
+          className="tech-details mt-1 rounded-[14px] bg-bg px-3 py-2"
+          data-testid="copilot-suggestion-details"
+        >
+          <summary>Детали предложения</summary>
+          <div className="tech-details__body mt-2 flex flex-col gap-2">
+            <SuggestionBody suggestion={suggestion} />
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+              <span>Digest предложения</span>
+              <CopyValue
+                value={suggestion.contentDigest}
+                label="digest предложения"
+                display={shortId(suggestion.contentDigest)}
+                testId="copilot-suggestion-digest"
+              />
+            </div>
+          </div>
+        </details>
+      </ApprovalRequest>
     </article>
   );
 }

@@ -1,6 +1,8 @@
 @layer theme, base, legacy, components, utilities;
 @import "tailwindcss";
 @import "./styles.css" layer(legacy);
+@import "./features/copilot/copilot.css" layer(legacy);
+@import "./features/harness/harness.css" layer(legacy);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";

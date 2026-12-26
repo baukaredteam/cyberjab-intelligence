@@ -1,3 +1,5 @@
+import { Button } from "../../components/uistacks/button";
+import { Textarea } from "../../components/ui/textarea";
 import type { CopilotAgent } from "./api";
 import { COPILOT_AGENT_ROLE_LABELS, isCopilotCapableRole } from "./labels";
 
@@ -46,7 +48,7 @@ export function CopilotAgentSelect({
     ? value
     : (options[0]?.agentKey ?? "copilot");
   return (
-    <label className="field copilot-composer__agent">
+    <label className="min-w-0 flex-1">
       <span className="sr-only">Агент</span>
       <select
         data-testid="copilot-agent-select"
@@ -54,6 +56,7 @@ export function CopilotAgentSelect({
         value={selected}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
+        className="h-8 w-full min-w-0 rounded-full border border-[var(--line)] bg-bg px-2.5 text-[12px] leading-4 text-fg-muted outline-none focus-visible:border-[var(--select)] focus-visible:ring-2 focus-visible:ring-[var(--accent-soft)] disabled:opacity-50"
       >
         {options.map((agent) => (
           <option key={agent.agentKey} value={agent.agentKey}>
@@ -77,6 +80,10 @@ export type CopilotComposerProps = {
   readonly submitVariant?: "primary" | "secondary" | undefined;
 };
 
+/**
+ * Compact sticky composer: shadcn Textarea + native agent select + UI Stacks Button.
+ * The capability hint and 4000-character counter stay sr-only.
+ */
 export function CopilotComposer({
   input,
   onInputChange,
@@ -92,7 +99,7 @@ export function CopilotComposer({
   const canSend = !disabled && input.trim().length > 0;
   return (
     <form
-      className="copilot-composer"
+      className="copilot-composer sticky bottom-0 z-10 mt-1 flex flex-col gap-1.5 rounded-[18px] bg-surface p-2.5 shadow-[var(--shadow-card)]"
       data-testid="copilot-composer"
       onSubmit={(event) => {
         event.preventDefault();
@@ -101,21 +108,22 @@ export function CopilotComposer({
         }
       }}
     >
-      <label className="field copilot-composer__field" htmlFor="copilot-input">
-        <span className="sr-only">Сообщение</span>
-        <textarea
-          id="copilot-input"
-          data-testid="copilot-input"
-          rows={2}
-          maxLength={4000}
-          value={input}
-          disabled={archived}
-          placeholder="Спросите Copilot…"
-          onChange={(event) => onInputChange(event.target.value)}
-        />
+      <label className="sr-only" htmlFor="copilot-input">
+        Сообщение
       </label>
+      <Textarea
+        id="copilot-input"
+        data-testid="copilot-input"
+        rows={2}
+        maxLength={4000}
+        value={input}
+        disabled={archived}
+        placeholder="Спросите Copilot…"
+        onChange={(event) => onInputChange(event.target.value)}
+        className="min-h-[52px] resize-none rounded-[14px] border-0 bg-transparent px-2 py-1.5 text-[13px] leading-5 text-fg shadow-none placeholder:text-fg-subtle focus-visible:border-0 focus-visible:ring-0 disabled:opacity-50"
+      />
 
-      <div className="copilot-composer__row">
+      <div className="flex min-w-0 items-center gap-2">
         <CopilotAgentSelect
           agents={agents}
           value={agentKey}
@@ -123,29 +131,35 @@ export function CopilotComposer({
           disabled={disabled}
         />
         <span
-          className="copilot-composer__count mono muted sr-only"
+          className="sr-only"
           data-testid="copilot-input-count"
           title={`${input.length} / 4000`}
         >
           {input.length} / 4000
         </span>
-        <button
+        <Button
           type="submit"
-          className={`${submitVariant} copilot-send`}
+          variant={submitVariant === "primary" ? "primary" : "secondary"}
+          size="sm"
+          className="copilot-send !h-8 !px-3 !text-[13px]"
+          data-variant={submitVariant}
           data-testid="copilot-send"
           disabled={!canSend}
         >
           {sending ? "Отправка…" : "Отправить"}
-        </button>
+        </Button>
       </div>
 
       {archived && (
-        <p className="copilot-archived-hint" data-testid="copilot-archived-hint">
+        <p
+          className="m-0 text-[12px] text-fg-muted"
+          data-testid="copilot-archived-hint"
+        >
           Сессия в архиве — отправка недоступна. Создайте новый диалог.
         </p>
       )}
 
-      <div className="copilot-composer-hint sr-only" data-testid="copilot-composer-hint">
+      <div className="sr-only" data-testid="copilot-composer-hint">
         <ul className="copilot-capability-chips" aria-label="Возможности Copilot">
           <li>relevance</li>
           <li>поля</li>

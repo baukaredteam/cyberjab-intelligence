@@ -1,8 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { CopyValue } from "../../components/CopyValue";
-import { TechnicalDetails } from "../../components/TechnicalDetails";
-import { EmptyState, LoadingState } from "../../components/states";
+import { LoadingState } from "../../components/states";
+import { Badge } from "../../components/uistacks/badge";
+import { Button } from "../../components/uistacks/button";
+import { CodeBlock } from "../../components/uistacks/code-block";
+import { EmptyState } from "../../components/uistacks/empty-state";
+import { ScrollArea } from "../../components/ui/scroll-area";
 import type { CopilotAgent, CopilotMessage, CopilotSession, CopilotSuggestion } from "./api";
 import { CopilotComposer } from "./CopilotComposer";
 import { CopilotSuggestionCard } from "./CopilotSuggestionCard";
@@ -81,29 +85,43 @@ function MessageText({ content }: { readonly content: string }) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   if (!isLongCopilotMessage(content)) {
-    return <div className="copilot-msg__text">{content}</div>;
+    return (
+      <div className="copilot-msg__text whitespace-pre-wrap text-[13px] leading-5 text-fg">
+        {content}
+      </div>
+    );
   }
   const summary = compactCopilotSummary(content);
   return (
-    <div className="copilot-msg__body">
+    <div className="copilot-msg__body flex min-w-0 flex-col items-start gap-1">
       {!expanded ? (
-        <div className="copilot-msg__text copilot-msg__text--summary" id={bodyId}>
+        <div
+          className="copilot-msg__text copilot-msg__text--summary line-clamp-3 whitespace-pre-wrap text-[13px] leading-5 text-fg"
+          id={bodyId}
+        >
           {summary}
         </div>
       ) : null}
-      <div className="copilot-msg__text" id={expanded ? bodyId : undefined} hidden={!expanded}>
-        {content}
-      </div>
-      <button
+      {expanded ? (
+        <div
+          className="copilot-msg__text whitespace-pre-wrap text-[13px] leading-5 text-fg"
+          id={bodyId}
+        >
+          {content}
+        </div>
+      ) : null}
+      <Button
         type="button"
-        className="copilot-msg__toggle"
+        variant="ghost"
+        size="xs"
+        className="copilot-msg__toggle !h-6 !px-2 !text-[12px]"
         data-testid="copilot-message-toggle"
         aria-expanded={expanded}
         aria-controls={bodyId}
         onClick={() => setExpanded((value) => !value)}
       >
         {expanded ? "Свернуть" : "Показать полностью"}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -114,40 +132,67 @@ function ToolCalls({ message }: { readonly message: CopilotMessage }) {
     return null;
   }
   return (
-    <details className="copilot-tool-calls" data-testid="copilot-tool-calls">
-      <summary>Инструменты · {toolCalls.length}</summary>
-      <ul className="copilot-tool-calls__list">
-        {toolCalls.map((call, index) => (
-          <li
-            key={`${call.tool}:${index}`}
-            className="copilot-tool-call"
-            data-testid="copilot-tool-call"
-          >
-            <div className="copilot-tool-call__head">
-              <code>{call.tool}</code>
-              <span className="muted">{call.toolClass}</span>
-              <span className={`tool-verdict tool-verdict--${call.verdict.toLowerCase()}`}>
-                {call.verdict}
-              </span>
-              <span className="mono muted">{call.durationMs} ms</span>
-            </div>
-            <TechnicalDetails summary="Digest аргументов и результата">
-              <CopyValue
-                value={call.argsDigest}
-                label="digest аргументов"
-                display={`args ${shortId(call.argsDigest)}`}
-              />
-              {call.resultDigest ? (
-                <CopyValue
-                  value={call.resultDigest}
-                  label="digest результата"
-                  display={`result ${shortId(call.resultDigest)}`}
-                />
-              ) : null}
-              {call.errorCode ? <span className="muted">error {call.errorCode}</span> : null}
-            </TechnicalDetails>
-          </li>
-        ))}
+    <details
+      className="copilot-tool-calls mt-1 rounded-[14px] bg-bg px-3 py-2"
+      data-testid="copilot-tool-calls"
+    >
+      <summary className="cursor-pointer select-none text-[12px] font-medium text-fg-muted">
+        Инструменты · {toolCalls.length}
+      </summary>
+      <ul className="mt-2 flex list-none flex-col gap-2 p-0">
+        {toolCalls.map((call, index) => {
+          const tone =
+            call.verdict === "ALLOW"
+              ? "success"
+              : call.verdict === "DENY"
+                ? "danger"
+                : "neutral";
+          return (
+            <li
+              key={`${call.tool}:${index}`}
+              className="copilot-tool-call flex min-w-0 flex-col gap-1.5"
+              data-testid="copilot-tool-call"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <code className="font-mono text-[12px] text-fg">{call.tool}</code>
+                <span className="text-fg-subtle">{call.toolClass}</span>
+                <Badge tone={tone} variant="soft" size="sm">
+                  {call.verdict}
+                </Badge>
+                <span className="font-mono text-fg-muted">{call.durationMs} ms</span>
+              </div>
+              <details className="rounded-[12px] bg-surface px-2.5 py-1.5">
+                <summary className="cursor-pointer select-none text-[12px] text-fg-muted">
+                  Digest аргументов и результата
+                </summary>
+                <div className="mt-1.5 flex min-w-0 flex-col gap-1.5">
+                  <CopyValue
+                    value={call.argsDigest}
+                    label="digest аргументов"
+                    display={`args ${shortId(call.argsDigest)}`}
+                  />
+                  {call.resultDigest ? (
+                    <CopyValue
+                      value={call.resultDigest}
+                      label="digest результата"
+                      display={`result ${shortId(call.resultDigest)}`}
+                    />
+                  ) : null}
+                  {call.errorCode ? (
+                    <span className="text-[12px] text-fg-muted">error {call.errorCode}</span>
+                  ) : null}
+                  <CodeBlock
+                    language="text"
+                    code={`tool: ${call.tool}\nclass: ${call.toolClass}\nverdict: ${call.verdict}\ndurationMs: ${call.durationMs}\nargsDigest: ${call.argsDigest}\nresultDigest: ${call.resultDigest ?? "—"}${call.errorCode ? `\nerrorCode: ${call.errorCode}` : ""}`}
+                    lineNumbers={false}
+                    copyLabel="Копировать"
+                    copiedLabel="Скопировано"
+                  />
+                </div>
+              </details>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
@@ -190,12 +235,16 @@ export function CopilotThread({
 }: CopilotThreadProps) {
   const ordered = [...messages].sort((left, right) => left.seq - right.seq);
   const archived = session?.status === "ARCHIVED";
-  const messageListRef = useRef<HTMLOListElement>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
   const messageSignature = ordered
     .map((message) => `${message.id}:${message.seq}:${(message.suggestions ?? []).length}`)
     .join("|");
   useEffect(() => {
-    const node = messageListRef.current;
+    const area = scrollAreaRef.current;
+    if (!area) {
+      return;
+    }
+    const node = area.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
     if (!node) {
       return;
     }
@@ -208,6 +257,10 @@ export function CopilotThread({
     }
     const observer = new ResizeObserver(pinToLatest);
     observer.observe(node);
+    const content = node.firstElementChild;
+    if (content) {
+      observer.observe(content);
+    }
     return () => observer.disconnect();
   }, [messageSignature, session?.id]);
   const hasPrimarySuggestion = ordered.some((message) =>
@@ -218,121 +271,160 @@ export function CopilotThread({
     ),
   );
   return (
-    <section className="copilot-thread" data-testid="copilot-thread" aria-label="Диалог Copilot">
-      <header className="copilot-thread__head">
-        <div className="copilot-thread__heading">
+    <section
+      className="copilot-thread flex min-h-0 min-w-0 flex-col gap-3"
+      data-testid="copilot-thread"
+      aria-label="Диалог Copilot"
+    >
+      <header className="copilot-thread__head flex flex-wrap items-start justify-between gap-2">
+        <div className="copilot-thread__heading min-w-0">
           <h2 data-testid="copilot-thread-title">{session?.title ?? "Новый диалог"}</h2>
-          <div className="copilot-thread__meta">
+          <div className="copilot-thread__meta flex flex-wrap items-center gap-2">
             <span
-              className="secondary-chip"
+              className="secondary-chip inline-flex h-6 items-center rounded-full bg-[var(--fill-muted)] px-2.5 text-[12px] font-medium text-fg-muted"
               data-testid="copilot-context-chip"
             >
               {contextChipText(session?.context)}
             </span>
             {session && (
-              <span className="muted copilot-retention-hint" data-testid="copilot-retention-hint">
+              <span
+                className="copilot-retention-hint text-[12px] text-fg-muted"
+                data-testid="copilot-retention-hint"
+              >
                 {session.retentionDays} дней · до {formatCopilotDay(session.expiresAt)}
               </span>
             )}
           </div>
         </div>
-        <div className="row copilot-thread__actions">
-          <button
+        <div className="copilot-thread__actions flex flex-wrap items-center gap-1.5">
+          <Button
             type="button"
-            className="secondary"
+            variant="secondary"
+            size="xs"
             data-testid="copilot-archive-session"
             disabled={!session || archived || archiving || !onArchive}
             onClick={onArchive}
           >
             {archiving ? "В архивировании…" : "В архив"}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="secondary"
+            variant="ghost"
+            size="xs"
             data-testid="copilot-refresh"
             onClick={onRefresh}
           >
             Обновить
-          </button>
+          </Button>
         </div>
       </header>
 
       {ordered.length === 0 ? (
-        <div data-testid="copilot-empty">
+        <div
+          className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-[18px] bg-bg p-4"
+          data-testid="copilot-empty"
+        >
           <EmptyState
+            variant="first-use"
+            align="center"
+            size="sm"
             title={session ? "В этой сессии ещё нет сообщений" : "Начните диалог"}
-            hint={
+            description={
               session
                 ? "Задайте вопрос по запиненному объекту."
                 : "Опишите вопрос или откройте объект и нажмите „Спросить Copilot“."
             }
-            chips={["relevance", "поля", "AQL"]}
-          />
+          >
+            <ul className="state__chips m-0 flex list-none flex-wrap justify-center gap-1.5 p-0 text-[12px] text-fg-muted">
+              <li>relevance</li>
+              <li>поля</li>
+              <li>AQL</li>
+            </ul>
+          </EmptyState>
         </div>
       ) : (
-        <ol
-          ref={messageListRef}
-          className="copilot-messages"
-          data-testid="copilot-messages"
-          role="log"
-          aria-live="polite"
-          aria-label="Сообщения Copilot"
-        >
-          {ordered.map((message) => {
-            const isAssistant = message.role === "assistant";
-            const suggestions = message.suggestions ?? [];
-            const author = authorParts(message, agents);
-            return (
-              <li
-                key={message.id}
-                className={
-                  isAssistant ? "copilot-msg copilot-msg--assistant" : "copilot-msg copilot-msg--user"
-                }
-                data-testid="copilot-message"
-                data-role={message.role}
-                data-message-id={message.id}
-              >
-                <header className="copilot-msg__head">
-                  {isAssistant && (
-                    <strong data-testid="copilot-msg-author">
-                      {author.name}
-                      {author.role ? ` · ${author.role}` : ""}
-                      {author.version !== null ? (
-                        <span className="copilot-msg__version"> · v{author.version}</span>
-                      ) : null}
-                    </strong>
-                  )}
-                  <time
-                    className="mono muted"
-                    data-testid="copilot-msg-time"
-                    dateTime={message.createdAt}
+        <div ref={scrollAreaRef} className="min-h-0 flex-1 overflow-hidden">
+          <ScrollArea className="h-full min-h-0">
+            <ol
+              className="flex flex-col gap-4 pr-2"
+              data-testid="copilot-messages"
+              role="log"
+              aria-live="polite"
+              aria-label="Сообщения Copilot"
+            >
+              {ordered.map((message) => {
+                const isAssistant = message.role === "assistant";
+                const suggestions = message.suggestions ?? [];
+                const author = authorParts(message, agents);
+                return (
+                  <li
+                    key={message.id}
+                    className={
+                      isAssistant
+                        ? "copilot-msg copilot-msg--assistant flex min-w-0 flex-col gap-1"
+                        : "copilot-msg copilot-msg--user ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1"
+                    }
+                    data-testid="copilot-message"
+                    data-role={message.role}
+                    data-message-id={message.id}
                   >
-                    {formatCopilotDate(message.createdAt)}
-                  </time>
-                </header>
-                {isAssistant ? (
-                  <MessageText content={message.content} />
-                ) : (
-                  <div className="copilot-msg__text">{message.content}</div>
-                )}
-                {isAssistant && <ToolCalls message={message} />}
-                {suggestions.length > 0 && (
-                  <div className="copilot-suggestions" data-testid="copilot-suggestions">
-                    {suggestions.map((suggestion) => (
-                      <CopilotSuggestionCard
-                        key={suggestion.id}
-                        suggestion={suggestion}
-                        busy={actionBusyId === suggestion.id}
-                        onApply={onApply}
-                        onDiscard={onDiscard}
-                      />
-                    ))}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+                    <header
+                      className={
+                        isAssistant
+                          ? "copilot-msg__head flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+                          : "copilot-msg__head flex flex-wrap items-baseline justify-end gap-x-2"
+                      }
+                    >
+                      {isAssistant && (
+                        <strong
+                          className="text-[12px] font-medium text-fg"
+                          data-testid="copilot-msg-author"
+                        >
+                          {author.name}
+                          {author.role ? ` · ${author.role}` : ""}
+                          {author.version !== null ? (
+                            <span className="copilot-msg__version"> · v{author.version}</span>
+                          ) : null}
+                        </strong>
+                      )}
+                      <time
+                        className="font-mono text-[12px] text-fg-subtle"
+                        data-testid="copilot-msg-time"
+                        dateTime={message.createdAt}
+                      >
+                        {formatCopilotDate(message.createdAt)}
+                      </time>
+                    </header>
+                    {isAssistant ? (
+                      <MessageText content={message.content} />
+                    ) : (
+                      <div className="copilot-msg__text rounded-[16px] rounded-br-[6px] bg-user-bg px-3 py-2 text-[13px] leading-5 whitespace-pre-wrap text-user-fg">
+                        {message.content}
+                      </div>
+                    )}
+                    {isAssistant && <ToolCalls message={message} />}
+                    {suggestions.length > 0 && (
+                      <div
+                        className="copilot-suggestions mt-1 flex min-w-0 flex-col gap-2"
+                        data-testid="copilot-suggestions"
+                      >
+                        {suggestions.map((suggestion) => (
+                          <CopilotSuggestionCard
+                            key={suggestion.id}
+                            suggestion={suggestion}
+                            busy={actionBusyId === suggestion.id}
+                            onApply={onApply}
+                            onDiscard={onDiscard}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </ScrollArea>
+        </div>
       )}
 
       {sending && (

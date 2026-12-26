@@ -45,6 +45,8 @@ export interface EmptyStateProps {
   /** Extra content under the actions, such as a help link. */
   children?: ReactNode;
   className?: string;
+  /** Local extension (MIT): optional test id; defaults to empty-state. */
+  testId?: string;
 }
 
 const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]";
@@ -129,6 +131,7 @@ export function EmptyState({
   size = "md",
   children,
   className = "",
+  testId,
 }: EmptyStateProps) {
   const reduce = useReduce();
   const center = align === "center";
@@ -141,6 +144,7 @@ export function EmptyState({
 
   return (
     <div
+      data-testid={testId ?? "empty-state"}
       role={error ? "alert" : "status"}
       className={`flex w-full flex-col ${center ? "items-center text-center" : "items-start text-left"} ${size === "sm" ? "max-w-[320px] gap-1.5" : "max-w-[400px] gap-2"} ${className}`}
     >
