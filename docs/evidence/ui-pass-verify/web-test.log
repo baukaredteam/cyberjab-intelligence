@@ -1,0 +1,19 @@
+﻿pnpm : $ vitest run
+At line:1 char:265
++ ... ass'; Push-Location $w; pnpm --dir apps/analyst-web test 2>&1 | Out-F ...
++                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ vitest run:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+ RUN  v5.1.2 C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify/apps/analyst-web
+
+
+ Test Files  29 passed (29)
+      Tests  272 passed (272)
+   Start at  01:23:28
+   Duration  1.87s (import 62%, tests 19%, transform 15%, worker 4%)
+
+    Isolate  29 workers spawned ┬╖ ~441ms startup each (spawn + environment, per file)
+             at least ~411ms faster with isolate: false ΓÇö reuses workers across files instead of one per file
+
