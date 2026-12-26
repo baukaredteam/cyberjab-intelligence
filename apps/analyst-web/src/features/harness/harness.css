@@ -1521,6 +1521,7 @@
 .harness-query-actions .button-link {
   min-height: 32px;
   padding: 4px 10px;
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: var(--panel);
   font-weight: 500;
@@ -1653,7 +1654,7 @@
   justify-content: center;
   min-height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   background: var(--panel);
   color: var(--text);
@@ -1717,7 +1718,7 @@
 .harness-review-page input[type="text"],
 .harness-page textarea,
 .harness-review-page textarea {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   padding: 8px 11px;
   background: var(--panel);
@@ -1755,13 +1756,27 @@
 @media (max-width: 720px) {
   .harness-page,
   .harness-review-page {
-    padding: 16px 12px 32px;
+    gap: 8px;
+    padding: 8px 12px 20px;
+  }
+
+  .harness-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .harness-sidebar,
+  .harness-main {
+    gap: 8px;
   }
 
   .harness-panel,
-  .harness-run-summary,
   .harness-outcome-result {
-    padding: 16px;
+    padding: 12px;
+  }
+
+  .harness-run-summary {
+    padding: 14px;
   }
 
   .harness-run-actions button,

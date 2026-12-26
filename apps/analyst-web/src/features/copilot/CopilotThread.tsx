@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { CopyValue } from "../../components/CopyValue";
 import { TechnicalDetails } from "../../components/TechnicalDetails";
@@ -190,6 +190,26 @@ export function CopilotThread({
 }: CopilotThreadProps) {
   const ordered = [...messages].sort((left, right) => left.seq - right.seq);
   const archived = session?.status === "ARCHIVED";
+  const messageListRef = useRef<HTMLOListElement>(null);
+  const messageSignature = ordered
+    .map((message) => `${message.id}:${message.seq}:${(message.suggestions ?? []).length}`)
+    .join("|");
+  useEffect(() => {
+    const node = messageListRef.current;
+    if (!node) {
+      return;
+    }
+    const pinToLatest = () => {
+      node.scrollTop = node.scrollHeight;
+    };
+    pinToLatest();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(pinToLatest);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [messageSignature, session?.id]);
   const hasPrimarySuggestion = ordered.some((message) =>
     (message.suggestions ?? []).some(
       (suggestion) =>
@@ -251,6 +271,7 @@ export function CopilotThread({
         </div>
       ) : (
         <ol
+          ref={messageListRef}
           className="copilot-messages"
           data-testid="copilot-messages"
           role="log"

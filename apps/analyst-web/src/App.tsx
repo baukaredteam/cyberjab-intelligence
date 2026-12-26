@@ -1,7 +1,7 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
 import { ThemeToggle } from "./components/ThemeToggle";
-
 import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
@@ -74,14 +74,14 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 
 export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
-function Sidebar() {
+function Sidebar({ onNavigate }: { readonly onNavigate: () => void }) {
   return (
-    <aside className="sidebar">
+    <aside id="mobile-nav" className="sidebar">
       <div className="brand">
         <span className="brand-mark" aria-hidden="true">◈</span>
         <div>
           <strong>CyberJab</strong>
-          <small>INTELLIGENCE CENTER</small>
+          <small>Intelligence Center</small>
         </div>
       </div>
       <nav aria-label="Основная навигация">
@@ -102,6 +102,7 @@ function Sidebar() {
                     className={({ isActive }) =>
                       isActive ? "nav-item nav-item--active" : "nav-item"
                     }
+                    onClick={onNavigate}
                   >
                     {item.label}
                   </NavLink>
@@ -119,10 +120,45 @@ function Sidebar() {
   );
 }
 
-function Topbar() {
+function Topbar({
+  navOpen,
+  onToggleNav,
+}: {
+  readonly navOpen: boolean;
+  readonly onToggleNav: () => void;
+}) {
   const { identity, setIdentity, customers, customerId, setCustomerId } = useWorkspace();
   return (
     <header className="topbar">
+      <button
+        type="button"
+        className="mobile-nav-toggle"
+        data-testid="mobile-nav-toggle"
+        aria-label={navOpen ? "Закрыть меню" : "Открыть меню"}
+        aria-expanded={navOpen}
+        aria-controls="mobile-nav"
+        onClick={onToggleNav}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+          {navOpen ? (
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              d="M6 6l12 12M18 6L6 18"
+            />
+          ) : (
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              d="M4 7h16M4 12h16M4 17h16"
+            />
+          )}
+        </svg>
+      </button>
       <div className="scope">
         <label htmlFor="scope-select">Организация</label>
         <select
@@ -138,35 +174,48 @@ function Topbar() {
           ))}
         </select>
       </div>
-      <div className="topbar__actions">
-        {import.meta.env.DEV && (
-          <div className="identity-switcher" aria-label="DEV identity">
-            <span className="dev-badge">DEV</span>
-            {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                data-testid={`auth-switch-${key}`}
-                className={identity === key ? "chip chip--active" : "chip"}
-                onClick={() => setIdentity(key)}
-              >
-                {IDENTITIES[key].label}
-              </button>
-            ))}
-          </div>
-        )}
-        <ThemeToggle />
-      </div>
+      {import.meta.env.DEV && (
+        <div className="identity-switcher" aria-label="DEV identity">
+          <span className="dev-badge">DEV</span>
+          {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              data-testid={`auth-switch-${key}`}
+              className={identity === key ? "chip chip--active" : "chip"}
+              onClick={() => setIdentity(key)}
+            >
+              {IDENTITIES[key].label}
+            </button>
+          ))}
+        </div>
+      )}
+      <ThemeToggle />
     </header>
   );
 }
 
 export function App() {
+  const [navOpen, setNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!navOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNavOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navOpen]);
+
   return (
-    <div className="shell">
-      <Sidebar />
+    <div className={navOpen ? "shell shell--nav-open" : "shell"}>
+      <Sidebar onNavigate={() => setNavOpen(false)} />
       <main className="main">
-        <Topbar />
+        <Topbar navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
         <Routes>
           <Route path="/" element={<Navigate to="/intelligence" replace />} />
           <Route path="/copilot" element={<CopilotPage />} />
@@ -197,6 +246,14 @@ export function App() {
           />
         </Routes>
       </main>
+      {navOpen && (
+        <div
+          className="nav-backdrop"
+          data-testid="mobile-nav-backdrop"
+          aria-hidden="true"
+          onClick={() => setNavOpen(false)}
+        />
+      )}
     </div>
   );
 }

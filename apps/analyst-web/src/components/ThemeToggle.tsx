@@ -16,7 +16,7 @@ export function ThemeToggle() {
       type="button"
       className="theme-toggle"
       data-testid="theme-toggle"
-      aria-label="Тёмная тема"
+      aria-label={dark ? "Светлая тема" : "Тёмная тема"}
       aria-pressed={dark}
       title={dark ? "Переключить на светлую тему" : "Переключить на тёмную тему"}
       onClick={() => {

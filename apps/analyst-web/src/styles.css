@@ -7,9 +7,10 @@
   --card: #FFFFFF;
   --line: #E7E7EC;
   --line-strong: #D4D4DC;
+  --control-border: #84848F;
   --text: #18181B;
   --text-secondary: #52525B;
-  --muted: #71717A;
+  --muted: #67676F;
   --accent: #6D28D9;
   --accent-hover: #5B21B6;
   --accent-active: #4C1D95;
@@ -23,9 +24,9 @@
   --shadow-card: 0 1px 2px rgb(24 24 27 / 4%), 0 8px 24px rgb(24 24 27 / 4%);
   --shadow-float: 0 12px 32px rgb(24 24 27 / 10%);
 
-  /* Status tones are text + dot only; never filled pills. */
-  --status-wait-fg: #B45309;
-  --status-success-fg: #15803D;
+  /* Status tones are text + dot only; never filled pills. AA (>=4.5:1) on every surface incl. accent-soft/hover. */
+  --status-wait-fg: #A44E05;
+  --status-success-fg: #147636;
   --status-danger-fg: #B91C1C;
   --status-info-fg: #4B5563;
   --status-neutral-fg: #52525B;
@@ -34,17 +35,18 @@
   --status-wait-bg: transparent;
   --status-success-bg: transparent;
   --status-danger-bg: transparent;
-  --status-neutral-dot: #A1A1AA;
+  --status-neutral-dot: #7A7A85;
   --status-info-dot: #6B7280;
-  --status-wait-dot: #D97706;
-  --status-success-dot: #16A34A;
-  --status-danger-dot: #DC2626;
+  --status-wait-dot: #A44E05;
+  --status-success-dot: #147636;
+  --status-danger-dot: #B91C1C;
 
   --user-bg: #1F2026;
   --user-fg: #FFFFFF;
   --code-bg: #F4F4F5;
   --code-fg: #3F3F46;
   --hover-bg: #F4F4F5;
+  --backdrop: rgb(24 24 27 / 38%);
 
   /* Legacy semantic aliases kept so unchanged component CSS resolves to the new theme. */
   --surface-base: var(--bg);
@@ -69,6 +71,7 @@
   --card: #181A1F;
   --line: #2A2D35;
   --line-strong: #3B3F4A;
+  --control-border: #70758A;
   --text: #F4F4F5;
   --text-secondary: #C4C4CC;
   --muted: #9A9AA6;
@@ -99,6 +102,7 @@
   --code-bg: #1F2228;
   --code-fg: #D4D4D8;
   --hover-bg: #20232A;
+  --backdrop: rgb(0 0 0 / 55%);
 }
 
 * {
@@ -2132,16 +2136,48 @@ p {
 
 /* ---------- Shell: sidebar, topbar ---------- */
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .shell {
   grid-template-columns: 236px minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: var(--bg);
 }
 
 .sidebar {
   gap: 22px;
   padding: 22px 14px 18px;
+  min-height: 0;
+  overflow-y: auto;
   background: var(--side);
   border-right: 1px solid var(--line);
+}
+
+.mobile-nav-toggle {
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.nav-backdrop {
+  display: none;
 }
 
 .brand {
@@ -2234,13 +2270,26 @@ p {
 }
 
 .main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
   background: var(--bg);
 }
 
 .topbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
   min-height: 58px;
   padding: 10px 24px;
   gap: 12px;
+  position: relative;
+  z-index: 10;
   background: var(--side);
   border-bottom: 1px solid var(--line);
 }
@@ -2272,7 +2321,7 @@ input[type="search"],
 input[type="text"],
 textarea {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   padding: 8px 11px;
   color: var(--text);
@@ -2292,7 +2341,9 @@ textarea:focus-visible {
 }
 
 .identity-switcher {
+  margin-left: auto;
   gap: 4px;
+  flex-wrap: nowrap;
 }
 
 .dev-badge {
@@ -2338,10 +2389,11 @@ textarea:focus-visible {
 .theme-toggle {
   display: inline-grid;
   place-items: center;
+  flex: 0 0 auto;
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   background: var(--panel);
   color: var(--text-secondary);
@@ -2350,16 +2402,19 @@ textarea:focus-visible {
 
 .theme-toggle:hover {
   color: var(--text);
-  border-color: var(--line-strong);
+  border-color: var(--text-secondary);
   background: var(--hover-bg);
 }
 
 /* ---------- Page rhythm ---------- */
 
 .page {
+  position: relative;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
   padding: 30px 34px 46px;
   overflow: auto;
   background: transparent;
@@ -2393,7 +2448,12 @@ textarea:focus-visible {
 }
 
 .workspace {
+  position: relative;
   flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
   background: transparent;
 }
 
@@ -2402,7 +2462,18 @@ textarea:focus-visible {
 }
 
 .library {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
   padding: 30px 34px 46px;
+}
+
+.library__head {
+  margin-bottom: 14px;
+}
+
+.library__head h1 {
+  margin: 0;
 }
 
 .library__toolbar {
@@ -2489,7 +2560,7 @@ button:disabled.primary {
   gap: 6px;
   height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   background: var(--panel);
   color: var(--text);
@@ -2505,7 +2576,7 @@ button:disabled.primary {
 .secondary:hover:not(:disabled),
 .button-link:hover {
   background: var(--hover-bg);
-  border-color: var(--line-strong);
+  border-color: var(--text-secondary);
 }
 
 .secondary:active:not(:disabled) {
@@ -2662,7 +2733,7 @@ button.danger:disabled,
 .delivery-history textarea {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   padding: 8px 11px;
   background: var(--panel);
@@ -2711,7 +2782,7 @@ button.danger:disabled,
 
 .status {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px 6px;
   max-width: 100%;
@@ -2759,8 +2830,8 @@ button.danger:disabled,
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .status-badge--neutral {
@@ -3025,6 +3096,9 @@ button.danger:disabled,
 /* ---------- Drawer ---------- */
 
 .drawer {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
   border-left: 1px solid var(--line);
   background: var(--panel);
 }
@@ -3064,10 +3138,10 @@ button.danger:disabled,
   color: var(--muted);
 }
 
-.drawer__head .copilot-entry.ghost {
+.drawer .drawer__head .copilot-entry.ghost {
   height: 34px;
   padding: 0 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   background: var(--panel);
   color: var(--text-secondary);
@@ -3094,6 +3168,9 @@ button.danger:disabled,
 }
 
 .drawer__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   padding: 18px 24px 30px;
 }
 
@@ -3121,14 +3198,14 @@ button.danger:disabled,
 
 /* One accent primary per drawer view: footer CTA keeps the fill, body CTAs read as secondary. */
 .drawer__body .primary {
-  border-color: var(--line);
+  border-color: var(--control-border);
   background: var(--panel);
   color: var(--text);
 }
 
 .drawer__body .primary:hover:not(:disabled) {
   background: var(--hover-bg);
-  border-color: var(--line-strong);
+  border-color: var(--text-secondary);
 }
 
 .drawer__body .primary:disabled {
@@ -3724,6 +3801,61 @@ pre.code-block,
   gap: 14px;
 }
 
+.hunt-card__head {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hunt-card__head > div,
+.hunt-review__head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hunt-card__head > .status,
+.hunt-review__head > .status {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.hunt-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hunt-card__meta code {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hunt-card__aql {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hunt-card__aql .hunt-section__head {
+  margin-top: 0;
+}
+
+.hunt-card__aql h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hunt-card__aql .table-scroll {
+  background: transparent;
+}
+
 .hunt-card__head h2,
 .hunt-review__head h2 {
   font-size: 21px;
@@ -3883,57 +4015,82 @@ pre.code-block,
   .library {
     padding: 22px 20px 32px;
   }
+
+  .drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(560px, 100%);
+    z-index: 30;
+    box-shadow: var(--shadow-float);
+    background: var(--panel);
+  }
 }
 
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
   }
 
+  /* Mobile shell: off-canvas navigation behind the topbar menu button. */
   .sidebar {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-    padding: 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+    display: none;
+  }
+
+  .shell--nav-open .sidebar {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(300px, 86vw);
+    z-index: 50;
+    padding: 16px 12px 18px;
+    overflow-y: auto;
+    background: var(--side);
+    border-right: 1px solid var(--line);
+    box-shadow: var(--shadow-float);
+  }
+
+  .shell--nav-open .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--backdrop);
   }
 
   .sidebar nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    width: 100%;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 14px;
+    width: auto;
   }
 
   .nav-group {
-    flex: 1 1 auto;
-    max-width: 100%;
+    flex: 0 0 auto;
+    max-width: none;
   }
 
   .nav-group + .nav-group {
-    padding-top: 0;
+    padding-top: 14px;
     border-top: 0;
   }
 
   .nav-group__label {
-    padding: 0 2px;
+    padding: 0 10px;
   }
 
   .nav-group__list {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
   }
 
   .nav-item {
     min-height: 44px;
-    padding: 8px 10px;
-    border-left-width: 1px;
+    padding: 10px 12px;
+    border-left-width: 3px;
     border-left-color: transparent;
   }
 
@@ -3943,44 +4100,111 @@ pre.code-block,
   }
 
   .sidebar-footer {
-    display: none;
+    display: block;
+    margin-top: 8px;
+  }
+
+  .mobile-nav-toggle {
+    display: inline-grid;
   }
 
   .main {
-    overflow: visible;
+    overflow: hidden;
   }
 
   .topbar {
-    flex-wrap: wrap;
-    padding: 10px 12px;
-    gap: 8px 10px;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    grid-template-areas:
+      "menu scope theme"
+      "ident ident ident";
+    align-items: center;
+    gap: 6px 8px;
+    min-height: 0;
+    padding: 6px 10px 8px;
   }
 
-  .topbar__actions {
-    margin-left: auto;
-    flex-wrap: nowrap;
+  .topbar:not(:has(.identity-switcher)) {
+    grid-template-areas: "menu scope theme";
   }
 
-  .scope,
-  .identity-switcher {
-    flex-wrap: wrap;
+  .mobile-nav-toggle {
+    grid-area: menu;
+  }
+
+  .scope {
+    grid-area: scope;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .scope label {
+    display: none;
   }
 
   .scope select {
-    max-width: 100%;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .theme-toggle {
+    grid-area: theme;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    border-radius: 10px;
+  }
+
+  .identity-switcher {
+    grid-area: ident;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+    margin-left: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .identity-switcher::-webkit-scrollbar {
+    display: none;
+  }
+
+  .identity-switcher .chip {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 8px 10px;
+    white-space: nowrap;
+  }
+
+  .identity-switcher .dev-badge {
+    flex: 0 0 auto;
   }
 
   .page,
   .library {
-    padding: 18px 14px 32px;
+    padding: 8px 12px 20px;
   }
 
   .page {
-    gap: 14px;
+    gap: 10px;
   }
 
   h1 {
-    font-size: 26px;
+    font-size: 25px;
+  }
+
+  .page-head {
+    gap: 2px;
+  }
+
+  .page-head p,
+  .copilot-page__subtitle {
+    display: none;
   }
 
   .workspace--with-drawer .library {
@@ -4010,14 +4234,319 @@ pre.code-block,
     padding: 14px;
   }
 
+  .search-panel {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
   .search-panel__form {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .search-panel__form input {
-    flex: 1 1 180px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
+  .search-panel__form .primary {
+    padding: 0 14px;
+  }
+
+  .library__toolbar {
+    margin-bottom: 12px;
+  }
+
+  .intel-card {
+    padding: 14px;
+  }
+
+  /* Review queues on phones: the selected sheet comes first, then the flat queue. */
+  .harness-review-page .harness-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  .harness-review-page .hunt-sheet {
+    order: 1;
+  }
+
+  .harness-review-page .hunt-queue-panel {
+    order: 2;
+  }
+
+  .hunt-sheet__top {
+    justify-content: flex-end;
+  }
+
+  .hunt-sheet__top small {
+    display: none;
+  }
+
+  .hunt-review__head h2 {
+    font-size: 19px;
+  }
+
+  .tabs {
+    flex-wrap: nowrap;
+    gap: 0 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 10px 2px;
+    white-space: nowrap;
+  }
+
+  /* Run on phones: the active run summary comes first, launch controls below. */
+  .harness-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .harness-main {
+    order: 1;
+  }
+
+  .harness-sidebar {
+    order: 2;
+    gap: 8px;
+  }
+
+  .harness-page,
+  .harness-review-page {
+    gap: 8px;
+  }
+
+  .harness-page h1,
+  .harness-review-page h1 {
+    font-size: 24px;
+  }
+
+  .harness-panel,
+  .harness-run-summary,
+  .harness-outcome-result {
+    padding: 12px;
+  }
+
+  .harness-panel__head {
+    margin-bottom: 10px;
+  }
+
+  .harness-run-summary {
+    padding: 14px;
+  }
+
+  .harness-run-summary__head h2 {
+    font-size: 19px;
+  }
+
+  .state--empty {
+    padding: 12px 14px;
+  }
+
+  /* Copilot on phones: compact horizontal sessions strip; thread fills the viewport and the composer stays pinned. */
+  .copilot-page {
+    gap: 10px;
+    padding: 10px 10px 10px;
+    overflow: hidden;
+  }
+
+  .copilot-page h1 {
+    font-size: 24px;
+    line-height: 1.15;
+  }
+
+  .copilot-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .copilot-sessions {
+    gap: 6px;
+    max-height: none;
+    padding: 0 0 8px;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .copilot-sessions__head {
+    flex-wrap: nowrap;
+  }
+
+  .copilot-sessions__head h2 {
+    font-size: 13px;
+  }
+
+  .copilot-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .copilot-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .copilot-session-list {
+    flex-direction: row;
+    flex: 0 0 auto;
+    gap: 6px;
+    max-height: none;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .copilot-session-list > li {
+    flex: 0 0 196px;
+    max-width: 196px;
+  }
+
+  .copilot-session-list > li + li {
+    border-top: 0;
+    border-left: 0;
+  }
+
+  .copilot-session-item {
+    padding: 8px 10px;
+    border-left-width: 3px;
+  }
+
+  .copilot-session-item--active {
+    border-radius: 0 8px 8px 0;
+  }
+
+  .copilot-session-item__foot {
+    display: none;
+  }
+
+  .copilot-session-item__title {
+    -webkit-line-clamp: 1;
+    font-size: 12.5px;
+  }
+
+  .copilot-thread {
+    padding: 0;
+    border-radius: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .copilot-thread__head {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+  }
+
+  .copilot-thread__heading h2 {
+    margin-bottom: 2px;
+    font-size: 17px;
+  }
+
+  .copilot-thread__meta {
+    gap: 2px 8px;
+  }
+
+  .copilot-thread__actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .copilot-thread__actions button {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .copilot-messages {
+    gap: 12px;
+    padding: 2px 4px 2px 0;
+  }
+
+  .copilot-msg {
+    padding: 0;
+  }
+
+  .copilot-msg--user {
+    padding: 8px 11px;
+  }
+
+  .copilot-suggestion {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .copilot-kv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .copilot-composer {
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 14px;
+  }
+
+  .copilot-composer__field textarea {
+    min-height: 40px;
+  }
+
+  .copilot-composer__row {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .copilot-composer__agent {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+
+  .copilot-composer__agent select {
+    width: 100%;
+    max-width: 100%;
+    height: 44px;
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+
+  .copilot-send {
+    width: auto;
+    height: 44px;
+    min-height: 44px;
+    margin-left: 0;
+    padding: 0 12px;
+  }
+
+  .hunt-log-structure,
+  .hunt-log-suggestion__card {
+    padding: 12px;
+  }
+
+  .profile-fields,
+  .hunt-meta,
+  .hunt-review-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Touch targets are at least 44px on phones. */
   button,
   .button-link,
   .nav-item,
@@ -4028,21 +4557,23 @@ pre.code-block,
     min-height: 44px;
   }
 
-  .theme-toggle {
-    min-height: 36px;
-    width: 36px;
-    height: 36px;
-  }
-
   .primary,
   .secondary,
   .ghost,
-  button.danger {
+  button.danger,
+  .harness-run-actions button,
+  .harness-run-actions .button-link,
+  .harness-review-actions button,
+  .copilot-new-session,
+  .copilot-suggestion__actions button,
+  .copilot-suggestion__actions .copilot-suggestion__discard {
     min-height: 44px;
   }
 
-  .tabs {
-    gap: 0 14px;
+  .copilot-new-session,
+  .copilot-suggestion__actions button,
+  .copilot-suggestion__actions .copilot-suggestion__discard {
+    height: 44px;
   }
 
   .tab,

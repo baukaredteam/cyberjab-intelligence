@@ -1057,6 +1057,9 @@ export function IntelligencePage() {
   return (
     <div className={`workspace${reportId ? " workspace--with-drawer" : ""}`}>
       <section className="library" aria-label="Библиотека разведки">
+        <header className="library__head">
+          <h1>Разведка</h1>
+        </header>
         <SearchPanel context={context} customerId={customerId} />
         <div className="library__toolbar">
           <input
