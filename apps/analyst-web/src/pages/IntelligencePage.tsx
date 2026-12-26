@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
 import {
   editHypothesis,
@@ -11,6 +11,11 @@ import {
 } from "../api/analysis";
 import { createProductDraft, type Product } from "../api/review";
 import {
+  createIntelNotification,
+  describeError,
+  type IntelNotificationOut,
+} from "../api/deliverables";
+import {
   useFeed,
   useIntelligenceDetail,
   useMatchDetail,
@@ -18,7 +23,12 @@ import {
   useOverrideMatch,
   useReassessMatch,
 } from "../api/hooks";
-import type { IntelligenceItem, MatchDetail } from "../api/client";
+import {
+  ApiError,
+  type IntelligenceItem,
+  type MatchDetail,
+  type RequestContext,
+} from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import type { CopilotEntryContext } from "../features/copilot/api";
@@ -404,7 +414,252 @@ function ProductDraftForm({ analysisId }: { analysisId: string }) {
   );
 }
 
-function DrawerContent({
+export function initialNotificationTitle(title: string): string {
+  return title.slice(0, 300);
+}
+
+export function notificationMatchKey(
+  match: Pick<MatchDetail, "match_id" | "revision_id">,
+): string {
+  return `${match.match_id}:${match.revision_id}`;
+}
+
+export type SubmitIntelNotificationParams = {
+  readonly create?: typeof createIntelNotification | undefined;
+  readonly context: RequestContext;
+  readonly customerId: string;
+  readonly match: Pick<MatchDetail, "revision_id">;
+  readonly fields: { readonly title: string; readonly body: string };
+};
+
+export type SubmitIntelNotificationResult =
+  | { readonly ok: true; readonly notification: IntelNotificationOut }
+  | { readonly ok: false; readonly error: ApiError };
+
+export async function submitIntelNotification(
+  params: SubmitIntelNotificationParams,
+): Promise<SubmitIntelNotificationResult> {
+  const title = params.fields.title.slice(0, 300);
+  const body = params.fields.body.slice(0, 20000);
+  if (title.trim() === "" || body.trim() === "") {
+    return {
+      ok: false,
+      error: new ApiError(
+        0,
+        "VALIDATION",
+        "Заполни заголовок и текст уведомления",
+      ),
+    };
+  }
+  try {
+    const create = params.create ?? createIntelNotification;
+    const notification = await create(params.context, params.customerId, {
+      match_revision_id: params.match.revision_id,
+      title,
+      body,
+    });
+    return { ok: true, notification };
+  } catch (cause: unknown) {
+    return {
+      ok: false,
+      error: describeError(cause, "Ошибка создания уведомления"),
+    };
+  }
+}
+
+export type IntelNotificationFormViewProps = {
+  readonly outcome: string;
+  readonly title: string;
+  readonly body: string;
+  readonly busy: boolean;
+  readonly error: ApiError | null;
+  readonly created: IntelNotificationOut | null;
+  readonly onTitleChange: (value: string) => void;
+  readonly onBodyChange: (value: string) => void;
+  readonly onSubmit: () => void;
+};
+
+export function IntelNotificationFormView({
+  outcome,
+  title,
+  body,
+  busy,
+  error,
+  created,
+  onTitleChange,
+  onBodyChange,
+  onSubmit,
+}: IntelNotificationFormViewProps) {
+  return (
+    <form
+      className="intel-notification"
+      data-testid="intel-notification-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <p className="muted" data-testid="intel-notification-outcome">
+        Итог матча: {outcome}
+      </p>
+      <label className="field">
+        Заголовок
+        <input
+          type="text"
+          data-testid="intel-notification-title"
+          maxLength={300}
+          value={title}
+          onChange={(event) => onTitleChange(event.target.value)}
+        />
+      </label>
+      <label className="field">
+        Текст уведомления
+        <textarea
+          data-testid="intel-notification-body"
+          maxLength={20000}
+          value={body}
+          onChange={(event) => onBodyChange(event.target.value)}
+        />
+      </label>
+      {error && (
+        <div data-testid="intel-notification-error">
+          <ErrorBanner error={error} />
+        </div>
+      )}
+      {created && (
+        <div
+          className="notice intel-notification__result"
+          data-testid="intel-notification-result"
+        >
+          <p>
+            Черновик уведомления создан/обновлён, ревизия{" "}
+            {created.current_revision.revision_no}
+          </p>
+          <Link
+            to="/reports"
+            className="button-link"
+            data-testid="intel-notification-open-reports"
+          >
+            Открыть в Отчётах
+          </Link>
+        </div>
+      )}
+      <button
+        type="submit"
+        className="primary"
+        data-testid="intel-notification-create"
+        disabled={busy || title.trim().length === 0 || body.trim().length === 0}
+      >
+        {busy ? "Создание…" : "Создать черновик"}
+      </button>
+    </form>
+  );
+}
+
+export type IntelNotificationFormProps = {
+  readonly match: MatchDetail;
+  readonly item: Pick<IntelligenceItem, "title">;
+  readonly customerId: string;
+  readonly devEmail?: string | undefined;
+  readonly create?: typeof createIntelNotification | undefined;
+};
+
+export function IntelNotificationForm({
+  match,
+  item,
+  customerId,
+  devEmail,
+  create,
+}: IntelNotificationFormProps) {
+  const [title, setTitle] = useState(() => initialNotificationTitle(item.title));
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [created, setCreated] = useState<IntelNotificationOut | null>(null);
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setCreated(null);
+    const outcome = await submitIntelNotification({
+      create,
+      context: devEmail ? { devEmail } : {},
+      customerId,
+      match,
+      fields: { title, body },
+    });
+    if (outcome.ok) {
+      setCreated(outcome.notification);
+    } else {
+      setError(outcome.error);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <IntelNotificationFormView
+      outcome={match.outcome}
+      title={title}
+      body={body}
+      busy={busy}
+      error={error}
+      created={created}
+      onTitleChange={setTitle}
+      onBodyChange={setBody}
+      onSubmit={() => {
+        void submit();
+      }}
+    />
+  );
+}
+
+export function IntelNotificationPanel({
+  match,
+  item,
+  customerId,
+}: {
+  readonly match: MatchDetail;
+  readonly item: IntelligenceItem;
+  readonly customerId: string;
+}) {
+  const { devEmail } = useWorkspace();
+  const [open, setOpen] = useState(false);
+  const matchKey = notificationMatchKey(match);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [matchKey]);
+
+  if (!open) {
+    return (
+      <div className="intel-notification-entry">
+        <button
+          type="button"
+          data-testid="intel-notification-open"
+          onClick={() => setOpen(true)}
+        >
+          Черновик уведомления
+        </button>
+        <span className="muted">
+          Уведомление из разведданных по эффективной ревизии матча — без гипотезы и анализа.
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <IntelNotificationForm
+      key={matchKey}
+      match={match}
+      item={item}
+      customerId={customerId}
+      devEmail={devEmail}
+    />
+  );
+}
+
+export function DrawerContent({
   match,
   item,
   tab,
@@ -492,6 +747,9 @@ function DrawerContent({
               );
             }}
           />
+          {customerId && (
+            <IntelNotificationPanel match={match} item={item} customerId={customerId} />
+          )}
           <p className="muted">{item.summary}</p>
           <h3>Объяснение релевантности</h3>
           <FactorList match={match} />

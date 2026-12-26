@@ -1,5 +1,19 @@
 import { useState } from "react";
 
+import type { ApiError, RequestContext } from "../../api/client";
+import {
+  describeError,
+  formatApiFailure,
+  isAlreadyTriaged,
+  triageFeedback,
+  type DeliveryOut,
+  type ErrorBody,
+  type FeedbackOut,
+  type FeedbackTriageRequest,
+  type TriageVerdict,
+} from "../../api/deliverables";
+import { ErrorBanner } from "../../components/states";
+
 const API = "/api/analyst/v1";
 
 type ExportOut = {
@@ -10,30 +24,26 @@ type ExportOut = {
   created_at: string;
 };
 
-type FeedbackOut = {
-  id: string;
-  delivery_id: string;
-  status: "DRAFT";
-  due_at: string;
-  occurred_at: string;
-};
-
-type DeliveryOut = {
-  id: string;
-  export_id: string;
-  actor_id: string;
-  channel_code: "HUMAN_RECORDED";
-  occurred_at: string;
-  note: string | null;
-  feedback: FeedbackOut;
-};
-
 type Me = { id: string };
 
 type Props = {
   productId: string;
   revisionId: string;
-  devEmail?: string;
+  devEmail?: string | undefined;
+};
+
+export type TriageDraft = {
+  readonly verdict: TriageVerdict;
+  readonly note: string;
+};
+
+const DEFAULT_TRIAGE_DRAFT: TriageDraft = { verdict: "USEFUL", note: "" };
+
+export type TriageOutcome = {
+  readonly ok: boolean;
+  readonly deliveries: DeliveryOut[];
+  readonly error: ApiError | null;
+  readonly shouldReload: boolean;
 };
 
 function headers(devEmail?: string, json = false): Record<string, string> {
@@ -44,10 +54,8 @@ function headers(devEmail?: string, json = false): Record<string, string> {
 }
 
 async function failure(response: Response): Promise<string> {
-  const body = (await response.json().catch(() => null)) as
-    | { code?: string; message?: string }
-    | null;
-  return body?.message ?? body?.code ?? `Ошибка ${response.status}`;
+  const body = (await response.json().catch(() => null)) as ErrorBody | null;
+  return formatApiFailure(response.status, body, "Ошибка доставки");
 }
 
 function when(value: string): string {
@@ -65,6 +73,189 @@ async function getJson<T>(path: string, devEmail?: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+export function buildTriageBody(
+  verdict: TriageVerdict,
+  note: string,
+): FeedbackTriageRequest {
+  const trimmed = note.trim();
+  return {
+    verdict,
+    note: trimmed === "" ? null : trimmed.slice(0, 2000),
+  };
+}
+
+export function buildDeliveryRequest(
+  revisionId: string,
+  exportId: string,
+  actorId: string,
+  note: string,
+): {
+  revision_id: string;
+  export_id: string;
+  actor_id: string;
+  expected_revision_id: string;
+  note: string | null;
+} {
+  return {
+    revision_id: revisionId,
+    export_id: exportId,
+    actor_id: actorId,
+    expected_revision_id: revisionId,
+    note: note.trim() === "" ? null : note,
+  };
+}
+
+export function triageStatusText(feedback: FeedbackOut): string {
+  return `TRIAGED · ${feedback.verdict ?? "—"} · ${
+    feedback.triaged_at ? when(feedback.triaged_at) : "—"
+  } · ${feedback.triaged_by ?? "—"}`;
+}
+
+export function replaceFeedback(
+  deliveries: DeliveryOut[],
+  feedbackId: string,
+  updated: FeedbackOut,
+): DeliveryOut[] {
+  return deliveries.map((delivery) =>
+    delivery.feedback.id === feedbackId
+      ? { ...delivery, feedback: updated }
+      : delivery,
+  );
+}
+
+export async function runFeedbackTriage(params: {
+  deliveries: DeliveryOut[];
+  feedbackId: string;
+  verdict: TriageVerdict;
+  note: string;
+  context: RequestContext;
+  triage?: (
+    context: RequestContext,
+    feedbackId: string,
+    body: FeedbackTriageRequest,
+  ) => Promise<FeedbackOut>;
+  reload?: () => Promise<DeliveryOut[] | null>;
+}): Promise<TriageOutcome> {
+  const triage = params.triage ?? triageFeedback;
+  try {
+    const updated = await triage(
+      params.context,
+      params.feedbackId,
+      buildTriageBody(params.verdict, params.note),
+    );
+    return {
+      ok: true,
+      deliveries: replaceFeedback(params.deliveries, params.feedbackId, updated),
+      error: null,
+      shouldReload: false,
+    };
+  } catch (cause) {
+    const shouldReload = isAlreadyTriaged(cause);
+    let deliveries = params.deliveries;
+    if (shouldReload && params.reload) {
+      try {
+        const refreshed = await params.reload();
+        if (refreshed) deliveries = refreshed;
+      } catch {
+        // Keep the local list when the refresh itself fails.
+      }
+    }
+    return {
+      ok: false,
+      deliveries,
+      error: describeError(cause, "Ошибка триажа"),
+      shouldReload,
+    };
+  }
+}
+
+export type FeedbackTriageBlockProps = {
+  readonly feedback: FeedbackOut;
+  readonly draft: TriageDraft;
+  readonly busy: boolean;
+  readonly error?: ApiError | null;
+  readonly onDraftChange: (draft: TriageDraft) => void;
+  readonly onSubmit: () => void;
+};
+
+export function FeedbackTriageBlock({
+  feedback,
+  draft,
+  busy,
+  error = null,
+  onDraftChange,
+  onSubmit,
+}: FeedbackTriageBlockProps) {
+  const triaged = feedback.status === "TRIAGED";
+  return (
+    <div className="triage-block">
+      {triaged ? (
+        <small className="muted triage-status" data-testid="triage-status">
+          {triageStatusText(feedback)}
+        </small>
+      ) : (
+        <>
+          <small className="muted">
+            обратная связь {feedback.status}, срок {when(feedback.due_at)}
+          </small>
+          <form
+            className="triage-form"
+            data-testid="triage-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onSubmit();
+            }}
+          >
+            <label className="field">
+              Вердикт
+              <select
+                data-testid="triage-verdict"
+                value={draft.verdict}
+                disabled={busy}
+                onChange={(event) =>
+                  onDraftChange({
+                    ...draft,
+                    verdict: event.target.value as TriageVerdict,
+                  })
+                }
+              >
+                <option value="USEFUL">Полезно</option>
+                <option value="NOT_USEFUL">Бесполезно</option>
+                <option value="NEEDS_FOLLOWUP">Нужно уточнить/продолжить</option>
+              </select>
+            </label>
+            <label className="field">
+              Комментарий к триажу
+              <textarea
+                data-testid="triage-note"
+                maxLength={2000}
+                value={draft.note}
+                disabled={busy}
+                onChange={(event) =>
+                  onDraftChange({ ...draft, note: event.target.value })
+                }
+              />
+            </label>
+            <button
+              type="submit"
+              className="primary"
+              data-testid="triage-submit"
+              disabled={busy}
+            >
+              {busy ? "Сохранение…" : "Зафиксировать триаж"}
+            </button>
+          </form>
+        </>
+      )}
+      {error && (
+        <div data-testid="triage-error">
+          <ErrorBanner error={error} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [actorId, setActorId] = useState<string | null>(null);
@@ -74,8 +265,11 @@ export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [triageDrafts, setTriageDrafts] = useState<Record<string, TriageDraft>>({});
+  const [triageBusyId, setTriageBusyId] = useState<string | null>(null);
+  const [triageErrors, setTriageErrors] = useState<Record<string, ApiError>>({});
 
-  async function load(): Promise<void> {
+  async function load(): Promise<DeliveryOut[] | null> {
     setBusy(true);
     setError(null);
     try {
@@ -89,8 +283,10 @@ export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
       setDeliveries(history);
       setExportId(artifacts[0]?.id ?? "");
       setLoaded(true);
+      return history;
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Ошибка");
+      return null;
     } finally {
       setBusy(false);
     }
@@ -104,13 +300,9 @@ export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
       const response = await fetch(`${API}/products/${productId}/deliveries`, {
         method: "POST",
         headers: headers(devEmail, true),
-        body: JSON.stringify({
-          revision_id: revisionId,
-          export_id: exportId,
-          actor_id: actorId,
-          expected_revision_id: revisionId,
-          note: note.trim() === "" ? null : note,
-        }),
+        body: JSON.stringify(
+          buildDeliveryRequest(revisionId, exportId, actorId, note),
+        ),
       });
       if (!response.ok) {
         setError(await failure(response));
@@ -130,12 +322,48 @@ export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
     }
   }
 
+  async function submitTriage(feedbackId: string): Promise<void> {
+    if (!deliveries || triageBusyId) return;
+    const draft = triageDrafts[feedbackId] ?? DEFAULT_TRIAGE_DRAFT;
+    setTriageBusyId(feedbackId);
+    setTriageErrors((prev) => {
+      if (!(feedbackId in prev)) return prev;
+      const next = { ...prev };
+      delete next[feedbackId];
+      return next;
+    });
+    try {
+      const outcome = await runFeedbackTriage({
+        deliveries,
+        feedbackId,
+        verdict: draft.verdict,
+        note: draft.note,
+        context: devEmail ? { devEmail } : {},
+        reload: load,
+      });
+      setDeliveries(outcome.deliveries);
+      if (!outcome.ok && outcome.error) {
+        const triageError = outcome.error;
+        setTriageErrors((prev) => ({ ...prev, [feedbackId]: triageError }));
+      } else if (outcome.ok) {
+        setTriageDrafts((prev) => {
+          if (!(feedbackId in prev)) return prev;
+          const next = { ...prev };
+          delete next[feedbackId];
+          return next;
+        });
+      }
+    } finally {
+      setTriageBusyId(null);
+    }
+  }
+
   return (
     <section className="delivery-history" data-testid="delivery-history">
       <h3>История доставки</h3>
       <p className="muted">
         Доставка фиксируется человеком. Рассылка не выполняется: задача обратной
-        связи открывается в статусе DRAFT.
+        связи открывается в статусе DRAFT и закрывается триажем.
       </p>
       {!loaded && (
         <button
@@ -208,11 +436,21 @@ export function DeliveryHistory({ productId, revisionId, devEmail }: Props) {
                 {when(delivery.occurred_at)} · {delivery.channel_code}
               </small>
               {delivery.note && <span> · {delivery.note}</span>}
-              <small className="muted">
-                {" "}
-                · обратная связь {delivery.feedback.status}, срок{" "}
-                {when(delivery.feedback.due_at)}
-              </small>
+              <FeedbackTriageBlock
+                feedback={delivery.feedback}
+                draft={triageDrafts[delivery.feedback.id] ?? DEFAULT_TRIAGE_DRAFT}
+                busy={triageBusyId !== null}
+                error={triageErrors[delivery.feedback.id] ?? null}
+                onDraftChange={(draft) =>
+                  setTriageDrafts((prev) => ({
+                    ...prev,
+                    [delivery.feedback.id]: draft,
+                  }))
+                }
+                onSubmit={() => {
+                  void submitTriage(delivery.feedback.id);
+                }}
+              />
             </li>
           ))}
         </ul>
