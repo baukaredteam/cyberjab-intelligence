@@ -1,0 +1,13 @@
+{
+  "skills": {
+    "uistacks": {
+      "computedHash": "20506958efe049bc8ee92c5154416cfe098942bf982b10c73cb4fd2f70f92350",
+      "installMode": "copy",
+      "source": "uistacks.dev",
+      "sourceType": "well-known",
+      "sourceUrl": "https://uistacks.dev",
+      "wellKnownDigest": "sha256:5f4a808fbcbf4690ac6521050c55753ce1c18f73909e78a2cbad70addb47c757"
+    }
+  },
+  "version": 2
+}
