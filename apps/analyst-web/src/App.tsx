@@ -17,64 +17,97 @@ import { ReviewsPage } from "./pages/ReviewsPage";
 import { SessionsPage } from "./pages/SessionsPage";
 import { IDENTITIES, useWorkspace, type IdentityKey } from "./workspace";
 
-type NavItem = {
+export type NavItem = {
   readonly label: string;
   readonly path: string;
-  readonly inM1: boolean;
 };
 
-/** Navigation of the approved reference; only "Обзор работы" stays out of M7. */
-export const NAV_ITEMS: readonly NavItem[] = [
-  { label: "Copilot", path: "/copilot", inM1: true },
-  { label: "Разведка", path: "/intelligence", inM1: true },
-  { label: "Лента фидов", path: "/feed", inM1: true },
-  { label: "Гипотезы", path: "/hypotheses", inM1: true },
-  { label: "На ревью", path: "/reviews", inM1: true },
-  { label: "Хант-гипотезы", path: "/hunt-hypotheses", inM1: true },
-  { label: "Хант: ревью", path: "/hunt-reviews", inM1: true },
-  { label: "Run", path: "/run", inM1: true },
-  { label: "Организации", path: "/organizations", inM1: true },
-  { label: "Онбординг логов", path: "/onboarding", inM1: true },
-  { label: "Отчёты", path: "/reports", inM1: true },
-  { label: "Обзор работы", path: "/ops", inM1: false },
-  { label: "Agent Studio", path: "/agents", inM1: true },
-  { label: "Агенты", path: "/agents-registry", inM1: true },
-  { label: "Сессии", path: "/sessions", inM1: true },
+export type NavGroup = {
+  readonly id: string;
+  readonly label: string;
+  readonly items: readonly NavItem[];
+};
+
+/** Four work areas; the disabled "Обзор работы" item is intentionally absent until D-03. */
+export const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    id: "work",
+    label: "Работа",
+    items: [
+      { label: "Copilot", path: "/copilot" },
+      { label: "Разведка", path: "/intelligence" },
+      { label: "Лента фидов", path: "/feed" },
+    ],
+  },
+  {
+    id: "investigation",
+    label: "Расследование",
+    items: [
+      { label: "Гипотезы", path: "/hypotheses" },
+      { label: "Ревью анализа", path: "/reviews" },
+      { label: "Гипотезы охоты", path: "/hunt-hypotheses" },
+      { label: "Ревью охоты", path: "/hunt-reviews" },
+      { label: "Run охоты", path: "/run" },
+    ],
+  },
+  {
+    id: "clients",
+    label: "Клиенты",
+    items: [
+      { label: "Организации", path: "/organizations" },
+      { label: "Онбординг логов", path: "/onboarding" },
+      { label: "Отчёты", path: "/reports" },
+    ],
+  },
+  {
+    id: "agents",
+    label: "Агенты",
+    items: [
+      { label: "Agent Studio", path: "/agents" },
+      { label: "Агенты", path: "/agents-registry" },
+      { label: "Сессии", path: "/sessions" },
+    ],
+  },
 ];
+
+export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark">◈</span>
+        <span className="brand-mark" aria-hidden="true">◈</span>
         <div>
           <strong>CyberJab</strong>
           <small>INTELLIGENCE CENTER</small>
         </div>
       </div>
       <nav aria-label="Основная навигация">
-        {NAV_ITEMS.map((item) =>
-          item.inM1 ? (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              className={({ isActive }) => (isActive ? "nav-item nav-item--active" : "nav-item")}
-            >
-              {item.label}
-            </NavLink>
-          ) : (
-            <button
-              key={item.path}
-              type="button"
-              className="nav-item nav-item--disabled"
-              disabled
-              title={`${item.label}: not in M1`}
-            >
-              {item.label}
-              <span className="nav-badge">not in M1</span>
-            </button>
-          ),
-        )}
+        {NAV_GROUPS.map((group) => (
+          <section
+            key={group.id}
+            className="nav-group"
+            aria-labelledby={`nav-group-${group.id}`}
+          >
+            <h2 id={`nav-group-${group.id}`} className="nav-group__label">
+              {group.label}
+            </h2>
+            <ul className="nav-group__list">
+              {group.items.map((item) => (
+                <li key={item.path}>
+                  <NavLink
+                    to={item.path}
+                    className={({ isActive }) =>
+                      isActive ? "nav-item nav-item--active" : "nav-item"
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
       </nav>
       <footer className="sidebar-footer">
         <span>Учебная среда</span>

@@ -310,7 +310,7 @@ test("M1-07 runtime release gate", async ({ page }) => {
 
   await runStep("step 7: reviewer approves the exact revision", async () => {
     await page.getByTestId("auth-switch-reviewer").click();
-    await page.getByRole("link", { name: "На ревью" }).click();
+    await page.getByRole("link", { name: "Ревью анализа" }).click();
     await expect(page.getByTestId("review-queue")).toBeVisible();
 
     const queue = page.getByTestId("review-queue").getByTestId("review-queue-item");

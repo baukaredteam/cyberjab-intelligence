@@ -113,42 +113,70 @@ p {
 nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 14px;
+  min-width: 0;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nav-group + .nav-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, var(--line));
+}
+
+.nav-group__label {
+  margin: 0 0 3px;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.nav-group__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
+  min-height: 36px;
+  padding: 8px 10px 8px 12px;
   border: 1px solid transparent;
+  border-left: 3px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: var(--text);
+  color: var(--text-secondary, var(--text));
   text-align: left;
   text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.nav-item:hover:not(.nav-item--disabled) {
-  background: #25262e;
-  border-color: var(--line);
+.nav-item:hover {
+  background: var(--surface-raised, #1f232d);
+  border-color: var(--border-subtle, var(--line));
+  color: var(--text);
 }
 
 .nav-item--active {
-  background: #25262e;
-  border-color: #8271b7;
-}
-
-.nav-item--disabled {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-
-.nav-badge {
-  margin-left: auto;
-  font-size: 10px;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
+  background: var(--surface-raised, #1f232d);
+  border-left-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .sidebar-footer {
@@ -1485,11 +1513,39 @@ a:focus-visible {
   .sidebar nav {
     flex-direction: row;
     flex-wrap: wrap;
+    gap: 8px 12px;
+    width: 100%;
+  }
+
+  .nav-group {
+    flex: 1 1 auto;
+    max-width: 100%;
+  }
+
+  .nav-group + .nav-group {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .nav-group__label {
+    padding: 0 2px;
+  }
+
+  .nav-group__list {
+    flex-direction: row;
+    flex-wrap: wrap;
     gap: 4px;
   }
 
   .nav-item {
-    padding: 6px 9px;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-left-width: 1px;
+    border-left-color: var(--border-subtle, var(--line));
+  }
+
+  .nav-item--active {
+    border-left-color: var(--accent);
   }
 
   .sidebar-footer {
