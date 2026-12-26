@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 
 import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
+import { StatusBadge } from "../../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
+import { hypothesisProposalStatus } from "../../components/status";
 import { useWorkspace } from "../../workspace";
 
 const BASE = "/api/analyst/v1";
@@ -160,9 +162,8 @@ export function HypothesisPanel() {
                 className="intel-card"
                 data-testid="hypothesis-proposed"
               >
-                <span className="pill pill--unknown">
-                  {statusLabel(proposal.status)}
-                </span>
+                <StatusBadge spec={hypothesisProposalStatus(proposal.status)} />
+                <small className="muted">{statusLabel(proposal.status)}</small>
                 <strong>{proposal.title}</strong>
                 <span className="intel-card__summary">
                   {proposal.techniqueId} · источники:{" "}
@@ -203,9 +204,8 @@ export function HypothesisPanel() {
           <div className="intel-list" data-testid="hypothesis-decided">
             {decided.map((proposal) => (
               <article key={proposal.id} className="intel-card">
-                <span className="pill pill--unknown">
-                  {statusLabel(proposal.status)}
-                </span>
+                <StatusBadge spec={hypothesisProposalStatus(proposal.status)} />
+                <small className="muted">{statusLabel(proposal.status)}</small>
                 <strong>{proposal.title}</strong>
                 <span className="intel-card__summary">
                   {proposal.techniqueId} · источники:{" "}

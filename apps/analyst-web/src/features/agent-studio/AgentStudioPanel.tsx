@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
+import { StatusBadge } from "../../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
+import { agentDefinitionStatus, agentRunStatus } from "../../components/status";
 import { useWorkspace } from "../../workspace";
 
 const BASE = "/api/analyst/v1";
@@ -163,13 +165,10 @@ export function AgentStudioView({
                   className="intel-card"
                   data-testid="agent-definition"
                 >
-                  <span
-                    className={
-                      latest.status === "APPROVED" ? "pill pill--match" : "pill pill--unknown"
-                    }
-                  >
-                    {latest.status} · v{latest.version}
-                  </span>
+                  <div className="row-tight">
+                    <StatusBadge spec={agentDefinitionStatus(latest.status)} />
+                    <span className="muted">v{latest.version}</span>
+                  </div>
                   <strong>{latest.name}</strong>
                   <span className="intel-card__summary muted">
                     {ROLE_LABELS[latest.role]} · модель {latest.model}
@@ -300,9 +299,12 @@ export function AgentStudioView({
           <div className="intel-list" data-testid="agent-worker-list">
             {workers.map((worker) => (
               <article key={worker.id} className="intel-card">
-                <span className="pill pill--unknown">
-                  {worker.trigger} · {worker.status}
-                </span>
+                <div className="row-tight">
+                  <StatusBadge
+                    spec={{ code: worker.status, label: worker.status, tone: "neutral" }}
+                  />
+                  <small className="muted">{worker.trigger}</small>
+                </div>
                 <small className="mono muted">
                   definition {worker.definitionId} v{worker.definitionVersion}
                 </small>
@@ -328,11 +330,7 @@ export function AgentStudioView({
           <div className="intel-list" data-testid="agent-run-list">
             {runs.map((run) => (
               <article key={run.id} className="intel-card">
-                <span
-                  className={run.status === "SUCCEEDED" ? "pill pill--match" : "pill pill--unknown"}
-                >
-                  {run.status}
-                </span>
+                <StatusBadge spec={agentRunStatus(run.status)} />
                 <small className="mono muted">
                   {run.model} · {run.tokens} токенов · {run.cost} · {run.reason}
                 </small>

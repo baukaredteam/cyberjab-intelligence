@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { sessionStatus } from "../components/status";
 import {
   analystKeyStatus,
   listDefinitions,
@@ -44,14 +46,7 @@ export function SessionRow({
 }) {
   return (
     <article className="intel-card" data-testid="session-row">
-      <span
-        className={
-          session.status === "completed" ? "pill pill--match" : "pill pill--unknown"
-        }
-        data-testid="session-status"
-      >
-        {session.status}
-      </span>
+      <StatusBadge spec={sessionStatus(session.status)} testId="session-status" />
       <strong data-testid="session-agent">
         {names.get(session.agentId) ?? short(session.agentId)}
       </strong>

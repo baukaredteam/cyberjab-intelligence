@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { StatusBadge } from "../../components/StatusBadge";
+import { copilotSuggestionStatus } from "../../components/status";
 import type { CopilotSuggestion, CopilotSuggestionTargetKind } from "./api";
 import {
   applyRoleHint,
@@ -9,13 +11,6 @@ import {
 } from "./labels";
 
 type JsonObject = Record<string, unknown>;
-
-const STATUS_PILL: Record<CopilotSuggestion["status"], string> = {
-  PROPOSED: "pill--unknown",
-  APPLIED: "pill--match",
-  DISCARDED: "pill--no_match",
-  SUPERSEDED: "pill--not_applicable",
-};
 
 function asObject(value: unknown): JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -338,10 +333,8 @@ export function CopilotSuggestionCard({
     >
       <header className="copilot-suggestion__head">
         <div className="row copilot-suggestion__pills">
-          <span className="pill copilot-suggestion__kind">{targetLabel}</span>
-          <span className={`pill ${STATUS_PILL[suggestion.status]}`}>
-            {suggestion.status}
-          </span>
+          <span className="secondary-chip copilot-suggestion__kind">{targetLabel}</span>
+          <StatusBadge spec={copilotSuggestionStatus(suggestion.status)} />
         </div>
         <span
           className="mono muted copilot-suggestion-digest"

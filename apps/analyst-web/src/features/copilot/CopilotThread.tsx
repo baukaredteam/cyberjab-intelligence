@@ -7,7 +7,6 @@ import {
   contextChipText,
   formatCopilotDate,
   shortId,
-  TOOL_VERDICT_PILL,
 } from "./labels";
 
 function authorLabel(message: CopilotMessage, agents: readonly CopilotAgent[]): string {
@@ -38,8 +37,8 @@ function ToolCalls({ message }: { readonly message: CopilotMessage }) {
           >
             <div className="copilot-tool-call__head">
               <code>{call.tool}</code>
-              <span className="pill pill--not_applicable">{call.toolClass}</span>
-              <span className={`pill ${TOOL_VERDICT_PILL[call.verdict] ?? "pill--unknown"}`}>
+              <span className="muted">{call.toolClass}</span>
+              <span className={`tool-verdict tool-verdict--${call.verdict.toLowerCase()}`}>
                 {call.verdict}
               </span>
               <span className="mono muted">{call.durationMs} ms</span>

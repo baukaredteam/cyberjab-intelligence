@@ -1,12 +1,9 @@
+import { StatusBadge } from "../../components/StatusBadge";
+import { artifactStatus, gateStatus, runStatus } from "../../components/status";
 import type { RunTimelineView, RunView } from "./api";
 import {
   ARTIFACT_TYPE_LABELS,
   EVENT_TYPE_LABELS,
-  GATE_OUTCOME_LABELS,
-  GATE_OUTCOME_PILL,
-  HUNT_STATUS_LABELS,
-  RUN_STATUS_LABELS,
-  RUN_STATUS_PILL,
   STAGE_LABELS,
 } from "./labels";
 import {
@@ -18,13 +15,6 @@ import {
 } from "./mappers";
 
 const FLOW_STAGES = ["S0", "S1", "S2", "S3", "S4", "H1", "S6", "H2", "S7", "H3"] as const;
-
-function artifactStatusLabel(artifact: RunTimelineView["artifacts"][number]): string {
-  if (artifact.artifactType === "HUNT_HYPOTHESIS_CARD_VIEW") {
-    return HUNT_STATUS_LABELS[artifact.status] ?? artifact.status;
-  }
-  return artifact.status;
-}
 
 function stageState(
   stage: (typeof FLOW_STAGES)[number],
@@ -56,11 +46,13 @@ export function HarnessRunSummary({ run }: { readonly run: RunView }) {
           </h2>
         </div>
         <div className="harness-run-summary__pills">
-          <span className={RUN_STATUS_PILL[run.status]} data-testid="harness-run-status">
-            {RUN_STATUS_LABELS[run.status]} · {run.status}
-          </span>
-          <span className="pill pill--unknown" data-testid="harness-run-stage">
-            {run.currentStage} · {STAGE_LABELS[run.currentStage] ?? run.currentStage}
+          <StatusBadge
+            spec={runStatus(run.status, run.currentStage)}
+            testId="harness-run-status"
+          />
+          <span className="harness-stage-label" data-testid="harness-run-stage">
+            <strong>{run.currentStage}</strong> ·{" "}
+            {STAGE_LABELS[run.currentStage] ?? run.currentStage}
           </span>
         </div>
       </div>
@@ -137,9 +129,7 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
               data-outcome={gate.outcome}
             >
               <span className="mono">{gate.gate}</span>
-              <span className={GATE_OUTCOME_PILL[gate.outcome]}>
-                {GATE_OUTCOME_LABELS[gate.outcome]}
-              </span>
+              <StatusBadge spec={gateStatus(gate.outcome)} />
               {gate.reasonCode ? <small className="muted">{gate.reasonCode}</small> : null}
               {gate.details["memoryDeferred"] === true ? (
                 <small className="harness-warning">MEMORY_CANDIDATE_DEFERRED</small>
@@ -168,17 +158,12 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
               >
                 <div className="harness-artifact-item__top">
                   <strong>{ARTIFACT_TYPE_LABELS[artifact.artifactType]}</strong>
-                  <span
-                    className={
-                      artifact.status === "ACCEPTED"
-                        ? "pill pill--match"
-                        : artifact.status === "REJECTED"
-                          ? "pill pill--no_match"
-                          : "pill pill--unknown"
-                    }
-                  >
-                    {artifactStatusLabel(artifact)}
-                  </span>
+                  <StatusBadge
+                    spec={artifactStatus(
+                      artifact.status,
+                      artifact.artifactType === "HUNT_HYPOTHESIS_CARD_VIEW",
+                    )}
+                  />
                 </div>
                 <p className="muted">{artifactSummary(artifact)}</p>
                 <small className="harness-id-line">
@@ -205,7 +190,7 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
                 <div className="harness-event-item__top">
                   <span className="mono">#{event.seq}</span>
                   <strong>{EVENT_TYPE_LABELS[event.eventType]}</strong>
-                  <span className="pill pill--not_applicable">{event.eventType}</span>
+                  <span className="status-code">{event.eventType}</span>
                 </div>
                 <small className="muted">
                   {event.stage ?? "ORCH"} · {event.occurredAt} · {event.actorKind}

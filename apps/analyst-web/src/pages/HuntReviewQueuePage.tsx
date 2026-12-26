@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { useMe } from "../api/hooks";
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { huntStatus } from "../components/status";
 import type { H1DecisionRequest } from "../features/harness/api";
 import {
   useDecideHarnessH1,
@@ -20,7 +22,7 @@ import {
   useDecideHuntHypothesis,
   useHuntQueue,
 } from "../features/hunt-hypotheses/hooks";
-import { CONFIDENCE_LABELS, STATUS_PILL } from "../features/hunt-hypotheses/labels";
+import { CONFIDENCE_LABELS } from "../features/hunt-hypotheses/labels";
 import { useWorkspace } from "../workspace";
 
 type ReviewTab = "h1" | "h2" | "h3";
@@ -294,9 +296,7 @@ export function HuntReviewQueuePage() {
                       >
                         <span className="hunt-list-item__top">
                           <span className="mono">{row.techniqueId}</span>
-                          <span className={STATUS_PILL[row.status]}>
-                            {row.status === "IN_REVIEW" ? "На ревью" : "На рассмотрении"}
-                          </span>
+                          <StatusBadge spec={huntStatus(row.status)} />
                         </span>
                         <strong>{row.statement}</strong>
                         <small className="muted">

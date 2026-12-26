@@ -21,7 +21,7 @@ export const STAGE_LABELS: Record<string, string> = {
 
 export const RUN_STATUS_LABELS: Record<RunView["status"], string> = {
   RUNNING: "Выполняется",
-  WAITING_HUMAN: "Ждёт человека",
+  WAITING_HUMAN: "Ждёт ревью",
   COMPLETED: "Завершён",
   CANCELLED: "Отменён",
   FAILED: "Ошибка",

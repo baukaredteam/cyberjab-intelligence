@@ -1,5 +1,7 @@
+import { StatusBadge } from "../../components/StatusBadge";
+import { huntStatus } from "../../components/status";
 import type { HuntHypothesisCard } from "./api";
-import { CONFIDENCE_LABELS, STATUS_LABELS, STATUS_PILL } from "./labels";
+import { CONFIDENCE_LABELS } from "./labels";
 
 export type CustomerOption = {
   readonly id: string;
@@ -49,7 +51,7 @@ export function HuntReviewDetail({
           <p className="eyebrow">Гипотеза на ревью</p>
           <h2>{card.statement}</h2>
         </div>
-        <span className={STATUS_PILL[card.status]}>{STATUS_LABELS[card.status]}</span>
+        <StatusBadge spec={huntStatus(card.status)} testId="hunt-review-status" />
       </header>
 
       <dl className="hunt-meta hunt-meta--compact">

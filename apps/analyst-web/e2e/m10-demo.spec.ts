@@ -556,7 +556,7 @@ test("M10-08: authorized report generates a verified card with AQL; reviewer acc
     const card = page.getByTestId("hunt-hypothesis-card");
     await expect(card).toBeVisible();
     await expect(card.getByTestId("hunt-card-statement")).toContainText(QUOTE_A);
-    await expect(card.getByTestId("hunt-card-status")).toContainText("На рассмотрении");
+    await expect(card.getByTestId("hunt-card-status")).toContainText("Предложена");
     await expect(card.getByTestId("hunt-card-technique")).toHaveText("T1059.001");
     await expect(card.getByTestId("hunt-card-log-source")).toHaveText(LOG_SOURCE_TYPE);
     const admiralty = card.getByTestId("hunt-card-admiralty");

@@ -1,5 +1,7 @@
+import { StatusBadge } from "../../components/StatusBadge";
+import { huntStatus } from "../../components/status";
 import type { HuntHypothesisCard } from "./api";
-import { CONFIDENCE_LABELS, STATUS_LABELS, STATUS_PILL, shortId } from "./labels";
+import { CONFIDENCE_LABELS, shortId } from "./labels";
 
 export type HuntHypothesisCardViewProps = {
   readonly card: HuntHypothesisCard;
@@ -32,9 +34,7 @@ export function HuntHypothesisCardView({
           <p className="eyebrow">Формулировка гипотезы</p>
           <h2 data-testid="hunt-card-statement">{card.statement}</h2>
         </div>
-        <span className={STATUS_PILL[card.status]} data-testid="hunt-card-status">
-          {STATUS_LABELS[card.status]}
-        </span>
+        <StatusBadge spec={huntStatus(card.status)} testId="hunt-card-status" />
       </header>
 
       <dl className="hunt-meta">

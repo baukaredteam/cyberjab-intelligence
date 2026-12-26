@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
 import { decide, fetchReviewQueue, type Decision, type ReviewQueueItem } from "../api/review";
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { reviewQueueStatus } from "../components/status";
 import { useWorkspace } from "../workspace";
 
 const DECISIONS: { key: Decision; label: string }[] = [
@@ -76,7 +78,10 @@ export function ReviewsPage() {
                   className={`intel-card${selected === item.revision_id ? " intel-card--selected" : ""}`}
                   onClick={() => setSelected(item.revision_id)}
                 >
-                  <span className="pill pill--unknown">ревизия {item.revision_no}</span>
+                  <span className="review-card__meta">
+                    <StatusBadge spec={reviewQueueStatus()} />
+                    <small className="muted">Ревизия {item.revision_no}</small>
+                  </span>
                   <strong>{item.report_title ?? "Материал"}</strong>
                   <span className="intel-card__summary">{item.statement}</span>
                 </button>

@@ -103,7 +103,19 @@
 .harness-report__pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.harness-stage-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.harness-stage-label strong {
+  font-family: Consolas, monospace;
+  color: var(--text-primary);
 }
 
 .harness-meta,
@@ -179,9 +191,13 @@
 }
 
 .harness-run-actions button.danger {
-  border-color: #74414b;
-  background: #2b1b20;
-  color: var(--red);
+  border-color: rgb(255 154 164 / 45%);
+  background: transparent;
+  color: var(--status-danger-fg);
+}
+
+.harness-run-actions .danger {
+  background: transparent;
 }
 
 .harness-run-actions button:disabled,
@@ -281,12 +297,13 @@
 }
 
 .harness-run-item:hover {
-  border-color: #8271b7;
+  border-color: var(--border-strong);
 }
 
 .harness-run-item--active {
-  border-color: var(--accent);
-  background: #26223a;
+  border-color: var(--border-strong);
+  border-left: 3px solid var(--accent);
+  background: var(--surface-raised);
 }
 
 .harness-run-item strong {
@@ -334,20 +351,21 @@
 }
 
 .harness-stage--passed {
-  border-color: #3e665b;
+  border-color: var(--border-subtle);
 }
 
 .harness-stage--passed small {
-  color: var(--green);
+  color: var(--status-success-fg);
 }
 
 .harness-stage--current {
-  border-color: var(--accent);
-  background: #252036;
+  border-color: var(--border-strong);
+  border-left: 3px solid var(--accent);
+  background: var(--surface-raised);
 }
 
 .harness-stage--current small {
-  color: #d3c2ff;
+  color: var(--text-primary);
 }
 
 .harness-gate-list {
@@ -452,22 +470,19 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
+  gap: 6px;
   margin: 0;
   padding: 12px;
-  border: 1px solid #6c5934;
-  border-radius: 10px;
-  background: #272117;
-  color: #ecd4a8;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--status-wait-fg);
+  border-radius: 8px;
+  background: var(--surface-panel);
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
 .harness-human-banner strong {
-  color: #ffe1ae;
-}
-
-.harness-human-banner .button-link {
-  color: #eed3ff;
+  color: var(--text-primary);
 }
 
 .harness-outcome-form {
@@ -608,10 +623,10 @@
   flex-direction: column;
   gap: 3px;
   padding: 10px 12px;
-  border: 1px solid #8a4050;
+  border: 1px solid rgb(255 154 164 / 45%);
   border-radius: 8px;
-  background: #321c22;
-  color: #ffd7db;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
   overflow-wrap: anywhere;
 }
 
@@ -699,11 +714,11 @@
 .harness-policy-note {
   margin: 0;
   padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--amber);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--status-wait-fg);
   border-radius: 8px;
-  background: #242018;
-  color: #ead3ad;
+  background: var(--status-wait-bg);
+  color: var(--status-wait-fg);
   overflow-wrap: anywhere;
 }
 
@@ -818,10 +833,10 @@
 .harness-warning {
   margin: 6px 0 0;
   padding: 6px 8px;
-  border-left: 2px solid var(--amber);
+  border-left: 2px solid var(--status-wait-fg);
   border-radius: 4px;
-  background: #2a2418;
-  color: #f2d19d;
+  background: var(--status-wait-bg);
+  color: var(--status-wait-fg);
   overflow-wrap: anywhere;
 }
 
@@ -855,20 +870,20 @@
 }
 
 .harness-review-actions button.danger {
-  border-color: #74414b;
-  background: #2b1b20;
-  color: var(--red);
+  border-color: rgb(255 154 164 / 45%);
+  background: transparent;
+  color: var(--status-danger-fg);
 }
 
 .harness-origin-note {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   margin-top: 12px;
-  padding: 10px;
-  border: 1px solid #5c4e86;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: #211d2e;
+  background: var(--surface-raised);
   overflow-wrap: anywhere;
 }
 
@@ -891,9 +906,9 @@
 
 .harness-h3-result {
   padding: 11px 12px;
-  border: 1px solid #3f7b68;
+  border: 1px solid rgb(143 224 193 / 40%);
   border-radius: 8px;
-  background: #172a25;
+  background: var(--status-success-bg);
   overflow-wrap: anywhere;
 }
 

@@ -1,11 +1,13 @@
 import { Link, useNavigate, useParams } from "react-router";
 
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { huntStatus } from "../components/status";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import { copilotTitle } from "../features/copilot/api";
 import { HuntHypothesisCardView } from "../features/hunt-hypotheses/HuntHypothesisCardView";
 import { useHuntHypothesis, useHuntQueue } from "../features/hunt-hypotheses/hooks";
-import { CONFIDENCE_LABELS, STATUS_LABELS, STATUS_PILL, shortId } from "../features/hunt-hypotheses/labels";
+import { CONFIDENCE_LABELS, shortId } from "../features/hunt-hypotheses/labels";
 import { useWorkspace } from "../workspace";
 
 export function HuntHypothesisPage() {
@@ -66,9 +68,7 @@ export function HuntHypothesisPage() {
                   >
                     <span className="hunt-list-item__top">
                       <span className="mono">{row.techniqueId}</span>
-                      <span className={STATUS_PILL[row.status]}>
-                        {STATUS_LABELS[row.status]}
-                      </span>
+                      <StatusBadge spec={huntStatus(row.status)} />
                     </span>
                     <strong>{row.statement}</strong>
                     <small className="muted">

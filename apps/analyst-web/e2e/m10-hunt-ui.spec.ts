@@ -233,7 +233,7 @@ test("M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, 
     const card = page.getByTestId("hunt-hypothesis-card");
     await expect(card).toBeVisible();
     await expect(card.getByTestId("hunt-card-statement")).toHaveText(acceptStatement);
-    await expect(card.getByTestId("hunt-card-status")).toContainText("На рассмотрении");
+    await expect(card.getByTestId("hunt-card-status")).toContainText("Предложена");
     await expect(card.getByTestId("hunt-card-technique")).toHaveText("T1059.001");
     await expect(card.getByTestId("hunt-card-log-source")).toHaveText("Windows Sysmon");
     const admiralty = card.getByTestId("hunt-card-admiralty");

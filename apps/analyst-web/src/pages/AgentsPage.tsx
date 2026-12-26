@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { agentDefinitionStatus } from "../components/status";
 import { AnalystKeyCard } from "../features/agent-studio/AnalystKeyCard";
 import {
   createDefinition,
@@ -63,28 +65,27 @@ export function AgentRegistryCard({
     isCopilotCapableRole(group.latest.role);
   return (
     <article className="intel-card" data-testid="agent-registry-row">
-      <span
-        className={
-          group.latest.status === "APPROVED" ? "pill pill--match" : "pill pill--unknown"
-        }
-      >
-        {group.latest.status} · v{group.latest.version}
-      </span>
-      <span
-        className={isEnabled ? "pill pill--match" : "pill pill--unknown"}
-        data-testid={`agent-enabled-${group.id}`}
-      >
-        {isEnabled ? "включён" : "выключен"}
-      </span>
-      {showCopilotBadge && (
+      <div className="row-tight">
+        <StatusBadge spec={agentDefinitionStatus(group.latest.status)} />
+        <span className="muted">v{group.latest.version}</span>
+      </div>
+      <div className="row-tight">
         <span
-          className="pill pill--match"
-          data-testid={`agent-copilot-badge-${group.id}`}
-          title="Роль доступна в селекторе Copilot (APPROVED + включён)"
+          className={isEnabled ? "secondary-chip secondary-chip--info" : "secondary-chip"}
+          data-testid={`agent-enabled-${group.id}`}
         >
-          Доступен в Copilot
+          {isEnabled ? "включён" : "выключен"}
         </span>
-      )}
+        {showCopilotBadge && (
+          <span
+            className="secondary-chip secondary-chip--info"
+            data-testid={`agent-copilot-badge-${group.id}`}
+            title="Роль доступна в селекторе Copilot (APPROVED + включён)"
+          >
+            Доступен в Copilot
+          </span>
+        )}
+      </div>
       <strong>{group.latest.name}</strong>
       <span className="intel-card__summary muted">
         {ROLE_LABELS[group.latest.role]} · модель {group.latest.model}

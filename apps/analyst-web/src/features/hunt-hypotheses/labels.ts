@@ -4,17 +4,10 @@ export type HuntStatus = HuntHypothesisCard["status"];
 export type HuntConfidence = HuntHypothesisCard["admiralty"]["confidence"];
 
 export const STATUS_LABELS: Record<HuntStatus, string> = {
-  PROPOSED: "На рассмотрении",
+  PROPOSED: "Предложена",
   IN_REVIEW: "На ревью",
-  ACCEPTED: "Принята",
+  ACCEPTED: "Принята к охоте",
   REJECTED: "Отклонена",
-};
-
-export const STATUS_PILL: Record<HuntStatus, string> = {
-  PROPOSED: "pill pill--unknown",
-  IN_REVIEW: "pill pill--unknown",
-  ACCEPTED: "pill pill--match",
-  REJECTED: "pill pill--no_match",
 };
 
 export const CONFIDENCE_LABELS: Record<HuntConfidence, string> = {

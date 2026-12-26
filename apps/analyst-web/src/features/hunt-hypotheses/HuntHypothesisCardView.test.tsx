@@ -52,7 +52,7 @@ describe("HuntHypothesisCardView", () => {
     expect(html).toContain('data-testid="hunt-hypothesis-card"');
     expect(html).toContain(CARD.statement);
     expect(html).toContain('data-testid="hunt-card-status"');
-    expect(html).toContain("На рассмотрении");
+    expect(html).toContain("Предложена");
     expect(html).toContain("T1059.001");
     expect(html).toContain("Windows Sysmon");
     const admiralty = html.slice(html.indexOf('data-testid="hunt-card-admiralty"'));

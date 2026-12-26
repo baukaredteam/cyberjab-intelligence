@@ -24,6 +24,7 @@ import { HarnessOutcomeForm } from "../features/harness/HarnessOutcomeForm";
 import { HarnessOutcomeResult } from "../features/harness/HarnessOutcomeResult";
 import { HarnessReportDraftPanel } from "../features/harness/HarnessReportDraftPanel";
 import { HarnessRunSummary, HarnessTimeline } from "../features/harness/HarnessTimeline";
+import { RUN_STATUS_LABELS, STAGE_LABELS } from "../features/harness/labels";
 import {
   latestArtifact,
   parseHuntOutcome,
@@ -334,11 +335,13 @@ export function HuntRunPage() {
                     }
                     data-testid="harness-run-item"
                     aria-pressed={run.id === runParam}
+                    title={run.id}
                     onClick={() => selectRun(run.id)}
                   >
                     <strong>{reportTitle(reportTitles, run)}</strong>
                     <span className="muted">
-                      {run.currentStage} · {run.status} · {shortId(run.id)}
+                      {RUN_STATUS_LABELS[run.status]} · {run.currentStage} ·{" "}
+                      {STAGE_LABELS[run.currentStage] ?? run.currentStage}
                     </span>
                   </button>
                 </li>
