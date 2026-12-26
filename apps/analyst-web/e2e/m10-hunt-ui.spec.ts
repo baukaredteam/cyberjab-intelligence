@@ -253,6 +253,19 @@ test("M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, 
     await expect(admiralty).toContainText("Низкая");
     await expect(admiralty).toContainText("LOW");
 
+    // P2-4: primary flow is statement + one meta line + status; raw AQL/UUID/digest live behind a closed disclosure.
+    const statusBox = await card.getByTestId("hunt-card-status").boundingBox();
+    expect(statusBox, "hunt-card-status box").not.toBeNull();
+    expect(statusBox!.height, "status stays on one line").toBeLessThan(30);
+    const visibleBeforeOpen = await card.innerText();
+    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{32,}/i);
+    expect(visibleBeforeOpen).not.toMatch(/static[- ]?check|queryDigest|pinned approved inventory/i);
+    const aqlDetails = card.getByTestId("hunt-card-aql-details");
+    await expect(aqlDetails).not.toHaveAttribute("open", "");
+    await aqlDetails.locator(":scope > summary").click();
+    await expect(aqlDetails).toHaveAttribute("open", "");
+
     await expect(card.getByTestId("hunt-card-evidence")).toContainText(quote);
     await expect(card.getByTestId("hunt-evidence-verified").first()).toHaveText("Проверено кодом");
     await expect(card.getByTestId("hunt-aql-query")).toContainText("devicepayload");

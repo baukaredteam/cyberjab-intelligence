@@ -28,10 +28,9 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
   );
 }
 
-async function assertLocatorInViewport(page: Page, locator: Locator, label: string): Promise<void> {
-  await locator.scrollIntoViewIfNeeded();
+async function assertLocatorInViewport(locator: Locator, label: string): Promise<void> {
   const box = await locator.boundingBox();
-  const viewport = page.viewportSize();
+  const viewport = locator.page().viewportSize();
   expect(box, label).not.toBeNull();
   expect(viewport, label).not.toBeNull();
   expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
@@ -40,12 +39,32 @@ async function assertLocatorInViewport(page: Page, locator: Locator, label: stri
   expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
 }
 
-async function hideSidebarForMobileFold(page: Page): Promise<void> {
-  // On 360px the navigation stacks above the sheet; collapse it for the
-  // evidence frame so the empty state fills the 360x800 viewport.
-  await page.locator(".sidebar").evaluate((element) => {
-    (element as HTMLElement).style.display = "none";
+/** The app shell never scrolls the document; page panes scroll inside it. */
+async function assertWindowLocked(page: Page, label: string): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    doc: document.documentElement.scrollHeight,
+    body: document.body.scrollHeight,
+    inner: window.innerHeight,
+  }));
+  expect(metrics.doc, `${label} documentElement.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  expect(metrics.body, `${label} body.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  const scrollY = await page.evaluate(() => {
+    window.scrollTo(0, 500);
+    return window.scrollY;
   });
+  expect(scrollY, `${label} window.scrollY stays 0`).toBe(0);
+  const topbar = await page.locator(".topbar").boundingBox();
+  expect(topbar, `${label} topbar`).not.toBeNull();
+  expect(Math.abs(topbar!.y), `${label} topbar stays at the top`).toBeLessThanOrEqual(1);
+}
+
+async function waitSettled(page: Page): Promise<void> {
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByTestId("loading-state")).toHaveCount(0);
 }
 
 test.describe.configure({ mode: "serial" });
@@ -75,7 +94,7 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await test.step("Sidebar has four groups, 14 links and no ops item at 1440/360", async () => {
+  await test.step("Sidebar has four groups and 14 links; phones use an accessible off-canvas menu", async () => {
     await page.goto("/run");
     const nav = page.getByRole("navigation", { name: "Основная навигация" });
     await expect(nav).toBeVisible();
@@ -98,14 +117,64 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "href",
       "/hunt-reviews",
     );
+    await expect(page.getByTestId("mobile-nav-toggle")).toBeHidden();
     await page.screenshot({ path: path.join(SHOTS, "after-sidebar-1440.png") });
+
     await page.setViewportSize({ width: 360, height: 800 });
-    await page.reload();
+    await page.goto("/run");
+    await waitSettled(page);
+    const menu = page.getByTestId("mobile-nav-toggle");
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toHaveAttribute("aria-controls", "mobile-nav");
+    await expect(menu).toHaveAttribute("aria-label", "Открыть меню");
+    await expect(nav).toBeHidden();
+    await assertNoHorizontalOverflow(page, "mobile shell closed");
+    await assertWindowLocked(page, "mobile run default");
+
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(menu).toHaveAttribute("aria-label", "Закрыть меню");
     await expect(nav).toBeVisible();
-    await assertNoHorizontalOverflow(page, "sidebar 360");
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(nav.locator("section.nav-group")).toHaveCount(4);
+    await expect(nav.locator("a.nav-item")).toHaveCount(14);
+    await assertNoHorizontalOverflow(page, "mobile nav open");
     await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png") });
+
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(nav).toBeHidden();
+
+    await menu.click();
+    await expect(nav).toBeVisible();
+    await nav.getByRole("link", { name: "Отчёты" }).click();
+    await expect(page).toHaveURL(/\/reports$/);
+    await expect(nav).toBeHidden();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
     await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await test.step("Desktop shell never scrolls the window; only inner panes scroll (P2-1)", async () => {
+    for (const route of [
+      "/copilot",
+      "/intelligence",
+      "/run",
+      "/hunt-reviews",
+      "/agents",
+      "/agents-registry",
+      "/organizations",
+      "/sessions",
+      "/reports",
+    ]) {
+      await page.goto(route);
+      await expect(page.locator(".topbar")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await assertWindowLocked(page, `desktop ${route}`);
+      await expect(page.locator(".sidebar")).toBeVisible();
+      const sidebar = await page.locator(".sidebar").boundingBox();
+      expect(sidebar, `desktop ${route} sidebar`).not.toBeNull();
+      expect(sidebar!.y, `desktop ${route} sidebar top`).toBeGreaterThanOrEqual(-0.5);
+    }
   });
 
   await test.step("Light is the default; the topbar toggle switches to dark, persists, and returns to light", async () => {
@@ -121,18 +190,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await toggle.click();
     await expect(html).toHaveAttribute("data-theme", "dark");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-label", "Светлая тема");
     expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("dark");
     const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(darkBg).toBe("rgb(16, 17, 20)");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", "dark");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await page.waitForLoadState("networkidle");
-    await expect(page.getByTestId("loading-state")).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-label", "Светлая тема");
+    await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-theme-dark-1440.png") });
     await toggle.click();
     await expect(html).not.toHaveAttribute("data-theme", "dark");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toHaveAttribute("aria-label", "Тёмная тема");
     expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("light");
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
       "rgb(247, 247, 248)",
@@ -142,6 +213,8 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
   await test.step("Home redirects to /intelligence and shows calm light report cards at 1440/360", async () => {
     await page.goto("/");
     await expect(page).toHaveURL(/\/intelligence$/);
+    const heading = page.getByRole("heading", { name: "Разведка", level: 1 });
+    await expect(heading).toBeVisible();
     const list = page.getByTestId("intel-list");
     await expect(list).toBeVisible();
     const cards = list.getByTestId("intel-card");
@@ -155,14 +228,25 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     expect(pillStyle.bg).toBe("rgba(0, 0, 0, 0)");
     expect(pillStyle.radius).toBe("0px");
     await expect(page.locator(".pill .status-dot, .pill")).not.toHaveCount(0);
+    await waitSettled(page);
+    await assertWindowLocked(page, "home 1440");
     await page.screenshot({ path: path.join(SHOTS, "after-home-1440.png") });
+
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
+    await expect(heading).toBeVisible();
     await expect(list).toBeVisible();
     await expect(cards.first()).toBeVisible();
+    await waitSettled(page);
+    await assertWindowLocked(page, "home 360");
     await assertNoHorizontalOverflow(page, "intelligence home 360");
-    await hideSidebarForMobileFold(page);
-    await page.evaluate(() => window.scrollTo(0, 0));
+    const headingBox = await heading.boundingBox();
+    expect(headingBox, "home h1").not.toBeNull();
+    expect(headingBox!.y, "home h1 top <= 200").toBeLessThanOrEqual(200);
+    const cardBox = await firstCard.boundingBox();
+    expect(cardBox, "home first card in first screen").not.toBeNull();
+    expect(cardBox!.y, "home first card top <= 360").toBeLessThanOrEqual(360);
+    await expect(page.getByTestId("mobile-nav-toggle")).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS, "after-home-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
   });
@@ -177,13 +261,18 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "ревью H1",
     ]);
     await expect(page.locator(".state__chips button, .state__chips [role=button]")).toHaveCount(0);
+    await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await expect(runEmpty).toBeVisible();
+    await waitSettled(page);
+    await assertWindowLocked(page, "run empty 360");
     await assertNoHorizontalOverflow(page, "run empty 360");
-    await hideSidebarForMobileFold(page);
-    await assertLocatorInViewport(page, runEmpty, "run empty state 360");
+    await assertLocatorInViewport(runEmpty, "run empty state 360");
+    await assertLocatorInViewport(page.getByTestId("harness-start-run"), "run start button 360");
+    const runH1 = await page.getByRole("heading", { name: "Run охоты", level: 1 }).boundingBox();
+    expect(runH1!.y, "run h1 top <= 200").toBeLessThanOrEqual(200);
     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -202,13 +291,18 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "гипотеза",
       "статус run",
     ]);
+    await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await expect(copilotEmpty).toBeVisible();
+    await waitSettled(page);
+    await assertWindowLocked(page, "copilot empty 360");
     await assertNoHorizontalOverflow(page, "copilot empty 360");
-    await hideSidebarForMobileFold(page);
-    await assertLocatorInViewport(page, copilotEmpty, "copilot empty state 360");
+    await assertLocatorInViewport(copilotEmpty, "copilot empty state 360");
+    await assertLocatorInViewport(page.getByTestId("copilot-composer"), "copilot composer 360");
+    const copilotH1 = await page.getByRole("heading", { name: "Copilot", level: 1 }).boundingBox();
+    expect(copilotH1!.y, "copilot h1 top <= 200").toBeLessThanOrEqual(200);
     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -221,15 +315,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "проверка цитат",
       "ревью H1",
     ]);
+    await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await expect(huntEmpty).toContainText("Очередь пуста");
     await expect(huntEmpty).toBeVisible();
     await expect(page.getByTestId("loading-state")).toHaveCount(0);
+    await assertWindowLocked(page, "hunt review empty 360");
     await assertNoHorizontalOverflow(page, "hunt review empty 360");
-    await hideSidebarForMobileFold(page);
-    await assertLocatorInViewport(page, huntEmpty, "hunt review empty state 360");
+    await assertLocatorInViewport(huntEmpty, "hunt review empty state 360");
+    const huntH1 = await page
+      .getByRole("heading", { name: "Ревью охоты", level: 1 })
+      .boundingBox();
+    expect(huntH1!.y, "hunt review h1 top <= 200").toBeLessThanOrEqual(200);
     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -241,13 +340,15 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
       "уведомление",
       "HUNT_REPORT",
     ]);
+    await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await expect(reportsEmpty).toContainText("Отчётов пока нет");
+    await waitSettled(page);
+    await assertWindowLocked(page, "reports empty 360");
     await assertNoHorizontalOverflow(page, "reports empty 360");
-    await hideSidebarForMobileFold(page);
-    await assertLocatorInViewport(page, reportsEmpty, "reports empty state 360");
+    await assertLocatorInViewport(reportsEmpty, "reports empty state 360");
     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
   });

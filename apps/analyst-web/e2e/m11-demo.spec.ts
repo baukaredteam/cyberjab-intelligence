@@ -673,7 +673,26 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     }));
     expect(mobileMetrics.doc).toBeLessThanOrEqual(mobileMetrics.client + 1);
     expect(mobileMetrics.body).toBeLessThanOrEqual(mobileMetrics.client + 1);
-    await page.locator('[data-testid="hunt-run-page"] .harness-run-summary').scrollIntoViewIfNeeded();
+    // 360 default top: no scripted scrolling, shell locked, summary in the first screen.
+    const mobileShell = await page.evaluate(() => ({
+      docH: document.documentElement.scrollHeight,
+      bodyH: document.body.scrollHeight,
+      innerH: window.innerHeight,
+      scrollY: window.scrollY,
+      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
+    }));
+    expect(mobileShell.docH).toBeLessThanOrEqual(mobileShell.innerH + 1);
+    expect(mobileShell.bodyH).toBeLessThanOrEqual(mobileShell.innerH + 1);
+    expect(mobileShell.scrollY).toBe(0);
+    expect(mobileShell.pageScrollTop).toBe(0);
+    const mobileTopbar = await page.locator(".topbar").boundingBox();
+    expect(Math.abs(mobileTopbar!.y)).toBeLessThanOrEqual(1);
+    const summaryBox = await page
+      .locator('[data-testid="hunt-run-page"] .harness-run-summary')
+      .boundingBox();
+    expect(summaryBox).not.toBeNull();
+    expect(summaryBox!.y).toBeGreaterThanOrEqual(-0.5);
+    expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(800.5);
     await viewportScreenshot(page, "ui-pass-run-h1-default-360");
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -712,7 +731,22 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     }));
     expect(mobileReviewMetrics.doc).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
     expect(mobileReviewMetrics.body).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
-    await page.getByTestId("hunt-review-detail").scrollIntoViewIfNeeded();
+    const reviewShell = await page.evaluate(() => ({
+      docH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+      scrollY: window.scrollY,
+      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
+    }));
+    expect(reviewShell.docH).toBeLessThanOrEqual(reviewShell.innerH + 1);
+    expect(reviewShell.scrollY).toBe(0);
+    expect(reviewShell.pageScrollTop).toBe(0);
+    const reviewTopbar = await page.locator(".topbar").boundingBox();
+    expect(Math.abs(reviewTopbar!.y)).toBeLessThanOrEqual(1);
+    const detailBox = await page.getByTestId("hunt-review-detail").boundingBox();
+    expect(detailBox).not.toBeNull();
+    expect(detailBox!.y).toBeGreaterThanOrEqual(-0.5);
+    expect(detailBox!.y).toBeLessThan(800);
+    await expect(page.getByTestId("hunt-review-accept")).toBeInViewport({ ratio: 1 });
     await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(originDetails).not.toHaveAttribute("open", "");
@@ -751,11 +785,27 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await page.waitForLoadState("networkidle");
     await screenshot(page, "m11-08-review-h1");
     await page.setViewportSize({ width: 360, height: 800 });
+    // Same page state after both decisions; reset the inner pane to its top (no reload, no CSS injection).
+    await page.evaluate(() => {
+      const pane = document.querySelector(".page");
+      if (pane) {
+        pane.scrollTop = 0;
+      }
+      window.scrollTo(0, 0);
+    });
     const empty = page.getByTestId("hunt-review-empty");
     await expect(empty).toBeVisible();
     await expect(empty.getByTestId("empty-state")).toContainText("Очередь пуста");
     await expect(page.getByTestId("loading-state")).toHaveCount(0);
-    await empty.scrollIntoViewIfNeeded();
+    const emptyShell = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
+      docH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+    }));
+    expect(emptyShell.docH).toBeLessThanOrEqual(emptyShell.innerH + 1);
+    expect(emptyShell.scrollY).toBe(0);
+    expect(emptyShell.pageScrollTop).toBe(0);
     const emptyBox = await empty.getByTestId("empty-state").boundingBox();
     expect(emptyBox).not.toBeNull();
     expect(emptyBox!.y).toBeGreaterThanOrEqual(-0.5);

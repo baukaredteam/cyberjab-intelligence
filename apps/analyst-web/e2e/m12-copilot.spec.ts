@@ -437,6 +437,46 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
+async function assertWindowLocked(page: Page, label: string): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    doc: document.documentElement.scrollHeight,
+    body: document.body.scrollHeight,
+    inner: window.innerHeight,
+    scrollY: window.scrollY,
+  }));
+  expect(metrics.doc, `${label} documentElement.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  expect(metrics.body, `${label} body.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  const afterScroll = await page.evaluate(() => {
+    window.scrollTo(0, 500);
+    return window.scrollY;
+  });
+  expect(afterScroll, `${label} window.scrollY stays 0`).toBe(0);
+  const topbar = await page.locator(".topbar").boundingBox();
+  expect(topbar, `${label} topbar`).not.toBeNull();
+  expect(Math.abs(topbar!.y), `${label} topbar stays at y=0`).toBeLessThanOrEqual(1);
+}
+
+async function assertFullyInsideViewport(
+  page: Page,
+  testId: string,
+  label: string,
+  locator?: ReturnType<Page["getByTestId"]>,
+): Promise<void> {
+  const target = locator ?? page.getByTestId(testId);
+  const box = await target.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box, label).not.toBeNull();
+  expect(viewport, label).not.toBeNull();
+  expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.y, `${label} top`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(viewport!.width + 0.5);
+  expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -587,6 +627,10 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card.getByTestId("copilot-suggestion-details")).toContainText("Детали предложения");
     await expect(card.getByTestId("copilot-apply")).toHaveClass(/primary/);
     await expect(page.getByTestId("copilot-send")).not.toHaveClass(/\bprimary\b/);
+    await assertWindowLocked(page, "copilot suggestion 1440");
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer 1440");
 
     const generatorReply = page.getByTestId("copilot-message").nth(3);
     const generatorToggle = generatorReply.getByTestId("copilot-message-toggle");
@@ -611,30 +655,32 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(firstReplyToggle).toHaveAttribute("aria-expanded", "false");
     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
     await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await assertWindowLocked(page, "copilot card centered 1440");
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.locator(".copilot-thread__head")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer after card scroll 1440");
     for (const testId of ["copilot-suggestion", "copilot-apply", "copilot-discard"]) {
-      const box = await card.page().getByTestId(testId).first().boundingBox();
-      expect(box, testId).not.toBeNull();
-      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
-      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900.5);
-      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(-0.5);
-      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(1440.5);
+      await assertFullyInsideViewport(page, testId, `${testId} 1440`);
     }
     await viewportScreenshot(page, "ui-pass-copilot-suggestion-1440");
     await screenshot(page, "m12-copilot-suggestion-1440");
 
+    // 360: default top after only a viewport resize (no reload, scripted scrolling or CSS injection).
     await page.setViewportSize({ width: 360, height: 800 });
+    await expect(page.getByTestId("copilot-page")).toBeVisible();
+    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(card).toBeVisible();
     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
-    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    for (const testId of ["copilot-apply", "copilot-discard"]) {
-      const box = await card.getByTestId(testId).boundingBox();
-      expect(box, testId).not.toBeNull();
-      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(360.5);
-      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
-      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(800.5);
-    }
-    const applyBox = await card.getByTestId("copilot-apply").boundingBox();
-    expect(applyBox).not.toBeNull();
+    await assertWindowLocked(page, "copilot suggestion 360");
+    await expect(page.locator(".topbar")).toBeVisible();
+    await expect(page.getByTestId("copilot-thread-title")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer 360");
+    await expect(card.getByTestId("copilot-apply")).toBeInViewport({ ratio: 1 });
+    await expect(card.getByTestId("copilot-discard")).toBeInViewport({ ratio: 1 });
+    await assertFullyInsideViewport(page, "copilot-apply", "apply 360");
+    await assertFullyInsideViewport(page, "copilot-discard", "discard 360");
     await viewportScreenshot(page, "ui-pass-copilot-suggestion-360");
     await screenshot(page, "m12-copilot-360px");
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -742,12 +788,16 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     });
   });
 
-  await runStep("360px /copilot has no horizontal overflow", async () => {
+  await runStep("360px /copilot has no horizontal overflow and keeps composer + topbar on screen", async () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto(`/copilot/${analystSessionId}`);
     await expect(page.getByTestId("copilot-page")).toBeVisible();
     await expect(page.getByTestId("copilot-message")).toHaveCount(4);
     await assertNoHorizontalOverflow(page, "/copilot at 360px");
+    await assertWindowLocked(page, "/copilot at 360px");
+    await expect(page.locator(".topbar")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer /copilot 360px");
     await page.setViewportSize({ width: 1280, height: 900 });
   });
 
