@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.errors import ErrorEnvelope
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
-from app.modules.products import delivery
+from app.modules.products import delivery, feedback
 
 router = APIRouter(prefix="/api/analyst/v1", tags=["deliveries"])
 
@@ -45,9 +45,19 @@ class FeedbackOut(BaseModel):
 
     id: uuid.UUID
     delivery_id: uuid.UUID
-    status: Literal["DRAFT"]
+    status: Literal["DRAFT", "TRIAGED"]
     due_at: datetime
     occurred_at: datetime
+    verdict: Literal["USEFUL", "NOT_USEFUL", "NEEDS_FOLLOWUP"] | None = None
+    triaged_at: datetime | None = None
+    triaged_by: uuid.UUID | None = None
+
+
+class FeedbackTriageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["USEFUL", "NOT_USEFUL", "NEEDS_FOLLOWUP"]
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class DeliveryOut(BaseModel):
@@ -65,6 +75,10 @@ class DeliveryOut(BaseModel):
     feedback: FeedbackOut
 
 
+def _feedback_out(row: dict[str, Any]) -> FeedbackOut:
+    return FeedbackOut.model_validate(row)
+
+
 def _delivery_out(row: dict[str, Any]) -> DeliveryOut:
     return DeliveryOut(
         id=row["id"],
@@ -76,7 +90,7 @@ def _delivery_out(row: dict[str, Any]) -> DeliveryOut:
         channel_code=cast(Literal["HUMAN_RECORDED"], row["channel_code"]),
         occurred_at=row["occurred_at"],
         note=row["note"],
-        feedback=FeedbackOut.model_validate(row["feedback"]),
+        feedback=_feedback_out(row["feedback"]),
     )
 
 
@@ -119,3 +133,27 @@ def list_deliveries(
         _delivery_out(row)
         for row in delivery.list_deliveries(session, identity, product_id)
     ]
+
+
+@router.post(
+    "/feedback/{feedback_id}/triage",
+    status_code=200,
+    response_model=FeedbackOut,
+    responses=RESPONSES,
+)
+def triage_feedback(
+    feedback_id: uuid.UUID,
+    body: FeedbackTriageRequest,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> FeedbackOut:
+    row = feedback.triage_feedback(
+        session,
+        identity,
+        feedback_id=feedback_id,
+        verdict=body.verdict,
+        note=body.note,
+    )
+    out = _feedback_out(row)
+    session.commit()
+    return out

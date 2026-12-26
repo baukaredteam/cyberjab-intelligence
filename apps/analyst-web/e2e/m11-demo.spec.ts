@@ -437,6 +437,60 @@ function isApprovedM13ExportSourceRefsDelta(base: unknown, current: unknown): bo
   );
 }
 
+const M13_APPROVED_FEEDBACK_STATUS_CONST_POINTER =
+  "/components/schemas/FeedbackOut/properties/status/const";
+
+// M13 H-06 / OQ-06 (H-01 §2.1.4, §6.1): the second owner-approved non-additive
+// OpenAPI delta is FeedbackOut.status going from const "DRAFT" to enum
+// ["DRAFT", "TRIAGED"]. Optional title/type metadata must stay identical.
+function isApprovedM13FeedbackStatusDelta(base: unknown, current: unknown): boolean {
+  const valueAt = (root: unknown, pointer: string): unknown =>
+    pointer
+      .split("/")
+      .slice(1)
+      .reduce<unknown>((node, segment) => {
+        if (node === null || typeof node !== "object" || Array.isArray(node)) {
+          return undefined;
+        }
+        return (node as Record<string, unknown>)[segment];
+      }, root);
+  const baseStatus = valueAt(base, "/components/schemas/FeedbackOut/properties/status");
+  const currentStatus = valueAt(current, "/components/schemas/FeedbackOut/properties/status");
+  if (
+    baseStatus === null ||
+    typeof baseStatus !== "object" ||
+    Array.isArray(baseStatus) ||
+    currentStatus === null ||
+    typeof currentStatus !== "object" ||
+    Array.isArray(currentStatus)
+  ) {
+    return false;
+  }
+  const baseRecord = baseStatus as Record<string, unknown>;
+  const currentRecord = currentStatus as Record<string, unknown>;
+  const allowedBaseKeys = new Set(["const", "title", "type"]);
+  const allowedCurrentKeys = new Set(["enum", "title", "type"]);
+  if (
+    !Object.keys(baseRecord).every((key) => allowedBaseKeys.has(key)) ||
+    !Object.keys(currentRecord).every((key) => allowedCurrentKeys.has(key))
+  ) {
+    return false;
+  }
+  if (baseRecord.const !== "DRAFT" || "enum" in baseRecord) {
+    return false;
+  }
+  if (
+    !Array.isArray(currentRecord.enum) ||
+    currentRecord.enum.length !== 2 ||
+    currentRecord.enum[0] !== "DRAFT" ||
+    currentRecord.enum[1] !== "TRIAGED" ||
+    "const" in currentRecord
+  ) {
+    return false;
+  }
+  return baseRecord.title === currentRecord.title && baseRecord.type === currentRecord.type;
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -850,11 +904,16 @@ test("M11-08: OpenAPI is additive and generated.ts is byte-stable", async () => 
   );
   const baseDocument: unknown = JSON.parse(base.stdout);
   const removed = removedCount(baseDocument, current);
-  const acceptedDeltas =
-    removed.includes(M13_APPROVED_SOURCE_REFS_REMOVED_POINTER) &&
+  const acceptedDeltas = [
+    ...(removed.includes(M13_APPROVED_SOURCE_REFS_REMOVED_POINTER) &&
     isApprovedM13ExportSourceRefsDelta(baseDocument, current)
       ? [M13_APPROVED_SOURCE_REFS_REMOVED_POINTER]
-      : [];
+      : []),
+    ...(removed.includes(M13_APPROVED_FEEDBACK_STATUS_CONST_POINTER) &&
+    isApprovedM13FeedbackStatusDelta(baseDocument, current)
+      ? [M13_APPROVED_FEEDBACK_STATUS_CONST_POINTER]
+      : []),
+  ];
   const unexpectedRemoved = removed.filter((pointer) => !acceptedDeltas.includes(pointer));
   writeArtifact(
     "contracts/openapi-removed.txt",
