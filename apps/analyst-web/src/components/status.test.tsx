@@ -91,9 +91,20 @@ describe("StatusBadge", () => {
     );
     expect(html).toContain('data-testid="harness-run-status"');
     expect(html).toContain('data-tone="wait"');
+    expect(html).toContain('class="status-dot status-dot--wait"');
     expect(html).toContain('class="status-badge status-badge--wait">Ждёт ревью<');
     expect(html).toContain('class="status-code">WAITING_HUMAN<');
     expect(html.match(/status-badge status-badge--/g)).toHaveLength(1);
+    expect(html.match(/status-dot status-dot--/g)).toHaveLength(1);
+  });
+
+  it("omits the machine code when showCode is false (human status only)", () => {
+    const html = renderToStaticMarkup(
+      <StatusBadge spec={runStatus("WAITING_HUMAN", "H1")} showCode={false} />,
+    );
+    expect(html).toContain(">Ждёт ревью<");
+    expect(html).not.toContain("status-code");
+    expect(html).not.toContain("WAITING_HUMAN");
   });
 
   it("does not repeat the code when the human label already is the code", () => {
@@ -106,34 +117,55 @@ describe("StatusBadge", () => {
 describe("semantic tokens and badge discipline CSS", () => {
   const css = readFileSync(fileURLToPath(new URL("../styles.css", import.meta.url)), "utf8");
 
-  it("defines the semantic surface, text, accent and status tokens in :root", () => {
+  it("defines the light semantic tokens in :root and a dark override", () => {
     for (const token of [
+      "--bg",
+      "--side",
+      "--panel",
+      "--card",
+      "--line",
+      "--line-strong",
+      "--text",
+      "--text-secondary",
+      "--muted",
+      "--accent",
+      "--accent-hover",
+      "--accent-active",
+      "--accent-soft",
+      "--accent-border",
+      "--focus-ring",
+      "--shadow-card",
+      "--primary-bg",
+      "--on-accent",
+      "--status-neutral-fg",
+      "--status-info-fg",
+      "--status-wait-fg",
+      "--status-success-fg",
+      "--status-danger-fg",
+      "--status-wait-dot",
+      "--status-success-dot",
+      "--status-danger-dot",
       "--surface-base",
       "--surface-panel",
       "--surface-raised",
       "--border-subtle",
       "--border-strong",
       "--text-primary",
-      "--text-secondary",
       "--text-muted",
-      "--accent",
       "--status-neutral-bg",
-      "--status-neutral-fg",
       "--status-info-bg",
-      "--status-info-fg",
       "--status-wait-bg",
-      "--status-wait-fg",
       "--status-success-bg",
-      "--status-success-fg",
       "--status-danger-bg",
-      "--status-danger-fg",
-      "--focus-ring",
     ]) {
       expect(css).toContain(`${token}:`);
     }
+    expect(css).toContain(':root[data-theme="dark"]');
+    expect(css).toMatch(/color-scheme:\s*light/);
+    expect(css).toContain('color-scheme: dark');
   });
 
-  it("keeps wait/success/danger status tokens out of the purple accent family", () => {
+  it("pins the single violet accent and keeps status tones out of the accent family", () => {
     const root = css.slice(css.indexOf(":root"), css.indexOf("}", css.indexOf(":root")));
     const block = (name: string) => {
       const match = root.match(new RegExp(`${name}:\\s*([^;]+);`));
@@ -142,13 +174,33 @@ describe("semantic tokens and badge discipline CSS", () => {
     expect(block("--status-wait-fg")).not.toBe(block("--accent"));
     expect(block("--status-success-fg")).not.toBe(block("--accent"));
     expect(block("--status-danger-fg")).not.toBe(block("--accent"));
-    expect(root).toMatch(/--accent:\s*#6b4fe0/i);
+    expect(root).toMatch(/--accent:\s*#6D28D9/i);
+    expect(root).toMatch(/--bg:\s*#F7F7F8/i);
+    expect(root).toMatch(/--panel:\s*#FFFFFF/i);
+    expect(root).toMatch(/--text:\s*#18181B/i);
+    expect(block("--status-wait-bg")).toBe("transparent");
+    expect(block("--status-success-bg")).toBe("transparent");
+    expect(block("--status-danger-bg")).toBe("transparent");
   });
 
-  it("disables transitions for prefers-reduced-motion and styles focus-visible", () => {
+  it("renders statuses as dot + text, never filled pills, and keeps focus/reduced-motion rules", () => {
     expect(css).toContain("prefers-reduced-motion: reduce");
     expect(css).toContain(":focus-visible");
     expect(css).toContain("var(--focus-ring)");
-    expect(css).toMatch(/\.status-badge--wait\s*\{[^}]*var\(--status-wait-bg\)/s);
+    expect(css).toMatch(/\.status-badge--wait\s*\{[^}]*color:\s*var\(--status-wait-fg\)/s);
+    expect(css).toMatch(/\.status-badge\s*\{[^}]*background:\s*transparent/s);
+    expect(css).toMatch(/\.status-badge\s*\{[^}]*border:\s*0/s);
+    expect(css).toMatch(/\.status-dot\s*\{[^}]*width:\s*6px/s);
+    expect(css).toMatch(/\.status-dot--wait\s*\{[^}]*background:\s*var\(--status-wait-dot\)/s);
+    expect(css).toMatch(/\.status-dot--success\s*\{[^}]*background:\s*var\(--status-success-dot\)/s);
+    expect(css).toMatch(/\.status-dot--danger\s*\{[^}]*background:\s*var\(--status-danger-dot\)/s);
+  });
+
+  it("ships light-first tokens with a dark data-theme override and no dark gradients/orbs", () => {
+    expect(css).not.toMatch(/linear-gradient|radial-gradient/i);
+    expect(css).toContain(":root[data-theme=\"dark\"]");
+    const dark = css.slice(css.indexOf(':root[data-theme="dark"]'));
+    expect(dark).toMatch(/--bg:\s*#101114/i);
+    expect(dark).toContain("color-scheme: dark");
   });
 });

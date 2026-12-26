@@ -1,5 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 
+import { ThemeToggle } from "./components/ThemeToggle";
+
 import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
@@ -136,22 +138,25 @@ function Topbar() {
           ))}
         </select>
       </div>
-      {import.meta.env.DEV && (
-        <div className="identity-switcher" aria-label="DEV identity">
-          <span className="dev-badge">DEV</span>
-          {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              data-testid={`auth-switch-${key}`}
-              className={identity === key ? "chip chip--active" : "chip"}
-              onClick={() => setIdentity(key)}
-            >
-              {IDENTITIES[key].label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="topbar__actions">
+        {import.meta.env.DEV && (
+          <div className="identity-switcher" aria-label="DEV identity">
+            <span className="dev-badge">DEV</span>
+            {(Object.keys(IDENTITIES) as IdentityKey[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                data-testid={`auth-switch-${key}`}
+                className={identity === key ? "chip chip--active" : "chip"}
+                onClick={() => setIdentity(key)}
+              >
+                {IDENTITIES[key].label}
+              </button>
+            ))}
+          </div>
+        )}
+        <ThemeToggle />
+      </div>
     </header>
   );
 }
