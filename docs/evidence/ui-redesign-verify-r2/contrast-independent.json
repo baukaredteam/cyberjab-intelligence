@@ -1,0 +1,102 @@
+{
+  "light": {
+    "tokens": {
+      "muted": "#67676F",
+      "controlBorder": "#84848F",
+      "neutralDot": "#7A7A85",
+      "bg": "#F7F7F8",
+      "panel": "#FFFFFF",
+      "hover": "#F4F4F5",
+      "accentSoft": "#F4F0FF",
+      "primaryBg": "#6D28D9",
+      "onAccent": "#FFFFFF"
+    },
+    "mutedOn": {
+      "--bg": 5.24,
+      "--side": 5.37,
+      "--panel": 5.61,
+      "--card": 5.61,
+      "--hover-bg": 5.1,
+      "--accent-soft": 5.01
+    },
+    "controlBorderOn": {
+      "--bg": 3.45,
+      "--side": 3.54,
+      "--panel": 3.7,
+      "--card": 3.7,
+      "--hover-bg": 3.36,
+      "--accent-soft": 3.3
+    },
+    "neutralDotOn": {
+      "--bg": 3.96,
+      "--side": 4.06,
+      "--panel": 4.24,
+      "--card": 4.24,
+      "--hover-bg": 3.86,
+      "--accent-soft": 3.79
+    },
+    "primaryCta": 7.1,
+    "accentMin": "6.35",
+    "textMin": "15.82",
+    "statusFgMin": "5.10",
+    "checks": {
+      "mutedMinGE4_5": true,
+      "controlBorderMinGE3": true,
+      "neutralDotMinGE3": true,
+      "primaryCtaGE4_5": true,
+      "accentMinGE4_5": true,
+      "textMinGE4_5": true,
+      "statusFgMinGE4_5": true
+    }
+  },
+  "dark": {
+    "tokens": {
+      "muted": "#9A9AA6",
+      "controlBorder": "#70758A",
+      "neutralDot": "#7A7A85",
+      "bg": "#101114",
+      "panel": "#181A1F",
+      "hover": "#20232A",
+      "accentSoft": "#211A38",
+      "primaryBg": "#7C3AED",
+      "onAccent": "#FFFFFF"
+    },
+    "mutedOn": {
+      "--bg": 6.78,
+      "--side": 6.61,
+      "--panel": 6.26,
+      "--card": 6.26,
+      "--hover-bg": 5.65,
+      "--accent-soft": 5.94
+    },
+    "controlBorderOn": {
+      "--bg": 4.14,
+      "--side": 4.03,
+      "--panel": 3.81,
+      "--card": 3.81,
+      "--hover-bg": 3.45,
+      "--accent-soft": 3.62
+    },
+    "neutralDotOn": {
+      "--bg": 4.45,
+      "--side": 4.34,
+      "--panel": 4.1,
+      "--card": 4.1,
+      "--hover-bg": 3.71,
+      "--accent-soft": 3.9
+    },
+    "primaryCta": 5.7,
+    "accentMin": "5.03",
+    "textMin": "14.31",
+    "statusFgMin": "6.14",
+    "checks": {
+      "mutedMinGE4_5": true,
+      "controlBorderMinGE3": true,
+      "neutralDotMinGE3": true,
+      "primaryCtaGE4_5": true,
+      "accentMinGE4_5": true,
+      "textMinGE4_5": true,
+      "statusFgMinGE4_5": true
+    }
+  }
+}
