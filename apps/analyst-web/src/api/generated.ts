@@ -6504,7 +6504,7 @@ export interface components {
          * ReportImportIn
          * @description One manual report import request; unknown keys are refused, not ignored.
          *     The canonical JSON payload is limited to 64512 bytes (422 above it);
-         *     publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T23:59:59Z.
+         *     publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T09:59:59Z.
          */
         ReportImportIn: {
             /** Externalid */

@@ -45,7 +45,9 @@ MAX_RAW_BYTES = 64 * 1024
 RAW_JSONB_SAFETY_BYTES = 1024
 MAX_CANONICAL_RAW_BYTES = MAX_RAW_BYTES - RAW_JSONB_SAFETY_BYTES
 MIN_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=UTC)
-MAX_PUBLISHED_AT = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+# Max IANA offset is +14:00: 09:59:59Z stays within year 9999 in any session
+# timezone, while 10:00:00Z becomes year 10000 under +14:00 and breaks reads.
+MAX_PUBLISHED_AT = datetime(9999, 12, 31, 9, 59, 59, tzinfo=UTC)
 
 ListText = Annotated[str, Field(min_length=1, max_length=100)]
 QueryText = Annotated[str, Field(min_length=1, max_length=MAX_ATTACHMENT_ITEM_CHARS)]
@@ -126,7 +128,7 @@ class ReportBodyIn(BaseModel):
 class ReportImportIn(BaseModel):
     """One manual report import request; unknown keys are refused, not ignored.
     The canonical JSON payload is limited to 64512 bytes (422 above it);
-    publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T23:59:59Z."""
+    publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T09:59:59Z."""
 
     model_config = ConfigDict(extra="forbid")
 

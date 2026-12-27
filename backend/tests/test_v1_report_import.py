@@ -14,6 +14,7 @@ import logging
 import os
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -145,6 +146,26 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
         (
             "published-at-overflow-low",
             set_path("publishedAt", "0001-01-01T00:00:00+05:00"),
+        ),
+        (
+            "published-at-above-upper-bound",
+            set_path("publishedAt", "9999-12-31T10:00:00Z"),
+        ),
+        (
+            "published-at-old-upper-bound",
+            set_path("publishedAt", "9999-12-31T23:59:59Z"),
+        ),
+        (
+            "published-at-above-upper-fraction",
+            set_path("publishedAt", "9999-12-31T09:59:59.999999Z"),
+        ),
+        (
+            "published-at-above-upper-microsecond",
+            set_path("publishedAt", "9999-12-31T09:59:59.000001Z"),
+        ),
+        (
+            "published-at-above-upper-offset",
+            set_path("publishedAt", "9999-12-31T09:59:59-00:01"),
         ),
         ("published-at-year-1-utc", set_path("publishedAt", "0001-01-01T00:00:00Z")),
         (
@@ -607,6 +628,31 @@ def _import(
         json=body,
         headers=_headers(api, key),
     )
+
+
+@contextmanager
+def _tz_client(tz: str) -> Iterator[TestClient]:
+    assert RUNTIME_URL
+    url = make_url(RUNTIME_URL).update_query_dict(
+        {"options": f"-c timezone={tz}"}
+    )
+    settings = build_settings(
+        app_env=AppEnv.DEVELOPMENT,
+        enable_dev_identity=True,
+        database_url=url.render_as_string(hide_password=False),
+    )
+    app = create_app(settings)
+    parent = APIRouter(prefix=BASE)
+    parent.include_router(feed_router)
+    parent.include_router(link_router)
+    app.include_router(parent)
+    with TestClient(app) as client:
+        factory = app.state.session_factory
+        assert factory is not None
+        with factory() as session:
+            assert session.execute(text("SHOW TimeZone")).scalar_one() == tz
+            session.rollback()
+        yield client
 
 
 def _raw_from_body(
@@ -1597,15 +1643,15 @@ def test_commit_error_returns_safe_500_logged_without_report_body(
 
 
 @db
-def test_utc_year_9999_control_is_accepted(api: dict[str, Any]) -> None:
+def test_utc_upper_bound_control_is_accepted(api: dict[str, Any]) -> None:
     source_id = _create_source(api)
     body = _body("v101-year-9999")
-    body["publishedAt"] = "9999-12-31T23:59:59Z"
+    body["publishedAt"] = "9999-12-31T09:59:59Z"
     response = _import(api, source_id, body)
     assert response.status_code == 201, response.text
     out = response.json()
     assert out["created"] is True
-    assert out["publishedAt"] == "9999-12-31T23:59:59Z"
+    assert out["publishedAt"] == "9999-12-31T09:59:59Z"
     assert _counts(api["migrator"])["feed_items"] == 1
 
     items_response = api["client"].get(
@@ -1630,6 +1676,71 @@ def test_utc_year_9999_control_is_accepted(api: dict[str, Any]) -> None:
     assert len(listed) == 1
     assert listed[0].publishedAt is not None
     assert listed[0].publishedAt.year == 9999
+
+
+@db
+@pytest.mark.parametrize(
+    "tz", ["Asia/Tokyo", "Pacific/Kiritimati", "Europe/Moscow"]
+)
+def test_upper_bound_is_safe_under_positive_session_timezones(
+    api: dict[str, Any], tz: str
+) -> None:
+    source_id = _create_source(api)
+    key = tz.replace("/", "-").lower()
+    headers = _headers(api, "analyst")
+    imports_path = (
+        f"{BASE}/customers/{ORG_A}/feed-sources/{source_id}/imports"
+    )
+    items_path = f"{BASE}/customers/{ORG_A}/feed-items"
+    accepted = (
+        (f"v101-tz-{key}-max", "9999-12-31T09:59:59Z"),
+        (f"v101-tz-{key}-offset", "9999-12-31T23:59:59+14:00"),
+        (f"v101-tz-{key}-1970", "1970-01-01T00:00:00Z"),
+    )
+    with _tz_client(tz) as client:
+        for external_id, published_at in accepted:
+            body = _body(external_id)
+            body["publishedAt"] = published_at
+            response = client.post(imports_path, json=body, headers=headers)
+            assert response.status_code == 201, (tz, published_at, response.text)
+            assert response.json()["created"] is True
+
+        items_response = client.get(items_path, headers=headers)
+        assert items_response.status_code == 200, (tz, items_response.text)
+        by_external = {
+            row["externalId"]: row for row in items_response.json()
+        }
+        expected_instants = {
+            f"v101-tz-{key}-max": datetime(
+                9999, 12, 31, 9, 59, 59, tzinfo=UTC
+            ),
+            f"v101-tz-{key}-offset": datetime(
+                9999, 12, 31, 9, 59, 59, tzinfo=UTC
+            ),
+            f"v101-tz-{key}-1970": datetime(1970, 1, 1, tzinfo=UTC),
+        }
+        for external_id, expected in expected_instants.items():
+            assert external_id in by_external, (tz, external_id)
+            raw_published = by_external[external_id]["publishedAt"]
+            parsed = datetime.fromisoformat(raw_published)
+            assert parsed.tzinfo is not None
+            assert parsed.astimezone(UTC) == expected
+
+        before = _counts(api["migrator"])
+        for index, published_at in enumerate(
+            (
+                "9999-12-31T10:00:00Z",
+                "9999-12-31T23:59:59Z",
+                "9999-12-31T09:59:59.999999Z",
+                "9999-12-31T09:59:59.000001Z",
+            )
+        ):
+            body = _body(f"v101-tz-{key}-rej-{index}")
+            body["publishedAt"] = published_at
+            rejected = client.post(imports_path, json=body, headers=headers)
+            assert rejected.status_code == 422, (tz, published_at, rejected.text)
+            assert rejected.json()["code"] == "VALIDATION"
+        assert _counts(api["migrator"]) == before
 
 
 @db
