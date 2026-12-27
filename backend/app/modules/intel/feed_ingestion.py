@@ -13,6 +13,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -159,6 +160,32 @@ class FeedSyncOut(BaseModel):
     duplicates: int
     tlpRestricted: int
     nextCursor: str | None
+
+
+IngestStatus = Literal["STORED", "DUPLICATE", "RESTRICTED"]
+
+
+@dataclass(frozen=True)
+class IngestedItem:
+    """One item's ingestion result; ids are present for stored and duplicate items."""
+
+    status: IngestStatus
+    external_id: str
+    content_digest: str | None = None
+    feed_item_id: uuid.UUID | None = None
+    report_id: uuid.UUID | None = None
+    report_revision_id: uuid.UUID | None = None
+    revision_no: int | None = None
+
+
+@dataclass(frozen=True)
+class IngestOutcome:
+    """Per-item results plus the counts a fetch cycle reports."""
+
+    items: tuple[IngestedItem, ...]
+    stored: int
+    duplicates: int
+    tlp_restricted: int
 
 
 def scope_key(customer_id: uuid.UUID) -> str:
@@ -402,6 +429,175 @@ def list_sources(
     return [_source_out(_row(row)) for row in rows]
 
 
+def _existing_item(
+    session: Session,
+    *,
+    customer_id: uuid.UUID,
+    feed_id: uuid.UUID,
+    external_id: str,
+    content_digest: str,
+) -> Mapping[str, Any] | None:
+    """Definer-projection duplicate check; the runtime role cannot read the table."""
+    row = session.execute(
+        text(
+            "SELECT id, report_id FROM intel.authorized_feed_items("
+            ":scope_key, CAST(:ids AS uuid[])) "
+            "WHERE source_id = :source_id AND external_id = :external_id "
+            "AND content_digest = :content_digest LIMIT 1"
+        ),
+        {
+            "scope_key": scope_key(customer_id),
+            "ids": [customer_id],
+            "source_id": feed_id,
+            "external_id": external_id,
+            "content_digest": content_digest,
+        },
+    ).mappings().first()
+    return _row(row) if row is not None else None
+
+
+def _duplicate_item(
+    raw: FeedItemRaw, *, digest: str, existing: Mapping[str, Any] | None
+) -> IngestedItem:
+    return IngestedItem(
+        status="DUPLICATE",
+        external_id=raw.external_id,
+        content_digest=digest,
+        feed_item_id=cast(uuid.UUID | None, existing["id"]) if existing else None,
+        report_id=(
+            cast(uuid.UUID | None, existing["report_id"]) if existing else None
+        ),
+    )
+
+
+def ingest_items(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    feed_id: uuid.UUID,
+    items: Sequence[FeedItemRaw],
+    source_kind: str = report_link.SOURCE_KIND,
+) -> IngestOutcome:
+    """Ingest normalized items into one feed channel; idempotent per digest."""
+    require_customer_access(identity, customer_id)
+    results: list[IngestedItem] = []
+    stored = 0
+    duplicates = 0
+    restricted = 0
+    for raw in items:
+        if (raw.tlp or "").upper() in RESTRICTED_TLP:
+            restricted += 1
+            results.append(
+                IngestedItem(status="RESTRICTED", external_id=raw.external_id)
+            )
+            continue
+        digest = feed_content_digest(raw)
+        # The runtime role has no SELECT privilege, so ON CONFLICT (which
+        # needs to read the arbiter index) is replaced by a definer-projection
+        # existence check plus a savepoint for the rare insert race.
+        existing = _existing_item(
+            session,
+            customer_id=customer_id,
+            feed_id=feed_id,
+            external_id=raw.external_id,
+            content_digest=digest,
+        )
+        if existing is not None:
+            duplicates += 1
+            results.append(_duplicate_item(raw, digest=digest, existing=existing))
+            continue
+        try:
+            with session.begin_nested():
+                # The definer commit path requires the transaction-local
+                # service flag; it is set only around this call, so a rolled
+                # back savepoint restores the previous value.
+                session.execute(
+                    text("SELECT set_config('app.feed_ingest', 'true', true)")
+                )
+                # Resolve before the INSERT so the link lands in the same
+                # immutable row; a malformed payload becomes NO_MATCH, never an
+                # error that would drop the item.
+                link = report_link.resolve_report_id(
+                    session, raw, feed_digest=digest, source_kind=source_kind
+                )
+                session.execute(
+                    text("SELECT set_config('app.feed_ingest', 'false', true)")
+                )
+                item_id = uuid.uuid4()
+                session.execute(
+                    text(
+                        "INSERT INTO intel.feed_items ("
+                        "id, customer_id, scope_key, source_id, external_id, "
+                        "content_digest, raw, tlp, published_at, fetched_at, "
+                        "report_id) VALUES ("
+                        ":id, :customer_id, :scope_key, :source_id, :external_id, "
+                        ":content_digest, CAST(:raw AS jsonb), :tlp, "
+                        "CAST(:published_at AS timestamptz), now(), :report_id)"
+                    ),
+                    {
+                        "id": item_id,
+                        "customer_id": customer_id,
+                        "scope_key": scope_key(customer_id),
+                        "source_id": feed_id,
+                        "external_id": raw.external_id,
+                        "content_digest": digest,
+                        "raw": json.dumps(
+                            dict(raw.payload),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            ensure_ascii=True,
+                        ),
+                        "tlp": raw.tlp,
+                        "published_at": raw.published_at,
+                        "report_id": link.report_id,
+                    },
+                )
+                report_link.record_link_event(
+                    session,
+                    customer_id=customer_id,
+                    scope=scope_key(customer_id),
+                    feed_digest=digest,
+                    link=link,
+                )
+        except IntegrityError as exc:
+            if _is_expected_duplicate(exc):
+                duplicates += 1
+                results.append(
+                    _duplicate_item(
+                        raw,
+                        digest=digest,
+                        existing=_existing_item(
+                            session,
+                            customer_id=customer_id,
+                            feed_id=feed_id,
+                            external_id=raw.external_id,
+                            content_digest=digest,
+                        ),
+                    )
+                )
+                continue
+            raise
+        stored += 1
+        results.append(
+            IngestedItem(
+                status="STORED",
+                external_id=raw.external_id,
+                content_digest=digest,
+                feed_item_id=item_id,
+                report_id=link.report_id,
+                report_revision_id=link.report_revision_id,
+                revision_no=link.revision_no,
+            )
+        )
+    return IngestOutcome(
+        items=tuple(results),
+        stored=stored,
+        duplicates=duplicates,
+        tlp_restricted=restricted,
+    )
+
+
 def fetch_source(
     session: Session,
     identity: Identity,
@@ -432,94 +628,13 @@ def fetch_source(
         raise NotFoundError("Feed source not found")
     port = feed_port or MockThreadlinqsFeedPort(MockMcpSourcePort(), config)
     page = port.list_since(None, MAX_PAGE)
-
-    stored = 0
-    duplicates = 0
-    restricted = 0
-    for raw in page.items:
-        if (raw.tlp or "").upper() in RESTRICTED_TLP:
-            restricted += 1
-            continue
-        digest = feed_content_digest(raw)
-        # The runtime role has no SELECT privilege, so ON CONFLICT (which
-        # needs to read the arbiter index) is replaced by a definer-projection
-        # existence check plus a savepoint for the rare insert race.
-        existing = session.execute(
-            text(
-                "SELECT 1 FROM intel.authorized_feed_items("
-                ":scope_key, CAST(:ids AS uuid[])) "
-                "WHERE source_id = :source_id AND external_id = :external_id "
-                "AND content_digest = :content_digest"
-            ),
-            {
-                "scope_key": scope_key(customer_id),
-                "ids": [customer_id],
-                "source_id": feed_id,
-                "external_id": raw.external_id,
-                "content_digest": digest,
-            },
-        ).first()
-        if existing is not None:
-            duplicates += 1
-            continue
-        try:
-            with session.begin_nested():
-                # The definer commit path requires the transaction-local
-                # service flag; it is set only around this call, so a rolled
-                # back savepoint restores the previous value.
-                session.execute(
-                    text("SELECT set_config('app.feed_ingest', 'true', true)")
-                )
-                # Resolve before the INSERT so the link lands in the same
-                # immutable row; a malformed payload becomes NO_MATCH, never an
-                # error that would drop the item.
-                link = report_link.resolve_report_id(
-                    session, raw, feed_digest=digest
-                )
-                session.execute(
-                    text("SELECT set_config('app.feed_ingest', 'false', true)")
-                )
-                session.execute(
-                    text(
-                        "INSERT INTO intel.feed_items ("
-                        "id, customer_id, scope_key, source_id, external_id, "
-                        "content_digest, raw, tlp, published_at, fetched_at, "
-                        "report_id) VALUES ("
-                        ":id, :customer_id, :scope_key, :source_id, :external_id, "
-                        ":content_digest, CAST(:raw AS jsonb), :tlp, "
-                        "CAST(:published_at AS timestamptz), now(), :report_id)"
-                    ),
-                    {
-                        "id": uuid.uuid4(),
-                        "customer_id": customer_id,
-                        "scope_key": scope_key(customer_id),
-                        "source_id": feed_id,
-                        "external_id": raw.external_id,
-                        "content_digest": digest,
-                        "raw": json.dumps(
-                            dict(raw.payload),
-                            sort_keys=True,
-                            separators=(",", ":"),
-                            ensure_ascii=True,
-                        ),
-                        "tlp": raw.tlp,
-                        "published_at": raw.published_at,
-                        "report_id": link.report_id,
-                    },
-                )
-                report_link.record_link_event(
-                    session,
-                    customer_id=customer_id,
-                    scope=scope_key(customer_id),
-                    feed_digest=digest,
-                    link=link,
-                )
-        except IntegrityError as exc:
-            if _is_expected_duplicate(exc):
-                duplicates += 1
-                continue
-            raise
-        stored += 1
+    outcome = ingest_items(
+        session,
+        identity,
+        customer_id=customer_id,
+        feed_id=feed_id,
+        items=page.items,
+    )
 
     record_audit(
         session,
@@ -531,18 +646,18 @@ def fetch_source(
         payload={
             "mcpSourceId": str(source_id),
             "fetched": len(page.items),
-            "stored": stored,
-            "duplicates": duplicates,
-            "tlpRestricted": restricted,
+            "stored": outcome.stored,
+            "duplicates": outcome.duplicates,
+            "tlpRestricted": outcome.tlp_restricted,
         },
     )
     return FeedSyncOut(
         sourceId=source_id,
         enabled=True,
         fetched=len(page.items),
-        stored=stored,
-        duplicates=duplicates,
-        tlpRestricted=restricted,
+        stored=outcome.stored,
+        duplicates=outcome.duplicates,
+        tlpRestricted=outcome.tlp_restricted,
         nextCursor=page.next_cursor,
     )
 
@@ -637,13 +752,17 @@ __all__ = [
     "SOURCE_STATUS_ACTION",
     "FeedItemIn",
     "FeedItemOut",
+    "FeedItemRaw",
     "FeedSyncOut",
+    "IngestOutcome",
+    "IngestedItem",
     "McpSourceConfigIn",
     "McpSourceConfigOut",
     "McpSourceStatusIn",
     "create_source",
     "feed_content_digest",
     "fetch_source",
+    "ingest_items",
     "item_row",
     "list_items",
     "list_sources",

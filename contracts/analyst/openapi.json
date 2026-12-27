@@ -10112,6 +10112,87 @@
         "title": "RelevanceAssessment",
         "type": "object"
       },
+      "ReportBodyIn": {
+        "additionalProperties": false,
+        "description": "Bounded report body; field names match the report revision columns.",
+        "properties": {
+          "affectedPlatforms": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Affectedplatforms",
+            "type": "array"
+          },
+          "applicability": {
+            "default": "partial",
+            "enum": [
+              "partial",
+              "exhaustive"
+            ],
+            "title": "Applicability",
+            "type": "string"
+          },
+          "geography": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Geography",
+            "type": "array"
+          },
+          "sectors": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Sectors",
+            "type": "array"
+          },
+          "sigma": {
+            "items": {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Sigma",
+            "type": "array"
+          },
+          "splunk": {
+            "items": {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Splunk",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary"
+        ],
+        "title": "ReportBodyIn",
+        "type": "object"
+      },
       "ReportContextRef": {
         "additionalProperties": false,
         "description": "Pointers to the in-contour report; no title, body or digest text.",
@@ -10148,6 +10229,128 @@
           "linkDigest"
         ],
         "title": "ReportContextRef",
+        "type": "object"
+      },
+      "ReportImportIn": {
+        "additionalProperties": false,
+        "description": "One manual report import request; unknown keys are refused, not ignored.",
+        "properties": {
+          "externalId": {
+            "maxLength": 295,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,294}$",
+            "title": "Externalid",
+            "type": "string"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "title": "Publishedat",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ReportBodyIn"
+          },
+          "tlp": {
+            "default": "UNKNOWN",
+            "enum": [
+              "CLEAR",
+              "GREEN",
+              "AMBER",
+              "UNKNOWN"
+            ],
+            "title": "Tlp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "publishedAt",
+          "report"
+        ],
+        "title": "ReportImportIn",
+        "type": "object"
+      },
+      "ReportImportOut": {
+        "additionalProperties": false,
+        "description": "The immutable result of one import; duplicates replay the same values.",
+        "properties": {
+          "contentDigest": {
+            "title": "Contentdigest",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "externalId": {
+            "title": "Externalid",
+            "type": "string"
+          },
+          "feedItemId": {
+            "format": "uuid",
+            "title": "Feeditemid",
+            "type": "string"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "title": "Publishedat",
+            "type": "string"
+          },
+          "reportId": {
+            "format": "uuid",
+            "title": "Reportid",
+            "type": "string"
+          },
+          "reportRevisionId": {
+            "format": "uuid",
+            "title": "Reportrevisionid",
+            "type": "string"
+          },
+          "revisionNo": {
+            "title": "Revisionno",
+            "type": "integer"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "status": {
+            "const": "LINKED",
+            "title": "Status",
+            "type": "string"
+          },
+          "tlp": {
+            "enum": [
+              "CLEAR",
+              "GREEN",
+              "AMBER",
+              "UNKNOWN"
+            ],
+            "title": "Tlp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedItemId",
+          "customerId",
+          "sourceId",
+          "externalId",
+          "contentDigest",
+          "tlp",
+          "publishedAt",
+          "reportId",
+          "reportRevisionId",
+          "revisionNo",
+          "status",
+          "created"
+        ],
+        "title": "ReportImportOut",
         "type": "object"
       },
       "ReviewDecisionRequest": {
@@ -19506,6 +19709,130 @@
           }
         },
         "summary": "Fetch Feed Source",
+        "tags": [
+          "analyst",
+          "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/imports": {
+      "post": {
+        "operationId": "import_feed_report_api_analyst_v1_customers__customer_id__feed_sources__source_id__imports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Import Feed Report",
         "tags": [
           "analyst",
           "feed"
