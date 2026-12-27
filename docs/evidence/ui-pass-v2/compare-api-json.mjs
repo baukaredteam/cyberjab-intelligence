@@ -87,13 +87,31 @@ function compareDirs(baseDir, candDir) {
       files.push({ file: f, identical: true });
       continue;
     }
-    // Order-only check: canonicalize arrays by sorting their JSON.
-    const sortDeep = (v) => Array.isArray(v) ? v.map(sortDeep).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))) : (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v);
+    // Order-only check: canonicalize arrays by sorting their JSON, and multi-line
+    // strings by sorting their lines (e.g. HUNT_REPORT_DRAFT ACCEPTED/REJECTED rows
+    // come from a random-UUID tie order in the seeded fixtures). Only used for the
+    // secondary orderOnly classification; the primary equality above stays exact.
+    const sortDeep = (v) =>
+      Array.isArray(v)
+        ? v.map(sortDeep).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])]))
+          : typeof v === "string"
+            ? v.split("\n").sort().join("\n")
+            : v;
     const od = firstDiff(sortDeep(a), sortDeep(b));
     if (od === null) orderOnly += 1;
     files.push({ file: f, identical: false, orderOnly: od === null, diff: d });
   }
-  return { baseFiles: bf.length, candFiles: cf.length, identical, orderOnly, different: files.filter((x) => !x.identical) };
+  const nonIdentical = files.filter((x) => !x.identical);
+  return {
+    baseFiles: bf.length,
+    candFiles: cf.length,
+    identical,
+    orderOnly,
+    different: nonIdentical.filter((x) => !x.orderOnly),
+    orderOnlyFiles: nonIdentical.filter((x) => x.orderOnly).map((x) => ({ file: x.file, diff: x.diff })),
+  };
 }
 
 const SPECS = [
@@ -132,5 +150,6 @@ for (const [name, entry] of Object.entries(report.specs)) {
     if (!c) continue;
     console.log(`${name} ${key}: base=${c.baseFiles} cand=${c.candFiles} identical=${c.identical} orderOnly=${c.orderOnly} different=${c.different.length}`);
     for (const d of c.different) console.log(`   - ${d.file}: ${d.diff}`);
+    for (const d of c.orderOnlyFiles ?? []) console.log(`   ~ ${d.file}: order-only (same elements; array/line order differs) e.g. ${d.diff}`);
   }
 }
