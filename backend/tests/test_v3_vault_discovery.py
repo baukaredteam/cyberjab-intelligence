@@ -52,9 +52,6 @@ PROSE_CANARIES = (
 )
 
 
-# --- Vault fake transport ---------------------------------------------------
-
-
 @dataclass(frozen=True)
 class _VaultCall:
     method: str
@@ -111,9 +108,6 @@ def _settings(**overrides: Any) -> VaultSettings:
     }
     values.update(overrides)
     return VaultSettings(**values)
-
-
-# --- VaultSecretResolver unit AC -------------------------------------------
 
 
 def test_resolver_gets_kv2_value_with_token_and_hides_value_and_token() -> None:
@@ -278,9 +272,6 @@ def test_resolver_never_logs_secret_or_token(caplog: pytest.LogCaptureFixture) -
             failing(VAULT_REF)
     assert SECRET_VALUE not in caplog.text
     assert VAULT_TOKEN_VALUE not in caplog.text
-
-
-# --- discovery fake MCP opener ---------------------------------------------
 
 
 @dataclass
@@ -466,9 +457,6 @@ def _load_script() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-# --- discovery unit AC ------------------------------------------------------
 
 
 @pytest.mark.parametrize("flag", ["", "0", "false", "no", "off", "2"])

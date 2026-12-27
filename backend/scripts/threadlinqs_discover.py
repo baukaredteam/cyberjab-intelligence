@@ -250,8 +250,7 @@ def _sanitize_schema(schema: object) -> dict[str, object]:
     if not isinstance(schema, Mapping):
         return {"properties": {}}
     sanitized = _sanitize_value(schema)
-    if not isinstance(sanitized, dict):
-        return {"properties": {}}
+    assert isinstance(sanitized, dict)
     return sanitized
 
 
