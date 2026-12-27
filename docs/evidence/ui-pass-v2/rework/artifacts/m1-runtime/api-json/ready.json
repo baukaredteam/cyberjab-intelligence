@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/ready"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "ready"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:43 GMT",
+      "server": "uvicorn",
+      "content-length": "18",
+      "content-type": "application/json",
+      "x-request-id": "f6e959e0-0af3-4af7-82cf-3c2ca4e08ae3"
+    }
+  }
+}

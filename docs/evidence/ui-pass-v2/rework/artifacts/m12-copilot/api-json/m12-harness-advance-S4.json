@@ -1,0 +1,129 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/harness/runs/13dc06fc-745a-4e8d-accd-7e57b5c55db4/advance"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "run": {
+        "id": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "triggerKind": "REPORT_REVISION",
+        "triggerRef": {
+          "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+          "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+          "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+          "analystQuestionDigest": null,
+          "priorOutcomeId": null,
+          "priorOutcomeDigest": null
+        },
+        "requestedBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "status": "WAITING_HUMAN",
+        "currentStage": "H1",
+        "revisionId": "bf519f9f-52e0-4087-917e-45c3213d8921",
+        "idempotencyKey": "2098bf2ba87bfad3a967bb56552e3754551dc2275f0342d3a012a0d22eee9278",
+        "budgetLimits": {
+          "maxTokens": 2000,
+          "maxCost": 1,
+          "maxToolCalls": 60,
+          "maxStages": 20
+        },
+        "budgetSpent": {
+          "maxTokens": 0,
+          "maxCost": 0,
+          "maxToolCalls": 13,
+          "maxStages": 5
+        },
+        "createdAt": "2026-12-26T19:22:53.938253-08:00",
+        "updatedAt": "2026-12-26T19:22:54.342966-08:00"
+      },
+      "replayed": false,
+      "artifact": {
+        "id": "9f3aed0d-59dc-4e97-a3d6-f7f5b58d8b7e",
+        "revisionId": "7424056c-546c-45f2-9b4b-60761da923da",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "stage": "S4",
+        "artifactType": "QUERY_DRAFT",
+        "schemaVersion": 1,
+        "parentArtifactId": null,
+        "body": {
+          "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+          "drafts": [
+            {
+              "query": "SELECT * FROM events WHERE (CommandLine LIKE '%powershell%' AND Image LIKE '%svchost')",
+              "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+              "dialect": "AQL",
+              "mapping": [
+                {
+                  "source": "DETERMINISTIC",
+                  "sigmaField": "CommandLine",
+                  "qradarField": "CommandLine"
+                },
+                {
+                  "source": "DETERMINISTIC",
+                  "sigmaField": "Image",
+                  "qradarField": "Image"
+                }
+              ],
+              "storyId": "story-1",
+              "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+              "queryDigest": "49d9767e6890a37fc738061ce5ea7c35acb51d7f2ccbcc96fa51ddddb5c47b07",
+              "staticCheck": "PASS",
+              "checkDetails": [],
+              "schemaVersion": 1,
+              "inventoryRevisionId": "2fd555ea-ea22-49b2-8a1e-20cb80bfbf68"
+            }
+          ],
+          "planRef": {
+            "digest": "1d2eee09afe1282c95e093c8d27a9ffd748615d99564a77efbd73101819fedef",
+            "artifactId": "6bc2d8ec-2231-481e-a7c4-ad5d12704c0e"
+          },
+          "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+          "reviewNote": null,
+          "reworkRound": 0,
+          "schemaVersion": 1
+        },
+        "digest": "b654d18233ecfbcbf03741be39d9b12b8612f3fa73b05ca5c44759c6fdb46ad5",
+        "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+        "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+        "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+        "profileRevisionId": "cbb671aa-9384-4a25-a2c8-bc98bd1f6ede",
+        "inventoryRevisionId": "2fd555ea-ea22-49b2-8a1e-20cb80bfbf68",
+        "status": "PROPOSED",
+        "createdBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "createdAt": "2026-12-26T19:22:54.342966-08:00",
+        "updatedAt": "2026-12-26T19:22:54.342966-08:00"
+      },
+      "gateResult": {
+        "id": "eca09177-1ee5-4c34-bbc8-59dac97ffbf8",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "artifactId": "9f3aed0d-59dc-4e97-a3d6-f7f5b58d8b7e",
+        "gate": "G4",
+        "outcome": "PASS",
+        "reasonCode": "QUERY_SAFETY_OK",
+        "details": {
+          "failures": [],
+          "artifactId": "9f3aed0d-59dc-4e97-a3d6-f7f5b58d8b7e",
+          "draftCount": 1,
+          "artifactDigest": "b654d18233ecfbcbf03741be39d9b12b8612f3fa73b05ca5c44759c6fdb46ad5",
+          "failedStoryIds": [],
+          "missingStoryIds": []
+        },
+        "decidedBy": null,
+        "decidedAt": "2026-12-26T19:22:54.342966-08:00"
+      }
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:22:54 GMT",
+      "server": "uvicorn",
+      "content-length": "1325",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "6f5d3b56-e015-4c71-b467-6935a1a58aef"
+    }
+  }
+}

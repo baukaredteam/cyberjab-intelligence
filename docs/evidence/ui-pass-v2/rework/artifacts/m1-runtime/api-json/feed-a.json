@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/intelligence?customer_id=0c74040a-7420-54db-81a6-ae82da757b64"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "report_id": "5e9bb900-7bc7-5fd3-9efb-46e61f459f93",
+        "title": "Endpoint hardening policy review",
+        "summary": "Synthetic review of endpoint hardening policy gaps. It describes a policy problem and does not assert that any organization is compromised.",
+        "outcome": "MATCH"
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:43 GMT",
+      "server": "uvicorn",
+      "content-length": "320",
+      "content-type": "application/json",
+      "x-request-id": "b44e6020-72a4-4762-a4fb-38480ba707ff"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/products/00000000-0000-4000-8000-000000130901/export?export_id=8a78c879-644a-45df-948d-282e2927e8f7"
+  },
+  "response": {
+    "status": 200,
+    "body": "# M13 H-08 HUNT_REPORT valid (H3 ACCEPT)\n\nSynthetic HUNT_REPORT body for the M13 H-08 gate: H3 ACCEPT provenance is valid.\n\n## Source refs\n\n- artifact: 00000000-0000-4000-8000-000000130802 (7777777777777777777777777777777777777777777777777777777777777777)\n- artifact: 00000000-0000-4000-8000-000000130801 (6666666666666666666666666666666666666666666666666666666666666666)\n",
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "server": "uvicorn",
+      "content-disposition": "attachment; filename=\"product-00000000-0000-4000-8000-000000130901-rev-1.md\"",
+      "content-length": "372",
+      "content-type": "text/markdown; charset=utf-8",
+      "x-request-id": "4a85f1f7-edbb-4b0e-bf53-b2e096baf28e"
+    }
+  }
+}

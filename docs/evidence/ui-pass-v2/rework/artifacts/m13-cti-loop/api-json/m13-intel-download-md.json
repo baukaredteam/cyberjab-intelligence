@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/products/2c8db0ff-569e-4077-a475-b597e95682ca/export?export_id=9a3a646a-834e-4607-b369-16a9f7bfa6dc"
+  },
+  "response": {
+    "status": 200,
+    "body": "# Endpoint hardening policy review\n\nM13 H-08 synthetic notification body 3b212dc8: plain prose only, no secrets.\n\n## Source refs\n\n- report: ea10fc51-5b61-41e7-bd37-a281769e8b81 (1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f)\n- match: af08035d-6c88-4e2c-9617-c6369e1a8542 (eed8b971611ee9015ee1634d16921536befb187e559375153dcdb6d16683e0b2)\n",
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:26 GMT",
+      "server": "uvicorn",
+      "content-disposition": "attachment; filename=\"product-2c8db0ff-569e-4077-a475-b597e95682ca-rev-1.md\"",
+      "content-length": "357",
+      "content-type": "text/markdown; charset=utf-8",
+      "x-request-id": "5c28fdb1-424b-4abd-ac05-4f6004816290"
+    }
+  }
+}

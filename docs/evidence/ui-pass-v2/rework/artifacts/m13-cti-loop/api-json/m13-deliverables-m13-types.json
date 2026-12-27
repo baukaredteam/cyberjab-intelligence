@@ -1,0 +1,96 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/deliverables"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "2c8db0ff-569e-4077-a475-b597e95682ca",
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "product_type": "INTEL_NOTIFICATION",
+        "hypothesis_id": null,
+        "match_revision_id": "af08035d-6c88-4e2c-9617-c6369e1a8542",
+        "harness_run_id": null,
+        "current_revision": {
+          "id": "5e752251-3452-4303-93c0-224b8f768a1a",
+          "revision_no": 2,
+          "title": "Endpoint hardening policy review (обновлено 3b212dc8)",
+          "body": "M13 H-08 synthetic notification body 3b212dc8: plain prose only, no secrets.",
+          "source_refs": [
+            {
+              "entity": "report",
+              "revision_id": "ea10fc51-5b61-41e7-bd37-a281769e8b81",
+              "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
+            },
+            {
+              "entity": "match",
+              "revision_id": "af08035d-6c88-4e2c-9617-c6369e1a8542",
+              "digest": "eed8b971611ee9015ee1634d16921536befb187e559375153dcdb6d16683e0b2"
+            }
+          ],
+          "content_digest": "9088df0498dd2fe4136d73d7d75437c27e121a57d36eeeefdaf7f3bbf7ff1ad1",
+          "created_at": "2026-12-26T19:26:29.532311-08:00"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000130903",
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "product_type": "HUNT_REPORT",
+        "hypothesis_id": null,
+        "match_revision_id": null,
+        "harness_run_id": "00000000-0000-4000-8000-000000130702",
+        "current_revision": {
+          "id": "00000000-0000-4000-8000-000000130904",
+          "revision_no": 1,
+          "title": "M13 H-08 HUNT_REPORT without H3 ACCEPT",
+          "body": "Synthetic HUNT_REPORT body for the M13 H-08 gate: no H3 ACCEPT gate result exists.",
+          "source_refs": [
+            {
+              "artifactId": "00000000-0000-4000-8000-000000130803",
+              "digest": "8888888888888888888888888888888888888888888888888888888888888888"
+            }
+          ],
+          "content_digest": "54c55fd9ee0b53a10806ce42b06c6590fd4c8dc32104680479cbc2542b925ed4",
+          "created_at": "2026-12-26T19:26:22.521299-08:00"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000130901",
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "product_type": "HUNT_REPORT",
+        "hypothesis_id": null,
+        "match_revision_id": null,
+        "harness_run_id": "00000000-0000-4000-8000-000000130701",
+        "current_revision": {
+          "id": "00000000-0000-4000-8000-000000130902",
+          "revision_no": 1,
+          "title": "M13 H-08 HUNT_REPORT valid (H3 ACCEPT)",
+          "body": "Synthetic HUNT_REPORT body for the M13 H-08 gate: H3 ACCEPT provenance is valid.",
+          "source_refs": [
+            {
+              "artifactId": "00000000-0000-4000-8000-000000130802",
+              "digest": "7777777777777777777777777777777777777777777777777777777777777777"
+            },
+            {
+              "artifactId": "00000000-0000-4000-8000-000000130801",
+              "digest": "6666666666666666666666666666666666666666666666666666666666666666"
+            }
+          ],
+          "content_digest": "9af23cb1ad1ae37a95c8b7eae057f0d2ca8b51d5f8b3ae90c0dc5879f9b35a6e",
+          "created_at": "2026-12-26T19:26:22.521299-08:00"
+        }
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "server": "uvicorn",
+      "content-length": "909",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "35f60be0-5d02-4715-9a44-e3550a47d479"
+    }
+  }
+}

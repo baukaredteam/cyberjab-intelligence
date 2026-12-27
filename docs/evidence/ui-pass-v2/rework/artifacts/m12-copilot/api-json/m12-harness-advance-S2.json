@@ -1,0 +1,146 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/harness/runs/13dc06fc-745a-4e8d-accd-7e57b5c55db4/advance"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "run": {
+        "id": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "triggerKind": "REPORT_REVISION",
+        "triggerRef": {
+          "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+          "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+          "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+          "analystQuestionDigest": null,
+          "priorOutcomeId": null,
+          "priorOutcomeDigest": null
+        },
+        "requestedBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "status": "RUNNING",
+        "currentStage": "S3",
+        "revisionId": "7c9ea0cd-7c5f-4f43-90f7-17296326fe37",
+        "idempotencyKey": "2098bf2ba87bfad3a967bb56552e3754551dc2275f0342d3a012a0d22eee9278",
+        "budgetLimits": {
+          "maxTokens": 2000,
+          "maxCost": 1,
+          "maxToolCalls": 60,
+          "maxStages": 20
+        },
+        "budgetSpent": {
+          "maxTokens": 0,
+          "maxCost": 0,
+          "maxToolCalls": 6,
+          "maxStages": 3
+        },
+        "createdAt": "2026-12-26T19:22:53.938253-08:00",
+        "updatedAt": "2026-12-26T19:22:54.153781-08:00"
+      },
+      "replayed": false,
+      "artifact": {
+        "id": "ba28e085-59a8-4158-9af4-03447af25e8d",
+        "revisionId": "e61b60fc-c9b4-4bde-b77b-fdde1176a669",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "stage": "S2",
+        "artifactType": "HYPOTHESIS_PROPOSAL",
+        "schemaVersion": 1,
+        "parentArtifactId": null,
+        "body": {
+          "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+          "proposals": [
+            {
+              "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+              "rubric": {
+                "score": 12,
+                "reasons": [
+                  "Deterministic workflow rubric; not a probability."
+                ],
+                "convention": "WORKFLOW_NOT_PROBABILITY",
+                "dimensions": {
+                  "Relevance": 2,
+                  "Specificity": 2,
+                  "Testability": 3,
+                  "PyramidLevel": 2,
+                  "Falsifiability": 3
+                }
+              },
+              "evidence": [
+                {
+                  "quote": "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
+                  "verified": true,
+                  "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+                  "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c"
+                }
+              ],
+              "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+              "statement": "Hunt technique T1059.001 in windows_sysmon: The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
+              "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+              "techniqueId": "T1059.001",
+              "alternatives": [
+                "Benign administrative or dual-use activity matching T1059.001.",
+                "Reporting inaccuracy or misattribution in the external source."
+              ],
+              "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+              "contentDigest": "e927aa3392fc040a382e90c56e15a19851f1e88392e207dc3b9b976d2f83b3d4",
+              "logSourceType": "windows_sysmon",
+              "schemaVersion": 1,
+              "expectedBenign": "Authorized administrative activity or security tooling that legitimately uses T1059.001.",
+              "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+              "admiraltyProposal": {
+                "confidence": "HIGH",
+                "sourceReliability": "B",
+                "informationCredibility": "2"
+              },
+              "disproofCriterion": "No matching telemetry for T1059.001 in the pinned inventory during the hunting window, with confirmed coverage.",
+              "expectedMalicious": "Hosts exhibiting T1059.001 behavior without an approved administrative rationale during the hunting window."
+            }
+          ],
+          "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+          "reviewNote": null,
+          "reworkRound": 0,
+          "schemaVersion": 1
+        },
+        "digest": "9e564037e15df45b1f9fb7e3d8bdcc240b008368faaa90eb4b9c9d8be8b1965b",
+        "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+        "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+        "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+        "profileRevisionId": "cbb671aa-9384-4a25-a2c8-bc98bd1f6ede",
+        "inventoryRevisionId": "2fd555ea-ea22-49b2-8a1e-20cb80bfbf68",
+        "status": "PROPOSED",
+        "createdBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "createdAt": "2026-12-26T19:22:54.153781-08:00",
+        "updatedAt": "2026-12-26T19:22:54.153781-08:00"
+      },
+      "gateResult": {
+        "id": "f02aa1d4-9cf3-4768-b1de-9e346e586c76",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "artifactId": "ba28e085-59a8-4158-9af4-03447af25e8d",
+        "gate": "G2",
+        "outcome": "PASS",
+        "reasonCode": "HYPOTHESIS_QUALITY_OK",
+        "details": {
+          "failures": [],
+          "artifactId": "ba28e085-59a8-4158-9af4-03447af25e8d",
+          "duplicates": 0,
+          "proposalCount": 1,
+          "artifactDigest": "9e564037e15df45b1f9fb7e3d8bdcc240b008368faaa90eb4b9c9d8be8b1965b"
+        },
+        "decidedBy": null,
+        "decidedAt": "2026-12-26T19:22:54.153781-08:00"
+      }
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "server": "uvicorn",
+      "content-length": "1666",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "1133333b-8d39-4dba-8fef-7984efdbeb47"
+    }
+  }
+}

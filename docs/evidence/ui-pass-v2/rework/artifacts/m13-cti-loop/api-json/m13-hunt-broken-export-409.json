@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/products/00000000-0000-4000-8000-000000130903/exports"
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "code": "CONFLICT",
+      "message": "PROVENANCE_MISMATCH",
+      "correlation_id": "2cbdfb6e-ab2a-4f95-8d4b-db3cdf020806"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "server": "uvicorn",
+      "content-length": "107",
+      "content-type": "application/json",
+      "x-request-id": "2cbdfb6e-ab2a-4f95-8d4b-db3cdf020806"
+    }
+  }
+}

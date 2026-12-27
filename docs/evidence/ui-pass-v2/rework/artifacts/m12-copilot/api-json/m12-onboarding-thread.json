@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/onboarding/threads"
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "id": "7ec1f491-50b3-4fc0-86da-e4ac37955f4f",
+      "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "title": "Онбординг логов",
+      "createdAt": "2026-12-26T19:22:53.838136-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "server": "uvicorn",
+      "content-length": "184",
+      "content-type": "application/json",
+      "x-request-id": "4306ee59-896b-4221-90ae-77a10b3edcd4"
+    }
+  }
+}

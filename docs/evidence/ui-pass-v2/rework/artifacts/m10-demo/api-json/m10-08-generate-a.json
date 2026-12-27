@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/hunting/hypotheses/generate"
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "id": "12f8b13c-be2a-4df5-872d-3645bad1336b",
+      "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "reportId": "12995b91-10cb-4aa9-8f8b-74f1154493fb",
+      "reportDigest": "ac6e264c6df60480c9d04194621d22466a014e06403d07fc247f8c2758a0b36a",
+      "techniqueId": "T1059.001",
+      "logSourceType": "Windows Sysmon",
+      "statement": "Hunt technique T1059.001 in Windows Sysmon: The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
+      "evidence": [
+        {
+          "quote": "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
+          "reportRevisionId": "29bce410-772d-4c95-9e03-bacfafea5243",
+          "reportDigest": "ac6e264c6df60480c9d04194621d22466a014e06403d07fc247f8c2758a0b36a",
+          "verified": true
+        }
+      ],
+      "admiralty": {
+        "sourceReliability": "A",
+        "informationCredibility": "2",
+        "confidence": "HIGH"
+      },
+      "aqlDraft": {
+        "query": "SELECT * FROM events WHERE (CommandLine LIKE '%powershell%' AND Image LIKE '%svchost')",
+        "mapping": [
+          {
+            "sigmaField": "CommandLine",
+            "qradarField": "CommandLine",
+            "source": "DETERMINISTIC"
+          },
+          {
+            "sigmaField": "Image",
+            "qradarField": "Image",
+            "source": "DETERMINISTIC"
+          }
+        ],
+        "staticCheck": "PASS",
+        "note": "Static check: PASS; all AQL fields are in the approved inventory.\nNo query was executed; this is a draft for analyst review only.\nMapping (field -> QRadar field, source):\n- CommandLine -> CommandLine (DETERMINISTIC: known Sigma-to-QRadar mapping)\n- Image -> Image (DETERMINISTIC: known Sigma-to-QRadar mapping)"
+      },
+      "status": "PROPOSED",
+      "note": null,
+      "linkedCustomerId": null,
+      "linkedAsset": null,
+      "contentDigest": "063d581d01c9f0bad8884b9e1da1c3be77aa6ddc6f7df095f1f43bbe5b1d9563",
+      "createdAt": "2026-12-26T19:25:39.989444-08:00",
+      "revisionId": "08f4b43a-e352-41a6-a91b-eafa813b7b90"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:25:39 GMT",
+      "server": "uvicorn",
+      "content-length": "880",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "70c07e2c-3be1-4c6a-a52e-e4b834828cad"
+    }
+  }
+}

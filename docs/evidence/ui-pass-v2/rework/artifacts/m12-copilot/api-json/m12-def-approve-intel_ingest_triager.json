@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions/aa4a87d3-6688-4821-b367-f27ed81da523/decisions"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "name": "M12 Triager",
+      "role": "intel_ingest_triager",
+      "systemPrompt": "Synthetic M12 prompt; deterministic answers only.",
+      "skills": [],
+      "model": "neutral-analyst-model",
+      "toolAllowlist": [
+        "read_feed_item"
+      ],
+      "customerScope": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "guardrails": {},
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "id": "aa4a87d3-6688-4821-b367-f27ed81da523",
+      "version": 1,
+      "status": "APPROVED",
+      "approvedBy": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
+      "createdAt": "2026-12-26T19:22:53.777368-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "server": "uvicorn",
+      "content-length": "522",
+      "content-type": "application/json",
+      "x-request-id": "424bfec9-4d8b-4cb4-b1bb-d60c27a12bf5"
+    }
+  }
+}

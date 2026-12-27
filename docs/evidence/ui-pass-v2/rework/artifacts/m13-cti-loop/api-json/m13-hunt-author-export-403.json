@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/products/00000000-0000-4000-8000-000000130901/exports"
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "code": "FORBIDDEN",
+      "message": "Forbidden",
+      "correlation_id": "2c1bc0f4-d83b-46c8-aae0-ec109a7a38a9"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "2c1bc0f4-d83b-46c8-aae0-ec109a7a38a9"
+    }
+  }
+}

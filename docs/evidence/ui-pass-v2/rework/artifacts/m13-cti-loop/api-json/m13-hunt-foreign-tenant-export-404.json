@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/products/00000000-0000-4000-8000-000000130901/exports"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "Not found",
+      "correlation_id": "93e16551-9df5-424d-a58f-a0b3a1a28962"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "93e16551-9df5-424d-a58f-a0b3a1a28962"
+    }
+  }
+}

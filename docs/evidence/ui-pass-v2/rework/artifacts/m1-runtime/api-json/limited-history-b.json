@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/analyses/e2797e60-9e90-48fd-ab35-f536592af5bf/history"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "Not found",
+      "correlation_id": "d20df297-dc36-4aae-94c4-f154abab5071"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:50 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "d20df297-dc36-4aae-94c4-f154abab5071"
+    }
+  }
+}

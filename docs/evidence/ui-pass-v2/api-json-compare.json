@@ -2,58 +2,61 @@
   "candidate": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\<latest per spec>",
   "specs": {
     "m1-runtime": {
-      "candidate": "test-results/2026-12-26T23-06-04-638Z",
+      "candidate": "test-results/2026-12-27T03-23-37-470Z",
       "vsA6a8765": {
         "baseFiles": 34,
         "candFiles": 34,
         "identical": 34,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       }
     },
     "m10-hunt-ui": {
-      "candidate": "test-results/2026-12-26T23-06-55-153Z",
+      "candidate": "test-results/2026-12-27T03-24-30-295Z",
       "vsA6a8765": {
         "baseFiles": 4,
         "candFiles": 4,
         "identical": 4,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       }
     },
     "m10-demo": {
-      "candidate": "test-results/2026-12-26T23-07-48-615Z",
+      "candidate": "test-results/2026-12-27T03-25-26-903Z",
       "vsA6a8765": {
         "baseFiles": 10,
         "candFiles": 10,
         "identical": 10,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       }
     },
     "m11-runtime.probe": {
-      "candidate": "test-results/2026-12-26T23-19-07-052Z",
+      "candidate": "test-results/2026-12-27T03-21-52-959Z",
       "vsA6a8765": {
         "baseFiles": 4,
         "candFiles": 4,
         "identical": 4,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       }
     },
     "m11-demo": {
-      "candidate": "test-results/2026-12-26T23-15-22-445Z",
+      "candidate": "test-results/2026-12-27T03-20-39-589Z",
       "vsA6a8765": {
         "baseFiles": 5,
         "candFiles": 5,
         "identical": 4,
-        "orderOnly": 0,
-        "different": [
+        "orderOnly": 1,
+        "different": [],
+        "orderOnlyFiles": [
           {
             "file": "m11-08-own-timeline.json",
-            "identical": false,
-            "orderOnly": false,
-            "diff": "$.response.body.artifacts[4].artifactType: \"QUERY_DRAFT\" != \"HUNT_HYPOTHESIS_CARD_VIEW\""
+            "diff": "$.response.body.artifacts[5].body.card.evidence[0].quote: \"Persistence uses a scheduled task via technique T1053.005 on Windows hosts.\" != \"The loader executes PowerShell commands via technique T1059.001 on Windows hosts.\""
           }
         ]
       },
@@ -62,24 +65,24 @@
         "candFiles": 5,
         "identical": 4,
         "orderOnly": 1,
-        "different": [
+        "different": [],
+        "orderOnlyFiles": [
           {
             "file": "m11-08-own-timeline.json",
-            "identical": false,
-            "orderOnly": true,
-            "diff": "$.response.body.artifacts[8].artifactType: \"HUNT_REPORT_DRAFT\" != \"MEMORY_CANDIDATE\""
+            "diff": "$.response.body.artifacts[4].artifactType: \"HUNT_HYPOTHESIS_CARD_VIEW\" != \"QUERY_DRAFT\""
           }
         ]
       }
     },
     "m12-copilot": {
-      "candidate": "test-results/2026-12-26T23-05-17-747Z",
+      "candidate": "test-results/2026-12-27T03-22-47-716Z",
       "vsA6a8765": {
         "baseFiles": 17,
         "candFiles": 17,
         "identical": 17,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       },
       "vs72c513f": {
         "baseFiles": 11,
@@ -117,17 +120,19 @@
             "identical": false,
             "diff": "missing on base"
           }
-        ]
+        ],
+        "orderOnlyFiles": []
       }
     },
     "m13-cti-loop": {
-      "candidate": "test-results/2026-12-26T23-08-36-458Z",
+      "candidate": "test-results/2026-12-27T03-26-16-392Z",
       "vsA6a8765": {
         "baseFiles": 28,
         "candFiles": 28,
         "identical": 28,
         "orderOnly": 0,
-        "different": []
+        "different": [],
+        "orderOnlyFiles": []
       }
     }
   }

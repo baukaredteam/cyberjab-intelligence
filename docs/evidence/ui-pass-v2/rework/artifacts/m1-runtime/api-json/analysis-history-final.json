@@ -1,0 +1,70 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/analyses/e4a3ec0f-25f1-4516-851e-aab4b533d8a4/history"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "9e99a329-a011-4c40-92d2-903ed151c931",
+        "occurred_at": "2026-12-26T19:23:46.789807-08:00",
+        "action": "analysis.started",
+        "object_type": "analysis",
+        "object_id": "e4a3ec0f-25f1-4516-851e-aab4b533d8a4",
+        "revision_id": "9f291e50-ccfc-45f4-af35-1ef22254ea64",
+        "correlation_id": "ce897538-b5ff-403e-867d-26010657ec62",
+        "actor_email": "analyst@cyberjab.local"
+      },
+      {
+        "id": "3d9ad42e-ca9f-44c8-ab95-0c3f39c873fa",
+        "occurred_at": "2026-12-26T19:23:47.005857-08:00",
+        "action": "hypothesis.revised",
+        "object_type": "hypothesis",
+        "object_id": "40c303b6-ab78-49c6-8cca-38e6e597d9c6",
+        "revision_id": "9f490c24-a8b3-4c04-9001-c50ed7940ac4",
+        "correlation_id": "4d9475a3-ce32-48fe-b863-e61cadbe6e72",
+        "actor_email": "analyst@cyberjab.local"
+      },
+      {
+        "id": "ff2d87a7-dc91-4e55-84e2-df0418a021eb",
+        "occurred_at": "2026-12-26T19:23:47.252888-08:00",
+        "action": "hypothesis.submitted",
+        "object_type": "hypothesis",
+        "object_id": "40c303b6-ab78-49c6-8cca-38e6e597d9c6",
+        "revision_id": "9f490c24-a8b3-4c04-9001-c50ed7940ac4",
+        "correlation_id": "8ca3424a-fa26-474b-a8ae-d60de81fdca7",
+        "actor_email": "analyst@cyberjab.local"
+      },
+      {
+        "id": "32bf6156-1333-43c2-b6b6-3a1be6a8cf06",
+        "occurred_at": "2026-12-26T19:23:47.954993-08:00",
+        "action": "hypothesis.review.approve",
+        "object_type": "hypothesis",
+        "object_id": "40c303b6-ab78-49c6-8cca-38e6e597d9c6",
+        "revision_id": "9f490c24-a8b3-4c04-9001-c50ed7940ac4",
+        "correlation_id": "c3272083-46ab-4504-b636-94a7ec425707",
+        "actor_email": "reviewer@cyberjab.local"
+      },
+      {
+        "id": "c0d8f0ef-7db9-445c-a8ca-d34c710f6135",
+        "occurred_at": "2026-12-26T19:23:49.254776-08:00",
+        "action": "product.draft.created",
+        "object_type": "product",
+        "object_id": "66290e4e-e409-4514-9bcd-c74a71428f0b",
+        "revision_id": "f8c08057-9b84-4f95-aea2-fbe48d568db9",
+        "correlation_id": "e8f135b9-da8b-4d25-b41b-6674b79cf540",
+        "actor_email": "analyst@cyberjab.local"
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:59 GMT",
+      "server": "uvicorn",
+      "content-length": "632",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "b8f4e099-889a-4bb3-813c-a5f398916ead"
+    }
+  }
+}

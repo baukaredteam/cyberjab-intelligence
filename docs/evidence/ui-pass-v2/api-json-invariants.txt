@@ -1,10 +1,18 @@
-HEAD: 003b4c6e8ebb9de82bf7d8098f141b456d85c5a9
-openapi+generated vs 72c513f exit=0
-openapi+generated vs a6a8765 exit=0
-blobs openapi 72c513f=2487b68080ce48f15a8056c1a952f9ed91021ecc HEAD=2487b68080ce48f15a8056c1a952f9ed91021ecc
-blobs generated.ts 72c513f=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45 HEAD=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45
-forbidden diff names: (none - 0 files)
-dependency delta:
+UI-pass v2 rework — API / contracts invariants
+Candidate code HEAD: 90af0d0f1cf80d332a7933a81cdd0a9e68da83ee (branch ui-pass-v2, base ui-pass-v2@4d78d2b, ui-redesign@a6a8765, main@2c2edf5 untouched)
+
+git diff --exit-code 72c513f -- contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts  -> exit 0 (byte-identical)
+git diff --exit-code a6a8765 -- contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts  -> exit 0 (byte-identical)
+blobs openapi     72c513f=2487b68080ce48f15a8056c1a952f9ed91021ecc a6a8765=2487b68080ce48f15a8056c1a952f9ed91021ecc HEAD=2487b68080ce48f15a8056c1a952f9ed91021ecc
+blobs generated.ts 72c513f=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45 a6a8765=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45 HEAD=2bc9f61df91f5d56251fb171cbd4dfc7dd64ed45
+
+Rework delta 4d78d2b..90af0d0 (code commits only):
+git diff --name-only 4d78d2b..HEAD -- backend contracts scripts fixtures db .github package.json pnpm-lock.yaml apps/analyst-web/package.json apps/analyst-web/src/api -> 0 files
+git diff --name-only 4d78d2b..HEAD -- . ':!apps/analyst-web' ':!docs' -> 0 files (nothing outside apps/analyst-web and docs)
+18 files changed under apps/analyst-web (14 src/tsconfig/README + 2 e2e + 1 unit test; see git diff --stat 4d78d2b..90af0d0)
+No changes to backend, contracts, generated.ts, gates, tenant/RBAC, Copilot API, D-02/D-03, Pro.
+
+Dependency delta vs a6a8765 (unchanged since the original UI-pass v2, apps/analyst-web/package.json + pnpm-lock.yaml only):
 +    "@fontsource-variable/geist": "^6.0.0",
 +    "class-variance-authority": "^0.7.1",
 +    "cn": "^0.5.2",

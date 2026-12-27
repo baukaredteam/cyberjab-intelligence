@@ -1,0 +1,16 @@
+{
+  "cases": {
+    "no_password_pgpass": {
+      "status": 0,
+      "pgpassword_removed": true,
+      "passed": true
+    },
+    "url_password": {
+      "password_source": "pgpass",
+      "status": 0,
+      "pgpassword_from_url": true,
+      "passed": true
+    }
+  },
+  "failures": []
+}

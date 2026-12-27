@@ -1,0 +1,141 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/harness/runs/13dc06fc-745a-4e8d-accd-7e57b5c55db4/advance"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "run": {
+        "id": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "triggerKind": "REPORT_REVISION",
+        "triggerRef": {
+          "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+          "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+          "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+          "analystQuestionDigest": null,
+          "priorOutcomeId": null,
+          "priorOutcomeDigest": null
+        },
+        "requestedBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "status": "RUNNING",
+        "currentStage": "S2",
+        "revisionId": "80195fa2-8c81-46f6-a3ae-f7f20993bb9e",
+        "idempotencyKey": "2098bf2ba87bfad3a967bb56552e3754551dc2275f0342d3a012a0d22eee9278",
+        "budgetLimits": {
+          "maxTokens": 2000,
+          "maxCost": 1,
+          "maxToolCalls": 60,
+          "maxStages": 20
+        },
+        "budgetSpent": {
+          "maxTokens": 0,
+          "maxCost": 0,
+          "maxToolCalls": 2,
+          "maxStages": 2
+        },
+        "createdAt": "2026-12-26T19:22:53.938253-08:00",
+        "updatedAt": "2026-12-26T19:22:54.071865-08:00"
+      },
+      "replayed": false,
+      "artifact": {
+        "id": "5870b84c-9615-4778-9edd-42ff5334941a",
+        "revisionId": "5f60e2db-73bb-491a-a413-a9a5a5097aec",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "stage": "S1",
+        "artifactType": "INTEL_BRIEF",
+        "schemaVersion": 1,
+        "parentArtifactId": null,
+        "body": {
+          "gaps": [],
+          "iocs": [],
+          "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+          "sources": [
+            {
+              "tlp": "UNKNOWN",
+              "eventDate": null,
+              "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+              "publishedDate": null,
+              "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c"
+            }
+          ],
+          "behaviors": [
+            "Telemetry consistent with T1059.001"
+          ],
+          "judgments": [
+            {
+              "text": "Source report describes activity consistent with T1059.001 in the affected environment.",
+              "quotes": [
+                "The loader executes PowerShell commands via technique T1059.001 on Windows hosts."
+              ],
+              "confidence": "HIGH",
+              "alternatives": [
+                "Benign administrative or dual-use activity matching T1059.001.",
+                "Reporting inaccuracy or misattribution in the external source."
+              ],
+              "whatWouldChangeIt": "Local telemetry from the pinned inventory showing no matching behavior during the hunting window."
+            }
+          ],
+          "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+          "techniques": [
+            {
+              "id": "T1059.001",
+              "mode": "OBSERVED",
+              "quotes": [
+                "The loader executes PowerShell commands via technique T1059.001 on Windows hosts."
+              ]
+            }
+          ],
+          "observables": [],
+          "intelQuestion": "What behavior described in the pinned report should be hunted in the customer telemetry?",
+          "schemaVersion": 1,
+          "admiraltyProposal": {
+            "confidence": "HIGH",
+            "sourceReliability": "B",
+            "informationCredibility": "2"
+          }
+        },
+        "digest": "518a4ef38c307bcd7694df88c0f79bec2b9f1f9c4402c8eadbb0664f907d333e",
+        "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+        "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+        "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+        "profileRevisionId": "cbb671aa-9384-4a25-a2c8-bc98bd1f6ede",
+        "inventoryRevisionId": "2fd555ea-ea22-49b2-8a1e-20cb80bfbf68",
+        "status": "PROPOSED",
+        "createdBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "createdAt": "2026-12-26T19:22:54.071865-08:00",
+        "updatedAt": "2026-12-26T19:22:54.071865-08:00"
+      },
+      "gateResult": {
+        "id": "fa7e4ea3-040c-4d46-9ef2-e3ab2ea61867",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+        "artifactId": "5870b84c-9615-4778-9edd-42ff5334941a",
+        "gate": "G1",
+        "outcome": "PASS",
+        "reasonCode": "INTEL_QUALITY_OK",
+        "details": {
+          "failures": [],
+          "judgments": 1,
+          "artifactId": "5870b84c-9615-4778-9edd-42ff5334941a",
+          "techniques": 1,
+          "artifactDigest": "518a4ef38c307bcd7694df88c0f79bec2b9f1f9c4402c8eadbb0664f907d333e",
+          "quotesVerified": 2
+        },
+        "decidedBy": null,
+        "decidedAt": "2026-12-26T19:22:54.071865-08:00"
+      }
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "server": "uvicorn",
+      "content-length": "1458",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "ccc827c6-267d-4d24-9db8-666d41d08a72"
+    }
+  }
+}

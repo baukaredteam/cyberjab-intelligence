@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/analyses/e2797e60-9e90-48fd-ab35-f536592af5bf/review-decisions"
+  },
+  "response": {
+    "status": 200,
+    "body": null,
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:49 GMT",
+      "server": "uvicorn",
+      "content-length": "4",
+      "content-type": "application/json",
+      "x-request-id": "4ee8e3bb-59de-4683-9e1e-2f449b22b719"
+    }
+  }
+}

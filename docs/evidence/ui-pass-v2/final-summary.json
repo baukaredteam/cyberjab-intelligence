@@ -1,0 +1,72 @@
+﻿[
+    {
+        "step":  "vitest",
+        "exit":  0
+    },
+    {
+        "step":  "build",
+        "exit":  0
+    },
+    {
+        "step":  "lint",
+        "exit":  0
+    },
+    {
+        "step":  "tsc-strict",
+        "exit":  0
+    },
+    {
+        "step":  "playwright-ui-pass",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  52.1
+    },
+    {
+        "step":  "playwright-ui-pass-v2",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  28.1
+    },
+    {
+        "step":  "playwright-m11-demo",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  53.4
+    },
+    {
+        "step":  "playwright-m11-runtime.probe",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  34.3
+    },
+    {
+        "step":  "playwright-m12-copilot",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  29.3
+    },
+    {
+        "step":  "playwright-m1-runtime",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  32.4
+    },
+    {
+        "step":  "playwright-m10-hunt-ui",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  36.2
+    },
+    {
+        "step":  "playwright-m10-demo",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  29.9
+    },
+    {
+        "step":  "playwright-m13-cti-loop",
+        "prepare_exit":  0,
+        "exit":  0,
+        "seconds":  25.4
+    }
+]

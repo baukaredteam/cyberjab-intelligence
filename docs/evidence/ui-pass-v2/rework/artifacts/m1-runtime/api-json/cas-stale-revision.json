@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "PATCH",
+    "path": "/api/analyst/v1/analyses/e4a3ec0f-25f1-4516-851e-aab4b533d8a4/hypothesis"
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "code": "CONFLICT",
+      "message": "Conflict",
+      "correlation_id": "4121974e-dc59-44b7-bc6d-6887f51a6747"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 03:23:47 GMT",
+      "server": "uvicorn",
+      "content-length": "96",
+      "content-type": "application/json",
+      "x-request-id": "4121974e-dc59-44b7-bc6d-6887f51a6747"
+    }
+  }
+}
