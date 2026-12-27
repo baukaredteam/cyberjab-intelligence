@@ -13135,6 +13135,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Identical report already imported (created: false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportImportOut"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

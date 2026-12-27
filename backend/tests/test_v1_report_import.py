@@ -129,6 +129,21 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
         ("published-at-naive", set_path("publishedAt", "2026-12-20T09:00:00")),
         ("published-at-not-iso", set_path("publishedAt", "20/12/2026 09:00")),
         ("published-at-epoch-number", set_path("publishedAt", 1734685200)),
+        ("published-at-epoch-string", set_path("publishedAt", "1766221200")),
+        ("published-at-space-separator", set_path("publishedAt", "2026-12-20 09:00:00Z")),
+        ("published-at-lowercase-z", set_path("publishedAt", "2026-12-20T09:00:00z")),
+        (
+            "published-at-offset-no-colon",
+            set_path("publishedAt", "2026-12-20T09:00:00+0000"),
+        ),
+        (
+            "published-at-overflow-high",
+            set_path("publishedAt", "9999-12-31T23:59:59-05:00"),
+        ),
+        (
+            "published-at-overflow-low",
+            set_path("publishedAt", "0001-01-01T00:00:00+05:00"),
+        ),
         ("title-empty", set_path("report.title", "")),
         ("title-blank", set_path("report.title", "   ")),
         ("summary-empty", set_path("report.summary", "")),
@@ -152,6 +167,21 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
             "attachments-over-200000",
             set_sigma(["x" * 20000 for _ in range(11)]),
         ),
+        ("external-id-nul", set_external_id("v101-\u0000report")),
+        ("title-nul", set_path("report.title", "T\u0000T")),
+        ("summary-nul", set_path("report.summary", "S\u0000S")),
+        ("affected-platforms-nul", set_report_platforms(["a\u0000b"])),
+        ("sectors-nul", set_path("report.sectors", ["s\u0000"])),
+        ("geography-nul", set_path("report.geography", ["g\u0000"])),
+        ("sigma-nul", set_sigma(["s\u0000"])),
+        ("splunk-nul", set_splunk(["p\u0000"])),
+        ("title-zero-width-only", set_path("report.title", "\u200b")),
+        ("summary-zero-width-only", set_path("report.summary", "\u200b\u200c")),
+        ("affected-platforms-zero-width-only", set_report_platforms(["\u200b"])),
+        ("sectors-zero-width-only", set_path("report.sectors", ["\ufeff"])),
+        ("geography-zero-width-only", set_path("report.geography", ["\u200c"])),
+        ("sigma-zero-width-only", set_sigma(["\u200b"])),
+        ("splunk-zero-width-only", set_splunk(["\u200b"])),
     ]
     return [(name, _mutation(mutate_fn)) for name, mutate_fn in cases]
 
@@ -1437,6 +1467,8 @@ def test_db_error_on_import_returns_safe_500_without_report_body_in_logs(
     assert envelope["message"] == "Internal server error"
     assert envelope["correlation_id"]
     assert response.headers["X-Request-ID"] == envelope["correlation_id"]
+    assert "report import db failure:" in caplog.text
+    assert "23514" in caplog.text
     for logged in (caplog.text, response.text):
         assert title_sentinel not in logged
         assert summary_sentinel not in logged
@@ -1486,7 +1518,85 @@ def test_direct_service_check_violation_rolls_back_without_logging_body(
             )
         assert session.execute(text("SELECT 1")).scalar_one() == 1
         session.commit()
+    assert "report import db failure:" in caplog.text
+    assert "23514" in caplog.text
     assert title_sentinel not in caplog.text
     assert summary_sentinel not in caplog.text
     assert "ck_intel_item_raw_size" not in caplog.text
     _zero_content(_counts(api["migrator"]))
+
+
+@db
+def test_commit_error_returns_safe_500_logged_without_report_body(
+    api: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from sqlalchemy.exc import IntegrityError as SqlIntegrityError
+
+    source_id = _create_source(api)
+    body = _body("v101-commit-failure-0001")
+    title_sentinel = "SENTINEL-COMMIT-TITLE-1a2b"
+    summary_sentinel = "SENTINEL-COMMIT-SUMMARY-3c4d"
+    body["report"]["title"] = title_sentinel
+    body["report"]["summary"] = summary_sentinel
+    before = _counts(api["migrator"])
+    original_commit = Session.commit
+
+    def failing_commit(self: Session) -> None:
+        raise SqlIntegrityError(
+            "COMMIT-SQL-SENTINEL",
+            {
+                "raw": json.dumps(
+                    {"title": title_sentinel, "summary": summary_sentinel}
+                )
+            },
+            Exception("commit failure"),
+        )
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    with caplog.at_level(logging.DEBUG):
+        response = _import(api, source_id, body)
+    monkeypatch.setattr(Session, "commit", original_commit)
+    assert response.status_code == 500, response.text
+    envelope = response.json()
+    assert envelope["code"] == "INTERNAL"
+    assert envelope["message"] == "Internal server error"
+    assert envelope["correlation_id"]
+    assert response.headers["X-Request-ID"] == envelope["correlation_id"]
+    assert "report import db failure:" in caplog.text
+    assert "IntegrityError" in caplog.text
+    for logged in (caplog.text, response.text):
+        assert title_sentinel not in logged
+        assert summary_sentinel not in logged
+        assert "COMMIT-SQL-SENTINEL" not in logged
+    assert _counts(api["migrator"]) == before
+    _zero_content(before)
+
+
+@db
+def test_utc_year_9999_control_is_accepted(api: dict[str, Any]) -> None:
+    source_id = _create_source(api)
+    body = _body("v101-year-9999")
+    body["publishedAt"] = "9999-12-31T23:59:59Z"
+    response = _import(api, source_id, body)
+    assert response.status_code == 201, response.text
+    out = response.json()
+    assert out["created"] is True
+    assert out["publishedAt"] == "9999-12-31T23:59:59Z"
+    assert _counts(api["migrator"])["feed_items"] == 1
+
+
+@db
+def test_visible_text_with_zero_width_adjacent_is_accepted(
+    api: dict[str, Any],
+) -> None:
+    source_id = _create_source(api)
+    body = _body("v101-visible-zero-width")
+    body["report"]["title"] = "Отчёт\u200b"
+    body["report"]["summary"] = "Summary\u200b text"
+    body["report"]["sectors"] = ["finance\u200b"]
+    response = _import(api, source_id, body)
+    assert response.status_code == 201, response.text
+    assert response.json()["created"] is True
+    assert _counts(api["migrator"])["feed_items"] == 1

@@ -37,6 +37,14 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     503: {"model": ErrorEnvelope},
 }
 
+IMPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RESPONSES,
+    200: {
+        "model": report_import.ReportImportOut,
+        "description": "Identical report already imported (created: false)",
+    },
+}
+
 
 def get_feed_port(request: Request) -> ThreadlinqsFeedPort | None:
     """A configured port wins; otherwise the service builds the mock per source."""
@@ -173,7 +181,7 @@ def fetch_feed_source(
     "/customers/{customer_id}/feed-sources/{source_id}/imports",
     response_model=report_import.ReportImportOut,
     status_code=201,
-    responses=RESPONSES,
+    responses=IMPORT_RESPONSES,
 )
 def import_feed_report(
     customer_id: uuid.UUID,
@@ -190,7 +198,7 @@ def import_feed_report(
         source_id=source_id,
         body=body,
     )
-    session.commit()
+    report_import.commit_import(session)
     if not created:
         response.status_code = 200
     return out

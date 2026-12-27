@@ -181,7 +181,13 @@ def test_v1_import_path_is_registered_once() -> None:
     assert V1_IMPORT_PATH in expected["paths"]
     operation = expected["paths"][V1_IMPORT_PATH]
     assert set(operation) == {"post"}
-    assert "201" in operation["post"]["responses"]
+    responses = operation["post"]["responses"]
+    assert "201" in responses
+    assert "200" in responses
+    assert responses["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ReportImportOut"
+    }
+    assert "created: false" in responses["200"]["description"]
     assert not any(path.startswith("/api/operator") for path in expected["paths"])
 
 

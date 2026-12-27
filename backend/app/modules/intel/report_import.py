@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -14,9 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import InternalError, NotFoundError
+from app.core.logging import get_correlation_id
 from app.core.policy import require_customer_access, require_role
 from app.modules.audit.service import record as record_audit
 from app.modules.intel import feed_ingestion, report_link
+
+logger = logging.getLogger(__name__)
 
 IMPORT_ROLES = ("ANALYST", "CUSTOMER_STEWARD")
 IMPORTED_ACTION = "FEED_REPORT_IMPORTED"
@@ -27,9 +33,13 @@ MAX_ATTACHMENT_CHARS = 200_000
 MAX_ATTACHMENT_ITEM_CHARS = 20_000
 MAX_EXTERNAL_ID = 295
 EXTERNAL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,294}$"
+PUBLISHED_AT_PATTERN = (
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$"
+)
+_PUBLISHED_AT = re.compile(PUBLISHED_AT_PATTERN)
 MAX_RAW_BYTES = 64 * 1024
 # intel.feed_items.ck_intel_item_raw_size caps pg_column_size(raw) at 65536;
-# jsonb adds container/JEntry/key overhead over canonical JSON text (<= 224 B
+# jsonb adds container/JEntry/key overhead over canonical JSON text (<= 230 B
 # measured for this fixed schema), so 1024 B of headroom keeps every accepted
 # canonical payload under the constraint.
 RAW_JSONB_SAFETY_BYTES = 1024
@@ -38,6 +48,19 @@ MAX_CANONICAL_RAW_BYTES = MAX_RAW_BYTES - RAW_JSONB_SAFETY_BYTES
 ListText = Annotated[str, Field(min_length=1, max_length=100)]
 QueryText = Annotated[str, Field(min_length=1, max_length=MAX_ATTACHMENT_ITEM_CHARS)]
 AllowedTlp = Literal["CLEAR", "GREEN", "AMBER", "UNKNOWN"]
+
+
+def _has_visible_char(value: str) -> bool:
+    return any(
+        ch.isprintable()
+        and not ch.isspace()
+        and unicodedata.category(ch)[0] not in {"C", "Z"}
+        for ch in value
+    )
+
+
+def _valid_text(value: str) -> bool:
+    return "\x00" not in value and _has_visible_char(value)
 
 
 class ReportBodyIn(BaseModel):
@@ -57,22 +80,24 @@ class ReportBodyIn(BaseModel):
     @field_validator("title", "summary")
     @classmethod
     def _not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("must not be blank")
+        if not _valid_text(value):
+            raise ValueError("must contain a visible character and no NUL")
         return value
 
     @field_validator("affectedPlatforms", "sectors", "geography")
     @classmethod
     def _no_blank_entries(cls, value: list[str]) -> list[str]:
-        if any(not item.strip() for item in value):
-            raise ValueError("entries must not be blank")
+        if any(not _valid_text(item) for item in value):
+            raise ValueError("entries must contain a visible character and no NUL")
         return value
 
     @model_validator(mode="after")
     def _bounded_attachments(self) -> ReportBodyIn:
         attachments = (*self.sigma, *self.splunk)
-        if any(not item.strip() for item in attachments):
-            raise ValueError("attachments must not be blank")
+        if any(not _valid_text(item) for item in attachments):
+            raise ValueError(
+                "attachments must contain a visible character and no NUL"
+            )
         if len(attachments) > MAX_ATTACHMENTS:
             raise ValueError(f"at most {MAX_ATTACHMENTS} attachments are allowed")
         if sum(len(item) for item in attachments) > MAX_ATTACHMENT_CHARS:
@@ -98,8 +123,8 @@ class ReportImportIn(BaseModel):
     @field_validator("publishedAt", mode="before")
     @classmethod
     def _iso_string(cls, value: Any) -> Any:
-        if not isinstance(value, str):
-            raise ValueError("publishedAt must be an ISO-8601 string")
+        if not isinstance(value, str) or _PUBLISHED_AT.fullmatch(value) is None:
+            raise ValueError("publishedAt must be an ISO-8601 datetime with timezone")
         return value
 
     @field_validator("publishedAt")
@@ -107,7 +132,10 @@ class ReportImportIn(BaseModel):
     def _timezone_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("publishedAt must include a timezone offset")
-        return value
+        try:
+            return value.astimezone(UTC)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("publishedAt is out of the supported range") from exc
 
     @model_validator(mode="after")
     def _canonical_raw_budget(self) -> ReportImportIn:
@@ -223,6 +251,28 @@ def _existing_revision(
     return link
 
 
+def _log_db_failure(exc: SQLAlchemyError) -> None:
+    orig = getattr(exc, "orig", None)
+    sqlstate = (
+        getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or "-"
+    )
+    logger.warning(
+        "report import db failure: %s %s %s",
+        type(exc).__name__,
+        sqlstate,
+        get_correlation_id() or "-",
+    )
+
+
+def commit_import(session: Session) -> None:
+    try:
+        session.commit()
+    except SQLAlchemyError as exc:
+        session.rollback()
+        _log_db_failure(exc)
+        raise InternalError() from None
+
+
 def import_report(
     session: Session,
     identity: Identity,
@@ -242,8 +292,9 @@ def import_report(
             source_id=source_id,
             body=body,
         )
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         session.rollback()
+        _log_db_failure(exc)
         raise InternalError() from None
 
 
@@ -335,6 +386,7 @@ __all__ = [
     "MAX_ATTACHMENT_CHARS",
     "MAX_CANONICAL_RAW_BYTES",
     "MAX_RAW_BYTES",
+    "PUBLISHED_AT_PATTERN",
     "RAW_JSONB_SAFETY_BYTES",
     "SOURCE_KIND_MANUAL",
     "ReportBodyIn",
@@ -342,5 +394,6 @@ __all__ = [
     "ReportImportOut",
     "canonical_raw_json",
     "canonical_utc",
+    "commit_import",
     "import_report",
 ]
