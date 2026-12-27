@@ -1,23 +1,27 @@
 """V3-01 discovery preflight for the Threadlinqs Intelligence MCP server.
 
-Read-only operator probe: resolves the Bearer key from Vault KV v2 (or the
-discovery-only ``THREADLINQS_API_KEY`` override), then runs exactly the MCP
-handshake ``initialize`` -> optional ``notifications/initialized`` (only when
-the server issued ``Mcp-Session-Id``) -> ``tools/list``. It never calls
-``tools/call`` and writes only HTTP statuses, tool names and the sanitized
-inputSchema of ``search_threats``/``get_threat`` - never headers or the token.
+Read-only operator probe: resolves the Bearer key from Vault KV v2 or, when
+``--secret-ref`` is omitted, from the discovery-only ``THREADLINQS_API_KEY``
+override; an explicit ``--secret-ref`` always wins over the environment key.
+It then runs exactly the MCP handshake ``initialize`` -> optional
+``notifications/initialized`` (only when the server issued ``Mcp-Session-Id``)
+-> ``tools/list``. It never calls ``tools/call`` and writes only HTTP statuses,
+tool names and the sanitized inputSchema of ``search_threats``/``get_threat`` -
+never headers or the token.
 
 Exit codes:
-  0  tools/list succeeded and lists ``search_threats``
+  0  tools/list succeeded, lists ``search_threats`` and its schema has ``q``
   1  configuration, network, HTTP or protocol failure
   2  ``THREADLINQS_DISCOVERY`` is not enabled (no network touched)
   3  tools/list succeeded but does not list ``search_threats``
   4  the server rejected the credential (-32001/-32002 or HTTP 401/403) -> STOP
+  5  ``search_threats`` lacks ``inputSchema.properties.q`` -> STOP / NEEDS INPUT
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -60,6 +64,7 @@ EXIT_FAILED = 1
 EXIT_DISABLED = 2
 EXIT_MISSING_TOOL = 3
 EXIT_AUTH_REJECTED = 4
+EXIT_NEEDS_INPUT = 5
 
 Opener = Callable[[urllib.request.Request, float], Any]
 
@@ -125,14 +130,11 @@ def _is_enabled(environ: Mapping[str, str]) -> bool:
     return environ.get(DISCOVERY_FLAG_ENV, "").strip().lower() in ENABLED_VALUES
 
 
-def _resolve_token(
+def _resolve_vault_token(
     secret_ref: str,
     environ: Mapping[str, str],
     vault_transport: VaultTransport | None,
 ) -> str:
-    api_key = environ.get(API_KEY_ENV, "").strip()
-    if api_key:
-        return api_key
     try:
         settings: VaultSettings | None = load_vault_settings(environ)
     except VaultConfigError as exc:
@@ -140,13 +142,26 @@ def _resolve_token(
     if settings is None:
         raise _DiscoveryFailure(
             "Vault settings are incomplete (VAULT_ADDR/VAULT_TOKEN/"
-            "VAULT_HOST_ALLOWLIST/VAULT_KV_MOUNTS) and THREADLINQS_API_KEY is unset"
+            "VAULT_HOST_ALLOWLIST/VAULT_KV_MOUNTS)"
         )
     resolver = VaultSecretResolver(settings, transport=vault_transport)
     try:
         return resolver(secret_ref)
     except VaultReadError as exc:
         raise _DiscoveryFailure(str(exc)) from None
+
+
+def _resolve_token(
+    secret_ref: str | None,
+    environ: Mapping[str, str],
+    vault_transport: VaultTransport | None,
+) -> str:
+    if secret_ref is not None:
+        return _resolve_vault_token(secret_ref, environ, vault_transport)
+    api_key = environ.get(API_KEY_ENV, "").strip()
+    if api_key:
+        return api_key
+    return _resolve_vault_token(DEFAULT_SECRET_REF, environ, vault_transport)
 
 
 def _header_get(headers: object, name: str) -> str | None:
@@ -300,7 +315,7 @@ def _discover(token: str, *, opener: Opener, result: dict[str, object]) -> int:
             token=token,
             session_id=None,
         )
-    except OSError:
+    except (OSError, http.client.HTTPException):
         raise _DiscoveryFailure("MCP initialize failed: network error") from None
     statuses["initialize"] = status
     _status_or_raise(status, "initialize")
@@ -319,7 +334,7 @@ def _discover(token: str, *, opener: Opener, result: dict[str, object]) -> int:
                 token=token,
                 session_id=session_id,
             )
-        except OSError:
+        except (OSError, http.client.HTTPException):
             raise _DiscoveryFailure(
                 "MCP notifications/initialized failed: network error"
             ) from None
@@ -333,7 +348,7 @@ def _discover(token: str, *, opener: Opener, result: dict[str, object]) -> int:
             token=token,
             session_id=session_id,
         )
-    except OSError:
+    except (OSError, http.client.HTTPException):
         raise _DiscoveryFailure("MCP tools/list failed: network error") from None
     statuses["tools/list"] = status
     _status_or_raise(status, "tools/list")
@@ -408,11 +423,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--secret-ref",
-        default=DEFAULT_SECRET_REF,
+        default=None,
         metavar="VAULT_REF",
         help=(
             "Vault KV v2 reference for the Threadlinqs key "
-            f"(default {DEFAULT_SECRET_REF})."
+            f"(default when omitted: {DEFAULT_SECRET_REF}; an explicit value "
+            "overrides THREADLINQS_API_KEY)."
         ),
     )
     parser.add_argument(
@@ -454,7 +470,7 @@ def main(
     except _DiscoveryFailure as exc:
         print(f"error: {exc}", file=sys.stderr)
         exit_code = exc.exit_code
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         print(f"error: MCP request failed ({type(exc).__name__})", file=sys.stderr)
         exit_code = EXIT_FAILED
 
@@ -464,12 +480,13 @@ def main(
         except OSError as exc:
             print(f"error: cannot write --out ({type(exc).__name__})", file=sys.stderr)
             return EXIT_FAILED
-    _print_summary(result, exit_code)
     if exit_code == EXIT_OK and not _search_threats_has_q(result):
         print(
             "STOP: search_threats.inputSchema.properties.q is missing -> NEEDS INPUT",
             file=sys.stderr,
         )
+        exit_code = EXIT_NEEDS_INPUT
+    _print_summary(result, exit_code)
     return exit_code
 
 

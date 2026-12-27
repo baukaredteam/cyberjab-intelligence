@@ -8,11 +8,12 @@ logged, or included in an error message or repr.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from app.integrations.vault_writer import (
     REF_PATTERN,
@@ -26,6 +27,9 @@ _SERVER_ERROR_FLOOR = 500
 _SERVER_ERROR_CEILING = 600
 _TOO_MANY_REQUESTS = 429
 _INVALID_REF_STATUS = 422
+# A KV v2 value is capped at 512 characters and the envelope stays in single-digit
+# KiB; 64 KiB leaves over 100x headroom while bounding memory per read without retry.
+MAX_VAULT_RESPONSE_BYTES: Final[int] = 64 * 1024
 
 
 class VaultReadError(RuntimeError):
@@ -74,10 +78,13 @@ class _UrllibTransport:
         try:
             with self._opener.open(request, timeout=timeout_seconds) as response:
                 return VaultHttpResponse(
-                    status_code=int(response.status), body=response.read()
+                    status_code=int(response.status),
+                    body=response.read(MAX_VAULT_RESPONSE_BYTES + 1),
                 )
         except urllib.error.HTTPError as exc:
-            return VaultHttpResponse(status_code=int(exc.code))
+            status_code = int(exc.code)
+            exc.close()
+            return VaultHttpResponse(status_code=status_code)
 
 
 class VaultSecretResolver:
@@ -128,12 +135,14 @@ class VaultSecretResolver:
                     body=None,
                     timeout_seconds=self._settings.timeout_seconds,
                 )
-            except (OSError, TimeoutError):
+            except (OSError, TimeoutError, http.client.HTTPException):
                 if attempt < attempts:
                     continue
                 raise VaultReadError(ref) from None
             last_status = response.status_code
             if 200 <= response.status_code < _SUCCESS_THRESHOLD:
+                if len(response.body) > MAX_VAULT_RESPONSE_BYTES:
+                    raise VaultReadError(ref)
                 return response.body
             retryable = (
                 response.status_code == _TOO_MANY_REQUESTS
@@ -165,6 +174,7 @@ class VaultSecretResolver:
 
 
 __all__ = [
+    "MAX_VAULT_RESPONSE_BYTES",
     "VaultReadError",
     "VaultSecretResolver",
 ]

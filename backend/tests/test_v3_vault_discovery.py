@@ -7,12 +7,14 @@ Vault, no live Threadlinqs request and no ``tools/call`` is ever issued.
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import json
 import logging
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -22,7 +24,11 @@ from typing import Any
 
 import pytest
 
-from app.integrations.vault_reader import VaultReadError, VaultSecretResolver
+from app.integrations.vault_reader import (
+    MAX_VAULT_RESPONSE_BYTES,
+    VaultReadError,
+    VaultSecretResolver,
+)
 from app.integrations.vault_writer import (
     VAULT_ADDR_ENV,
     VAULT_HOST_ALLOWLIST_ENV,
@@ -93,8 +99,37 @@ class _VaultSpy:
         return VaultHttpResponse(status_code=status_code, body=response_body)
 
 
+class _ExceptionTransport:
+    """Raises a scripted exception per call, then succeeds; never opens a socket."""
+
+    def __init__(self, failures: Sequence[BaseException]) -> None:
+        self.calls = 0
+        self._failures = list(failures)
+
+    def request(
+        self,
+        *,
+        method: str,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes | None,
+        timeout_seconds: float,
+    ) -> VaultHttpResponse:
+        index = self.calls
+        self.calls += 1
+        if index < len(self._failures):
+            raise self._failures[index]
+        return VaultHttpResponse(status_code=200, body=_kv_body(SECRET_VALUE))
+
+
 def _kv_body(value: object) -> bytes:
     return json.dumps({"data": {"data": {"value": value}}}).encode("utf-8")
+
+
+def _padded_kv_body(target_size: int) -> bytes:
+    base = _kv_body(SECRET_VALUE)
+    assert len(base) <= target_size
+    return base + b" " * (target_size - len(base))
 
 
 def _settings(**overrides: Any) -> VaultSettings:
@@ -262,6 +297,173 @@ def test_resolver_exhausts_max_attempts_on_5xx_429_and_network() -> None:
     assert len(denied.calls) == 1
 
 
+def test_resolver_retries_partial_http_responses_and_connection_aborts() -> None:
+    for failure in (
+        http.client.IncompleteRead(b"partial-body"),
+        http.client.BadStatusLine("garbage"),
+        ConnectionResetError("synthetic reset"),
+        TimeoutError("synthetic timeout"),
+    ):
+        failing = _ExceptionTransport([failure, failure, failure])
+        with socket_guard(), pytest.raises(VaultReadError) as error:
+            VaultSecretResolver(_settings(max_attempts=3), transport=failing)(VAULT_REF)
+        assert error.value.ref == VAULT_REF
+        assert error.value.status is None
+        assert failing.calls == 3
+        assert SECRET_VALUE not in str(error.value)
+        assert VAULT_TOKEN_VALUE not in str(error.value)
+
+    recovered = _ExceptionTransport(
+        [http.client.IncompleteRead(b"partial"), http.client.BadStatusLine("bad")]
+    )
+    assert (
+        VaultSecretResolver(_settings(max_attempts=3), transport=recovered)(VAULT_REF)
+        == SECRET_VALUE
+    )
+    assert recovered.calls == 3
+
+
+def test_stdlib_transport_retries_bad_status_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _BadStatusOpener:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def open(self, request: urllib.request.Request, timeout: float) -> Any:
+            self.calls += 1
+            raise http.client.BadStatusLine("garbage")
+
+    opener = _BadStatusOpener()
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: opener)
+    with socket_guard(), pytest.raises(VaultReadError) as error:
+        VaultSecretResolver(_settings(max_attempts=3))(VAULT_REF)
+    assert error.value.status is None
+    assert opener.calls == 3
+
+
+def test_stdlib_transport_retries_incomplete_read_with_bounded_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    amounts: list[int | None] = []
+
+    class _IncompleteResponse:
+        status = 200
+
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def read(self, amount: int | None = None) -> bytes:
+            amounts.append(amount)
+            raise http.client.IncompleteRead(b"partial-body")
+
+        def __enter__(self) -> _IncompleteResponse:
+            return self
+
+        def __exit__(self, *exc_info: object) -> bool:
+            return False
+
+    class _Opener:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def open(self, request: urllib.request.Request, timeout: float) -> _IncompleteResponse:
+            self.calls += 1
+            return _IncompleteResponse()
+
+    opener = _Opener()
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: opener)
+    with socket_guard(), pytest.raises(VaultReadError) as error:
+        VaultSecretResolver(_settings(max_attempts=3))(VAULT_REF)
+    assert error.value.status is None
+    assert opener.calls == 3
+    assert amounts == [MAX_VAULT_RESPONSE_BYTES + 1] * 3
+
+
+def test_stdlib_transport_closes_http_error_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _TrackingBody:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def read(self, amount: int | None = None) -> bytes:
+            return b""
+
+        def close(self) -> None:
+            self.closed = True
+
+    body = _TrackingBody()
+    calls: list[str] = []
+
+    class _Opener:
+        def open(self, request: urllib.request.Request, timeout: float) -> Any:
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, body)
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _Opener())
+    with socket_guard(), pytest.raises(VaultReadError) as error:
+        VaultSecretResolver(_settings())(VAULT_REF)
+    assert error.value.status == 404
+    assert len(calls) == 1
+    assert body.closed is True
+
+
+def test_resolver_enforces_vault_response_size_limit() -> None:
+    assert MAX_VAULT_RESPONSE_BYTES >= 8 * 1024
+    for size in (
+        len(_kv_body(SECRET_VALUE)),
+        MAX_VAULT_RESPONSE_BYTES - 1,
+        MAX_VAULT_RESPONSE_BYTES,
+    ):
+        spy = _VaultSpy(responses=[(200, _padded_kv_body(size))])
+        assert VaultSecretResolver(_settings(), transport=spy)(VAULT_REF) == SECRET_VALUE
+        assert len(spy.calls) == 1
+
+    oversized = _VaultSpy(
+        responses=[(200, _padded_kv_body(MAX_VAULT_RESPONSE_BYTES + 1))]
+    )
+    with socket_guard(), pytest.raises(VaultReadError) as error:
+        VaultSecretResolver(_settings(max_attempts=3), transport=oversized)(VAULT_REF)
+    assert error.value.ref == VAULT_REF
+    assert error.value.status is None
+    assert len(oversized.calls) == 1
+    assert SECRET_VALUE not in str(error.value)
+    assert VAULT_TOKEN_VALUE not in str(error.value)
+
+
+def test_stdlib_transport_reads_at_most_limit_plus_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    amounts: list[int | None] = []
+    body = _padded_kv_body(MAX_VAULT_RESPONSE_BYTES + 1)
+
+    class _Response:
+        status = 200
+
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def read(self, amount: int | None = None) -> bytes:
+            amounts.append(amount)
+            assert amount is not None
+            return body[:amount]
+
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *exc_info: object) -> bool:
+            return False
+
+    class _Opener:
+        def open(self, request: urllib.request.Request, timeout: float) -> _Response:
+            return _Response()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _Opener())
+    with socket_guard(), pytest.raises(VaultReadError) as error:
+        VaultSecretResolver(_settings())(VAULT_REF)
+    assert error.value.status is None
+    assert amounts == [MAX_VAULT_RESPONSE_BYTES + 1]
+
+
 def test_resolver_never_logs_secret_or_token(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG):
         VaultSecretResolver(_settings(), transport=_VaultSpy())(VAULT_REF)
@@ -292,14 +494,35 @@ class _McpResponse:
         return False
 
 
+class _ReadFailureResponse:
+    status = 200
+
+    def __init__(self, failure: BaseException) -> None:
+        self._failure = failure
+        self.headers: dict[str, str] = {}
+
+    def read(self, amount: int | None = None) -> bytes:
+        raise self._failure
+
+    def __enter__(self) -> _ReadFailureResponse:
+        return self
+
+    def __exit__(self, *exc_info: object) -> bool:
+        return False
+
+
 class _Opener:
     """In-memory MCP opener recording every request; never opens a socket."""
 
-    def __init__(self, responses: Sequence[_McpResponse | Exception]) -> None:
+    def __init__(
+        self, responses: Sequence[_McpResponse | _ReadFailureResponse | Exception]
+    ) -> None:
         self._responses = list(responses)
         self.requests: list[tuple[urllib.request.Request, float]] = []
 
-    def __call__(self, request: urllib.request.Request, timeout: float) -> _McpResponse:
+    def __call__(
+        self, request: urllib.request.Request, timeout: float
+    ) -> _McpResponse | _ReadFailureResponse:
         self.requests.append((request, timeout))
         response = self._responses[len(self.requests) - 1]
         if isinstance(response, Exception):
@@ -787,7 +1010,7 @@ def test_discovery_http_401_on_initialize_is_stop_needs_input(tmp_path: Path) ->
     assert SECRET_VALUE not in out.read_text(encoding="utf-8")
 
 
-def test_discovery_warns_when_q_is_absent_from_search_threats_schema(
+def test_discovery_missing_q_exits_5_needs_input(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _load_script()
@@ -802,13 +1025,104 @@ def test_discovery_warns_when_q_is_absent_from_search_threats_schema(
             ["--out", str(out)], environ=_discovery_env(), opener=opener
         )
     captured = capsys.readouterr()
-    assert code == 0
+    assert code == 5
     assert "NEEDS INPUT" in captured.err
     assert "q" in captured.err
+    assert "exit=5" in captured.out
     written = json.loads(out.read_text(encoding="utf-8"))
     properties = written["tools"]["search_threats"]["inputSchema"]["properties"]
     assert "q" not in properties
     assert "query" in properties
+
+
+def test_discovery_explicit_secret_ref_wins_over_env_api_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _load_script()
+    env_key = "tl_env_v301_SHOULD_NOT_BE_USED_0123456789"
+    vault_spy = _VaultSpy()
+    opener = _Opener(_stateful_responses())
+    environment = _discovery_env(THREADLINQS_API_KEY=env_key)
+    environment.update(_vault_env())
+    out = tmp_path / "discovery.json"
+    with socket_guard():
+        code = module.main(
+            [
+                "--secret-ref",
+                "vault://cyberjab/team/threadlinqs-key",
+                "--out",
+                str(out),
+            ],
+            environ=environment,
+            opener=opener,
+            vault_transport=vault_spy,
+        )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert len(vault_spy.calls) == 1
+    assert (
+        vault_spy.calls[0].url
+        == "https://vault.example.test/v1/cyberjab/data/team/threadlinqs-key"
+    )
+    assert _header(opener.requests[0][0], "Authorization") == f"Bearer {SECRET_VALUE}"
+    for rendered in (out.read_text(encoding="utf-8"), captured.out, captured.err):
+        assert env_key not in rendered
+        assert SECRET_VALUE not in rendered
+        assert VAULT_TOKEN_VALUE not in rendered
+
+
+def test_discovery_env_key_used_when_secret_ref_flag_is_omitted(
+    tmp_path: Path,
+) -> None:
+    module = _load_script()
+    env_key = "tl_env_v301_DISCOVERY_KEY_0123456789abcdef"
+    vault_spy = _VaultSpy()
+    opener = _Opener(_stateful_responses())
+    environment = _vault_env()
+    environment["THREADLINQS_API_KEY"] = env_key
+    out = tmp_path / "discovery.json"
+    with socket_guard():
+        code = module.main(
+            ["--out", str(out)],
+            environ=environment,
+            opener=opener,
+            vault_transport=vault_spy,
+        )
+    assert code == 0
+    assert vault_spy.calls == []
+    assert _header(opener.requests[0][0], "Authorization") == f"Bearer {env_key}"
+
+
+def test_discovery_partial_http_response_exits_1_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _load_script()
+    cases: list[tuple[str, _McpResponse | _ReadFailureResponse | Exception]] = [
+        ("opener-incomplete", http.client.IncompleteRead(b"partial")),
+        ("opener-bad-status", http.client.BadStatusLine("garbage")),
+        (
+            "read-incomplete",
+            _ReadFailureResponse(http.client.IncompleteRead(b"partial")),
+        ),
+        ("read-bad-status", _ReadFailureResponse(http.client.BadStatusLine("garbage"))),
+    ]
+    for label, failure in cases:
+        out = tmp_path / f"{label}.json"
+        with socket_guard():
+            code = module.main(
+                ["--out", str(out)],
+                environ=_discovery_env(),
+                opener=_Opener([failure]),
+            )
+        captured = capsys.readouterr()
+        assert code == 1
+        assert "Traceback" not in captured.err
+        assert "Traceback" not in captured.out
+        assert captured.err.startswith("error: MCP initialize failed")
+        assert SECRET_VALUE not in captured.out + captured.err
+        assert VAULT_TOKEN_VALUE not in captured.out + captured.err
+        written = json.loads(out.read_text(encoding="utf-8"))
+        assert written["statuses"]["initialize"] is None
 
 
 def test_discovery_parses_sse_tools_list_response(tmp_path: Path) -> None:
