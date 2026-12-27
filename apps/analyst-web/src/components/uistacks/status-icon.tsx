@@ -109,7 +109,7 @@ function Marks({ status, g, still }: { status: WorkflowStatus; g: (typeof GRID)[
   const { c, r } = g;
   // With reduced motion the marks are simply there (the glyph cross-fades).
   const draw: Variants = still ? {} : drawIn;
-  const sweep: Variants = still ? {} : sweepIn;
+  const sweep: Variants | null = still ? null : sweepIn;
   const stroke = { fill: "none", stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round" } as const;
   switch (status) {
     case "backlog":
