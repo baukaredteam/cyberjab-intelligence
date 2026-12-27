@@ -1278,13 +1278,12 @@ export function IntelligencePage() {
             size="md"
             data-testid="intel-fulltext-toggle"
             aria-expanded={fulltextOpen}
-            aria-controls="intel-fulltext-panel"
-            aria-label="Полнотекстовый поиск по утверждённым ревизиям"
+            {...(fulltextOpen ? { "aria-controls": "intel-fulltext-panel" } : {})}
             onClick={() => setFulltextOpen((open) => !open)}
             className="min-h-11 sm:min-h-9"
           >
-            <span aria-hidden="true">{fulltextOpen ? "Скрыть полнотекстовый поиск" : "Полнотекстовый поиск"}</span>
-            <span aria-hidden="true" className="hidden text-fg-muted md:inline">
+            <span>{fulltextOpen ? "Скрыть полнотекстовый поиск" : "Полнотекстовый поиск"}</span>
+            <span className="hidden text-fg-muted md:inline">
               {" "}· по утверждённым ревизиям
             </span>
           </Button>
