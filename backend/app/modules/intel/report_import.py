@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import NotFoundError
+from app.core.errors import InternalError, NotFoundError
 from app.core.policy import require_customer_access, require_role
 from app.modules.audit.service import record as record_audit
 from app.modules.intel import feed_ingestion, report_link
@@ -25,6 +27,13 @@ MAX_ATTACHMENT_CHARS = 200_000
 MAX_ATTACHMENT_ITEM_CHARS = 20_000
 MAX_EXTERNAL_ID = 295
 EXTERNAL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,294}$"
+MAX_RAW_BYTES = 64 * 1024
+# intel.feed_items.ck_intel_item_raw_size caps pg_column_size(raw) at 65536;
+# jsonb adds container/JEntry/key overhead over canonical JSON text (<= 224 B
+# measured for this fixed schema), so 1024 B of headroom keeps every accepted
+# canonical payload under the constraint.
+RAW_JSONB_SAFETY_BYTES = 1024
+MAX_CANONICAL_RAW_BYTES = MAX_RAW_BYTES - RAW_JSONB_SAFETY_BYTES
 
 ListText = Annotated[str, Field(min_length=1, max_length=100)]
 QueryText = Annotated[str, Field(min_length=1, max_length=MAX_ATTACHMENT_ITEM_CHARS)]
@@ -74,7 +83,8 @@ class ReportBodyIn(BaseModel):
 
 
 class ReportImportIn(BaseModel):
-    """One manual report import request; unknown keys are refused, not ignored."""
+    """One manual report import request; unknown keys are refused, not ignored.
+    The canonical JSON payload is limited to 64512 bytes (422 above it)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -98,6 +108,16 @@ class ReportImportIn(BaseModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("publishedAt must include a timezone offset")
         return value
+
+    @model_validator(mode="after")
+    def _canonical_raw_budget(self) -> ReportImportIn:
+        raw = canonical_raw_json(_report_payload(self.report))
+        if len(raw.encode("utf-8")) > MAX_CANONICAL_RAW_BYTES:
+            raise ValueError(
+                "canonical report payload exceeds "
+                f"{MAX_CANONICAL_RAW_BYTES} bytes"
+            )
+        return self
 
 
 class ReportImportOut(BaseModel):
@@ -124,10 +144,7 @@ def canonical_utc(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _raw_item(
-    body: ReportImportIn, *, mcp_source_id: uuid.UUID
-) -> feed_ingestion.FeedItemRaw:
-    report = body.report
+def _report_payload(report: ReportBodyIn) -> dict[str, object]:
     payload: dict[str, object] = {
         "title": report.title,
         "summary": report.summary,
@@ -140,11 +157,26 @@ def _raw_item(
         payload["sigma"] = list(report.sigma)
     if report.splunk:
         payload["splunk"] = list(report.splunk)
+    return payload
+
+
+def canonical_raw_json(payload: dict[str, object]) -> str:
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+
+def _raw_item(
+    body: ReportImportIn, *, mcp_source_id: uuid.UUID
+) -> feed_ingestion.FeedItemRaw:
     return feed_ingestion.FeedItemRaw(
         external_id=body.externalId,
         source_id=str(mcp_source_id),
         published_at=canonical_utc(body.publishedAt),
-        payload=payload,
+        payload=_report_payload(body.report),
         tlp=body.tlp,
     )
 
@@ -202,7 +234,27 @@ def import_report(
     """Returns the response and whether the import created a new item."""
     require_customer_access(identity, customer_id)
     require_role(identity, *IMPORT_ROLES)
+    try:
+        return _import_report(
+            session,
+            identity,
+            customer_id=customer_id,
+            source_id=source_id,
+            body=body,
+        )
+    except SQLAlchemyError:
+        session.rollback()
+        raise InternalError() from None
 
+
+def _import_report(
+    session: Session,
+    identity: Identity,
+    *,
+    customer_id: uuid.UUID,
+    source_id: uuid.UUID,
+    body: ReportImportIn,
+) -> tuple[ReportImportOut, bool]:
     feed_id = _feed_channel_id(
         session, identity, customer_id=customer_id, source_id=source_id
     )
@@ -281,10 +333,14 @@ __all__ = [
     "IMPORT_ROLES",
     "MAX_ATTACHMENTS",
     "MAX_ATTACHMENT_CHARS",
+    "MAX_CANONICAL_RAW_BYTES",
+    "MAX_RAW_BYTES",
+    "RAW_JSONB_SAFETY_BYTES",
     "SOURCE_KIND_MANUAL",
     "ReportBodyIn",
     "ReportImportIn",
     "ReportImportOut",
+    "canonical_raw_json",
     "canonical_utc",
     "import_report",
 ]

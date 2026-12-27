@@ -10233,7 +10233,7 @@
       },
       "ReportImportIn": {
         "additionalProperties": false,
-        "description": "One manual report import request; unknown keys are refused, not ignored.",
+        "description": "One manual report import request; unknown keys are refused, not ignored.\nThe canonical JSON payload is limited to 64512 bytes (422 above it).",
         "properties": {
           "externalId": {
             "maxLength": 295,

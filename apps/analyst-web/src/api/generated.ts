@@ -6503,6 +6503,7 @@ export interface components {
         /**
          * ReportImportIn
          * @description One manual report import request; unknown keys are refused, not ignored.
+         *     The canonical JSON payload is limited to 64512 bytes (422 above it).
          */
         ReportImportIn: {
             /** Externalid */

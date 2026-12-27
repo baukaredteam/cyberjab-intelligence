@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import inspect
 import json
+import logging
 import os
 import uuid
 from collections.abc import Callable, Iterator, Sequence
@@ -23,10 +24,12 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.body_limit import MAX_JSON_BODY_BYTES
 from app.core.config import AppEnv
+from app.core.errors import InternalError
 from app.interfaces.analyst_api.feed_routes import router as feed_router
 from app.interfaces.analyst_api.report_link_routes import router as link_router
 from app.main import create_app
@@ -179,16 +182,17 @@ def test_report_import_in_defaults_and_bounds() -> None:
             "publishedAt": "2026-12-20T09:00:00.123456Z",
             "tlp": "CLEAR",
             "report": {
-                "title": "T",
-                "summary": "S",
+                "title": "T" * 300,
+                "summary": "S" * 20000,
                 "affectedPlatforms": ["p" * 100] * 50,
-                "sectors": ["s" * 100],
-                "geography": ["g" * 100],
-                "sigma": ["q" * 20000] * 5,
-                "splunk": ["r" * 20000] * 5,
+                "sectors": ["s" * 100] * 50,
+                "geography": ["g" * 100] * 50,
+                "sigma": ["q" * 1000] * 10,
+                "splunk": ["r" * 1000] * 10,
             },
         }
     )
+    assert len(constrained.report.sigma) + len(constrained.report.splunk) == 20
     assert constrained.report.applicability == "partial"
     assert report_import.canonical_utc(constrained.publishedAt) == (
         "2026-12-20T09:00:00.123456Z"
@@ -207,6 +211,35 @@ def test_canonical_utc_is_zulu_and_drops_empty_microseconds() -> None:
         2026, 12, 20, 12, 30, 0, tzinfo=timezone(timedelta(hours=3, minutes=30))
     )
     assert report_import.canonical_utc(shifted) == "2026-12-20T09:00:00Z"
+
+
+def test_raw_budget_accepts_exactly_64512_bytes_and_rejects_64513() -> None:
+    assert report_import.MAX_RAW_BYTES == 65536
+    assert report_import.MAX_CANONICAL_RAW_BYTES == 64512
+
+    accepted = _budget_body(report_import.MAX_CANONICAL_RAW_BYTES)
+    parsed = report_import.ReportImportIn.model_validate(accepted)
+    assert parsed.report.sigma == ["x" * 20000]
+
+    rejected = _budget_body(report_import.MAX_CANONICAL_RAW_BYTES + 1)
+    with pytest.raises(ValidationError, match="64512"):
+        report_import.ReportImportIn.model_validate(rejected)
+
+
+def test_raw_budget_counts_canonical_escaped_bytes_for_multibyte_text() -> None:
+    under = _body("v101-emoji-under")
+    under["report"]["title"] = "Отчёт 😀"
+    under["report"]["summary"] = "Кириллица и 😀 " * 300
+    assert _canonical_size(under) <= report_import.MAX_CANONICAL_RAW_BYTES
+    parsed = report_import.ReportImportIn.model_validate(under)
+    assert parsed.report.title == "Отчёт 😀"
+
+    over = _body("v101-emoji-over")
+    over["report"]["summary"] = "😀" * 6000
+    assert len(over["report"]["summary"]) == 6000
+    assert _canonical_size(over) > report_import.MAX_CANONICAL_RAW_BYTES
+    with pytest.raises(ValidationError, match="64512"):
+        report_import.ReportImportIn.model_validate(over)
 
 
 @pytest.mark.parametrize(
@@ -547,6 +580,44 @@ def _raw_from_body(
         payload=payload,
         tlp=body.get("tlp", "UNKNOWN"),
     )
+
+
+def _canonical_size(body: dict[str, Any]) -> int:
+    report = body["report"]
+    payload: dict[str, object] = {
+        "title": report["title"],
+        "summary": report["summary"],
+        "affected_platforms": list(report.get("affectedPlatforms", [])),
+        "applicability": report.get("applicability", "partial"),
+        "sectors": list(report.get("sectors", [])),
+        "geography": list(report.get("geography", [])),
+    }
+    if report.get("sigma"):
+        payload["sigma"] = list(report["sigma"])
+    if report.get("splunk"):
+        payload["splunk"] = list(report["splunk"])
+    return len(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode("utf-8")
+    )
+
+
+def _budget_body(target_bytes: int, external_id: str = "v101-budget-0001") -> dict[str, Any]:
+    body = _body(external_id)
+    report = body["report"]
+    report["title"] = "T" * 300
+    report["summary"] = "S" * 20000
+    report["affectedPlatforms"] = ["p" * 100] * 50
+    report["sectors"] = ["s" * 100] * 50
+    report["geography"] = ["g" * 100] * 50
+    report["sigma"] = ["x" * 20000]
+    report["splunk"] = ["y"]
+    extra = target_bytes - _canonical_size(body)
+    assert 0 <= extra <= 19999, extra
+    report["splunk"] = ["y" * (1 + extra)]
+    assert _canonical_size(body) == target_bytes
+    return body
 
 
 def _scalar(engine: Engine, statement: str, **params: Any) -> Any:
@@ -1145,8 +1216,6 @@ def test_body_over_the_middleware_limit_is_422_and_writes_nothing(
 def test_direct_service_call_accepts_an_identity_and_returns_created_flag(
     api: dict[str, Any],
 ) -> None:
-    from sqlalchemy.orm import Session
-
     source_id = _create_source(api)
     parsed = report_import.ReportImportIn.model_validate(_body("v101-report-0010"))
     identity = _identity(api, "analyst")
@@ -1185,3 +1254,239 @@ def test_direct_service_call_accepts_an_identity_and_returns_created_flag(
     assert again.created is False
     assert again.feedItemId == out.feedItemId
     assert again.reportRevisionId == out.reportRevisionId
+
+
+@db
+def test_raw_budget_boundary_is_persisted_and_above_is_422(api: dict[str, Any]) -> None:
+    source_id = _create_source(api)
+    migrator = api["migrator"]
+    accepted_body = _budget_body(
+        report_import.MAX_CANONICAL_RAW_BYTES, "v101-budget-ok"
+    )
+    response = _import(api, source_id, accepted_body)
+    assert response.status_code == 201, response.text
+    out = response.json()
+    assert out["created"] is True
+    assert out["contentDigest"] == feed_ingestion.feed_content_digest(
+        _raw_from_body(accepted_body, source_id)
+    )
+    rows = _rows(
+        migrator,
+        "SELECT pg_column_size(raw), pg_column_size(raw::text::jsonb), raw "
+        "FROM intel.feed_items WHERE id = :id",
+        id=uuid.UUID(out["feedItemId"]),
+    )
+    assert len(rows) == 1
+    stored_size, jsonb_size, raw = rows[0]
+    assert int(stored_size) <= report_import.MAX_RAW_BYTES
+    assert 60000 < int(jsonb_size) <= report_import.MAX_RAW_BYTES
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    assert raw["title"] == "T" * 300
+    assert raw["summary"] == "S" * 20000
+    assert raw["sigma"] == ["x" * 20000]
+    assert raw["splunk"] == ["y" * 8632]
+    counts = _counts(migrator)
+    assert counts["feed_items"] == 1
+    assert counts["revisions"] == 1
+    assert counts["source_refs"] == 1
+    assert counts["events"] == 1
+    assert counts["audits"] == 1
+
+    over_body = _budget_body(
+        report_import.MAX_CANONICAL_RAW_BYTES + 1, "v101-budget-over"
+    )
+    over = _import(api, source_id, over_body)
+    assert over.status_code == 422, over.text
+    assert over.json()["code"] == "VALIDATION"
+    assert _counts(migrator) == counts
+    assert (
+        _scalar(
+            migrator,
+            "SELECT count(*) FROM intelligence.reports "
+            "WHERE source_key = 'feed:v101-budget-over'",
+        )
+        == 0
+    )
+
+
+@db
+def test_multibyte_and_many_key_payloads_respect_the_raw_budget(
+    api: dict[str, Any],
+) -> None:
+    source_id = _create_source(api)
+    migrator = api["migrator"]
+
+    over = _body("v101-emoji-over")
+    over["report"]["summary"] = "😀" * 6000
+    rejected = _import(api, source_id, over)
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["code"] == "VALIDATION"
+    _zero_content(_counts(migrator))
+
+    under = _body("v101-emoji-ok")
+    under["report"]["title"] = "Отчёт 😀"
+    under["report"]["summary"] = "Кириллица и 😀 " * 300
+    accepted = _import(api, source_id, under)
+    assert accepted.status_code == 201, accepted.text
+    out = accepted.json()
+    rows = _rows(
+        migrator,
+        "SELECT pg_column_size(raw::text::jsonb), raw "
+        "FROM intel.feed_items WHERE id = :id",
+        id=uuid.UUID(out["feedItemId"]),
+    )
+    assert len(rows) == 1
+    size, raw = rows[0]
+    assert 0 < int(size) <= report_import.MAX_RAW_BYTES
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    assert raw["title"] == "Отчёт 😀"
+    assert raw["summary"] == "Кириллица и 😀 " * 300
+    assert out["contentDigest"] == feed_ingestion.feed_content_digest(
+        _raw_from_body(under, source_id)
+    )
+
+    many = _body("v101-many-keys-ok")
+    many["report"] = {
+        "title": "T",
+        "summary": "S",
+        "affectedPlatforms": ["😀"] * 50,
+        "applicability": "exhaustive",
+        "sectors": ["ж"] * 50,
+        "geography": ["g"] * 50,
+        "sigma": ["a"] * 10,
+        "splunk": ["b"] * 10,
+    }
+    many_response = _import(api, source_id, many)
+    assert many_response.status_code == 201, many_response.text
+    many_rows = _rows(
+        migrator,
+        "SELECT pg_column_size(raw::text::jsonb), raw "
+        "FROM intel.feed_items WHERE id = :id",
+        id=uuid.UUID(many_response.json()["feedItemId"]),
+    )
+    assert len(many_rows) == 1
+    many_size, many_raw = many_rows[0]
+    assert 0 < int(many_size) <= report_import.MAX_RAW_BYTES
+    if isinstance(many_raw, str):
+        many_raw = json.loads(many_raw)
+    assert set(many_raw) == {
+        "title",
+        "summary",
+        "affected_platforms",
+        "applicability",
+        "sectors",
+        "geography",
+        "sigma",
+        "splunk",
+    }
+    assert many_raw["affected_platforms"] == ["😀"] * 50
+    assert many_raw["sectors"] == ["ж"] * 50
+
+
+@db
+def test_db_error_on_import_returns_safe_500_without_report_body_in_logs(
+    api: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source_id = _create_source(api)
+    body = _body("v101-log-safety-0001")
+    title_sentinel = "SENTINEL-TITLE-4f1c"
+    summary_sentinel = "SENTINEL-SUMMARY-9b2e"
+    body["report"]["title"] = title_sentinel
+    body["report"]["summary"] = summary_sentinel
+    real_ingest = feed_ingestion.ingest_items
+
+    def overflowing_ingest(
+        session: Session,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        feed_id: uuid.UUID,
+        items: Sequence[feed_ingestion.FeedItemRaw],
+        source_kind: str = report_link.SOURCE_KIND,
+    ) -> feed_ingestion.IngestOutcome:
+        raw = items[0]
+        payload = dict(raw.payload)
+        payload["summary"] = summary_sentinel + "z" * 70000
+        oversized = feed_ingestion.FeedItemRaw(
+            external_id=raw.external_id,
+            source_id=raw.source_id,
+            published_at=raw.published_at,
+            payload=payload,
+            tlp=raw.tlp,
+        )
+        return real_ingest(
+            session,
+            identity,
+            customer_id=customer_id,
+            feed_id=feed_id,
+            items=(oversized,),
+            source_kind=source_kind,
+        )
+
+    monkeypatch.setattr(feed_ingestion, "ingest_items", overflowing_ingest)
+    before = _counts(api["migrator"])
+    with caplog.at_level(logging.DEBUG):
+        response = _import(api, source_id, body)
+    assert response.status_code == 500, response.text
+    envelope = response.json()
+    assert envelope["code"] == "INTERNAL"
+    assert envelope["message"] == "Internal server error"
+    assert envelope["correlation_id"]
+    assert response.headers["X-Request-ID"] == envelope["correlation_id"]
+    for logged in (caplog.text, response.text):
+        assert title_sentinel not in logged
+        assert summary_sentinel not in logged
+        assert "zzzzzzzz" not in logged
+        assert "ck_intel_item_raw_size" not in logged
+    assert "INSERT INTO intel.feed_items" not in caplog.text
+    assert _counts(api["migrator"]) == before
+    _zero_content(before)
+
+
+@db
+def test_direct_service_check_violation_rolls_back_without_logging_body(
+    api: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    source_id = _create_source(api)
+    title_sentinel = "SENTINEL-DIRECT-TITLE-7d3a"
+    summary_sentinel = "SENTINEL-DIRECT-SUMMARY-2e6b"
+    report = report_import.ReportBodyIn.model_construct(
+        title=title_sentinel,
+        summary=summary_sentinel + "q" * 70000,
+        affectedPlatforms=[],
+        applicability="partial",
+        sectors=[],
+        geography=[],
+        sigma=[],
+        splunk=[],
+    )
+    body = report_import.ReportImportIn.model_construct(
+        externalId="v101-direct-overflow",
+        publishedAt=datetime(2026, 12, 20, 9, tzinfo=UTC),
+        tlp="UNKNOWN",
+        report=report,
+    )
+    identity = _identity(api, "analyst")
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        with caplog.at_level(logging.DEBUG), pytest.raises(InternalError):
+            report_import.import_report(
+                session,
+                identity,
+                customer_id=ORG_A,
+                source_id=source_id,
+                body=body,
+            )
+        assert session.execute(text("SELECT 1")).scalar_one() == 1
+        session.commit()
+    assert title_sentinel not in caplog.text
+    assert summary_sentinel not in caplog.text
+    assert "ck_intel_item_raw_size" not in caplog.text
+    _zero_content(_counts(api["migrator"]))
