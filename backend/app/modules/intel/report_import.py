@@ -1,10 +1,4 @@
-"""Manual single-report import into an existing feed source (V1-01).
-
-The operator posts one canonical JSON report; it becomes an immutable feed
-item linked to a deterministic shared report revision, exactly like a live
-feed item, through the shared ``ingest_items`` path. No network is used and
-``enabled`` on the source does not gate the import.
-"""
+"""Manual single-report import into an existing feed source; ``enabled`` does not gate it."""
 
 from __future__ import annotations
 
@@ -205,7 +199,7 @@ def import_report(
     source_id: uuid.UUID,
     body: ReportImportIn,
 ) -> tuple[ReportImportOut, bool]:
-    """Ingest one manual report; returns the response and whether it was new."""
+    """Returns the response and whether the import created a new item."""
     require_customer_access(identity, customer_id)
     require_role(identity, *IMPORT_ROLES)
 

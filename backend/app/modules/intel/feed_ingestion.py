@@ -167,8 +167,6 @@ IngestStatus = Literal["STORED", "DUPLICATE", "RESTRICTED"]
 
 @dataclass(frozen=True)
 class IngestedItem:
-    """One item's ingestion result; ids are present for stored and duplicate items."""
-
     status: IngestStatus
     external_id: str
     content_digest: str | None = None
@@ -180,8 +178,6 @@ class IngestedItem:
 
 @dataclass(frozen=True)
 class IngestOutcome:
-    """Per-item results plus the counts a fetch cycle reports."""
-
     items: tuple[IngestedItem, ...]
     stored: int
     duplicates: int
@@ -479,7 +475,7 @@ def ingest_items(
     items: Sequence[FeedItemRaw],
     source_kind: str = report_link.SOURCE_KIND,
 ) -> IngestOutcome:
-    """Ingest normalized items into one feed channel; idempotent per digest."""
+    """Idempotent per (source_id, external_id, content_digest)."""
     require_customer_access(identity, customer_id)
     results: list[IngestedItem] = []
     stored = 0

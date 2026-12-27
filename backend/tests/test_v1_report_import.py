@@ -156,9 +156,6 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
 INVALID_BODIES = _invalid_bodies()
 
 
-# --- pure: DTO shape, bounds and defaults -----------------------------------
-
-
 def test_report_import_in_defaults_and_bounds() -> None:
     parsed = report_import.ReportImportIn.model_validate(
         {
@@ -238,9 +235,6 @@ def test_fetch_source_delegates_ingestion_to_the_shared_helper() -> None:
     assert "INSERT INTO intel.feed_items" not in source
     assert "feed_content_digest" not in source
     assert "resolve_report_id" not in source
-
-
-# --- database harness -------------------------------------------------------
 
 
 def _alembic_environment() -> dict[str, str]:
@@ -651,9 +645,6 @@ def _audit_payload(raw: Any) -> dict[str, Any]:
     return dict(raw)
 
 
-# --- database: acceptance criteria ------------------------------------------
-
-
 @db
 def test_migration_head_stays_0048(api: dict[str, Any]) -> None:
     assert _version(api["migrator"]) == HEAD_REVISION
@@ -942,7 +933,6 @@ def test_changed_summary_appends_revision_and_keeps_old_rows(api: dict[str, Any]
     assert counts["reports"] == 1
     assert feed_id is not None
 
-    # Repeating revision 2 is a duplicate of revision 2.
     repeat_second = _import(api, source_id, second_body)
     assert repeat_second.status_code == 200, repeat_second.text
     assert repeat_second.json()["created"] is False
@@ -1033,9 +1023,6 @@ def test_empty_attachment_lists_are_omitted_from_the_digest(api: dict[str, Any])
     assert raw["title"] == minimal["report"]["title"]
 
 
-# --- database: roles, tenancy and source resolution -------------------------
-
-
 @db
 def test_foreign_customer_is_404(api: dict[str, Any]) -> None:
     source_id = _create_source(api)
@@ -1079,7 +1066,6 @@ def test_foreign_and_unknown_sources_are_404(api: dict[str, Any]) -> None:
     assert channel_missing.status_code == 404, channel_missing.text
     assert channel_missing.json()["code"] == "NOT_FOUND"
 
-    # Sanity: the caller's own source still works after the refusals.
     ok = _import(api, own_source, _body())
     assert ok.status_code == 201, ok.text
     counts = _counts(api["migrator"])
@@ -1116,9 +1102,6 @@ def test_disabled_source_imports(api: dict[str, Any]) -> None:
     assert response.status_code == 201, response.text
     assert response.json()["created"] is True
     assert response.json()["status"] == "LINKED"
-
-
-# --- database: validation refusals leave no rows ----------------------------
 
 
 @db
