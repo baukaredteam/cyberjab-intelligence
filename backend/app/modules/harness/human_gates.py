@@ -28,7 +28,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ForbiddenError
+from app.core.errors import ForbiddenError, ValidationError
 from app.modules.harness.artifact_store import ArtifactStore, seal_stage_artifact
 from app.modules.harness.contracts import (
     H1DecisionOut,
@@ -47,6 +47,7 @@ from app.modules.harness.contracts import (
     RunContext,
     StageArtifactInvalid,
     assert_safe_value,
+    rework_note_missing,
     sqlstate,
 )
 from app.modules.harness.gates import (
@@ -379,6 +380,8 @@ def decide_h1(
     request: H1DecisionRequest,
 ) -> H1DecisionOut:
     """Record one REVIEWER H1 decision bound to artifact digest and revision."""
+    if rework_note_missing(request.decision, request.note):
+        raise ValidationError("note is required when decision is REQUEST_CHANGES")
     apply_identity_scope(session, identity)
     require_tenant(identity, customer_id)
     require_role(identity, _REVIEW_ROLES, customer_id=customer_id, run_id=run_id)

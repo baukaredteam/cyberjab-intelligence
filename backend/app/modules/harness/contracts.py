@@ -761,6 +761,11 @@ class AdvanceOut(HarnessModel):
     gateResult: GateResultView | None = None
 
 
+def rework_note_missing(decision: str, note: str | None) -> bool:
+    """REQUEST_CHANGES requires a non-empty reviewer note; blank counts as missing."""
+    return decision == "REQUEST_CHANGES" and (note is None or not note.strip())
+
+
 class H1DecisionRequest(HarnessModel):
     """Reviewer decision bound to one card artifact and one hunt hypothesis revision."""
 
@@ -780,6 +785,12 @@ class H1DecisionRequest(HarnessModel):
             return None
         trimmed = value.strip()
         return trimmed or None
+
+    @model_validator(mode="after")
+    def _require_note_for_request_changes(self) -> Self:
+        if rework_note_missing(self.decision, self.note):
+            raise ValueError("note is required when decision is REQUEST_CHANGES")
+        return self
 
 
 class H1DecisionOut(HarnessModel):
@@ -1172,6 +1183,7 @@ __all__ = [
     "assert_safe_value",
     "canonical_body",
     "digest_body",
+    "rework_note_missing",
     "seal_hypothesis_proposal",
     "sqlstate",
     "trigger_digest",
