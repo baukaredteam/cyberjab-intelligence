@@ -1,0 +1,10 @@
+
+Running 5 tests using 1 worker
+
+  ok 1 [chromium] › e2e\m10-hunt-ui.spec.ts:231:1 › M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, ATT&CK, log source and AQL (2.5s)
+  ok 2 [chromium] › e2e\m10-hunt-ui.spec.ts:295:1 › M10-07: review queue accepts with note and asset linkage and rejects with a note (5.4s)
+  ok 3 [chromium] › e2e\m10-hunt-ui.spec.ts:365:1 › M10-07: hunt log onboarding redacts raw values before the DOM; EVENT NAME, proposal and inventory work (3.4s)
+  ok 4 [chromium] › e2e\m10-hunt-ui.spec.ts:455:1 › M10-07: customer profile edits sector, geo, technologies and website; reviewer approves (3.4s)
+  ok 5 [chromium] › e2e\m10-hunt-ui.spec.ts:516:1 › M10-07: 360px viewport has no horizontal scroll on the M10 sheets (6.5s)
+
+  5 passed (32.7s)

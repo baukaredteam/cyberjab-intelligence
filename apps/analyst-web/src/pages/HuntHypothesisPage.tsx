@@ -1,11 +1,13 @@
 import { Link, useNavigate, useParams } from "react-router";
 
+import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { huntStatus } from "../components/status";
 import { CopilotEntryButton } from "../features/copilot/CopilotEntryButton";
 import { copilotTitle } from "../features/copilot/api";
 import { HuntHypothesisCardView } from "../features/hunt-hypotheses/HuntHypothesisCardView";
 import { useHuntHypothesis, useHuntQueue } from "../features/hunt-hypotheses/hooks";
-import { CONFIDENCE_LABELS, STATUS_LABELS, STATUS_PILL, shortId } from "../features/hunt-hypotheses/labels";
+import { CONFIDENCE_LABELS } from "../features/hunt-hypotheses/labels";
 import { useWorkspace } from "../workspace";
 
 export function HuntHypothesisPage() {
@@ -27,8 +29,7 @@ export function HuntHypothesisPage() {
         <div>
           <h1>Карточка гипотезы</h1>
           <p className="muted">
-            Проверяемая хант-гипотеза из репорта: цитаты сверены кодом, поля AQL — по
-            инвентарю клиента. Черновик запроса в QRadar не выполняется.
+            Цитаты сверены кодом, запрос в QRadar не выполняется.
           </p>
         </div>
       </header>
@@ -46,7 +47,8 @@ export function HuntHypothesisPage() {
           {queue.status === "success" && rows.length === 0 ? (
             <EmptyState
               title="Очередь гипотез пуста"
-              hint="Когда ИИ предложит гипотезу по релевантному отчёту, она появится здесь."
+              hint="Гипотезы появятся после генерации по релевантному отчёту."
+              chips={["генерация", "проверка цитат"]}
             />
           ) : null}
           {rows.length > 0 ? (
@@ -66,9 +68,7 @@ export function HuntHypothesisPage() {
                   >
                     <span className="hunt-list-item__top">
                       <span className="mono">{row.techniqueId}</span>
-                      <span className={STATUS_PILL[row.status]}>
-                        {STATUS_LABELS[row.status]}
-                      </span>
+                      <StatusBadge spec={huntStatus(row.status)} />
                     </span>
                     <strong>{row.statement}</strong>
                     <small className="muted">
@@ -91,6 +91,7 @@ export function HuntHypothesisPage() {
             <EmptyState
               title="Выберите гипотезу"
               hint="Слева — гипотезы, ожидающие решения ревьюера."
+              chips={["выберите гипотезу"]}
             />
           ) : null}
           {selectedId && detail.status === "pending" && !queuedCard ? (
@@ -115,9 +116,7 @@ export function HuntHypothesisPage() {
                     context={{ kind: "HUNT_HYPOTHESIS", huntHypothesisId: card.id }}
                     title={copilotTitle(`Гипотеза: ${card.statement.slice(0, 60)}`)}
                   />
-                  <small className="muted">
-                    id {shortId(card.id)} · решение принимает REVIEWER
-                  </small>
+                  <small className="muted">решение принимает REVIEWER</small>
                 </div>
               ) : null}
             </>

@@ -1,0 +1,139 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/harness/runs/8911caec-87c9-4f5b-979b-dc5d36cd8c7e/advance"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "run": {
+        "id": "8911caec-87c9-4f5b-979b-dc5d36cd8c7e",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "triggerKind": "REPORT_REVISION",
+        "triggerRef": {
+          "reportId": "6b846884-4a0c-4ccb-8dfb-56f89a724a0c",
+          "reportRevisionId": "53ecda52-4675-4313-9370-e837f49e931e",
+          "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+          "analystQuestionDigest": null,
+          "priorOutcomeId": null,
+          "priorOutcomeDigest": null
+        },
+        "requestedBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "status": "RUNNING",
+        "currentStage": "S4",
+        "revisionId": "8a35e67b-cd18-44d7-a042-c4de185d4995",
+        "idempotencyKey": "a7da5a721ddc53ac407231081ab1ca9ba5d16ab4c71d9ca7762362a04044bd43",
+        "budgetLimits": {
+          "maxTokens": 2000,
+          "maxCost": 1,
+          "maxToolCalls": 60,
+          "maxStages": 20
+        },
+        "budgetSpent": {
+          "maxTokens": 0,
+          "maxCost": 0,
+          "maxToolCalls": 9,
+          "maxStages": 4
+        },
+        "createdAt": "2026-12-26T20:49:40.650124-08:00",
+        "updatedAt": "2026-12-26T20:49:40.956261-08:00"
+      },
+      "replayed": false,
+      "artifact": {
+        "id": "2a402411-1c29-4ec7-b74f-21f046b471b0",
+        "revisionId": "3c8acc3d-7d4c-4917-aee3-c53062460478",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "8911caec-87c9-4f5b-979b-dc5d36cd8c7e",
+        "stage": "S3",
+        "artifactType": "HUNT_PLAN",
+        "schemaVersion": 1,
+        "parentArtifactId": null,
+        "body": {
+          "runId": "8911caec-87c9-4f5b-979b-dc5d36cd8c7e",
+          "scope": {
+            "assets": [],
+            "segments": [],
+            "exclusions": []
+          },
+          "window": {
+            "end": "2026-12-27T04:49:40.984182Z",
+            "start": "2026-12-20T04:49:40.984182Z",
+            "retentionBound": "2026-09-28T04:49:40.984182Z"
+          },
+          "stories": [
+            {
+              "id": "story-1",
+              "methodology": "Review matching AQL results in the planned window for T1059.001 on windows_sysmon, then confirm or refute the expected malicious behavior against the expected benign activity.",
+              "techniqueId": "T1059.001",
+              "expectedBenign": "Authorized administrative activity or security tooling that legitimately uses T1059.001.",
+              "expectedMalicious": "Hosts exhibiting T1059.001 behavior without an approved administrative rationale during the hunting window.",
+              "proposalContentDigest": "8b2802278f61e884d7b77642e5125734fcc2e2b4337122899ef0848bc8847c2b"
+            }
+          ],
+          "conditions": [],
+          "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+          "reviewNote": null,
+          "feasibility": "GO",
+          "reworkRound": 0,
+          "requirements": [
+            {
+              "source": "synthetic-vpn",
+              "available": true,
+              "dataComponent": "windows_sysmon"
+            }
+          ],
+          "hypothesisRef": {
+            "digest": "73b0da19f989d79e009e3cc9867332a7f54edd741d9738285cbad7b961e71fff",
+            "artifactId": "e44054e6-5e0c-4741-a507-0d2c782f1278"
+          },
+          "intelQuestion": "What behavior described in the pinned report should be hunted in the customer telemetry?",
+          "schemaVersion": 1,
+          "telemetryGaps": [],
+          "validationPlan": "Confirm telemetry coverage for: windows_sysmon. For each story confirm whether the expected malicious behavior was observed and whether matching events are explained by the expected benign activity. A hypothesis is refuted only when planned coverage is confirmed and no true-positive or undetermined hits remain.",
+          "inventoryRevisionId": "3b74ae9a-9718-4f55-8cbe-74fecddd547e"
+        },
+        "digest": "6239a8c07a6eae321384bdd37fc1a4b339b16a0e1bb86f14e45714a3c133e5c9",
+        "reportId": "6b846884-4a0c-4ccb-8dfb-56f89a724a0c",
+        "reportRevisionId": "53ecda52-4675-4313-9370-e837f49e931e",
+        "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
+        "profileRevisionId": "92ca55f0-43aa-4a89-bff7-a98cbc7b082d",
+        "inventoryRevisionId": "3b74ae9a-9718-4f55-8cbe-74fecddd547e",
+        "status": "PROPOSED",
+        "createdBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+        "createdAt": "2026-12-26T20:49:40.956261-08:00",
+        "updatedAt": "2026-12-26T20:49:40.956261-08:00"
+      },
+      "gateResult": {
+        "id": "03382ca8-5d49-4faa-937d-6b7384aeeb7d",
+        "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "runId": "8911caec-87c9-4f5b-979b-dc5d36cd8c7e",
+        "artifactId": "2a402411-1c29-4ec7-b74f-21f046b471b0",
+        "gate": "G3",
+        "outcome": "GO",
+        "reasonCode": "FEASIBILITY_OK",
+        "details": {
+          "failures": [],
+          "artifactId": "2a402411-1c29-4ec7-b74f-21f046b471b0",
+          "conditions": [],
+          "feasibility": "GO",
+          "typedOutcome": null,
+          "retentionDays": 90,
+          "telemetryGaps": [],
+          "visibilityGap": false,
+          "artifactDigest": "6239a8c07a6eae321384bdd37fc1a4b339b16a0e1bb86f14e45714a3c133e5c9"
+        },
+        "decidedBy": null,
+        "decidedAt": "2026-12-26T20:49:40.956261-08:00"
+      }
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:49:40 GMT",
+      "server": "uvicorn",
+      "content-length": "1749",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "0196c76c-27b1-45d3-b8de-480dd0522978"
+    }
+  }
+}

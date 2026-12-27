@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/feedback/960b8430-e846-4146-8c07-71f0cc30e147/triage"
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "code": "CONFLICT",
+      "message": "FEEDBACK_ALREADY_TRIAGED",
+      "correlation_id": "2d778d00-9164-4903-bbcb-2198027766ba"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:16 GMT",
+      "server": "uvicorn",
+      "content-length": "112",
+      "content-type": "application/json",
+      "x-request-id": "2d778d00-9164-4903-bbcb-2198027766ba"
+    }
+  }
+}

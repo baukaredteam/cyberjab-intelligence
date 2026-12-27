@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions"
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "name": "M10-08 hypothesis generator",
+      "role": "hypothesis_generator",
+      "systemPrompt": "Generate one hunt hypothesis from authorized report metadata only.",
+      "skills": [],
+      "model": "neutral-cloud-hypothesis",
+      "toolAllowlist": [
+        "authorized_latest_report"
+      ],
+      "customerScope": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "guardrails": {},
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "id": "f3bf979d-914b-428e-8644-56e411e76769",
+      "version": 1,
+      "status": "PROPOSED",
+      "approvedBy": null,
+      "createdAt": "2026-12-26T20:52:19.704675-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:52:19 GMT",
+      "server": "uvicorn",
+      "content-length": "534",
+      "content-type": "application/json",
+      "x-request-id": "7285c2f4-69a7-4fcd-ba0d-6dc01d3e369f"
+    }
+  }
+}

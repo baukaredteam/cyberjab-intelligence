@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/analyses/c541cc5d-d792-439c-93b5-e8c7e1c91818/review-decisions"
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "code": "FORBIDDEN",
+      "message": "Forbidden",
+      "correlation_id": "816ae261-8bde-4cbd-b769-14723ec064e4"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "816ae261-8bde-4cbd-b769-14723ec064e4"
+    }
+  }
+}

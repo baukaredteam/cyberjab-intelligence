@@ -1,0 +1,252 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify-r2\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-demo\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-demo\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-r2-evidence/r2-art-m10-demo/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m10-demo.spec.ts",
+      "file": "m10-demo.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M10-08: client profile and log onboarding produce approved context and a masked structure",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5182,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Profile: steward saves technologies and website, reviewer approves",
+                      "duration": 2440
+                    },
+                    {
+                      "title": "Onboarding: raw log is redacted before the DOM; structure shows *** only",
+                      "duration": 1096
+                    },
+                    {
+                      "title": "Onboarding: reviewer confirms redaction, steward proposes, reviewer accepts",
+                      "duration": 1078
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:24:02.527Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-demo\\playwright\\m10-demo-M10-08-client-pro-0f635-text-and-a-masked-structure-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "7e7b467c836388ebc653-b05ddecd3fc335919a78",
+          "file": "m10-demo.spec.ts",
+          "line": 374,
+          "column": 1
+        },
+        {
+          "title": "M10-08: authorized report generates a verified card with AQL; reviewer accepts",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4237,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Report: authorized feed returns the synthetic report with its summary",
+                      "duration": 36
+                    },
+                    {
+                      "title": "Generation: additive HTTP path returns a PROPOSED card and records its author once",
+                      "duration": 351
+                    },
+                    {
+                      "title": "Card UI: statement, Admiralty, verified quote, ATT&CK, log source, AQL and mapping",
+                      "duration": 1257
+                    },
+                    {
+                      "title": "Review queue: reviewer accepts with note, linked customer and asset",
+                      "duration": 2201
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:24:14.211Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-demo\\playwright\\m10-demo-M10-08-authorized-00d24-d-with-AQL-reviewer-accepts-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "7e7b467c836388ebc653-9edb51287648a7112fef",
+          "file": "m10-demo.spec.ts",
+          "line": 483,
+          "column": 1
+        },
+        {
+          "title": "M10-08: next generation reuses accepted few-shot; reviewer rejects with a note",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3015,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Few-shot: second report of the same sector and technique carries the precedent",
+                      "duration": 115
+                    },
+                    {
+                      "title": "Review queue: reviewer rejects the few-shot card with a note",
+                      "duration": 2419
+                    },
+                    {
+                      "title": "SQL: feedback, audit provenance, statuses and verified quotes are persisted",
+                      "duration": 152
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:24:18.725Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-demo\\playwright\\m10-demo-M10-08-next-gener-60be2-eviewer-rejects-with-a-note-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "7e7b467c836388ebc653-91af7692dc613041510a",
+          "file": "m10-demo.spec.ts",
+          "line": 631,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T20:24:00.244Z",
+    "duration": 23731.12,
+    "expected": 3,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

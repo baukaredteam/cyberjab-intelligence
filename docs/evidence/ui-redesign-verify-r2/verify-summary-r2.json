@@ -1,0 +1,94 @@
+{
+  "generated_at": "2026-12-26T20:55:00Z",
+  "verifier": "Verifier (independent R2 rework verification)",
+  "candidate": {
+    "ref": "origin/ui-redesign",
+    "commit": "b0bf5112648089abb1c111dfcf06f7525d36bc2e",
+    "rework_commits": ["1fd62f0", "1d7ab28", "b0bf511"],
+    "previous_verified": "b15199e",
+    "base": "72c513f12421b1b8f4923a829ffe9cf9a2f91dae",
+    "main": "2c2edf5",
+    "worktree": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify-r2",
+    "branch": "ui-redesign-verify-r2"
+  },
+  "delta_b15199e_to_b0bf511": {
+    "outside_apps_analyst_web_and_docs": 0,
+    "api_contract_files_diff_bytes": 0,
+    "forbidden_paths_changed": 0,
+    "src_added_network_calls": 0,
+    "src_changed": ["App.tsx", "components/ThemeToggle.tsx", "components/contrast.test.ts (new)", "features/copilot/CopilotThread.tsx", "features/copilot/copilot.css", "features/harness/harness.css", "features/hunt-hypotheses/HuntHypothesisCardView.tsx", "pages/IntelligencePage.tsx", "styles.css"],
+    "e2e_changed": ["m10-hunt-ui.spec.ts", "m11-demo.spec.ts", "m12-copilot.spec.ts", "ui-pass.spec.ts"],
+    "e2e_injection_helpers_found": 0
+  },
+  "environment": {
+    "os": "Windows",
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "uv": "0.11.26",
+    "postgres": "18 (disposable cyberjab_test)",
+    "playwright": "@playwright/test 1.57.0 chromium",
+    "node_deps": "pnpm install --frozen-lockfile --offline exit 0",
+    "python_deps": "uv sync --frozen --offline exit 0",
+    "db_prepare": "EXPECTED_HEAD=0048 node scripts/m3-e2e-prepare.mjs before every spec, exit 0 each"
+  },
+  "static": {
+    "web_unit": { "exit": 0, "result": "Test Files 31 passed (31), Tests 286 passed (286)" },
+    "web_lint": { "exit": 0 },
+    "web_build": { "exit": 0, "result": "tsc --noEmit && vite build, built in 431ms" },
+    "api_diff_bytes_72c513f": 0,
+    "forbidden_paths_changed_72c513f": 0
+  },
+  "playwright_candidate": [
+    { "spec": "e2e/ui-pass.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "44.1s", "status_after": "clean" },
+    { "spec": "e2e/m12-copilot.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "19.9s", "status_after": "clean", "note": "clean retry after a concurrent-process port-5173 collision on attempt 1" },
+    { "spec": "e2e/m11-demo.spec.ts", "run": 1, "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "37.2s", "status_after": "clean" },
+    { "spec": "e2e/m11-demo.spec.ts", "run": 2, "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "37.2s", "status_after": "clean" },
+    { "spec": "e2e/m11-runtime.probe.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "25.3s", "status_after": "clean" },
+    { "spec": "e2e/m1-runtime.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 1, "passed": 1, "duration": "27.2s", "status_after": "clean" },
+    { "spec": "e2e/m10-hunt-ui.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 5, "passed": 5, "duration": "28.2s", "status_after": "clean" },
+    { "spec": "e2e/m10-demo.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 3, "passed": 3, "duration": "23.7s", "status_after": "clean" },
+    { "spec": "e2e/m13-cti-loop.spec.ts", "prepare_exit": 0, "playwright_exit": 0, "tests": 2, "passed": 2, "duration": "20.3s", "status_after": "clean" },
+    { "spec": "temporary independent R2 smoke (zz-verify-r2.spec.ts, removed after run)", "prepare_exit": 0, "playwright_exit": 0, "tests": 3, "passed": 3, "duration": "42.6s", "status_after": "clean" }
+  ],
+  "m11_demo_run2": {
+    "verdict": "PASS",
+    "steps": "14/14 passed",
+    "network": { "total": 134, "failed": 0, "http_4xx": 0, "http_5xx": 0 },
+    "console": { "total": 33, "errors": 0 },
+    "sql_ok": true,
+    "unexpected_errors": 0,
+    "gate_failures": 0
+  },
+  "m11_runtime_probe": { "verdict": "PASS", "steps": "11/11 passed", "issues": 0 },
+  "contrast_independent": {
+    "script": "contrast-independent.mjs (own WCAG 2.x luminance computation from styles.css tokens, not repo test)",
+    "light": { "muted_min": 5.01, "control_border_min": 3.30, "neutral_dot_min": 3.79, "primary_cta": 7.10, "accent_min": 6.35, "text_min": 15.82, "status_fg_min": 5.10, "all_checks": true },
+    "dark": { "muted_min": 5.65, "control_border_min": 3.45, "neutral_dot_min": 3.71, "primary_cta": 5.70, "accent_min": 5.03, "text_min": 14.31, "status_fg_min": 6.14, "all_checks": true }
+  },
+  "api_compare_vs_72c513f": {
+    "base_artifacts": "fresh runs captured from 72c513f in a separate worktree during R1 of this session; reused unchanged for R2",
+    "m12_network": { "identical_normalized": true, "apiRequestCount": "31/31", "copilotPaths": "5/5", "externalRequests": "0/0" },
+    "m12_api_json": { "identical": "17/17" },
+    "m11_network_run2": { "base_calls": 134, "cand_calls": 134, "normalized_multiset_identical": true, "distinct_patterns": "15/15", "non_api_identical": true },
+    "m11_network_run1": { "base_calls": 134, "cand_calls": 132, "difference": "GET .../timeline 32 vs 30 (polling timing only; all other 14 patterns equal, all mutation counts equal)" },
+    "m11_api_json_run2": {
+      "identical": "4/5",
+      "only_difference": "m11-08-own-timeline.json: response.body.artifacts top-level order (S4 QUERY_DRAFT vs two S4_VIEW HUNT_HYPOTHESIS_CARD_VIEW sharing one createdAt timestamp); sorted normalized artifacts identical, events/gateResults/run identical"
+    },
+    "m11_api_json_run1": {
+      "identical": "4/5",
+      "only_difference": "same artifact order plus HUNT_REPORT_DRAFT section body bullet order ACCEPTED/REJECTED reversed; run 2 matches base body exactly -> backend order nondeterminism, backend untouched"
+    }
+  },
+  "denylist": { "exit": 0, "terms_loaded": 5, "files_scanned": 128, "total_hits": 0, "missing_targets": [] },
+  "screenshots": {
+    "total_checked": 52,
+    "bad_dimensions": 0,
+    "ui_pass_after_refreshed": 21,
+    "ui_redesign_before": 4,
+    "ui_redesign_after": 12,
+    "verify_frames": 15,
+    "injected_css_in_360_frames": "none found: hideSidebarForMobileFold/style.display helpers removed; independent state JSON shows inlineStyles: [] and sidebar display: none (real mobile shell)"
+  },
+  "verdict": { "status": "READY", "P0": 0, "P1": 0, "P2": 0, "P3_advisory": 5 }
+}

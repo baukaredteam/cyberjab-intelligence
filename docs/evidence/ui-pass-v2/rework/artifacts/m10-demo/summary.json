@@ -1,0 +1,123 @@
+{
+  "run_id": "2026-12-27T04-52-14-061Z",
+  "commit_sha": "6af3a4b87cb7294a99f7a5b2547947a12303753c",
+  "working_tree_dirty": true,
+  "branch": "ui-pass-v2",
+  "started_at": "2026-12-27T04:52:14.097Z",
+  "finished_at": "2026-12-27T04:52:38.984Z",
+  "backend_url": "http://127.0.0.1:8000",
+  "frontend_url": "http://127.0.0.1:5173",
+  "artifacts_dir": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z",
+  "versions": {
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "uv": "uv 0.11.26 (396ef7ce4 2026-06-30 x86_64-pc-windows-msvc)",
+    "python": "Python 3.11.9"
+  },
+  "steps": [
+    {
+      "name": "Profile: steward saves technologies and website, reviewer approves",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:20.313Z",
+      "duration_ms": 2979
+    },
+    {
+      "name": "Onboarding: raw log is redacted before the DOM; structure shows *** only",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:23.292Z",
+      "duration_ms": 1483
+    },
+    {
+      "name": "Onboarding: reviewer confirms redaction, steward proposes, reviewer accepts",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:24.775Z",
+      "duration_ms": 1040
+    },
+    {
+      "name": "Report: authorized feed returns the synthetic report with its summary",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:26.841Z",
+      "duration_ms": 42
+    },
+    {
+      "name": "Generation: additive HTTP path returns a PROPOSED card and records its author once",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:26.883Z",
+      "duration_ms": 367
+    },
+    {
+      "name": "Card UI: statement, Admiralty, verified quote, ATT&CK, log source, AQL and mapping",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:27.250Z",
+      "duration_ms": 1702
+    },
+    {
+      "name": "Review queue: reviewer accepts with note, linked customer and asset",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:28.952Z",
+      "duration_ms": 3531
+    },
+    {
+      "name": "Few-shot: second report of the same sector and technique carries the precedent",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:33.361Z",
+      "duration_ms": 85
+    },
+    {
+      "name": "Review queue: reviewer rejects the few-shot card with a note",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:33.446Z",
+      "duration_ms": 3622
+    },
+    {
+      "name": "SQL: feedback, audit provenance, statuses and verified quotes are persisted",
+      "status": "passed",
+      "started_at": "2026-12-27T04:52:37.068Z",
+      "duration_ms": 139
+    }
+  ],
+  "console": {
+    "total": 21,
+    "errors": 0
+  },
+  "network": {
+    "total": 75,
+    "failed": 0,
+    "http_4xx": 0,
+    "http_5xx": 0
+  },
+  "unexpected_errors": [],
+  "expected_transition_events": [],
+  "psql_authentication": {
+    "cases": {
+      "no_password_pgpass": {
+        "status": 0,
+        "pgpassword_removed": true,
+        "passed": true
+      },
+      "url_password": {
+        "password_source": "pgpass",
+        "status": 0,
+        "pgpassword_from_url": true,
+        "passed": true
+      }
+    },
+    "failures": []
+  },
+  "sql": {
+    "files": [
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\hypothesis_revisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\review_decisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\products.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\audit_events.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\matches.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-52-14-061Z\\sql\\counts.json"
+    ],
+    "error": null,
+    "ok": true
+  },
+  "ticket": "M10-08",
+  "candidateId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+  "verdict": "PASS",
+  "gate_failures": []
+}

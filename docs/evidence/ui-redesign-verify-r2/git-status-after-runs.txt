@@ -1,0 +1,1 @@
+git status --short after each clean run: ui-pass: 0 lines; m12-copilot (clean retry): 0 lines; m11-demo: 0; m11-runtime.probe: 0; m1-runtime: 0; m10-hunt-ui: 0; m10-demo: 0; m13-cti-loop: 0; independent: 0

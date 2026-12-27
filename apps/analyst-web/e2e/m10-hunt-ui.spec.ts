@@ -137,6 +137,17 @@ async function fillField(page: Page, label: string, value: string): Promise<void
   await field.fill(value);
 }
 
+async function openReviewNoteDetails(page: Page): Promise<void> {
+  const details = page.getByTestId("hunt-review-note-details");
+  await expect(details).toBeVisible();
+  const open = await details.evaluate((element) => (element as HTMLDetailsElement).open);
+  if (!open) {
+    await details.locator(":scope > summary").click();
+  }
+  await expect(details).toHaveAttribute("open", "");
+  await expect(page.getByTestId("hunt-review-note")).toBeVisible();
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -233,7 +244,7 @@ test("M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, 
     const card = page.getByTestId("hunt-hypothesis-card");
     await expect(card).toBeVisible();
     await expect(card.getByTestId("hunt-card-statement")).toHaveText(acceptStatement);
-    await expect(card.getByTestId("hunt-card-status")).toContainText("На рассмотрении");
+    await expect(card.getByTestId("hunt-card-status")).toContainText("Предложена");
     await expect(card.getByTestId("hunt-card-technique")).toHaveText("T1059.001");
     await expect(card.getByTestId("hunt-card-log-source")).toHaveText("Windows Sysmon");
     const admiralty = card.getByTestId("hunt-card-admiralty");
@@ -241,6 +252,19 @@ test("M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, 
     await expect(admiralty).toContainText("3");
     await expect(admiralty).toContainText("Низкая");
     await expect(admiralty).toContainText("LOW");
+
+    // P2-4: primary flow is statement + one meta line + status; raw AQL/UUID/digest live behind a closed disclosure.
+    const statusBox = await card.getByTestId("hunt-card-status").boundingBox();
+    expect(statusBox, "hunt-card-status box").not.toBeNull();
+    expect(statusBox!.height, "status stays on one line").toBeLessThan(30);
+    const visibleBeforeOpen = await card.innerText();
+    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{32,}/i);
+    expect(visibleBeforeOpen).not.toMatch(/static[- ]?check|queryDigest|pinned approved inventory/i);
+    const aqlDetails = card.getByTestId("hunt-card-aql-details");
+    await expect(aqlDetails).not.toHaveAttribute("open", "");
+    await aqlDetails.locator(":scope > summary").click();
+    await expect(aqlDetails).toHaveAttribute("open", "");
 
     await expect(card.getByTestId("hunt-card-evidence")).toContainText(quote);
     await expect(card.getByTestId("hunt-evidence-verified").first()).toHaveText("Проверено кодом");
@@ -277,7 +301,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
     await page.goto("/hunt-reviews");
     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Очередь на ревью", level: 1 }),
+      page.getByRole("heading", { name: "Ревью охоты", level: 1 }),
     ).toBeVisible();
     await expect(page.getByTestId("hunt-review-item")).toHaveCount(2);
     await page.getByTestId("hunt-review-item").filter({ hasText: acceptStatement }).click();
@@ -290,6 +314,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
     await page.getByTestId("auth-switch-reviewer").click();
     const accept = page.getByTestId("hunt-review-accept");
     await expect(accept).toBeEnabled();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("Подтверждено по инвентарю QRadar.");
     await page.getByTestId("hunt-review-linked-customer").selectOption(customerId);
     await page.getByTestId("hunt-review-asset-name").fill("dc-01");
@@ -302,6 +327,7 @@ test("M10-07: review queue accepts with note and asset linkage and rejects with 
 
   await runStep("Review queue: reviewer rejects the second card with a note", async () => {
     await page.getByTestId("hunt-review-item").filter({ hasText: rejectStatement }).click();
+    await openReviewNoteDetails(page);
     await page.getByTestId("hunt-review-note").fill("Не соответствует ландшафту клиента.");
     await page.getByTestId("hunt-review-reject").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/отклонена/i);

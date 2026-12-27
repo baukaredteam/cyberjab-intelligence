@@ -1,0 +1,65 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/analyses/c541cc5d-d792-439c-93b5-e8c7e1c91818/submit"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "c541cc5d-d792-439c-93b5-e8c7e1c91818",
+      "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "report_id": "e049b725-e308-5ca9-a3b0-36f77ba27b53",
+      "title": "Reviewer-authored analysis",
+      "match_revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+      "profile_revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
+      "created_at": "2026-12-26T20:50:36.495088-08:00",
+      "hypothesis": {
+        "id": "f3aca8d5-3fe0-441d-bdf8-42b4a16ddce0",
+        "status": "UNDER_REVIEW",
+        "validation_outcome": null,
+        "current_revision": {
+          "id": "bf8360f3-b93b-48b3-83d2-25b04791b480",
+          "revision_no": 2,
+          "statement": "Reviewer-authored statement, second revision.",
+          "rationale": "Second revision for the stale-decision negative.",
+          "alternatives": "",
+          "criteria": "",
+          "content_digest": "a47f97dd705992cdea5b12256e053870222aa4b566f0675d9a06e0a3bfc24f75",
+          "author_id": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
+          "created_at": "2026-12-26T20:50:36.553041-08:00"
+        }
+      },
+      "steps": [
+        {
+          "step_no": 1,
+          "title": "Relevance review",
+          "status": "DONE"
+        },
+        {
+          "step_no": 2,
+          "title": "Hypothesis",
+          "status": "DONE"
+        },
+        {
+          "step_no": 3,
+          "title": "Limitations",
+          "status": "DONE"
+        },
+        {
+          "step_no": 4,
+          "title": "Independent review",
+          "status": "PENDING"
+        }
+      ]
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "617",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "051867ef-8a1b-4dc8-9056-087f5468f0ad"
+    }
+  }
+}

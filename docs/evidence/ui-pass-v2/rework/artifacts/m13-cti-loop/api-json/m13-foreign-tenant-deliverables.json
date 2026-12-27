@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/deliverables"
+  },
+  "response": {
+    "status": 200,
+    "body": [],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:20 GMT",
+      "server": "uvicorn",
+      "content-length": "2",
+      "content-type": "application/json",
+      "x-request-id": "fa9033dd-9651-4c7d-bf54-96a1d46c5cca"
+    }
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/analyses"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "c541cc5d-d792-439c-93b5-e8c7e1c91818",
+      "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "report_id": "e049b725-e308-5ca9-a3b0-36f77ba27b53",
+      "title": "Reviewer-authored analysis",
+      "match_revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+      "profile_revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
+      "created_at": "2026-12-26T20:50:36.495088-08:00",
+      "hypothesis": {
+        "id": "f3aca8d5-3fe0-441d-bdf8-42b4a16ddce0",
+        "status": "DRAFT",
+        "validation_outcome": null,
+        "current_revision": {
+          "id": "04c97b7d-1361-4e08-afc3-e6a4d6744989",
+          "revision_no": 1,
+          "statement": "Reviewer-authored statement for the self-approval guard.",
+          "rationale": "The author is the reviewer in this negative case.",
+          "alternatives": "",
+          "criteria": "",
+          "content_digest": "6861fd0930a63b95d2a8b38319361345623a19ee3ce9d3cf56ebe1ae19ea52be",
+          "author_id": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
+          "created_at": "2026-12-26T20:50:36.495088-08:00"
+        }
+      },
+      "steps": [
+        {
+          "step_no": 1,
+          "title": "Relevance review",
+          "status": "DONE"
+        },
+        {
+          "step_no": 2,
+          "title": "Hypothesis",
+          "status": "DONE"
+        },
+        {
+          "step_no": 3,
+          "title": "Limitations",
+          "status": "DONE"
+        },
+        {
+          "step_no": 4,
+          "title": "Independent review",
+          "status": "PENDING"
+        }
+      ]
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "615",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "68032d9a-35d4-4cc3-a70b-179b4e9b1c65"
+    }
+  }
+}

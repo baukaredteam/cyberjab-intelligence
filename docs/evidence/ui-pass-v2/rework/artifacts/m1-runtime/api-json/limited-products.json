@@ -1,0 +1,55 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/products"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "924f241d-7c31-4195-a534-37e807530580",
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "hypothesis_id": "72d2dc71-1e0d-407f-81d5-b239134c9f6a",
+        "current_revision": {
+          "id": "05f71cbf-0ed1-4662-bc41-399a6a28f78d",
+          "revision_no": 1,
+          "title": "Runtime notification 1798347036115",
+          "body": "Synthetic notification draft for the approved hypothesis.",
+          "source_refs": [
+            {
+              "entity": "report",
+              "revision_id": "85333227-7a6d-4d93-b262-e7eed458a7ac",
+              "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
+            },
+            {
+              "entity": "profile",
+              "revision_id": "4bf382fe-a844-4d1d-9c0d-0e5a19976acb",
+              "digest": "7606e4d490dca6e545ccc29599d124d51e33eea96045ea86c73dd9922c84c8cf"
+            },
+            {
+              "entity": "match",
+              "revision_id": "407c7c37-3f9e-4309-a466-7904ffa530c4",
+              "digest": "b2cfa341b8251873705037f93cd62e43b06d461e867c6c8c5c110ed7fc15c794"
+            },
+            {
+              "entity": "hypothesis",
+              "revision_id": "25a42144-0e39-4fa8-99fc-abcae022867c",
+              "digest": "59dfffdc03d3da8bd99800fe313b476d61e4f7227dc05d89ad6ad1c74cc75951"
+            }
+          ],
+          "content_digest": "dfbb6f96e8b5a1d6a7522ad8255d96839262a3bf8d198e1365e58341282901ac",
+          "created_at": "2026-12-26T20:50:36.230965-08:00"
+        }
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:37 GMT",
+      "server": "uvicorn",
+      "content-length": "648",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "b9f91d59-890e-4402-b228-be714913e6ab"
+    }
+  }
+}

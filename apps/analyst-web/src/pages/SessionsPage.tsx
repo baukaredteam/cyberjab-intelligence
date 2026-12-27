@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { CopyValue } from "../components/CopyValue";
+import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/states";
+import { sessionStatus } from "../components/status";
 import {
   analystKeyStatus,
   listDefinitions,
@@ -44,32 +48,54 @@ export function SessionRow({
 }) {
   return (
     <article className="intel-card" data-testid="session-row">
-      <span
-        className={
-          session.status === "completed" ? "pill pill--match" : "pill pill--unknown"
-        }
-        data-testid="session-status"
-      >
-        {session.status}
-      </span>
+      <StatusBadge spec={sessionStatus(session.status)} testId="session-status" />
       <strong data-testid="session-agent">
         {names.get(session.agentId) ?? short(session.agentId)}
       </strong>
-      <small className="mono muted" data-testid="session-user">
-        пользователь {short(session.userId)}
-      </small>
       <small className="mono muted" data-testid="session-tokens">
         токены: {session.costTokens}
-      </small>
-      <small className="mono muted" data-testid="session-ref">
-        ссылка ключа: {session.apiKeyRefPresent ? "есть" : "нет"}
-      </small>
-      <small className="mono muted" data-testid="session-output">
-        output: {session.outputDigest ? `${session.outputDigest.slice(0, 12)}…` : "нет"}
       </small>
       <small className="mono muted" data-testid="session-created">
         создано: {created(session.createdAt)}
       </small>
+      <TechnicalDetails summary="Технические детали">
+        <small className="mono muted" data-testid="session-user">
+          пользователь {short(session.userId)}
+        </small>
+        <CopyValue
+          value={session.userId}
+          label="ID пользователя"
+          display={`пользователь ${short(session.userId)}`}
+        />
+        <small className="mono muted" data-testid="session-ref">
+          ссылка ключа: {session.apiKeyRefPresent ? "есть" : "нет"}
+        </small>
+        <small className="mono muted" data-testid="session-output">
+          output: {session.outputDigest ? `${session.outputDigest.slice(0, 12)}…` : "нет"}
+        </small>
+        {session.outputDigest ? (
+          <CopyValue
+            value={session.outputDigest}
+            label="digest выхода"
+            display={`digest ${session.outputDigest.slice(0, 12)}…`}
+          />
+        ) : null}
+        <CopyValue
+          value={session.id}
+          label="ID сессии"
+          display={`сессия ${short(session.id)}`}
+        />
+        <CopyValue
+          value={session.agentId}
+          label="ID агента"
+          display={`агент ${short(session.agentId)}`}
+        />
+        <CopyValue
+          value={session.runId}
+          label="ID запуска"
+          display={`run ${short(session.runId)}`}
+        />
+      </TechnicalDetails>
     </article>
   );
 }
@@ -119,6 +145,7 @@ export function SessionsPage() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       )}
       {customerId && (
@@ -145,11 +172,14 @@ export function SessionsPage() {
             </button>
           </div>
           <p className="muted">
-            Одна сессия на запуск: токены, наличие ссылки ключа, digest выхода и
-            статус. Значение ключа не хранится и не отображается.
+            Одна сессия на запуск: токены, статус и результат. Ключ не отображается.
           </p>
           {sessions.length === 0 ? (
-            <EmptyState title="Сессий пока нет" hint="Запустите агента на вкладке «Агенты»." />
+            <EmptyState
+              title="Сессий пока нет"
+              hint="Запустите агента на вкладке «Агенты»."
+              chips={["агенты", "тестовый запуск"]}
+            />
           ) : (
             <div className="intel-list" data-testid="sessions-list">
               {sessions.map((session) => (

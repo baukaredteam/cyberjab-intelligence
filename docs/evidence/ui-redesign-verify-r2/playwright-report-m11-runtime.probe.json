@@ -1,0 +1,214 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify-r2\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m11-runtime.probe\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m11-runtime.probe\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-r2-evidence/r2-art-m11-runtime.probe/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m11-runtime.probe.spec.ts",
+      "file": "m11-runtime.probe.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIEM execution",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5385,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Run page: terminology, clean DOM and no Run in QRadar",
+                      "duration": 1009
+                    },
+                    {
+                      "title": "Launch run; G0..G4 PASS and timeline artifacts to H1",
+                      "duration": 2829
+                    },
+                    {
+                      "title": "360px viewport: Run page has no horizontal scroll",
+                      "duration": 912
+                    },
+                    {
+                      "title": "No console errors, page errors or failed API responses",
+                      "duration": 3
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:21:35.785Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m11-runtime.probe\\playwright\\m11-runtime.probe-M11-H-09-0bcfd-360px-and-no-SIEM-execution-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "f3b23f417e1a2f7600fb-c6bf6d61234283bfe073",
+          "file": "m11-runtime.probe.spec.ts",
+          "line": 351,
+          "column": 1
+        },
+        {
+          "title": "M11-H-09 runtime probe: H3 deferred path shows DRAFT, 0 deliveries, MEMORY_CANDIDATE_DEFERRED",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 10435,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "H1 queue: reviewer accepts both harness cards",
+                      "duration": 2907
+                    },
+                    {
+                      "title": "Outcome form: FP/BENIGN safe cell yields REFUTED on the Run page",
+                      "duration": 1983
+                    },
+                    {
+                      "title": "H2 queue: reviewer accepts the outcome",
+                      "duration": 1459
+                    },
+                    {
+                      "title": "S7 draft: DRAFT label, disclaimer, artifactRefs and memory candidates",
+                      "duration": 1600
+                    },
+                    {
+                      "title": "H3 ACCEPT without memory revision: DRAFT, 0 deliveries, deferred memory",
+                      "duration": 1591
+                    },
+                    {
+                      "title": "SQL: 1 HUNT_REPORT draft, 0 deliveries/exports/memory, deferred H3 gate",
+                      "duration": 175
+                    },
+                    {
+                      "title": "No console errors, page errors or failed API responses",
+                      "duration": 2
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:21:47.353Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m11-runtime.probe\\playwright\\m11-runtime.probe-M11-H-09-ef46c-s-MEMORY-CANDIDATE-DEFERRED-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "f3b23f417e1a2f7600fb-611fb72e35c6ce07bc32",
+          "file": "m11-runtime.probe.spec.ts",
+          "line": 453,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T20:21:33.543Z",
+    "duration": 25339.827999999998,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

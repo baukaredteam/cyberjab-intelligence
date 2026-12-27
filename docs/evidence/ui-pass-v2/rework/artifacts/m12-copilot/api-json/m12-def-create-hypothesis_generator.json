@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions"
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "name": "M12 Generator",
+      "role": "hypothesis_generator",
+      "systemPrompt": "Synthetic M12 prompt; deterministic answers only.",
+      "skills": [],
+      "model": "neutral-analyst-model",
+      "toolAllowlist": [
+        "read_feed_item"
+      ],
+      "customerScope": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "guardrails": {},
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "id": "c33b7705-0f68-4def-9840-85454ecfa608",
+      "version": 1,
+      "status": "PROPOSED",
+      "approvedBy": null,
+      "createdAt": "2026-12-26T20:49:40.424162-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:49:39 GMT",
+      "server": "uvicorn",
+      "content-length": "490",
+      "content-type": "application/json",
+      "x-request-id": "a3eaf9bf-3e4c-4062-9800-069f72e06127"
+    }
+  }
+}

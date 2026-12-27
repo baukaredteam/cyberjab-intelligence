@@ -1,0 +1,252 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify-r2\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-independent\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-independent\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-r2-evidence/r2-art-independent/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "zz-verify-r2.spec.ts",
+      "file": "zz-verify-r2.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "VERIFY R2: theme aria, locked window, mobile nav, 360 default first screens",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 19344,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Theme toggle aria-label/title/state/persist + light home default",
+                      "duration": 3380
+                    },
+                    {
+                      "title": "Desktop shell locked on 9 routes; inner panes own scrolling (P2-1)",
+                      "duration": 10238
+                    },
+                    {
+                      "title": "360 home: real mobile shell, menu toggle/escape/backdrop/link, first-screen",
+                      "duration": 1977
+                    },
+                    {
+                      "title": "360 Run H1 and review: default top first screen, no scroll/injection",
+                      "duration": 3026
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:36:49.989Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-independent\\playwright\\zz-verify-r2-VERIFY-R2-the-1e2b3-v-360-default-first-screens-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "9a2c67e0a77933ab945f-658f299605921746614c",
+          "file": "zz-verify-r2.spec.ts",
+          "line": 575,
+          "column": 1
+        },
+        {
+          "title": "VERIFY R2: Copilot pinned composer/Apply at 1440 & 360, inner scroll, exact text, Apply, 422",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5740,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Entry from report, relevance, exact full text, tool-calls disclosure",
+                      "duration": 1976
+                    },
+                    {
+                      "title": "Suggestion: one primary, details closed, pinned composer 1440 and 360 (resize only)",
+                      "duration": 1332
+                    },
+                    {
+                      "title": "422 secret, DOM/storage hygiene, same-origin, 360 /copilot composer",
+                      "duration": 1860
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:37:16.453Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-independent\\playwright\\zz-verify-r2-VERIFY-R2-Cop-7ff80-scroll-exact-text-Apply-422-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "9a2c67e0a77933ab945f-a871a367b27b87aee104",
+          "file": "zz-verify-r2.spec.ts",
+          "line": 810,
+          "column": 1
+        },
+        {
+          "title": "VERIFY R2: Run H1/review accept + SQL/audit, hunt-card P2-4 disclosure, 360 card",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 6701,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Run H1 default 1440: one primary, closed details/terms, clean summary, light",
+                      "duration": 2059
+                    },
+                    {
+                      "title": "H1 review accept via disclosures, origin hidden default, SQL/audit, 1440",
+                      "duration": 1318
+                    },
+                    {
+                      "title": "P2-4: /hunt-hypotheses hides UUID/SQL/static-check/queryDigest until disclosure",
+                      "duration": 2813
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:37:22.635Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-independent\\playwright\\zz-verify-r2-VERIFY-R2-Run-4695a-rd-P2-4-disclosure-360-card-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "9a2c67e0a77933ab945f-208368031d2c5eaa85c8",
+          "file": "zz-verify-r2.spec.ts",
+          "line": 1034,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T20:36:47.599Z",
+    "duration": 42603.925,
+    "expected": 3,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

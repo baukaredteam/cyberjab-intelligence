@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/hunting/hypotheses/generate"
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "id": "ebc03d03-fa18-49ab-a227-34b38a151b82",
+      "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+      "reportId": "ae6fe29e-1ac2-4e0a-8bd5-f04876ba1239",
+      "reportDigest": "b98991dc95891a6ee0ac70efdc4c6817a06570717ddb69092f7281107f5afe19",
+      "techniqueId": "T1059.001",
+      "logSourceType": "Windows Sysmon",
+      "statement": "Hunt technique T1059.001 in Windows Sysmon: A second intrusion used encoded PowerShell under technique T1059.001 on Windows. Precedent: Hunt technique T1059.001 in Windows Sysmon: The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
+      "evidence": [
+        {
+          "quote": "A second intrusion used encoded PowerShell under technique T1059.001 on Windows.",
+          "reportRevisionId": "c625e2d1-38e3-415b-bf03-b59b2fd29eca",
+          "reportDigest": "b98991dc95891a6ee0ac70efdc4c6817a06570717ddb69092f7281107f5afe19",
+          "verified": true
+        }
+      ],
+      "admiralty": {
+        "sourceReliability": null,
+        "informationCredibility": null,
+        "confidence": "LOW"
+      },
+      "aqlDraft": {
+        "query": "SELECT * FROM events WHERE (CommandLine LIKE '%powershell%' AND Image LIKE '%svchost')",
+        "mapping": [
+          {
+            "sigmaField": "CommandLine",
+            "qradarField": "CommandLine",
+            "source": "DETERMINISTIC"
+          },
+          {
+            "sigmaField": "Image",
+            "qradarField": "Image",
+            "source": "DETERMINISTIC"
+          }
+        ],
+        "staticCheck": "PASS",
+        "note": "Static check: PASS; all AQL fields are in the approved inventory.\nNo query was executed; this is a draft for analyst review only.\nMapping (field -> QRadar field, source):\n- CommandLine -> CommandLine (DETERMINISTIC: known Sigma-to-QRadar mapping)\n- Image -> Image (DETERMINISTIC: known Sigma-to-QRadar mapping)"
+      },
+      "status": "PROPOSED",
+      "note": null,
+      "linkedCustomerId": null,
+      "linkedAsset": null,
+      "contentDigest": "a2d05438835d96cbc715134c0c17cc67aeb509b568ed3b440d670b53d44e0741",
+      "createdAt": "2026-12-26T20:52:33.370756-08:00",
+      "revisionId": "3ed42b47-226c-4b2d-8475-4fb4c6d4ec1c"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:52:32 GMT",
+      "server": "uvicorn",
+      "content-length": "916",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "096a493d-c941-451e-8bce-e86fca1a1def"
+    }
+  }
+}

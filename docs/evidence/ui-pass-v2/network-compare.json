@@ -1,0 +1,171 @@
+{
+  "m1-runtime": {
+    "candidateMode": "network.log",
+    "candidateCount": 49,
+    "candidateExternal": 0,
+    "candidateUnique": 20,
+    "vs a6a8765": {
+      "baselineMode": "network.log",
+      "baselineCount": 49,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "m10-hunt-ui": {
+    "candidateMode": "network.log",
+    "candidateCount": 81,
+    "candidateExternal": 0,
+    "candidateUnique": 19,
+    "vs a6a8765": {
+      "baselineMode": "network.log",
+      "baselineCount": 81,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "m10-demo": {
+    "candidateMode": "network.log",
+    "candidateCount": 75,
+    "candidateExternal": 0,
+    "candidateUnique": 19,
+    "vs a6a8765": {
+      "baselineMode": "network.log",
+      "baselineCount": 75,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "m11-demo": {
+    "candidateMode": "network.log",
+    "candidateCount": 134,
+    "candidateExternal": 0,
+    "candidateUnique": 15,
+    "vs a6a8765": {
+      "baselineMode": "network.log",
+      "baselineCount": 134,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    },
+    "vs 72c513f": {
+      "baselineMode": "network.log",
+      "baselineCount": 134,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "m11-runtime.probe": {
+    "candidateMode": "trace.zip x2",
+    "candidateCount": 93,
+    "candidateExternal": 0,
+    "candidateUnique": 14,
+    "vs a6a8765": {
+      "baselineMode": "trace.zip x2",
+      "baselineCount": 93,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "m12-copilot": {
+    "candidateMode": "trace.zip x1",
+    "candidateCount": 79,
+    "candidateExternal": 0,
+    "candidateUnique": 30,
+    "vs a6a8765": {
+      "baselineMode": "trace.zip x1",
+      "baselineCount": 74,
+      "baselineExternal": 0,
+      "multisetDiffCount": 5,
+      "diff": [
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>",
+          5,
+          6
+        ],
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions?status=ALL",
+          7,
+          9
+        ],
+        [
+          "POST 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/suggestions/<UUID>/discard",
+          0,
+          1
+        ],
+        [
+          "POST 201 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>/messages",
+          2,
+          3
+        ]
+      ]
+    }
+  },
+  "m13-cti-loop": {
+    "candidateMode": "trace.zip x2",
+    "candidateCount": 67,
+    "candidateExternal": 0,
+    "candidateUnique": 21,
+    "vs a6a8765": {
+      "baselineMode": "trace.zip x2",
+      "baselineCount": 67,
+      "baselineExternal": 0,
+      "multisetDiffCount": 0,
+      "diff": []
+    }
+  },
+  "ui-pass": {
+    "candidateMode": "trace.zip x1",
+    "candidateCount": 110,
+    "candidateExternal": 0,
+    "candidateUnique": 18,
+    "vs a6a8765": {
+      "baselineMode": "trace.zip x1",
+      "baselineCount": 110,
+      "baselineExternal": 0,
+      "multisetDiffCount": 6,
+      "diff": [
+        [
+          "GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions",
+          1,
+          0
+        ],
+        [
+          "GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions",
+          1,
+          0
+        ],
+        [
+          "GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me",
+          1,
+          0
+        ],
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions",
+          3,
+          4
+        ],
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions",
+          1,
+          2
+        ],
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me",
+          3,
+          4
+        ]
+      ]
+    }
+  },
+  "ui-pass-v2": {
+    "candidateMode": "trace.zip x1",
+    "candidateCount": 21,
+    "candidateExternal": 0,
+    "candidateUnique": 9
+  }
+}

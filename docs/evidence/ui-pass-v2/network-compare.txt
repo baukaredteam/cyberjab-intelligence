@@ -1,0 +1,41 @@
+Normalized API-request comparison - UI-pass v2 rework candidate
+Normalization: UUID-> <UUID>, hex>=32-> <HEX>, ISO/date-> <TS>, local origin-> http://<LOCAL>
+Mode: network.log when present (watchPage API calls), else API resource-snapshots from trace.zip
+Baseline a6a8765 uses m11-demo run2 (134 requests; run1 had 132 due to timing variance documented in ui-redesign-verify-r2)
+
+== m1-runtime ==
+candidate: network.log count=49 unique=20 external=0
+  vs a6a8765: baseline network.log count=49 external=0 multisetDiff=0 []
+
+== m10-hunt-ui ==
+candidate: network.log count=81 unique=19 external=0
+  vs a6a8765: baseline network.log count=81 external=0 multisetDiff=0 []
+
+== m10-demo ==
+candidate: network.log count=75 unique=19 external=0
+  vs a6a8765: baseline network.log count=75 external=0 multisetDiff=0 []
+
+== m11-demo ==
+candidate: network.log count=134 unique=15 external=0
+  vs a6a8765: baseline network.log count=134 external=0 multisetDiff=0 []
+  vs 72c513f: baseline network.log count=134 external=0 multisetDiff=0 []
+
+== m11-runtime.probe ==
+candidate: trace.zip x2 count=93 unique=14 external=0
+  vs a6a8765: baseline trace.zip x2 count=93 external=0 multisetDiff=0 []
+
+== m12-copilot ==
+candidate: trace.zip x1 count=79 unique=30 external=0
+  vs a6a8765: baseline trace.zip x1 count=74 external=0 multisetDiff=5 [["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>", 5, 6], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions?status=ALL", 7, 9], ["POST 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/suggestions/<UUID>/discard", 0, 1], ["POST 201 http://<LOCAL>/api/analyst/v1/customers/<UUID>/copilot/sessions/<UUID>/messages", 2, 3]]
+
+== m13-cti-loop ==
+candidate: trace.zip x2 count=67 unique=21 external=0
+  vs a6a8765: baseline trace.zip x2 count=67 external=0 multisetDiff=0 []
+
+== ui-pass ==
+candidate: trace.zip x1 count=110 unique=18 external=0
+  vs a6a8765: baseline trace.zip x1 count=110 external=0 multisetDiff=6 [["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 1, 0], ["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 0], ["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me", 1, 0], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 3, 4], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 2], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me", 3, 4]]
+
+== ui-pass-v2 ==
+candidate: trace.zip x1 count=21 unique=9 external=0
+

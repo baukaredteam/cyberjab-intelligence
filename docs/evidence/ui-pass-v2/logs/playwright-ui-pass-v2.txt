@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 [chromium] › e2e\ui-pass-v2.spec.ts:49:1 › UI-pass v2: Разведка single search, filter chips, table and lazy why-relevant (15.4s)
+
+  1 passed (23.8s)

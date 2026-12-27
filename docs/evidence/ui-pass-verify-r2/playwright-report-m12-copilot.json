@@ -1,0 +1,160 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-verify-r2\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify-r2/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass-r2\\art-m12-copilot.spec\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass-r2\\art-m12-copilot.spec\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/verify-ui-pass-r2/art-m12-copilot.spec/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-verify-r2/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m12-copilot.spec.ts",
+      "file": "m12-copilot.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygiene",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 9713,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Report entry creates a pinned Copilot session and explains relevance",
+                      "duration": 2352
+                    },
+                    {
+                      "title": "Agent selector attributes a definition and a HUNT_HYPOTHESIS suggestion can be applied",
+                      "duration": 1693
+                    },
+                    {
+                      "title": "Session filters and reviewer isolation hide the analyst session",
+                      "duration": 1219
+                    },
+                    {
+                      "title": "422 secret rejection leaves no secret in the thread or DOM",
+                      "duration": 308
+                    },
+                    {
+                      "title": "Clean DOM, storage, and same-origin network",
+                      "duration": 58
+                    },
+                    {
+                      "title": "360px /copilot has no horizontal overflow",
+                      "duration": 741
+                    },
+                    {
+                      "title": "Four entry points are present on their pages",
+                      "duration": 1896
+                    },
+                    {
+                      "title": "Agents registry shows Copilot badge only for the capable role",
+                      "duration": 698
+                    }
+                  ],
+                  "startTime": "2026-12-26T09:54:15.533Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\verify-ui-pass-r2\\art-m12-copilot.spec\\playwright\\m12-copilot-M12-H-06-Copil-c0a83-badge-360px-and-DOM-hygiene-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "7f81dd289549876a6ee3-52a35d527b478a20450d",
+          "file": "m12-copilot.spec.ts",
+          "line": 493,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T09:54:13.266Z",
+    "duration": 19385.254999999997,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

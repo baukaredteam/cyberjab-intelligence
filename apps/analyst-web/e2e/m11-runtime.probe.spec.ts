@@ -386,6 +386,11 @@ test("M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIE
     await expect(page.getByTestId("harness-run-status")).toContainText("RUNNING");
     await expect(page.getByTestId("harness-run-stage")).toContainText("S0");
     await expect(page.getByTestId("harness-context-pins")).toContainText("MATCH");
+    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
+    await page.getByTestId("harness-details").locator(":scope > summary").click();
+    await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
 
     const advance = page.getByTestId("harness-advance-run");
     await advance.click();
@@ -406,7 +411,13 @@ test("M11-H-09 runtime probe: Run page hygiene, gates/timeline, 360px and no SIE
     await expect(page.getByTestId("harness-run-stage")).toContainText("S4");
     await advance.click();
     await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
+    await expect(page.getByTestId("harness-run-status")).toContainText("Ждёт ревью");
     await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
+    const visibleSummary = await page.getByTestId("harness-run-summary").innerText();
+    expect(visibleSummary).not.toContain(probeRunId);
+    expect(visibleSummary).not.toMatch(/[0-9a-f]{32,}/);
+    await expect(page.getByTestId("harness-open-review")).toHaveClass(/primary/);
+    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
     for (const gate of ["G0", "G1", "G2", "G3", "G4"]) {
       await expect(
         page.getByTestId("harness-gate-item").filter({ hasText: gate }).first(),
@@ -453,11 +464,28 @@ test("M11-H-09 runtime probe: H3 deferred path shows DRAFT, 0 deliveries, MEMORY
       await expect(card).toHaveCount(1);
       await card.click();
       await expect(page.getByTestId("harness-origin-note")).toBeVisible();
+      const originDetails = page
+        .getByTestId("harness-origin-note")
+        .locator(":scope > details")
+        .first();
+      await expect(originDetails).not.toHaveAttribute("open", "");
+      const originClosedText = await page.getByTestId("harness-origin-note").innerText();
+      expect(originClosedText).not.toContain(analystId);
+      expect(originClosedText).not.toContain(reviewerId);
+      await originDetails.locator(":scope > summary").click();
+      await expect(originDetails).toHaveAttribute("open", "");
       await expect(page.getByTestId("harness-origin-note")).toContainText(analystId);
       await expect(page.getByTestId("harness-origin-note")).toContainText(reviewerId);
       await expect(page.getByTestId("harness-origin-note")).toContainText(
         /self-review|403/i,
       );
+      await expect(
+        page.getByTestId("harness-origin-note").getByTestId("harness-origin-author"),
+      ).toBeVisible();
+      const noteDetails = page.getByTestId("hunt-review-note-details");
+      await expect(noteDetails).not.toHaveAttribute("open", "");
+      await noteDetails.locator(":scope > summary").click();
+      await expect(noteDetails).toHaveAttribute("open", "");
       await page.getByTestId("hunt-review-note").fill("M11-09 synthetic: accepted.");
       await page.getByTestId("hunt-review-accept").click();
       await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);

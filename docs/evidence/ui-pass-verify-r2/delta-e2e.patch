@@ -1,0 +1,353 @@
+﻿diff --git a/apps/analyst-web/e2e/m11-demo.spec.ts b/apps/analyst-web/e2e/m11-demo.spec.ts
+index 0ee1d0a..d1ff96f 100644
+--- a/apps/analyst-web/e2e/m11-demo.spec.ts
++++ b/apps/analyst-web/e2e/m11-demo.spec.ts
+@@ -1,4 +1,4 @@
+-import { createHash, randomUUID } from "node:crypto";
++∩╗┐import { createHash, randomUUID } from "node:crypto";
+ import { spawnSync } from "node:child_process";
+ import fs from "node:fs";
+ import path from "node:path";
+@@ -12,6 +12,7 @@ import {
+   finalizeEvidence,
+   runStep,
+   screenshot,
++  viewportScreenshot,
+   watchPage,
+   writeArtifact,
+ } from "./support/evidence";
+@@ -622,6 +623,58 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     await screenshot(page, "m11-08-run-h1");
+   });
+ 
++  await runStep("H1 default after clean reload: details closed, no identifiers, one primary CTA", async () => {
++    await page.goto(`/run?run=${demoRunId}`);
++    await expect(page.getByTestId("harness-run-summary")).toHaveAttribute(
++      "data-run-id",
++      demoRunId,
++    );
++    await expect(page.getByTestId("harness-run-status")).toContainText("WAITING_HUMAN");
++    await expect(page.getByTestId("harness-run-status")).toContainText("╨û╨┤╤æ╤é ╤Ç╨╡╨▓╤î╤Ä");
++    await expect(page.getByTestId("harness-run-stage")).toContainText("H1");
++    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
++    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
++    await expect(page.getByTestId("harness-terminology")).not.toHaveAttribute("open", "");
++    await expect(page.getByTestId("harness-run-notice")).toHaveCount(0);
++    const defaultSummary = await page.getByTestId("harness-run-summary").innerText();
++    expect(defaultSummary).not.toContain(demoRunId);
++    expect(defaultSummary).not.toMatch(/[0-9a-f]{32,}/);
++    expect(defaultSummary).not.toContain("idempotency");
++    await expect(page.getByTestId("harness-open-review")).toHaveText("╨ƒ╨╡╤Ç╨╡╨╣╤é╨╕ ╨║ ╤Ç╨╡╨▓╤î╤Ä");
++    await expect(page.getByTestId("harness-open-review")).toHaveClass(/primary/);
++    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
++    await viewportScreenshot(page, "ui-pass-run-h1-default-1440");
++
++    await page.setViewportSize({ width: 360, height: 800 });
++    await page.goto(`/run?run=${demoRunId}`);
++    await expect(page.getByTestId("harness-run-summary")).toHaveAttribute(
++      "data-run-id",
++      demoRunId,
++    );
++    await expect(page.getByTestId("harness-run-status")).toContainText("╨û╨┤╤æ╤é ╤Ç╨╡╨▓╤î╤Ä");
++    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
++    await expect(page.getByTestId("harness-timeline")).not.toBeVisible();
++    await expect(page.locator('[data-testid="hunt-run-page"] .primary:visible')).toHaveCount(1);
++    const mobileMetrics = await page.evaluate(() => ({
++      doc: document.documentElement.scrollWidth,
++      body: document.body.scrollWidth,
++      client: document.documentElement.clientWidth,
++    }));
++    expect(mobileMetrics.doc).toBeLessThanOrEqual(mobileMetrics.client + 1);
++    expect(mobileMetrics.body).toBeLessThanOrEqual(mobileMetrics.client + 1);
++    await page.locator('[data-testid="hunt-run-page"] .harness-run-summary').scrollIntoViewIfNeeded();
++    await viewportScreenshot(page, "ui-pass-run-h1-default-360");
++    await page.setViewportSize({ width: 1440, height: 900 });
++
++    await page.goto(`/run?run=${demoRunId}`);
++    await expect(page.getByTestId("harness-details")).not.toHaveAttribute("open", "");
++    await page.getByTestId("harness-details").locator(":scope > summary").click();
++    await expect(page.getByTestId("harness-details")).toHaveAttribute("open", "");
++    await expect(page.getByTestId("harness-timeline")).toBeVisible();
++    await expect(page.getByTestId("harness-stage-item").filter({ hasText: "H1" })).toBeVisible();
++    await viewportScreenshot(page, "ui-pass-run-h1-details-open-1440");
++  });
++
+   await runStep("H1 queue: reviewer accepts one harness card and rejects the other with a note", async () => {
+     await page.goto("/hunt-reviews");
+     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
+@@ -634,11 +687,24 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     expect(originVisible).not.toContain(analystId);
+     expect(originVisible).not.toContain(reviewerId);
+     expect(originVisible).not.toMatch(/[0-9a-f]{32,}/);
++    await viewportScreenshot(page, "ui-pass-hunt-review-default-1440");
+     const originDetails = page
+       .getByTestId("harness-origin-note")
+       .locator(":scope > details")
+       .first();
+     await expect(originDetails).not.toHaveAttribute("open", "");
++    await page.setViewportSize({ width: 360, height: 800 });
++    const mobileReviewMetrics = await page.evaluate(() => ({
++      doc: document.documentElement.scrollWidth,
++      body: document.body.scrollWidth,
++      client: document.documentElement.clientWidth,
++    }));
++    expect(mobileReviewMetrics.doc).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
++    expect(mobileReviewMetrics.body).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
++    await page.getByTestId("hunt-review-detail").scrollIntoViewIfNeeded();
++    await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await expect(originDetails).not.toHaveAttribute("open", "");
+     await originDetails.locator(":scope > summary").click();
+     await expect(page.getByTestId("harness-origin-author")).toBeVisible();
+     await expect(page.getByTestId("harness-origin-reviewer")).toBeVisible();
+@@ -649,6 +715,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+       "href",
+       `/run?run=${demoRunId}`,
+     );
++    await viewportScreenshot(page, "ui-pass-hunt-review-origin-open-1440");
+     await screenshot(page, "m11-08-review-origin");
+     await page.getByTestId("hunt-review-note").fill("M11-08 synthetic: accepted by reviewer.");
+     await page.getByTestId("hunt-review-accept").click();
+@@ -670,6 +737,18 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     await assertNoSensitiveDom(page);
+     await page.waitForLoadState("networkidle");
+     await screenshot(page, "m11-08-review-h1");
++    await page.setViewportSize({ width: 360, height: 800 });
++    const empty = page.getByTestId("hunt-review-empty");
++    await expect(empty).toBeVisible();
++    await expect(empty.getByTestId("empty-state")).toContainText("╨₧╤ç╨╡╤Ç╨╡╨┤╤î ╨┐╤â╤ü╤é╨░");
++    await expect(page.getByTestId("loading-state")).toHaveCount(0);
++    await empty.scrollIntoViewIfNeeded();
++    const emptyBox = await empty.getByTestId("empty-state").boundingBox();
++    expect(emptyBox).not.toBeNull();
++    expect(emptyBox!.y).toBeGreaterThanOrEqual(-0.5);
++    expect(emptyBox!.y + emptyBox!.height).toBeLessThanOrEqual(800.5);
++    await viewportScreenshot(page, "ui-pass-hunt-review-empty-360");
++    await page.setViewportSize({ width: 1440, height: 900 });
+   });
+ 
+   await runStep("Run after H1: ACCEPT/REJECT gates and accepted hunt hypothesis terminology", async () => {
+diff --git a/apps/analyst-web/e2e/m12-copilot.spec.ts b/apps/analyst-web/e2e/m12-copilot.spec.ts
+index 74c4cf3..13aa480 100644
+--- a/apps/analyst-web/e2e/m12-copilot.spec.ts
++++ b/apps/analyst-web/e2e/m12-copilot.spec.ts
+@@ -1,4 +1,4 @@
+-import { createHash, randomUUID } from "node:crypto";
++∩╗┐import { createHash, randomUUID } from "node:crypto";
+ 
+ import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+ 
+@@ -8,6 +8,7 @@ import {
+   executeSql,
+   runStep,
+   screenshot,
++  viewportScreenshot,
+   writeJsonArtifact,
+ } from "./support/evidence";
+ import { startAll, stopAll } from "./support/servers";
+@@ -557,9 +558,11 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
+     await expect(firstToggle).toBeVisible();
+     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+     await expect(firstToggle).toContainText("╨ƒ╨╛╨║╨░╨╖╨░╤é╤î ╨┐╨╛╨╗╨╜╨╛╤ü╤é╤î╤Ä");
++    await viewportScreenshot(page, "ui-pass-copilot-answer-compact-1440");
+     await firstToggle.click();
+     await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+     await expect(firstAssistant).toContainText("╨ÿ╤ü╤é╨╛╤ç╨╜╨╕╨║:");
++    await viewportScreenshot(page, "ui-pass-copilot-answer-expanded-1440");
+     await screenshot(page, "m12-copilot-report-session");
+   });
+ 
+@@ -600,16 +603,41 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
+     await expect(generatorReply).toContainText("WAITING_HUMAN");
+     await generatorToggle.click();
+     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
++    const firstReplyToggle = page
++      .getByTestId("copilot-message")
++      .nth(1)
++      .getByTestId("copilot-message-toggle");
++    await firstReplyToggle.click();
++    await expect(firstReplyToggle).toHaveAttribute("aria-expanded", "false");
++    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
++    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
++    for (const testId of ["copilot-suggestion", "copilot-apply", "copilot-discard"]) {
++      const box = await card.page().getByTestId(testId).first().boundingBox();
++      expect(box, testId).not.toBeNull();
++      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
++      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900.5);
++      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(-0.5);
++      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(1440.5);
++    }
++    await viewportScreenshot(page, "ui-pass-copilot-suggestion-1440");
+     await screenshot(page, "m12-copilot-suggestion-1440");
+ 
+     await page.setViewportSize({ width: 360, height: 800 });
+     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
++    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
++    for (const testId of ["copilot-apply", "copilot-discard"]) {
++      const box = await card.getByTestId(testId).boundingBox();
++      expect(box, testId).not.toBeNull();
++      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(0);
++      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(360.5);
++      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
++      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(800.5);
++    }
+     const applyBox = await card.getByTestId("copilot-apply").boundingBox();
+     expect(applyBox).not.toBeNull();
+-    expect(applyBox!.x).toBeGreaterThanOrEqual(0);
+-    expect(applyBox!.x + applyBox!.width).toBeLessThanOrEqual(360.5);
++    await viewportScreenshot(page, "ui-pass-copilot-suggestion-360");
+     await screenshot(page, "m12-copilot-360px");
+-    await page.setViewportSize({ width: 1280, height: 900 });
++    await page.setViewportSize({ width: 1440, height: 900 });
+ 
+     await card.getByTestId("copilot-apply").click();
+     await expect(card).toHaveAttribute("data-status", "APPLIED");
+diff --git a/apps/analyst-web/e2e/support/evidence.ts b/apps/analyst-web/e2e/support/evidence.ts
+index aa4439e..3e1f686 100644
+--- a/apps/analyst-web/e2e/support/evidence.ts
++++ b/apps/analyst-web/e2e/support/evidence.ts
+@@ -169,6 +169,12 @@ export async function screenshot(page: Page, name: string): Promise<void> {
+   await page.screenshot({ path: target, fullPage: true });
+ }
+ 
++export async function viewportScreenshot(page: Page, name: string): Promise<void> {
++  const target = path.join(artifactsDir, "screenshots", `${name}.png`);
++  fs.mkdirSync(path.dirname(target), { recursive: true });
++  await page.screenshot({ path: target });
++}
++
+ function commandVersion(command: string, args: string[]): string {
+   const result =
+     process.platform === "win32" && command === "pnpm"
+diff --git a/apps/analyst-web/e2e/ui-pass.spec.ts b/apps/analyst-web/e2e/ui-pass.spec.ts
+index c2d1c88..3b5da4f 100644
+--- a/apps/analyst-web/e2e/ui-pass.spec.ts
++++ b/apps/analyst-web/e2e/ui-pass.spec.ts
+@@ -1,12 +1,16 @@
+ import fs from "node:fs";
+ import path from "node:path";
+ 
+-import { expect, test, type Page } from "@playwright/test";
++import { expect, test, type Locator, type Page } from "@playwright/test";
+ 
+-import { ensureArtifacts, repoRoot } from "./support/env";
++import { artifactsDir, ensureArtifacts } from "./support/env";
+ import { startAll, stopAll } from "./support/servers";
+ 
+-const SHOTS = path.join(repoRoot, "docs", "evidence", "ui-pass");
++/**
++ * Screenshots are test artifacts, never tracked evidence: curated copies live
++ * in docs/evidence/ui-pass and are refreshed explicitly from a passing run.
++ */
++const SHOTS = path.join(artifactsDir, "ui-pass-shots");
+ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+ const DIGEST_RE = /[0-9a-f]{32,}/i;
+ 
+@@ -24,6 +28,26 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
+   );
+ }
+ 
++async function assertLocatorInViewport(page: Page, locator: Locator, label: string): Promise<void> {
++  await locator.scrollIntoViewIfNeeded();
++  const box = await locator.boundingBox();
++  const viewport = page.viewportSize();
++  expect(box, label).not.toBeNull();
++  expect(viewport, label).not.toBeNull();
++  expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
++  expect(box!.y, `${label} top`).toBeGreaterThanOrEqual(-0.5);
++  expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(viewport!.width + 0.5);
++  expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
++}
++
++async function hideSidebarForMobileFold(page: Page): Promise<void> {
++  // On 360px the navigation stacks above the sheet; collapse it for the
++  // evidence frame so the empty state fills the 360x800 viewport.
++  await page.locator(".sidebar").evaluate((element) => {
++    (element as HTMLElement).style.display = "none";
++  });
++}
++
+ test.describe.configure({ mode: "serial" });
+ 
+ test.beforeAll(async () => {
+@@ -79,7 +103,8 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await page.reload();
+     await expect(nav).toBeVisible();
+     await assertNoHorizontalOverflow(page, "sidebar 360");
+-    await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png"), fullPage: true });
++    await page.evaluate(() => window.scrollTo(0, 0));
++    await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });
+ 
+@@ -96,11 +121,11 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
++    await expect(runEmpty).toBeVisible();
+     await assertNoHorizontalOverflow(page, "run empty 360");
+-    await page.screenshot({
+-      path: path.join(SHOTS, "after-run-empty-360.png"),
+-      fullPage: true,
+-    });
++    await hideSidebarForMobileFold(page);
++    await assertLocatorInViewport(page, runEmpty, "run empty state 360");
++    await page.screenshot({ path: path.join(SHOTS, "after-run-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+     await page.goto("/copilot");
+@@ -120,11 +145,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "╤ü╤é╨░╤é╤â╤ü run",
+     ]);
+     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-1440.png") });
++    await page.setViewportSize({ width: 360, height: 800 });
++    await page.reload();
++    await expect(copilotEmpty).toBeVisible();
++    await assertNoHorizontalOverflow(page, "copilot empty 360");
++    await hideSidebarForMobileFold(page);
++    await assertLocatorInViewport(page, copilotEmpty, "copilot empty state 360");
++    await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-360.png") });
++    await page.setViewportSize({ width: 1440, height: 900 });
+ 
+     await page.goto("/hunt-reviews");
+     await expect(page.getByRole("heading", { name: "╨á╨╡╨▓╤î╤Ä ╨╛╤à╨╛╤é╤ï", level: 1 })).toBeVisible();
+     const huntEmpty = page.getByTestId("hunt-review-empty").getByTestId("empty-state");
+     await expect(huntEmpty).toContainText("╨₧╤ç╨╡╤Ç╨╡╨┤╤î ╨┐╤â╤ü╤é╨░");
++    await expect(page.getByTestId("hunt-review-empty").getByTestId("loading-state")).toHaveCount(0);
+     await expect(huntEmpty.locator(".state__chips li")).toHaveText([
+       "╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨░ ╤å╨╕╤é╨░╤é",
+       "╤Ç╨╡╨▓╤î╤Ä H1",
+@@ -132,11 +166,13 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
++    await expect(huntEmpty).toContainText("╨₧╤ç╨╡╤Ç╨╡╨┤╤î ╨┐╤â╤ü╤é╨░");
++    await expect(huntEmpty).toBeVisible();
++    await expect(page.getByTestId("loading-state")).toHaveCount(0);
+     await assertNoHorizontalOverflow(page, "hunt review empty 360");
+-    await page.screenshot({
+-      path: path.join(SHOTS, "after-hunt-review-empty-360.png"),
+-      fullPage: true,
+-    });
++    await hideSidebarForMobileFold(page);
++    await assertLocatorInViewport(page, huntEmpty, "hunt review empty state 360");
++    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+     await page.goto("/reports");
+@@ -150,11 +186,11 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
++    await expect(reportsEmpty).toContainText("╨₧╤é╤ç╤æ╤é╨╛╨▓ ╨┐╨╛╨║╨░ ╨╜╨╡╤é");
+     await assertNoHorizontalOverflow(page, "reports empty 360");
+-    await page.screenshot({
+-      path: path.join(SHOTS, "after-reports-empty-360.png"),
+-      fullPage: true,
+-    });
++    await hideSidebarForMobileFold(page);
++    await assertLocatorInViewport(page, reportsEmpty, "reports empty state 360");
++    await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });
+ 

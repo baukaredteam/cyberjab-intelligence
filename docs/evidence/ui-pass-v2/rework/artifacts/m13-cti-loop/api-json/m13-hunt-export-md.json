@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/products/00000000-0000-4000-8000-000000130901/exports"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "2905fcc2-d3c8-44b9-8a1e-b70e3a0b2cea",
+      "product_id": "00000000-0000-4000-8000-000000130901",
+      "revision_id": "00000000-0000-4000-8000-000000130902",
+      "content_digest": "8006741aa4ed0660d01b2cb567419ea063ffdef82a72a9aeb6c2406344ba7af6",
+      "source_refs": [
+        {
+          "artifactId": "00000000-0000-4000-8000-000000130802",
+          "digest": "7777777777777777777777777777777777777777777777777777777777777777"
+        },
+        {
+          "artifactId": "00000000-0000-4000-8000-000000130801",
+          "digest": "6666666666666666666666666666666666666666666666666666666666666666"
+        }
+      ],
+      "format": "md",
+      "actor_id": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+      "created_at": "2026-12-26T20:53:20.522664-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:20 GMT",
+      "server": "uvicorn",
+      "content-length": "622",
+      "content-type": "application/json",
+      "x-request-id": "a6f243fd-5de7-4ac1-ab76-df97408d5a65"
+    }
+  }
+}

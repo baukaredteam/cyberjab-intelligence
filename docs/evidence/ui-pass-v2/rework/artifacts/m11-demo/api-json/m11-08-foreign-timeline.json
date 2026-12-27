@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/harness/runs/3ae80672-1c85-4301-ab1f-9be24e6b449c/timeline"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "Not found",
+      "correlation_id": "0b0ac277-001e-41d3-9031-8082e08165d4"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:42:34 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "0b0ac277-001e-41d3-9031-8082e08165d4"
+    }
+  }
+}

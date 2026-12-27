@@ -1,0 +1,8 @@
+
+Running 3 tests using 1 worker
+
+  ok 1 [chromium] › e2e\m10-demo.spec.ts:374:1 › M10-08: client profile and log onboarding produce approved context and a masked structure (6.1s)
+  ok 2 [chromium] › e2e\m10-demo.spec.ts:483:1 › M10-08: authorized report generates a verified card with AQL; reviewer accepts (6.1s)
+  ok 3 [chromium] › e2e\m10-demo.spec.ts:631:1 › M10-08: next generation reuses accepted few-shot; reviewer rejects with a note (4.3s)
+
+  3 passed (27.5s)

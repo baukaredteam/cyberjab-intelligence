@@ -1,0 +1,5 @@
+ g5_escalate | h3_accepted | report_artifacts | candidate_artifacts | match_rows 
+-------------+-------------+------------------+---------------------+------------
+           1 |           1 |                1 |                   1 |          1
+(1 row)
+

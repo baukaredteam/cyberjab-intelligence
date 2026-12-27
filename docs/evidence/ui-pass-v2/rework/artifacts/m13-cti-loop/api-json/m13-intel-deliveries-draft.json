@@ -1,0 +1,39 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/products/3aa2b810-4248-448d-a880-d9fb33cb8a82/deliveries"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "ed09888e-e6a7-4c11-a110-6b6a916b9bea",
+        "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "product_id": "3aa2b810-4248-448d-a880-d9fb33cb8a82",
+        "export_id": "8dfa39ed-3ecb-4c84-9cbb-b73d3f001440",
+        "revision_id": "baf92516-9668-4cd3-9a18-ccaf26171b2b",
+        "actor_id": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
+        "channel_code": "HUMAN_RECORDED",
+        "occurred_at": "2026-12-26T20:53:15.181574-08:00",
+        "note": null,
+        "feedback": {
+          "id": "960b8430-e846-4146-8c07-71f0cc30e147",
+          "delivery_id": "ed09888e-e6a7-4c11-a110-6b6a916b9bea",
+          "status": "DRAFT",
+          "due_at": "2026-12-28T03:00:00-08:00",
+          "occurred_at": "2026-12-26T20:53:15.181574-08:00",
+          "verdict": null,
+          "triaged_at": null,
+          "triaged_by": null
+        }
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:14 GMT",
+      "server": "uvicorn",
+      "content-length": "663",
+      "content-type": "application/json",
+      "x-request-id": "dcfabbc0-38c4-42ad-a3c7-ca6f4e812d82"
+    }
+  }
+}

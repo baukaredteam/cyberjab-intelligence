@@ -1,0 +1,165 @@
+{
+  "run_id": "2026-12-27T04-51-18-131Z",
+  "commit_sha": "6af3a4b87cb7294a99f7a5b2547947a12303753c",
+  "working_tree_dirty": true,
+  "branch": "ui-pass-v2",
+  "started_at": "2026-12-27T04:51:18.173Z",
+  "finished_at": "2026-12-27T04:51:48.334Z",
+  "backend_url": "http://127.0.0.1:8000",
+  "frontend_url": "http://127.0.0.1:5173",
+  "artifacts_dir": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z",
+  "versions": {
+    "node": "v22.23.1",
+    "pnpm": "12.26.0",
+    "uv": "uv 0.11.26 (396ef7ce4 2026-06-30 x86_64-pc-windows-msvc)",
+    "python": "Python 3.11.9"
+  },
+  "steps": [
+    {
+      "name": "Hunt card: every contract section is visible and no secrets leak",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:24.493Z",
+      "duration_ms": 2148
+    },
+    {
+      "name": "Review queue: only PROPOSED cards, analyst controls disabled",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:27.156Z",
+      "duration_ms": 1658
+    },
+    {
+      "name": "Review queue: reviewer accepts the first card with note and asset",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:28.814Z",
+      "duration_ms": 984
+    },
+    {
+      "name": "Review queue: reviewer rejects the second card with a note",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:29.798Z",
+      "duration_ms": 734
+    },
+    {
+      "name": "Decided card keeps outcome, note and asset linkage on the card page",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:30.532Z",
+      "duration_ms": 1305
+    },
+    {
+      "name": "Feedback and audit rows are persisted in SQL",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:31.837Z",
+      "duration_ms": 130
+    },
+    {
+      "name": "Onboarding: raw log upload returns only structure with *** examples",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:32.991Z",
+      "duration_ms": 1720
+    },
+    {
+      "name": "Onboarding: reviewer confirms redaction of the exact digest",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:34.711Z",
+      "duration_ms": 306
+    },
+    {
+      "name": "Onboarding: steward proposes fields from the structure only",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:35.017Z",
+      "duration_ms": 544
+    },
+    {
+      "name": "Onboarding: reviewer accepts and the inventory revision is appended",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:35.561Z",
+      "duration_ms": 467
+    },
+    {
+      "name": "Profile: steward saves a revision with technologies and website",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:36.659Z",
+      "duration_ms": 2415
+    },
+    {
+      "name": "Profile: reviewer approves the new revision",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:39.074Z",
+      "duration_ms": 462
+    },
+    {
+      "name": "Profile: SQL stores website and technologies in the revision content",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:39.536Z",
+      "duration_ms": 126
+    },
+    {
+      "name": "360px: /hunt-hypotheses fits the viewport",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:40.293Z",
+      "duration_ms": 1539
+    },
+    {
+      "name": "360px: /hunt-reviews fits the viewport",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:41.832Z",
+      "duration_ms": 1369
+    },
+    {
+      "name": "360px: /onboarding fits the viewport",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:43.201Z",
+      "duration_ms": 1175
+    },
+    {
+      "name": "360px: /organizations fits the viewport",
+      "status": "passed",
+      "started_at": "2026-12-27T04:51:44.376Z",
+      "duration_ms": 1229
+    }
+  ],
+  "console": {
+    "total": 30,
+    "errors": 0
+  },
+  "network": {
+    "total": 81,
+    "failed": 0,
+    "http_4xx": 0,
+    "http_5xx": 0
+  },
+  "unexpected_errors": [],
+  "expected_transition_events": [],
+  "psql_authentication": {
+    "cases": {
+      "no_password_pgpass": {
+        "status": 0,
+        "pgpassword_removed": true,
+        "passed": true
+      },
+      "url_password": {
+        "password_source": "pgpass",
+        "status": 0,
+        "pgpassword_from_url": true,
+        "passed": true
+      }
+    },
+    "failures": []
+  },
+  "sql": {
+    "files": [
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\hypothesis_revisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\review_decisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\products.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\audit_events.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\matches.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-51-18-131Z\\sql\\counts.json"
+    ],
+    "error": null,
+    "ok": true
+  },
+  "ticket": "M10-07",
+  "candidateId": "185fbc6c-e185-5672-a63d-87776eb518dd",
+  "verdict": "PASS",
+  "gate_failures": []
+}

@@ -19,7 +19,6 @@ import {
   usePatchCopilotSession,
   useSendCopilotMessage,
 } from "../features/copilot/hooks";
-import "../features/copilot/copilot.css";
 import { useWorkspace } from "../workspace";
 
 function newUuid(): string {
@@ -297,16 +296,10 @@ export function CopilotPage() {
     <div className="page copilot-page" data-testid="copilot-page">
       <header className="copilot-page__head">
         <div>
-          <p className="eyebrow">M12 · AI Analyst Copilot</p>
           <h1>Copilot</h1>
           <p className="copilot-page__subtitle muted">
-            Аналитик-ассистент: детерминированные запросы к сервисам CyberJab. Без
-            свободного диалога с LLM; ничего из чата не уходит в облако.
+            Детерминированный ассистент по данным CyberJab. Без облачной LLM.
           </p>
-        </div>
-        <div className="copilot-page__statuses" aria-label="Свойства Copilot">
-          <span className="pill pill--match">детерминированно</span>
-          <span className="pill pill--not_applicable">0 LLM</span>
         </div>
       </header>
 
@@ -321,6 +314,7 @@ export function CopilotPage() {
         <EmptyState
           title="Организация не выбрана"
           hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
         />
       ) : (
         <>
@@ -345,6 +339,7 @@ export function CopilotPage() {
                 <EmptyState
                   title="Сессия не найдена"
                   hint="Проверьте ссылку или откройте список своих диалогов."
+                  chips={["список диалогов"]}
                 />
                 <Link className="button-link" to="/copilot">
                   К списку диалогов

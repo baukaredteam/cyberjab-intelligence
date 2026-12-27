@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
+import { CopyValue } from "../../components/CopyValue";
+import { StatusBadge } from "../../components/StatusBadge";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
+import { agentDefinitionStatus, agentRunStatus } from "../../components/status";
 import { useWorkspace } from "../../workspace";
 
 const BASE = "/api/analyst/v1";
@@ -124,12 +128,7 @@ export function AgentStudioView({
   const groups = useMemo(() => groupVersions(versions), [versions]);
   return (
     <>
-      <p className="muted">
-        Версия определения неизменяема: новая версия — новая строка, а решение
-        об одобрении принимает человек. Агент не получает прямой доступ к SQL и
-        файлам, а каждый запуск хранит digest входа, версию промпта, модель и
-        бюджет.
-      </p>
+      <p className="muted">Версия неизменяема; одобрение принимает человек.</p>
       {notice && (
         <p className="muted" data-testid="agent-notice">
           {notice}
@@ -148,7 +147,11 @@ export function AgentStudioView({
           </button>
         </div>
         {groups.length === 0 ? (
-          <EmptyState title="Агентов пока нет" hint="Создайте первую версию определения." />
+          <EmptyState
+            title="Агентов пока нет"
+            hint="Создайте первую версию определения."
+            chips={["новый агент", "approval"]}
+          />
         ) : (
           <div className="intel-list" data-testid="agent-definition-list">
             {groups.map((group) => {
@@ -163,13 +166,10 @@ export function AgentStudioView({
                   className="intel-card"
                   data-testid="agent-definition"
                 >
-                  <span
-                    className={
-                      latest.status === "APPROVED" ? "pill pill--match" : "pill pill--unknown"
-                    }
-                  >
-                    {latest.status} · v{latest.version}
-                  </span>
+                  <div className="row-tight">
+                    <StatusBadge spec={agentDefinitionStatus(latest.status)} />
+                    <span className="muted">v{latest.version}</span>
+                  </div>
                   <strong>{latest.name}</strong>
                   <span className="intel-card__summary muted">
                     {ROLE_LABELS[latest.role]} · модель {latest.model}
@@ -300,12 +300,27 @@ export function AgentStudioView({
           <div className="intel-list" data-testid="agent-worker-list">
             {workers.map((worker) => (
               <article key={worker.id} className="intel-card">
-                <span className="pill pill--unknown">
-                  {worker.trigger} · {worker.status}
-                </span>
-                <small className="mono muted">
-                  definition {worker.definitionId} v{worker.definitionVersion}
-                </small>
+                <div className="row-tight">
+                  <StatusBadge
+                    spec={{ code: worker.status, label: worker.status, tone: "neutral" }}
+                  />
+                  <small className="muted">{worker.trigger}</small>
+                </div>
+                <TechnicalDetails summary="Технические детали">
+                  <small className="mono muted">
+                    definition {worker.definitionId} v{worker.definitionVersion}
+                  </small>
+                  <CopyValue
+                    value={worker.definitionId}
+                    label="ID определения"
+                    display={`definition ${worker.definitionId.slice(0, 8)}…`}
+                  />
+                  <CopyValue
+                    value={worker.id}
+                    label="ID воркера"
+                    display={`worker ${worker.id.slice(0, 8)}…`}
+                  />
+                </TechnicalDetails>
                 <button
                   type="button"
                   className="secondary"
@@ -328,15 +343,23 @@ export function AgentStudioView({
           <div className="intel-list" data-testid="agent-run-list">
             {runs.map((run) => (
               <article key={run.id} className="intel-card">
-                <span
-                  className={run.status === "SUCCEEDED" ? "pill pill--match" : "pill pill--unknown"}
-                >
-                  {run.status}
-                </span>
+                <StatusBadge spec={agentRunStatus(run.status)} />
                 <small className="mono muted">
                   {run.model} · {run.tokens} токенов · {run.cost} · {run.reason}
                 </small>
-                <small className="mono muted">input {run.inputDigest.slice(0, 12)}…</small>
+                <TechnicalDetails summary="Технические детали">
+                  <small className="mono muted">input {run.inputDigest.slice(0, 12)}…</small>
+                  <CopyValue
+                    value={run.inputDigest}
+                    label="digest входа"
+                    display={`digest ${run.inputDigest.slice(0, 12)}…`}
+                  />
+                  <CopyValue
+                    value={run.id}
+                    label="ID запуска"
+                    display={`run ${run.id.slice(0, 8)}…`}
+                  />
+                </TechnicalDetails>
               </article>
             ))}
           </div>
@@ -547,7 +570,11 @@ export function AgentStudioPanel() {
       <h1>Agent Studio</h1>
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
-        <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />
+        <EmptyState
+          title="Организация не выбрана"
+          hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
+        />
       )}
       {customerId && !definitions && !error && <LoadingState label="Загрузка агентов…" />}
       {customerId && definitions && (

@@ -1,0 +1,139 @@
+{
+  "candidate": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\<latest per spec>",
+  "specs": {
+    "m1-runtime": {
+      "candidate": "test-results/2026-12-27T04-50-24-395Z",
+      "vsA6a8765": {
+        "baseFiles": 34,
+        "candFiles": 34,
+        "identical": 34,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      }
+    },
+    "m10-hunt-ui": {
+      "candidate": "test-results/2026-12-27T04-51-18-131Z",
+      "vsA6a8765": {
+        "baseFiles": 4,
+        "candFiles": 4,
+        "identical": 4,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      }
+    },
+    "m10-demo": {
+      "candidate": "test-results/2026-12-27T04-52-14-061Z",
+      "vsA6a8765": {
+        "baseFiles": 10,
+        "candFiles": 10,
+        "identical": 10,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      }
+    },
+    "m11-runtime.probe": {
+      "candidate": "test-results/2026-12-27T04-56-24-251Z",
+      "vsA6a8765": {
+        "baseFiles": 4,
+        "candFiles": 4,
+        "identical": 4,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      }
+    },
+    "m11-demo": {
+      "candidate": "test-results/2026-12-27T04-41-56-116Z",
+      "vsA6a8765": {
+        "baseFiles": 5,
+        "candFiles": 5,
+        "identical": 4,
+        "orderOnly": 1,
+        "different": [],
+        "orderOnlyFiles": [
+          {
+            "file": "m11-08-own-timeline.json",
+            "diff": "$.response.body.artifacts[4].artifactType: \"QUERY_DRAFT\" != \"HUNT_HYPOTHESIS_CARD_VIEW\""
+          }
+        ]
+      },
+      "vs72c513f": {
+        "baseFiles": 5,
+        "candFiles": 5,
+        "identical": 4,
+        "orderOnly": 1,
+        "different": [],
+        "orderOnlyFiles": [
+          {
+            "file": "m11-08-own-timeline.json",
+            "diff": "$.response.body.artifacts[4].body.card.evidence[0].quote: \"The loader executes PowerShell commands via technique T1059.001 on Windows hosts.\" != \"Persistence uses a scheduled task via technique T1053.005 on Windows hosts.\""
+          }
+        ]
+      }
+    },
+    "m12-copilot": {
+      "candidate": "test-results/2026-12-27T04-49-34-465Z",
+      "vsA6a8765": {
+        "baseFiles": 17,
+        "candFiles": 17,
+        "identical": 17,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      },
+      "vs72c513f": {
+        "baseFiles": 11,
+        "candFiles": 17,
+        "identical": 11,
+        "orderOnly": 0,
+        "different": [
+          {
+            "file": "m12-harness-advance-S1.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S2.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S3.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-harness-advance-S4.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-hunt-queue.json",
+            "identical": false,
+            "diff": "missing on base"
+          },
+          {
+            "file": "m12-reviewer-cannot-read-analyst-session.json",
+            "identical": false,
+            "diff": "missing on base"
+          }
+        ],
+        "orderOnlyFiles": []
+      }
+    },
+    "m13-cti-loop": {
+      "candidate": "test-results/2026-12-27T04-53-04-829Z",
+      "vsA6a8765": {
+        "baseFiles": 28,
+        "candFiles": 28,
+        "identical": 28,
+        "orderOnly": 0,
+        "different": [],
+        "orderOnlyFiles": []
+      }
+    }
+  }
+}

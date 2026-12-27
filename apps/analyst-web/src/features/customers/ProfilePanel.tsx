@@ -1,3 +1,5 @@
+import { CopyValue } from "../../components/CopyValue";
+import { TechnicalDetails } from "../../components/TechnicalDetails";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import type { ProfileResponse, RevisionDetailOut } from "../../api/client";
 import { APPROVAL_LABELS, displayValue, unknownKeys } from "./profileFormat";
@@ -154,7 +156,13 @@ export function ProfilePanel({
         </section>
       ) : null}
 
-      <p className="mono muted">digest: {current.content_digest}</p>
+      <TechnicalDetails summary="Технические детали">
+        <CopyValue
+          value={current.content_digest}
+          label="digest ревизии профиля"
+          display={`digest: ${current.content_digest.slice(0, 12)}…`}
+        />
+      </TechnicalDetails>
 
       <EditorControls
         canEdit={canEdit}

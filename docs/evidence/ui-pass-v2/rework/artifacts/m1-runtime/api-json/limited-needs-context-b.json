@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/intelligence/needs-context?customer_id=185fbc6c-e185-5672-a63d-87776eb518dd"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "Not found",
+      "correlation_id": "17205bde-aaab-4b9a-bfab-7d5d28aed1a1"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "98",
+      "content-type": "application/json",
+      "x-request-id": "17205bde-aaab-4b9a-bfab-7d5d28aed1a1"
+    }
+  }
+}

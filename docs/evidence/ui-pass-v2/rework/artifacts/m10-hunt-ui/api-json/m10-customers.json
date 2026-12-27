@@ -1,0 +1,28 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/customers"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "185fbc6c-e185-5672-a63d-87776eb518dd",
+        "name": "Meridian Fintech",
+        "sector": "finance"
+      },
+      {
+        "id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "name": "Northwind Aviation",
+        "sector": "aviation"
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:51:23 GMT",
+      "server": "uvicorn",
+      "content-length": "186",
+      "content-type": "application/json",
+      "x-request-id": "cb6615d1-3ed7-4237-93d4-417cb3a8de42"
+    }
+  }
+}

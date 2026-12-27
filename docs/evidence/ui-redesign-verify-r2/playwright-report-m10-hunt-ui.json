@@ -1,0 +1,364 @@
+{
+  "config": {
+    "configFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-redesign-verify-r2\\apps\\analyst-web\\playwright.config.ts",
+    "rootDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright-report.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright-html",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "quiet": false,
+    "projects": [
+      {
+        "outputDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/ui-redesign-verify-r2-evidence/r2-art-m10-hunt-ui/playwright",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-redesign-verify-r2/apps/analyst-web/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.spec.ts"
+        ],
+        "timeout": 180000
+      }
+    ],
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.57.0",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "m10-hunt-ui.spec.ts",
+      "file": "m10-hunt-ui.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes, ATT&CK, log source and AQL",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 1977,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Hunt card: every contract section is visible and no secrets leak",
+                      "duration": 1620
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:23:12.289Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright\\m10-hunt-ui-M10-07-hunt-hy-19825-s-ATT-CK-log-source-and-AQL-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "3e549ebbd5f749bd2991-57ec9dd29e2d56ddee18",
+          "file": "m10-hunt-ui.spec.ts",
+          "line": 231,
+          "column": 1
+        },
+        {
+          "title": "M10-07: review queue accepts with note and asset linkage and rejects with a note",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3750,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Review queue: only PROPOSED cards, analyst controls disabled",
+                      "duration": 1109
+                    },
+                    {
+                      "title": "Review queue: reviewer accepts the first card with note and asset",
+                      "duration": 728
+                    },
+                    {
+                      "title": "Review queue: reviewer rejects the second card with a note",
+                      "duration": 504
+                    },
+                    {
+                      "title": "Decided card keeps outcome, note and asset linkage on the card page",
+                      "duration": 853
+                    },
+                    {
+                      "title": "Feedback and audit rows are persisted in SQL",
+                      "duration": 129
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:23:20.567Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright\\m10-hunt-ui-M10-07-review--30288-age-and-rejects-with-a-note-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "3e549ebbd5f749bd2991-e34a31cae22a6ef98e4b",
+          "file": "m10-hunt-ui.spec.ts",
+          "line": 295,
+          "column": 1
+        },
+        {
+          "title": "M10-07: hunt log onboarding redacts raw values before the DOM; EVENT NAME, proposal and inventory work",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3124,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Onboarding: raw log upload returns only structure with *** examples",
+                      "duration": 1318
+                    },
+                    {
+                      "title": "Onboarding: reviewer confirms redaction of the exact digest",
+                      "duration": 385
+                    },
+                    {
+                      "title": "Onboarding: steward proposes fields from the structure only",
+                      "duration": 528
+                    },
+                    {
+                      "title": "Onboarding: reviewer accepts and the inventory revision is appended",
+                      "duration": 500
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:23:24.600Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright\\m10-hunt-ui-M10-07-hunt-lo-95300-proposal-and-inventory-work-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "3e549ebbd5f749bd2991-6d29b18ca5ba7a59c1e3",
+          "file": "m10-hunt-ui.spec.ts",
+          "line": 365,
+          "column": 1
+        },
+        {
+          "title": "M10-07: customer profile edits sector, geo, technologies and website; reviewer approves",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 3057,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "Profile: steward saves a revision with technologies and website",
+                      "duration": 2025
+                    },
+                    {
+                      "title": "Profile: reviewer approves the new revision",
+                      "duration": 485
+                    },
+                    {
+                      "title": "Profile: SQL stores website and technologies in the revision content",
+                      "duration": 146
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:23:27.954Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright\\m10-hunt-ui-M10-07-custome-9a12b-d-website-reviewer-approves-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "3e549ebbd5f749bd2991-58453916f4f83af96797",
+          "file": "m10-hunt-ui.spec.ts",
+          "line": 455,
+          "column": 1
+        },
+        {
+          "title": "M10-07: 360px viewport has no horizontal scroll on the M10 sheets",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 180000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4596,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "steps": [
+                    {
+                      "title": "360px: /hunt-hypotheses fits the viewport",
+                      "duration": 1134
+                    },
+                    {
+                      "title": "360px: /hunt-reviews fits the viewport",
+                      "duration": 840
+                    },
+                    {
+                      "title": "360px: /onboarding fits the viewport",
+                      "duration": 883
+                    },
+                    {
+                      "title": "360px: /organizations fits the viewport",
+                      "duration": 872
+                    }
+                  ],
+                  "startTime": "2026-12-26T20:23:31.414Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\ui-redesign-verify-r2-evidence\\r2-art-m10-hunt-ui\\playwright\\m10-hunt-ui-M10-07-360px-v-3e8c4-al-scroll-on-the-M10-sheets-chromium\\trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "3e549ebbd5f749bd2991-f90f4c12553e397aeacf",
+          "file": "m10-hunt-ui.spec.ts",
+          "line": 516,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-26T20:23:10.003Z",
+    "duration": 28165.251,
+    "expected": 5,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

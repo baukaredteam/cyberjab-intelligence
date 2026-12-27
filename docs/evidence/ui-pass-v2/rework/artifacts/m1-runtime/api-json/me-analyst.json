@@ -1,0 +1,28 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/me"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
+      "email": "analyst@cyberjab.local",
+      "display_name": "Synthetic Analyst",
+      "roles": [
+        "ANALYST"
+      ],
+      "customer_ids": [
+        "0c74040a-7420-54db-81a6-ae82da757b64",
+        "185fbc6c-e185-5672-a63d-87776eb518dd"
+      ]
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:29 GMT",
+      "server": "uvicorn",
+      "content-length": "228",
+      "content-type": "application/json",
+      "x-request-id": "d657955f-a652-4b6c-a4f4-c796f7dc11c1"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 [chromium] › e2e\m12-copilot.spec.ts:533:1 › M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygiene (16.4s)
+
+  1 passed (26.6s)

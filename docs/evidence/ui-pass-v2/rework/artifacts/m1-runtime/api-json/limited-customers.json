@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/customers"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "id": "0c74040a-7420-54db-81a6-ae82da757b64",
+        "name": "Northwind Aviation",
+        "sector": "aviation"
+      }
+    ],
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "95",
+      "content-type": "application/json",
+      "x-request-id": "1440b0a3-3ac8-4a71-8618-edf58441642c"
+    }
+  }
+}

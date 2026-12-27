@@ -1,0 +1,25 @@
+﻿ apps/analyst-web/e2e/m11-demo.spec.ts              |  81 ++++++++++-
+ apps/analyst-web/e2e/m12-copilot.spec.ts           |  36 ++++-
+ apps/analyst-web/e2e/support/evidence.ts           |   6 +
+ apps/analyst-web/e2e/ui-pass.spec.ts               |  68 ++++++---
+ docs/evidence/UI-pass-implement.md                 | 159 ++++++++++++++-------
+ .../ui-pass/after-copilot-answer-expanded-1440.png | Bin 0 -> 86632 bytes
+ docs/evidence/ui-pass/after-copilot-empty-360.png  | Bin 0 -> 35384 bytes
+ .../ui-pass/after-copilot-report-session-1440.png  | Bin 86241 -> 0 bytes
+ .../ui-pass/after-copilot-session-1440.png         | Bin 93571 -> 77721 bytes
+ .../evidence/ui-pass/after-copilot-session-360.png | Bin 112326 -> 0 bytes
+ .../ui-pass/after-copilot-suggestion-1440.png      | Bin 0 -> 73223 bytes
+ .../ui-pass/after-copilot-suggestion-360.png       | Bin 0 -> 35005 bytes
+ docs/evidence/ui-pass/after-hunt-review-1440.png   | Bin 117303 -> 106768 bytes
+ docs/evidence/ui-pass/after-hunt-review-360.png    | Bin 45588 -> 27646 bytes
+ .../ui-pass/after-hunt-review-empty-360.png        | Bin 44554 -> 33079 bytes
+ .../ui-pass/after-hunt-review-origin-open-1440.png | Bin 0 -> 116945 bytes
+ docs/evidence/ui-pass/after-reports-empty-1440.png | Bin 46024 -> 45981 bytes
+ docs/evidence/ui-pass/after-reports-empty-360.png  | Bin 38978 -> 26342 bytes
+ docs/evidence/ui-pass/after-run-empty-360.png      | Bin 54176 -> 34667 bytes
+ docs/evidence/ui-pass/after-run-h1-1440.png        | Bin 97778 -> 73196 bytes
+ docs/evidence/ui-pass/after-run-h1-360.png         | Bin 253060 -> 36204 bytes
+ .../ui-pass/after-run-h1-details-open-1440.png     | Bin 99662 -> 94768 bytes
+ docs/evidence/ui-pass/after-sidebar-1440.png       | Bin 60899 -> 60895 bytes
+ docs/evidence/ui-pass/after-sidebar-360.png        | Bin 54486 -> 33738 bytes
+ 24 files changed, 277 insertions(+), 73 deletions(-)

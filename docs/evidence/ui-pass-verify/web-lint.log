@@ -1,0 +1,7 @@
+﻿pnpm : $ eslint .
+At line:1 char:375
++ ... ST_EXIT=$LASTEXITCODE"; pnpm --dir apps/analyst-web lint 2>&1 | Out-F ...
++                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ eslint .:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

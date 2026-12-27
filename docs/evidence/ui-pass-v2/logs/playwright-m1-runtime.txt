@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 [chromium] › e2e\m1-runtime.spec.ts:138:1 › M1-07 runtime release gate (19.3s)
+
+  1 passed (29.9s)

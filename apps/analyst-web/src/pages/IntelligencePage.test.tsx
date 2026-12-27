@@ -37,6 +37,7 @@ vi.mock("../workspace", () => ({
 
 import {
   DrawerContent,
+  IntelligencePage,
   IntelNotificationFormView,
   IntelNotificationPanel,
   initialNotificationTitle,
@@ -362,5 +363,34 @@ describe("submitIntelNotification", () => {
     });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.error.message).toBe("Не найдено (NOT_FOUND)");
+  });
+});
+
+describe("IntelligencePage full-text toggle", () => {
+  function renderPage(): string {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/intelligence"]}>
+          <IntelligencePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("uses the visible label as the accessible name and omits aria-controls while closed", () => {
+    const html = renderPage();
+    const toggleTag = buttonTag(html, "intel-fulltext-toggle");
+    expect(toggleTag).toContain('aria-expanded="false"');
+    expect(toggleTag).not.toContain("aria-label");
+    expect(toggleTag).not.toContain("aria-controls");
+    const buttonHtml =
+      html.match(/<button[^>]*data-testid="intel-fulltext-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
+    expect(buttonHtml).not.toContain("aria-hidden");
+    expect(buttonHtml).toContain("Полнотекстовый поиск");
+    expect(buttonHtml).toContain("по утверждённым ревизиям");
+    expect(html).not.toContain('id="intel-fulltext-panel"');
   });
 });

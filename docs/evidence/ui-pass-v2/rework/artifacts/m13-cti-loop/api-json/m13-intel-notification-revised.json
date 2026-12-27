@@ -1,0 +1,42 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/customers/0c74040a-7420-54db-81a6-ae82da757b64/intel-notifications"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "3aa2b810-4248-448d-a880-d9fb33cb8a82",
+      "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
+      "match_revision_id": "57f37892-567d-4b0e-a98a-89e5f1613b7f",
+      "product_type": "INTEL_NOTIFICATION",
+      "current_revision": {
+        "id": "4edc7572-fa88-419b-bdc2-ba33d89fa252",
+        "revision_no": 2,
+        "title": "Endpoint hardening policy review (обновлено 9cbce59d)",
+        "body": "M13 H-08 synthetic notification body 9cbce59d: plain prose only, no secrets.",
+        "source_refs": [
+          {
+            "entity": "report",
+            "revision_id": "01cc5e58-c15e-45eb-a0e4-3f41c52a3fba",
+            "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
+          },
+          {
+            "entity": "match",
+            "revision_id": "57f37892-567d-4b0e-a98a-89e5f1613b7f",
+            "digest": "160f9c050f6559839461fb00fea258247912233d9f0979e1d95c66ef4c94f57b"
+          }
+        ],
+        "content_digest": "bce1118c2f381ef7ceb367b9468ddc60a7ad44b39b7e01dfd3a12d9221cef7e0",
+        "created_at": "2026-12-26T20:53:17.648595-08:00"
+      }
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:17 GMT",
+      "server": "uvicorn",
+      "content-length": "878",
+      "content-type": "application/json",
+      "x-request-id": "07eede37-5ba7-42de-820a-079862f1cbcf"
+    }
+  }
+}

@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { postJson, request } from "../../api/client";
 import type { components } from "../../api/generated";
 import { useMe } from "../../api/hooks";
+import { StatusBadge } from "../../components/StatusBadge";
 import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
+import { hypothesisProposalStatus } from "../../components/status";
 import { useWorkspace } from "../../workspace";
 
 const BASE = "/api/analyst/v1";
@@ -74,8 +76,7 @@ export function FeedTriageView({
   return (
     <>
       <p className="muted">
-        Оценка Admiralty — предложение, а не решение: надёжность источника и
-        достоверность подтверждает человек. Оценка не меняет ключ релевантности.
+        Оценка Admiralty — предложение; достоверность подтверждает человек.
       </p>
       {notice && (
         <p className="muted" data-testid="feed-notice">
@@ -86,6 +87,7 @@ export function FeedTriageView({
         <EmptyState
           title="В ленте пока нет материалов"
           hint="Элементы появятся после синхронизации источника."
+          chips={["синхронизация", "лента"]}
         />
       ) : (
         <section aria-label="Элементы ленты">
@@ -93,7 +95,7 @@ export function FeedTriageView({
           <div className="intel-list" data-testid="feed-item-list">
             {items.map((item) => (
               <article key={item.id} className="intel-card" data-testid="feed-item">
-                <span className="pill pill--unknown">TLP {item.tlp ?? "—"}</span>
+                <span className="pill pill--not_applicable">TLP {item.tlp ?? "—"}</span>
                 <strong>{item.title ?? "Без заголовка"}</strong>
                 <span className="intel-card__summary mono muted">
                   {item.externalId} · digest {shortDigest(item.contentDigest)}
@@ -126,10 +128,15 @@ export function FeedTriageView({
                 className="intel-card"
                 data-testid="feed-proposal"
               >
-                <span className="pill pill--unknown">
-                  {proposal.sourceReliability}
-                  {proposal.credibility} · {proposal.proposedBy}
-                </span>
+                <div className="row-tight">
+                  <StatusBadge
+                    spec={{ code: "PROPOSED", label: "Ждёт оценки", tone: "wait" }}
+                  />
+                  <small className="muted">
+                    {proposal.sourceReliability}
+                    {proposal.credibility} · {proposal.proposedBy}
+                  </small>
+                </div>
                 <span className="intel-card__summary muted">
                   {proposal.rationale}
                 </span>
@@ -168,13 +175,7 @@ export function FeedTriageView({
           <div className="intel-list" data-testid="feed-rating-list">
             {ratings.map((rating) => (
               <article key={rating.id} className="intel-card">
-                <span
-                  className={
-                    rating.decision === "ACCEPTED" ? "pill pill--match" : "pill pill--unknown"
-                  }
-                >
-                  {rating.decision}
-                </span>
+                <StatusBadge spec={hypothesisProposalStatus(rating.decision)} />
                 <span className="intel-card__summary">
                   {rating.sourceReliability}
                   {rating.credibility} · {rating.rationale}
@@ -319,7 +320,11 @@ export function FeedTriagePanel() {
       <h1>Лента фидов</h1>
       {error && <ErrorBanner error={new Error(error)} />}
       {!customerId && (
-        <EmptyState title="Организация не выбрана" hint="Выберите организацию в верхней панели." />
+        <EmptyState
+          title="Организация не выбрана"
+          hint="Выберите организацию в верхней панели."
+          chips={["выберите организацию"]}
+        />
       )}
       {customerId && !items && !error && <LoadingState label="Загрузка ленты…" />}
       {customerId && items && (

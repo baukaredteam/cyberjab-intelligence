@@ -1,0 +1,130 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/intelligence/e049b725-e308-5ca9-a3b0-36f77ba27b53/matches/185fbc6c-e185-5672-a63d-87776eb518dd"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "match_id": "e3ad4972-0cd9-4815-b6ac-1a5a8f49e96f",
+      "revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+      "revision_no": 1,
+      "rule_version": "relevance-v1",
+      "outcome": "MATCH",
+      "rationale": "Declared platform overlaps the affected platforms.",
+      "factors": [
+        {
+          "factor": "geography",
+          "state": "UNKNOWN",
+          "evidence_field": "geo",
+          "evidence_value": "singapore",
+          "explanation": "Geography is missing on one side; it is neutral and never decisive."
+        },
+        {
+          "factor": "platform",
+          "state": "MATCH",
+          "evidence_field": "platforms",
+          "evidence_value": "macos",
+          "explanation": "Declared organization platform intersects the affected platforms: macos."
+        },
+        {
+          "factor": "sector",
+          "state": "UNKNOWN",
+          "evidence_field": "sector",
+          "evidence_value": "finance",
+          "explanation": "Sector information is missing on one side; it is neutral and never decisive."
+        },
+        {
+          "factor": "siem_inventory",
+          "state": "UNKNOWN",
+          "evidence_field": "siem",
+          "evidence_value": "-",
+          "explanation": "Reports carry no SIEM/source requirement in M1; the declared inventory is not verified."
+        }
+      ],
+      "prepared_card": {
+        "template_version": "analysis-brief-v1",
+        "rule_version": "relevance-v1",
+        "outcome": "MATCH",
+        "relevance_summary": [
+          {
+            "factor": "geography",
+            "state": "UNKNOWN",
+            "evidence_field": "geo",
+            "evidence_value": "singapore",
+            "explanation": "Geography is missing on one side; it is neutral and never decisive."
+          },
+          {
+            "factor": "platform",
+            "state": "MATCH",
+            "evidence_field": "platforms",
+            "evidence_value": "macos",
+            "explanation": "Declared organization platform intersects the affected platforms: macos."
+          },
+          {
+            "factor": "sector",
+            "state": "UNKNOWN",
+            "evidence_field": "sector",
+            "evidence_value": "finance",
+            "explanation": "Sector information is missing on one side; it is neutral and never decisive."
+          },
+          {
+            "factor": "siem_inventory",
+            "state": "UNKNOWN",
+            "evidence_field": "siem",
+            "evidence_value": "-",
+            "explanation": "Reports carry no SIEM/source requirement in M1; the declared inventory is not verified."
+          }
+        ],
+        "hypothesis_brief": {
+          "statement": "Meridian Fintech may be affected by 'macOS credential stealer campaign' because declared organization platform intersects the affected platforms: macos.",
+          "rationale": "Declared platform overlaps the affected platforms.",
+          "alternatives": [
+            "The declared inventory is incomplete or outdated.",
+            "The advisory applies only to specific product versions."
+          ]
+        },
+        "evidence_pointers": [
+          {
+            "source": "report revision",
+            "field": "affected_platforms/applicability",
+            "value": "macos"
+          },
+          {
+            "source": "organization profile revision",
+            "field": "platforms",
+            "value": "macos"
+          }
+        ],
+        "limitations": [
+          "Declared inventory is not verified.",
+          "Report applicability is not a statement of compromise.",
+          "Unknown factor: geography (Geography is missing on one side; it is neutral and never decisive.)",
+          "Unknown factor: sector (Sector information is missing on one side; it is neutral and never decisive.)",
+          "Unknown factor: siem_inventory (Reports carry no SIEM/source requirement in M1; the declared inventory is not verified.)"
+        ],
+        "recommended_route": "START_ANALYSIS"
+      },
+      "report_revision_id": "10a461ab-958f-42f6-b4ab-5bf2efeb37b5",
+      "profile_revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
+      "pir_revision_id": null,
+      "inventory_revision_id": null,
+      "content_digest": "442a53b637aefc13bdd6410def4223516ab81e7ac27b5b74cc7c90cb892f3822",
+      "actor": "system",
+      "created_at": "2026-12-26T20:50:18.251715-08:00",
+      "reassessment_required": true,
+      "override_stale": false,
+      "head_revision_no": 1,
+      "effective_revision_no": 1
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
+      "server": "uvicorn",
+      "content-length": "1043",
+      "content-type": "application/json",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "x-request-id": "cb00bcac-6b6e-4aa4-a36a-23aeced36e52"
+    }
+  }
+}

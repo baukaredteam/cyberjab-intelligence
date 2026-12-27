@@ -1,0 +1,516 @@
+diff --git a/apps/analyst-web/e2e/m10-hunt-ui.spec.ts b/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
+index 289f11a..96bb730 100644
+--- a/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
++++ b/apps/analyst-web/e2e/m10-hunt-ui.spec.ts
+@@ -253,6 +253,19 @@ test("M10-07: hunt hypothesis card shows statement, Admiralty, verified quotes,
+     await expect(admiralty).toContainText("╨¥╨╕╨╖╨║╨░╤Å");
+     await expect(admiralty).toContainText("LOW");
+ 
++    // P2-4: primary flow is statement + one meta line + status; raw AQL/UUID/digest live behind a closed disclosure.
++    const statusBox = await card.getByTestId("hunt-card-status").boundingBox();
++    expect(statusBox, "hunt-card-status box").not.toBeNull();
++    expect(statusBox!.height, "status stays on one line").toBeLessThan(30);
++    const visibleBeforeOpen = await card.innerText();
++    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
++    expect(visibleBeforeOpen).not.toMatch(/[0-9a-f]{32,}/i);
++    expect(visibleBeforeOpen).not.toMatch(/static[- ]?check|queryDigest|pinned approved inventory/i);
++    const aqlDetails = card.getByTestId("hunt-card-aql-details");
++    await expect(aqlDetails).not.toHaveAttribute("open", "");
++    await aqlDetails.locator(":scope > summary").click();
++    await expect(aqlDetails).toHaveAttribute("open", "");
++
+     await expect(card.getByTestId("hunt-card-evidence")).toContainText(quote);
+     await expect(card.getByTestId("hunt-evidence-verified").first()).toHaveText("╨ƒ╤Ç╨╛╨▓╨╡╤Ç╨╡╨╜╨╛ ╨║╨╛╨┤╨╛╨╝");
+     await expect(card.getByTestId("hunt-aql-query")).toContainText("devicepayload");
+diff --git a/apps/analyst-web/e2e/m11-demo.spec.ts b/apps/analyst-web/e2e/m11-demo.spec.ts
+index 26ffc63..616d190 100644
+--- a/apps/analyst-web/e2e/m11-demo.spec.ts
++++ b/apps/analyst-web/e2e/m11-demo.spec.ts
+@@ -673,7 +673,26 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     }));
+     expect(mobileMetrics.doc).toBeLessThanOrEqual(mobileMetrics.client + 1);
+     expect(mobileMetrics.body).toBeLessThanOrEqual(mobileMetrics.client + 1);
+-    await page.locator('[data-testid="hunt-run-page"] .harness-run-summary').scrollIntoViewIfNeeded();
++    // 360 default top: no scripted scrolling, shell locked, summary in the first screen.
++    const mobileShell = await page.evaluate(() => ({
++      docH: document.documentElement.scrollHeight,
++      bodyH: document.body.scrollHeight,
++      innerH: window.innerHeight,
++      scrollY: window.scrollY,
++      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
++    }));
++    expect(mobileShell.docH).toBeLessThanOrEqual(mobileShell.innerH + 1);
++    expect(mobileShell.bodyH).toBeLessThanOrEqual(mobileShell.innerH + 1);
++    expect(mobileShell.scrollY).toBe(0);
++    expect(mobileShell.pageScrollTop).toBe(0);
++    const mobileTopbar = await page.locator(".topbar").boundingBox();
++    expect(Math.abs(mobileTopbar!.y)).toBeLessThanOrEqual(1);
++    const summaryBox = await page
++      .locator('[data-testid="hunt-run-page"] .harness-run-summary')
++      .boundingBox();
++    expect(summaryBox).not.toBeNull();
++    expect(summaryBox!.y).toBeGreaterThanOrEqual(-0.5);
++    expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(800.5);
+     await viewportScreenshot(page, "ui-pass-run-h1-default-360");
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+@@ -712,7 +731,22 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     }));
+     expect(mobileReviewMetrics.doc).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
+     expect(mobileReviewMetrics.body).toBeLessThanOrEqual(mobileReviewMetrics.client + 1);
+-    await page.getByTestId("hunt-review-detail").scrollIntoViewIfNeeded();
++    const reviewShell = await page.evaluate(() => ({
++      docH: document.documentElement.scrollHeight,
++      innerH: window.innerHeight,
++      scrollY: window.scrollY,
++      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
++    }));
++    expect(reviewShell.docH).toBeLessThanOrEqual(reviewShell.innerH + 1);
++    expect(reviewShell.scrollY).toBe(0);
++    expect(reviewShell.pageScrollTop).toBe(0);
++    const reviewTopbar = await page.locator(".topbar").boundingBox();
++    expect(Math.abs(reviewTopbar!.y)).toBeLessThanOrEqual(1);
++    const detailBox = await page.getByTestId("hunt-review-detail").boundingBox();
++    expect(detailBox).not.toBeNull();
++    expect(detailBox!.y).toBeGreaterThanOrEqual(-0.5);
++    expect(detailBox!.y).toBeLessThan(800);
++    await expect(page.getByTestId("hunt-review-accept")).toBeInViewport({ ratio: 1 });
+     await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await expect(originDetails).not.toHaveAttribute("open", "");
+@@ -751,11 +785,27 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no
+     await page.waitForLoadState("networkidle");
+     await screenshot(page, "m11-08-review-h1");
+     await page.setViewportSize({ width: 360, height: 800 });
++    // Same page state after both decisions; reset the inner pane to its top (no reload, no CSS injection).
++    await page.evaluate(() => {
++      const pane = document.querySelector(".page");
++      if (pane) {
++        pane.scrollTop = 0;
++      }
++      window.scrollTo(0, 0);
++    });
+     const empty = page.getByTestId("hunt-review-empty");
+     await expect(empty).toBeVisible();
+     await expect(empty.getByTestId("empty-state")).toContainText("╨₧╤ç╨╡╤Ç╨╡╨┤╤î ╨┐╤â╤ü╤é╨░");
+     await expect(page.getByTestId("loading-state")).toHaveCount(0);
+-    await empty.scrollIntoViewIfNeeded();
++    const emptyShell = await page.evaluate(() => ({
++      scrollY: window.scrollY,
++      pageScrollTop: document.querySelector(".page")?.scrollTop ?? 0,
++      docH: document.documentElement.scrollHeight,
++      innerH: window.innerHeight,
++    }));
++    expect(emptyShell.docH).toBeLessThanOrEqual(emptyShell.innerH + 1);
++    expect(emptyShell.scrollY).toBe(0);
++    expect(emptyShell.pageScrollTop).toBe(0);
+     const emptyBox = await empty.getByTestId("empty-state").boundingBox();
+     expect(emptyBox).not.toBeNull();
+     expect(emptyBox!.y).toBeGreaterThanOrEqual(-0.5);
+diff --git a/apps/analyst-web/e2e/m12-copilot.spec.ts b/apps/analyst-web/e2e/m12-copilot.spec.ts
+index 13aa480..99a1c0e 100644
+--- a/apps/analyst-web/e2e/m12-copilot.spec.ts
++++ b/apps/analyst-web/e2e/m12-copilot.spec.ts
+@@ -437,6 +437,46 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
+   ).toBeLessThanOrEqual(metrics.innerWidth);
+ }
+ 
++async function assertWindowLocked(page: Page, label: string): Promise<void> {
++  const metrics = await page.evaluate(() => ({
++    doc: document.documentElement.scrollHeight,
++    body: document.body.scrollHeight,
++    inner: window.innerHeight,
++    scrollY: window.scrollY,
++  }));
++  expect(metrics.doc, `${label} documentElement.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
++    metrics.inner + 1,
++  );
++  expect(metrics.body, `${label} body.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
++    metrics.inner + 1,
++  );
++  const afterScroll = await page.evaluate(() => {
++    window.scrollTo(0, 500);
++    return window.scrollY;
++  });
++  expect(afterScroll, `${label} window.scrollY stays 0`).toBe(0);
++  const topbar = await page.locator(".topbar").boundingBox();
++  expect(topbar, `${label} topbar`).not.toBeNull();
++  expect(Math.abs(topbar!.y), `${label} topbar stays at y=0`).toBeLessThanOrEqual(1);
++}
++
++async function assertFullyInsideViewport(
++  page: Page,
++  testId: string,
++  label: string,
++  locator?: ReturnType<Page["getByTestId"]>,
++): Promise<void> {
++  const target = locator ?? page.getByTestId(testId);
++  const box = await target.boundingBox();
++  const viewport = page.viewportSize();
++  expect(box, label).not.toBeNull();
++  expect(viewport, label).not.toBeNull();
++  expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
++  expect(box!.y, `${label} top`).toBeGreaterThanOrEqual(-0.5);
++  expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(viewport!.width + 0.5);
++  expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
++}
++
+ test.describe.configure({ mode: "serial" });
+ 
+ test.beforeAll(async () => {
+@@ -587,6 +627,10 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
+     await expect(card.getByTestId("copilot-suggestion-details")).toContainText("╨ö╨╡╤é╨░╨╗╨╕ ╨┐╤Ç╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤Å");
+     await expect(card.getByTestId("copilot-apply")).toHaveClass(/primary/);
+     await expect(page.getByTestId("copilot-send")).not.toHaveClass(/\bprimary\b/);
++    await assertWindowLocked(page, "copilot suggestion 1440");
++    await expect(page.locator(".sidebar")).toBeVisible();
++    await expect(page.getByTestId("copilot-composer")).toBeVisible();
++    await assertFullyInsideViewport(page, "copilot-composer", "composer 1440");
+ 
+     const generatorReply = page.getByTestId("copilot-message").nth(3);
+     const generatorToggle = generatorReply.getByTestId("copilot-message-toggle");
+@@ -611,30 +655,32 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
+     await expect(firstReplyToggle).toHaveAttribute("aria-expanded", "false");
+     await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+     await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
++    await assertWindowLocked(page, "copilot card centered 1440");
++    await expect(page.locator(".sidebar")).toBeVisible();
++    await expect(page.locator(".copilot-thread__head")).toBeVisible();
++    await expect(page.getByTestId("copilot-composer")).toBeVisible();
++    await assertFullyInsideViewport(page, "copilot-composer", "composer after card scroll 1440");
+     for (const testId of ["copilot-suggestion", "copilot-apply", "copilot-discard"]) {
+-      const box = await card.page().getByTestId(testId).first().boundingBox();
+-      expect(box, testId).not.toBeNull();
+-      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
+-      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900.5);
+-      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(-0.5);
+-      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(1440.5);
++      await assertFullyInsideViewport(page, testId, `${testId} 1440`);
+     }
+     await viewportScreenshot(page, "ui-pass-copilot-suggestion-1440");
+     await screenshot(page, "m12-copilot-suggestion-1440");
+ 
++    // 360: default top after only a viewport resize (no reload, scripted scrolling or CSS injection).
+     await page.setViewportSize({ width: 360, height: 800 });
++    await expect(page.getByTestId("copilot-page")).toBeVisible();
++    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
++    await expect(card).toBeVisible();
+     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
+-    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+-    for (const testId of ["copilot-apply", "copilot-discard"]) {
+-      const box = await card.getByTestId(testId).boundingBox();
+-      expect(box, testId).not.toBeNull();
+-      expect(box!.x, `${testId} left`).toBeGreaterThanOrEqual(0);
+-      expect(box!.x + box!.width, `${testId} right`).toBeLessThanOrEqual(360.5);
+-      expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(-0.5);
+-      expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(800.5);
+-    }
+-    const applyBox = await card.getByTestId("copilot-apply").boundingBox();
+-    expect(applyBox).not.toBeNull();
++    await assertWindowLocked(page, "copilot suggestion 360");
++    await expect(page.locator(".topbar")).toBeVisible();
++    await expect(page.getByTestId("copilot-thread-title")).toBeVisible();
++    await expect(page.getByTestId("copilot-composer")).toBeVisible();
++    await assertFullyInsideViewport(page, "copilot-composer", "composer 360");
++    await expect(card.getByTestId("copilot-apply")).toBeInViewport({ ratio: 1 });
++    await expect(card.getByTestId("copilot-discard")).toBeInViewport({ ratio: 1 });
++    await assertFullyInsideViewport(page, "copilot-apply", "apply 360");
++    await assertFullyInsideViewport(page, "copilot-discard", "discard 360");
+     await viewportScreenshot(page, "ui-pass-copilot-suggestion-360");
+     await screenshot(page, "m12-copilot-360px");
+     await page.setViewportSize({ width: 1440, height: 900 });
+@@ -742,12 +788,16 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
+     });
+   });
+ 
+-  await runStep("360px /copilot has no horizontal overflow", async () => {
++  await runStep("360px /copilot has no horizontal overflow and keeps composer + topbar on screen", async () => {
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.goto(`/copilot/${analystSessionId}`);
+     await expect(page.getByTestId("copilot-page")).toBeVisible();
+     await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+     await assertNoHorizontalOverflow(page, "/copilot at 360px");
++    await assertWindowLocked(page, "/copilot at 360px");
++    await expect(page.locator(".topbar")).toBeVisible();
++    await expect(page.getByTestId("copilot-composer")).toBeVisible();
++    await assertFullyInsideViewport(page, "copilot-composer", "composer /copilot 360px");
+     await page.setViewportSize({ width: 1280, height: 900 });
+   });
+ 
+diff --git a/apps/analyst-web/e2e/ui-pass.spec.ts b/apps/analyst-web/e2e/ui-pass.spec.ts
+index 35bc92b..7e5d792 100644
+--- a/apps/analyst-web/e2e/ui-pass.spec.ts
++++ b/apps/analyst-web/e2e/ui-pass.spec.ts
+@@ -28,10 +28,9 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
+   );
+ }
+ 
+-async function assertLocatorInViewport(page: Page, locator: Locator, label: string): Promise<void> {
+-  await locator.scrollIntoViewIfNeeded();
++async function assertLocatorInViewport(locator: Locator, label: string): Promise<void> {
+   const box = await locator.boundingBox();
+-  const viewport = page.viewportSize();
++  const viewport = locator.page().viewportSize();
+   expect(box, label).not.toBeNull();
+   expect(viewport, label).not.toBeNull();
+   expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
+@@ -40,12 +39,32 @@ async function assertLocatorInViewport(page: Page, locator: Locator, label: stri
+   expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
+ }
+ 
+-async function hideSidebarForMobileFold(page: Page): Promise<void> {
+-  // On 360px the navigation stacks above the sheet; collapse it for the
+-  // evidence frame so the empty state fills the 360x800 viewport.
+-  await page.locator(".sidebar").evaluate((element) => {
+-    (element as HTMLElement).style.display = "none";
++/** The app shell never scrolls the document; page panes scroll inside it. */
++async function assertWindowLocked(page: Page, label: string): Promise<void> {
++  const metrics = await page.evaluate(() => ({
++    doc: document.documentElement.scrollHeight,
++    body: document.body.scrollHeight,
++    inner: window.innerHeight,
++  }));
++  expect(metrics.doc, `${label} documentElement.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
++    metrics.inner + 1,
++  );
++  expect(metrics.body, `${label} body.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
++    metrics.inner + 1,
++  );
++  const scrollY = await page.evaluate(() => {
++    window.scrollTo(0, 500);
++    return window.scrollY;
+   });
++  expect(scrollY, `${label} window.scrollY stays 0`).toBe(0);
++  const topbar = await page.locator(".topbar").boundingBox();
++  expect(topbar, `${label} topbar`).not.toBeNull();
++  expect(Math.abs(topbar!.y), `${label} topbar stays at the top`).toBeLessThanOrEqual(1);
++}
++
++async function waitSettled(page: Page): Promise<void> {
++  await page.waitForLoadState("networkidle");
++  await expect(page.getByTestId("loading-state")).toHaveCount(0);
+ }
+ 
+ test.describe.configure({ mode: "serial" });
+@@ -75,7 +94,7 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+   await page.setViewportSize({ width: 1440, height: 900 });
+ 
+-  await test.step("Sidebar has four groups, 14 links and no ops item at 1440/360", async () => {
++  await test.step("Sidebar has four groups and 14 links; phones use an accessible off-canvas menu", async () => {
+     await page.goto("/run");
+     const nav = page.getByRole("navigation", { name: "╨₧╤ü╨╜╨╛╨▓╨╜╨░╤Å ╨╜╨░╨▓╨╕╨│╨░╤å╨╕╤Å" });
+     await expect(nav).toBeVisible();
+@@ -98,16 +117,66 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "href",
+       "/hunt-reviews",
+     );
++    await expect(page.getByTestId("mobile-nav-toggle")).toBeHidden();
+     await page.screenshot({ path: path.join(SHOTS, "after-sidebar-1440.png") });
++
+     await page.setViewportSize({ width: 360, height: 800 });
+-    await page.reload();
++    await page.goto("/run");
++    await waitSettled(page);
++    const menu = page.getByTestId("mobile-nav-toggle");
++    await expect(menu).toBeVisible();
++    await expect(menu).toHaveAttribute("aria-expanded", "false");
++    await expect(menu).toHaveAttribute("aria-controls", "mobile-nav");
++    await expect(menu).toHaveAttribute("aria-label", "╨₧╤é╨║╤Ç╤ï╤é╤î ╨╝╨╡╨╜╤Ä");
++    await expect(nav).toBeHidden();
++    await assertNoHorizontalOverflow(page, "mobile shell closed");
++    await assertWindowLocked(page, "mobile run default");
++
++    await menu.click();
++    await expect(menu).toHaveAttribute("aria-expanded", "true");
++    await expect(menu).toHaveAttribute("aria-label", "╨ù╨░╨║╤Ç╤ï╤é╤î ╨╝╨╡╨╜╤Ä");
+     await expect(nav).toBeVisible();
+-    await assertNoHorizontalOverflow(page, "sidebar 360");
+-    await page.evaluate(() => window.scrollTo(0, 0));
++    await expect(nav.locator("section.nav-group")).toHaveCount(4);
++    await expect(nav.locator("a.nav-item")).toHaveCount(14);
++    await assertNoHorizontalOverflow(page, "mobile nav open");
+     await page.screenshot({ path: path.join(SHOTS, "after-sidebar-360.png") });
++
++    await page.keyboard.press("Escape");
++    await expect(menu).toHaveAttribute("aria-expanded", "false");
++    await expect(nav).toBeHidden();
++
++    await menu.click();
++    await expect(nav).toBeVisible();
++    await nav.getByRole("link", { name: "╨₧╤é╤ç╤æ╤é╤ï" }).click();
++    await expect(page).toHaveURL(/\/reports$/);
++    await expect(nav).toBeHidden();
++    await expect(menu).toHaveAttribute("aria-expanded", "false");
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });
+ 
++  await test.step("Desktop shell never scrolls the window; only inner panes scroll (P2-1)", async () => {
++    for (const route of [
++      "/copilot",
++      "/intelligence",
++      "/run",
++      "/hunt-reviews",
++      "/agents",
++      "/agents-registry",
++      "/organizations",
++      "/sessions",
++      "/reports",
++    ]) {
++      await page.goto(route);
++      await expect(page.locator(".topbar")).toBeVisible();
++      await page.waitForLoadState("networkidle");
++      await assertWindowLocked(page, `desktop ${route}`);
++      await expect(page.locator(".sidebar")).toBeVisible();
++      const sidebar = await page.locator(".sidebar").boundingBox();
++      expect(sidebar, `desktop ${route} sidebar`).not.toBeNull();
++      expect(sidebar!.y, `desktop ${route} sidebar top`).toBeGreaterThanOrEqual(-0.5);
++    }
++  });
++
+   await test.step("Light is the default; the topbar toggle switches to dark, persists, and returns to light", async () => {
+     await page.goto("/intelligence");
+     const html = page.locator("html");
+@@ -121,18 +190,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     await toggle.click();
+     await expect(html).toHaveAttribute("data-theme", "dark");
+     await expect(toggle).toHaveAttribute("aria-pressed", "true");
++    await expect(toggle).toHaveAttribute("aria-label", "╨í╨▓╨╡╤é╨╗╨░╤Å ╤é╨╡╨╝╨░");
+     expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("dark");
+     const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+     expect(darkBg).toBe("rgb(16, 17, 20)");
+     await page.reload();
+     await expect(html).toHaveAttribute("data-theme", "dark");
+     await expect(toggle).toHaveAttribute("aria-pressed", "true");
+-    await page.waitForLoadState("networkidle");
+-    await expect(page.getByTestId("loading-state")).toHaveCount(0);
++    await expect(toggle).toHaveAttribute("aria-label", "╨í╨▓╨╡╤é╨╗╨░╤Å ╤é╨╡╨╝╨░");
++    await waitSettled(page);
+     await page.screenshot({ path: path.join(SHOTS, "after-theme-dark-1440.png") });
+     await toggle.click();
+     await expect(html).not.toHaveAttribute("data-theme", "dark");
+     await expect(toggle).toHaveAttribute("aria-pressed", "false");
++    await expect(toggle).toHaveAttribute("aria-label", "╨ó╤æ╨╝╨╜╨░╤Å ╤é╨╡╨╝╨░");
+     expect(await page.evaluate(() => localStorage.getItem("cyberjab.theme"))).toBe("light");
+     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
+       "rgb(247, 247, 248)",
+@@ -142,6 +213,8 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+   await test.step("Home redirects to /intelligence and shows calm light report cards at 1440/360", async () => {
+     await page.goto("/");
+     await expect(page).toHaveURL(/\/intelligence$/);
++    const heading = page.getByRole("heading", { name: "╨á╨░╨╖╨▓╨╡╨┤╨║╨░", level: 1 });
++    await expect(heading).toBeVisible();
+     const list = page.getByTestId("intel-list");
+     await expect(list).toBeVisible();
+     const cards = list.getByTestId("intel-card");
+@@ -155,14 +228,25 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+     expect(pillStyle.bg).toBe("rgba(0, 0, 0, 0)");
+     expect(pillStyle.radius).toBe("0px");
+     await expect(page.locator(".pill .status-dot, .pill")).not.toHaveCount(0);
++    await waitSettled(page);
++    await assertWindowLocked(page, "home 1440");
+     await page.screenshot({ path: path.join(SHOTS, "after-home-1440.png") });
++
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
++    await expect(heading).toBeVisible();
+     await expect(list).toBeVisible();
+     await expect(cards.first()).toBeVisible();
++    await waitSettled(page);
++    await assertWindowLocked(page, "home 360");
+     await assertNoHorizontalOverflow(page, "intelligence home 360");
+-    await hideSidebarForMobileFold(page);
+-    await page.evaluate(() => window.scrollTo(0, 0));
++    const headingBox = await heading.boundingBox();
++    expect(headingBox, "home h1").not.toBeNull();
++    expect(headingBox!.y, "home h1 top <= 200").toBeLessThanOrEqual(200);
++    const cardBox = await firstCard.boundingBox();
++    expect(cardBox, "home first card in first screen").not.toBeNull();
++    expect(cardBox!.y, "home first card top <= 360").toBeLessThanOrEqual(360);
++    await expect(page.getByTestId("mobile-nav-toggle")).toBeVisible();
+     await page.screenshot({ path: path.join(SHOTS, "after-home-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });
+@@ -177,13 +261,18 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "╤Ç╨╡╨▓╤î╤Ä H1",
+     ]);
+     await expect(page.locator(".state__chips button, .state__chips [role=button]")).toHaveCount(0);
++    await waitSettled(page);
+     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
+     await expect(runEmpty).toBeVisible();
++    await waitSettled(page);
++    await assertWindowLocked(page, "run empty 360");
+     await assertNoHorizontalOverflow(page, "run empty 360");
+-    await hideSidebarForMobileFold(page);
+-    await assertLocatorInViewport(page, runEmpty, "run empty state 360");
++    await assertLocatorInViewport(runEmpty, "run empty state 360");
++    await assertLocatorInViewport(page.getByTestId("harness-start-run"), "run start button 360");
++    const runH1 = await page.getByRole("heading", { name: "Run ╨╛╤à╨╛╤é╤ï", level: 1 }).boundingBox();
++    expect(runH1!.y, "run h1 top <= 200").toBeLessThanOrEqual(200);
+     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+@@ -202,13 +291,18 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "╨│╨╕╨┐╨╛╤é╨╡╨╖╨░",
+       "╤ü╤é╨░╤é╤â╤ü run",
+     ]);
++    await waitSettled(page);
+     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
+     await expect(copilotEmpty).toBeVisible();
++    await waitSettled(page);
++    await assertWindowLocked(page, "copilot empty 360");
+     await assertNoHorizontalOverflow(page, "copilot empty 360");
+-    await hideSidebarForMobileFold(page);
+-    await assertLocatorInViewport(page, copilotEmpty, "copilot empty state 360");
++    await assertLocatorInViewport(copilotEmpty, "copilot empty state 360");
++    await assertLocatorInViewport(page.getByTestId("copilot-composer"), "copilot composer 360");
++    const copilotH1 = await page.getByRole("heading", { name: "Copilot", level: 1 }).boundingBox();
++    expect(copilotH1!.y, "copilot h1 top <= 200").toBeLessThanOrEqual(200);
+     await page.screenshot({ path: path.join(SHOTS, "after-copilot-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+@@ -221,15 +315,20 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "╨┐╤Ç╨╛╨▓╨╡╤Ç╨║╨░ ╤å╨╕╤é╨░╤é",
+       "╤Ç╨╡╨▓╤î╤Ä H1",
+     ]);
++    await waitSettled(page);
+     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
+     await expect(huntEmpty).toContainText("╨₧╤ç╨╡╤Ç╨╡╨┤╤î ╨┐╤â╤ü╤é╨░");
+     await expect(huntEmpty).toBeVisible();
+     await expect(page.getByTestId("loading-state")).toHaveCount(0);
++    await assertWindowLocked(page, "hunt review empty 360");
+     await assertNoHorizontalOverflow(page, "hunt review empty 360");
+-    await hideSidebarForMobileFold(page);
+-    await assertLocatorInViewport(page, huntEmpty, "hunt review empty state 360");
++    await assertLocatorInViewport(huntEmpty, "hunt review empty state 360");
++    const huntH1 = await page
++      .getByRole("heading", { name: "╨á╨╡╨▓╤î╤Ä ╨╛╤à╨╛╤é╤ï", level: 1 })
++      .boundingBox();
++    expect(huntH1!.y, "hunt review h1 top <= 200").toBeLessThanOrEqual(200);
+     await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+ 
+@@ -241,13 +340,15 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
+       "╤â╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╡",
+       "HUNT_REPORT",
+     ]);
++    await waitSettled(page);
+     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-1440.png") });
+     await page.setViewportSize({ width: 360, height: 800 });
+     await page.reload();
+     await expect(reportsEmpty).toContainText("╨₧╤é╤ç╤æ╤é╨╛╨▓ ╨┐╨╛╨║╨░ ╨╜╨╡╤é");
++    await waitSettled(page);
++    await assertWindowLocked(page, "reports empty 360");
+     await assertNoHorizontalOverflow(page, "reports empty 360");
+-    await hideSidebarForMobileFold(page);
+-    await assertLocatorInViewport(page, reportsEmpty, "reports empty state 360");
++    await assertLocatorInViewport(reportsEmpty, "reports empty state 360");
+     await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-360.png") });
+     await page.setViewportSize({ width: 1440, height: 900 });
+   });

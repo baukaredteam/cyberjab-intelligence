@@ -1,0 +1,37 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/analyst/v1/products/3aa2b810-4248-448d-a880-d9fb33cb8a82/exports"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "8dfa39ed-3ecb-4c84-9cbb-b73d3f001440",
+      "product_id": "3aa2b810-4248-448d-a880-d9fb33cb8a82",
+      "revision_id": "baf92516-9668-4cd3-9a18-ccaf26171b2b",
+      "content_digest": "cfba6c671d9beb9189b9211a68ac7c444247dfb47b75e2f903f82e449ad3ffb7",
+      "source_refs": [
+        {
+          "entity": "report",
+          "revision_id": "01cc5e58-c15e-45eb-a0e4-3f41c52a3fba",
+          "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
+        },
+        {
+          "entity": "match",
+          "revision_id": "57f37892-567d-4b0e-a98a-89e5f1613b7f",
+          "digest": "160f9c050f6559839461fb00fea258247912233d9f0979e1d95c66ef4c94f57b"
+        }
+      ],
+      "format": "md",
+      "actor_id": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
+      "created_at": "2026-12-26T20:53:14.893430-08:00"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:53:14 GMT",
+      "server": "uvicorn",
+      "content-length": "659",
+      "content-type": "application/json",
+      "x-request-id": "aab5cabc-9f9d-4a5f-a549-5eab8beb9cce"
+    }
+  }
+}

@@ -8,6 +8,7 @@ import {
   executeSql,
   runStep,
   screenshot,
+  viewportScreenshot,
   writeJsonArtifact,
 } from "./support/evidence";
 import { startAll, stopAll } from "./support/servers";
@@ -436,6 +437,46 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
+async function assertWindowLocked(page: Page, label: string): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    doc: document.documentElement.scrollHeight,
+    body: document.body.scrollHeight,
+    inner: window.innerHeight,
+    scrollY: window.scrollY,
+  }));
+  expect(metrics.doc, `${label} documentElement.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  expect(metrics.body, `${label} body.scrollHeight <= innerHeight`).toBeLessThanOrEqual(
+    metrics.inner + 1,
+  );
+  const afterScroll = await page.evaluate(() => {
+    window.scrollTo(0, 500);
+    return window.scrollY;
+  });
+  expect(afterScroll, `${label} window.scrollY stays 0`).toBe(0);
+  const topbar = await page.locator(".topbar").boundingBox();
+  expect(topbar, `${label} topbar`).not.toBeNull();
+  expect(Math.abs(topbar!.y), `${label} topbar stays at y=0`).toBeLessThanOrEqual(1);
+}
+
+async function assertFullyInsideViewport(
+  page: Page,
+  testId: string,
+  label: string,
+  locator?: ReturnType<Page["getByTestId"]>,
+): Promise<void> {
+  const target = locator ?? page.getByTestId(testId);
+  const box = await target.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box, label).not.toBeNull();
+  expect(viewport, label).not.toBeNull();
+  expect(box!.x, `${label} left`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.y, `${label} top`).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(viewport!.width + 0.5);
+  expect(box!.y + box!.height, `${label} bottom`).toBeLessThanOrEqual(viewport!.height + 0.5);
+}
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -515,6 +556,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
   });
 
   let analystSessionId = "";
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await runStep("Report entry creates a pinned Copilot session and explains relevance", async () => {
     await page.goto(`/intelligence/${REPORT_ID}`);
@@ -551,6 +593,16 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(page.getByTestId("copilot-tool-calls")).toBeVisible();
     await expect(page.getByTestId("copilot-tool-calls")).toContainText("explain_relevance");
     await expect(page.getByTestId("copilot-tool-calls")).toContainText("ALLOW");
+    const firstAssistant = page.getByTestId("copilot-message").nth(1);
+    const firstToggle = firstAssistant.getByTestId("copilot-message-toggle");
+    await expect(firstToggle).toBeVisible();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(firstToggle).toContainText("Показать полностью");
+    await viewportScreenshot(page, "ui-pass-copilot-answer-compact-1440");
+    await firstToggle.click();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(firstAssistant).toContainText("Источник:");
+    await viewportScreenshot(page, "ui-pass-copilot-answer-expanded-1440");
     await screenshot(page, "m12-copilot-report-session");
   });
 
@@ -571,15 +623,67 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card.getByTestId("copilot-apply")).toBeVisible();
     await expect(card.getByTestId("copilot-discard")).toBeVisible();
     await expect(card).toContainText("PowerShell");
+    await expect(card.getByTestId("copilot-suggestion-details")).not.toHaveAttribute("open", "");
+    await expect(card.getByTestId("copilot-suggestion-details")).toContainText("Детали предложения");
+    await expect(card.getByTestId("copilot-apply")).toHaveAttribute("data-variant", "primary");
+    await expect(page.getByTestId("copilot-send")).not.toHaveAttribute("data-variant", "primary");
+    await assertWindowLocked(page, "copilot suggestion 1440");
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer 1440");
 
+    const generatorReply = page.getByTestId("copilot-message").nth(3);
+    const generatorToggle = generatorReply.getByTestId("copilot-message-toggle");
+    await expect(generatorToggle).toBeVisible();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    const collapsedReply = await generatorReply.innerText();
+    expect(collapsedReply).toMatch(/Гипотеза H-?\d+ предложена/);
+    expect(collapsedReply).toContain("решение за REVIEWER");
+    expect(collapsedReply).not.toContain("idempotency");
+    expect(collapsedReply).not.toContain("WAITING_HUMAN");
+    await generatorToggle.click();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(generatorReply).toContainText("idempotency key");
+    await expect(generatorReply).toContainText("WAITING_HUMAN");
+    await generatorToggle.click();
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    const firstReplyToggle = page
+      .getByTestId("copilot-message")
+      .nth(1)
+      .getByTestId("copilot-message-toggle");
+    await firstReplyToggle.click();
+    await expect(firstReplyToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(generatorToggle).toHaveAttribute("aria-expanded", "false");
+    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await assertWindowLocked(page, "copilot card centered 1440");
+    await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.locator(".copilot-thread__head")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer after card scroll 1440");
+    for (const testId of ["copilot-suggestion", "copilot-apply", "copilot-discard"]) {
+      await assertFullyInsideViewport(page, testId, `${testId} 1440`);
+    }
+    await viewportScreenshot(page, "ui-pass-copilot-suggestion-1440");
+    await screenshot(page, "m12-copilot-suggestion-1440");
+
+    // 360: default top after only a viewport resize (no reload, scripted scrolling or CSS injection).
     await page.setViewportSize({ width: 360, height: 800 });
+    await expect(page.getByTestId("copilot-page")).toBeVisible();
+    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(card).toBeVisible();
     await assertNoHorizontalOverflow(page, "copilot session with suggestion");
-    const applyBox = await card.getByTestId("copilot-apply").boundingBox();
-    expect(applyBox).not.toBeNull();
-    expect(applyBox!.x).toBeGreaterThanOrEqual(0);
-    expect(applyBox!.x + applyBox!.width).toBeLessThanOrEqual(360.5);
+    await assertWindowLocked(page, "copilot suggestion 360");
+    await expect(page.locator(".topbar")).toBeVisible();
+    await expect(page.getByTestId("copilot-thread-title")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer 360");
+    await expect(card.getByTestId("copilot-apply")).toBeInViewport({ ratio: 1 });
+    await expect(card.getByTestId("copilot-discard")).toBeInViewport({ ratio: 1 });
+    await assertFullyInsideViewport(page, "copilot-apply", "apply 360");
+    await assertFullyInsideViewport(page, "copilot-discard", "discard 360");
+    await viewportScreenshot(page, "ui-pass-copilot-suggestion-360");
     await screenshot(page, "m12-copilot-360px");
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await card.getByTestId("copilot-apply").click();
     await expect(card).toHaveAttribute("data-status", "APPLIED");
@@ -589,6 +693,25 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(card.getByTestId("copilot-apply")).toHaveCount(0);
     await expect(page.getByTestId("copilot-notice")).toContainText("применено");
     await screenshot(page, "m12-copilot-applied");
+
+    // UI-pass v2: a second suggestion in the same session is discarded via the
+    // same installed ApprovalRequest card and shows the Russian result label.
+    await page.getByTestId("copilot-input").fill("сгенерируй гипотезу по отчёту");
+    await page.getByTestId("copilot-send").click();
+    const secondCard = page
+      .locator('[data-testid="copilot-suggestion"][data-target-kind="HUNT_HYPOTHESIS"]')
+      .filter({ hasText: "PowerShell" })
+      .last();
+    await expect(secondCard).toHaveAttribute("data-status", "PROPOSED");
+    await expect(secondCard.getByTestId("copilot-discard")).toBeVisible();
+    await expect(secondCard.getByTestId("copilot-apply")).toHaveAttribute("data-variant", "primary");
+    await secondCard.getByTestId("copilot-discard").click();
+    await expect(secondCard).toHaveAttribute("data-status", "DISCARDED");
+    await expect(secondCard.getByTestId("copilot-suggestion-result")).toContainText("Отклонено");
+    await expect(secondCard.getByTestId("copilot-apply")).toHaveCount(0);
+    await expect(secondCard.getByTestId("copilot-discard")).toHaveCount(0);
+    await page.getByTestId("copilot-suggestion").last().scrollIntoViewIfNeeded();
+    await viewportScreenshot(page, "ui-pass-copilot-discarded-1440");
   });
 
   await runStep("Session filters and reviewer isolation hide the analyst session", async () => {
@@ -626,7 +749,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(analystSession).toBeVisible();
     await analystSession.click();
     await expect(page).toHaveURL(new RegExp(`/copilot/${analystSessionId}$`));
-    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(page.getByTestId("copilot-message")).toHaveCount(6);
   });
 
   await runStep("422 secret rejection leaves no secret in the thread or DOM", async () => {
@@ -684,12 +807,16 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     });
   });
 
-  await runStep("360px /copilot has no horizontal overflow", async () => {
+  await runStep("360px /copilot has no horizontal overflow and keeps composer + topbar on screen", async () => {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto(`/copilot/${analystSessionId}`);
     await expect(page.getByTestId("copilot-page")).toBeVisible();
-    await expect(page.getByTestId("copilot-message")).toHaveCount(4);
+    await expect(page.getByTestId("copilot-message")).toHaveCount(6);
     await assertNoHorizontalOverflow(page, "/copilot at 360px");
+    await assertWindowLocked(page, "/copilot at 360px");
+    await expect(page.locator(".topbar")).toBeVisible();
+    await expect(page.getByTestId("copilot-composer")).toBeVisible();
+    await assertFullyInsideViewport(page, "copilot-composer", "composer /copilot 360px");
     await page.setViewportSize({ width: 1280, height: 900 });
   });
 

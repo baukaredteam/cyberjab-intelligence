@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ok 1 [chromium] › e2e\ui-pass.spec.ts:82:1 › UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-click (40.4s)
+
+  1 passed (49.2s)

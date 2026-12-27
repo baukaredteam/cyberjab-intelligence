@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/copilot/sessions/76e7c96e-e446-4b18-8c0b-6e9f40c65dd8"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "code": "COPILOT_SESSION_NOT_FOUND",
+      "message": "Copilot session not found",
+      "correlation_id": "0928837f-434a-4a17-b5ea-b2c382b7b082"
+    },
+    "headers": {
+      "date": "Sun, 27 Dec 2026 04:49:49 GMT",
+      "server": "uvicorn",
+      "content-length": "130",
+      "content-type": "application/json",
+      "x-request-id": "0928837f-434a-4a17-b5ea-b2c382b7b082"
+    }
+  }
+}

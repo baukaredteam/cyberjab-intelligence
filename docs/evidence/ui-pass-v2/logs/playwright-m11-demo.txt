@@ -1,0 +1,7 @@
+
+Running 2 tests using 1 worker
+
+  ok 1 [chromium] › e2e\m11-demo.spec.ts:622:1 › M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no SIEM execution (35.0s)
+  ok 2 [chromium] › e2e\m11-demo.spec.ts:1156:1 › M11-08: OpenAPI is additive and generated.ts is byte-stable (2.4s)
+
+  2 passed (49.5s)
