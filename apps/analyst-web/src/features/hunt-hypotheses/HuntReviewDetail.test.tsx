@@ -90,9 +90,17 @@ describe("HuntReviewDetail", () => {
     expect(html.match(/data-testid="hunt-review-(accept|reject)"[^>]*disabled=""/g)?.length).toBe(2);
   });
 
+  it("keeps the normal approve label for a non-reviewer (locked, not pending ellipsis)", () => {
+    const html = render({ canDecide: false });
+    expect(html).toContain(">Принять</button>");
+    expect(html).not.toContain(">…</button>");
+    expect(html.match(/data-testid="hunt-review-(accept|reject)"[^>]*disabled=""/g)?.length).toBe(2);
+  });
+
   it("disables both decisions while a request is in flight", () => {
     const html = render({ busy: true });
     expect(html.match(/data-testid="hunt-review-(accept|reject)"[^>]*disabled=""/g)?.length).toBe(2);
+    expect(html).toContain(">…</button>");
   });
 
   it("shows REQUEST_CHANGES only for harness cards when the callback is supplied", () => {

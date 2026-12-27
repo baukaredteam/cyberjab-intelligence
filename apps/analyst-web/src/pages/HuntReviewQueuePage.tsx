@@ -157,9 +157,8 @@ export function HuntReviewQueuePage() {
         setFormError("REQUEST_CHANGES требует заметку ревьюера.");
         return;
       }
-      setDecisionStatus(
-        decision === "ACCEPT" ? "approved" : decision === "REJECT" ? "denied" : "rework",
-      );
+      const nextStatus: ApprovalStatus =
+        decision === "ACCEPT" ? "approved" : decision === "REJECT" ? "denied" : "rework";
       const body: H1DecisionRequest = {
         artifactId: binding.artifactId,
         expectedArtifactDigest: binding.artifactDigest,
@@ -187,6 +186,7 @@ export function HuntReviewQueuePage() {
                   ? `Хант-гипотеза отклонена (${out.hypothesisStatus}). H1 ${out.decision} · раунд ${out.round}.`
                   : `Хант-гипотеза отправлена на доработку. H1 ${out.decision} · раунд ${out.round}.`,
             );
+            setDecisionStatus(nextStatus);
             clearSelection();
           },
           onError: (cause) => {
@@ -201,7 +201,7 @@ export function HuntReviewQueuePage() {
     if (decision === "REQUEST_CHANGES") {
       return;
     }
-    setDecisionStatus(decision === "ACCEPT" ? "approved" : "denied");
+    const nextStatus: ApprovalStatus = decision === "ACCEPT" ? "approved" : "denied";
     const body: HuntDecisionRequest = {
       expectedRevisionId: selected.revisionId,
       decision,
@@ -218,6 +218,7 @@ export function HuntReviewQueuePage() {
               ? `Гипотеза принята. Few-shot: ${out.fewShotExample?.sector ?? "сектор"} · ${out.fewShotExample?.techniqueId ?? out.card.techniqueId}.`
               : "Гипотеза отклонена. Заметка и решение записаны в аудит.",
           );
+          setDecisionStatus(nextStatus);
           clearSelection();
         },
         onError: (cause) => {
@@ -385,18 +386,6 @@ export function HuntReviewQueuePage() {
       >
         {selected ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <small className="text-[12px] text-fg-muted">
-                Карточка гипотезы целиком — на отдельном листе.
-              </small>
-              <Link
-                to={`/hunt-hypotheses/${selected.id}`}
-                className="inline-flex h-8 items-center rounded-full bg-surface px-3 text-[13px] font-medium text-fg shadow-[var(--shadow-btn-secondary)] transition hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2"
-                data-testid="hunt-review-open-card"
-              >
-                Открыть карточку
-              </Link>
-            </div>
             {binding ? (
               <div className="harness-origin-note" data-testid="harness-origin-note">
                 <details className="tech-details">
@@ -539,11 +528,23 @@ export function HuntReviewQueuePage() {
 
   return (
     <div className="page harness-review-page" data-testid="hunt-review-queue-page">
-      <header className="mb-3 flex flex-col gap-1">
-        <h1>Ревью охоты</h1>
-        <p className="m-0 text-[13px] text-fg-muted">
-          Очереди H1–H3: принять, доработать или отклонить с заметкой и привязкой.
-        </p>
+      <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-1">
+          <h1>Ревью охоты</h1>
+          <p className="m-0 text-[13px] text-fg-muted">
+            Очереди H1–H3: принять, доработать или отклонить с заметкой и привязкой.
+          </p>
+        </div>
+        {tab === "h1" && selected ? (
+          <Link
+            to={`/hunt-hypotheses/${selected.id}`}
+            title="Карточка гипотезы целиком — на отдельном листе"
+            className="inline-flex h-8 shrink-0 items-center rounded-full bg-surface px-3 text-[13px] font-medium text-fg shadow-[var(--shadow-btn-secondary)] transition hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2"
+            data-testid="hunt-review-open-card"
+          >
+            Открыть карточку
+          </Link>
+        ) : null}
       </header>
 
       {notice ? (

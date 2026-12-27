@@ -35,6 +35,8 @@ export interface ApprovalRequestProps {
   reworkDisabled?: boolean;
   onRework?: () => void;
   busy?: boolean;
+  /** Local extension (MIT): locked for this viewer (e.g. not a REVIEWER) without showing pending "…". */
+  disabled?: boolean;
   resultLabels?: Partial<Record<Exclude<ApprovalStatus, "pending">, string>>;
   resultOverride?: Partial<Record<Exclude<ApprovalStatus, "pending">, ReactNode>>;
   riskLabelLow?: string;
@@ -123,6 +125,7 @@ export function ApprovalRequest({
   reworkDisabled = false,
   onRework,
   busy = false,
+  disabled = false,
   resultLabels,
   resultOverride,
   riskLabelLow = "Low risk",
@@ -176,7 +179,7 @@ export function ApprovalRequest({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={move}
       // transform-none: a server-rendered card carries the slide-in offset before the preference can be read.
-      className={`@container motion-reduce:transform-none! w-full max-w-[480px] rounded-[20px] bg-surface p-5 shadow-[var(--shadow-card)] ${className}`}
+      className={`@container motion-reduce:transform-none! w-full max-w-[480px] rounded-[20px] bg-surface p-4 shadow-[var(--shadow-card)] ${className}`}
     >
       <div className="flex items-start gap-3">
         {/* The app tile stays neutral grey at every risk; the pill and the red line carry the warning . */}
@@ -192,7 +195,7 @@ export function ApprovalRequest({
         {riskPill("mt-2 hidden @[400px]:inline-flex")}
       </div>
 
-      {description && <p className="mt-3 text-base leading-[26px] text-fg-muted">{description}</p>}
+      {description && <p className="mt-2 text-[15px] leading-[22px] text-fg-muted">{description}</p>}
 
       {warning && (
         <div className="mt-3 flex items-center gap-2.5 rounded-[14px] bg-danger-soft px-4 py-3 text-[15px] text-danger-text">
@@ -203,7 +206,7 @@ export function ApprovalRequest({
 
       {details && details.length > 0 && (
         // A narrow card tightens the label column; values wrap rather than cut a payee or an amount.
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 rounded-[18px] bg-subtle p-4 text-[15px] @[400px]:grid-cols-[minmax(96px,auto)_1fr] @[400px]:gap-x-6">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-[18px] bg-subtle px-3 py-2.5 text-[15px] @[400px]:grid-cols-[minmax(96px,auto)_1fr] @[400px]:gap-x-6">
           {/* Rows settle in one after another as the request arrives; a changed value swaps in place. */}
           {details.map((d, i) => {
             const enter = { initial: arrived && (reduce ? { opacity: 0 } : { opacity: 0, y: 6 }), animate: { opacity: 1, y: 0 }, transition: reduce ? { duration: 0 } : { ...spring, delay: 0.04 + i * 0.035 } };
@@ -221,7 +224,7 @@ export function ApprovalRequest({
         </dl>
       )}
 
-      {children ? <div className="mt-3">{children}</div> : null}
+      {children ? <div className="mt-2">{children}</div> : null}
 
       {/* The expiry is a meta line of its own, so the three buttons always share one row. */}
       {/* A ticking expiry ("Expires in 8:41") changes in place each time it ticks. On a decision the line eases shut
@@ -245,7 +248,7 @@ export function ApprovalRequest({
       </AnimatePresence>
 
       {/* relative: the leaving row (popLayout) is placed from this box, not from a moving card or the page. */}
-      <div className="relative mt-4 flex min-h-9 items-center gap-3">
+      <div className="relative mt-3 flex min-h-9 items-center gap-3">
         <AnimatePresence mode="popLayout" initial={false}>
           {status === "pending" ? (
             // Deny on the left, the approvals on the right.
@@ -256,7 +259,7 @@ export function ApprovalRequest({
                   className={`${secondary} mr-auto`}
                   data-variant="secondary"
                   data-testid={testIds?.deny}
-                  disabled={busy}
+                  disabled={busy || disabled}
                   onClick={() => {
                     decided.current = true;
                     setInner("denied");
@@ -277,7 +280,7 @@ export function ApprovalRequest({
                   className={secondary}
                   data-variant="secondary"
                   data-testid={testIds?.rework}
-                  disabled={busy || reworkDisabled}
+                  disabled={busy || disabled || reworkDisabled}
                   onClick={() => {
                     decided.current = true;
                     setInner("rework");
@@ -292,7 +295,7 @@ export function ApprovalRequest({
                   type="button"
                   data-variant="primary"
                   data-testid={testIds?.approve}
-                  disabled={busy}
+                  disabled={busy || disabled}
                   onClick={() => approve("once")}
                   className={`${primary} ml-auto`}
                   style={{ backgroundImage: "var(--grad-primary)" }}

@@ -344,6 +344,84 @@ async function clickStart(page: Page, previousId: string): Promise<string> {
   return id ?? "";
 }
 
+/** Waits until the H1 ApprovalRequest card and its action row finish the entrance motion. */
+async function settleApprovalRequest(page: Page): Promise<void> {
+  const detail = page.getByTestId("hunt-review-detail");
+  await expect(detail).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        detail.evaluate((element) => {
+          const card = element.firstElementChild;
+          if (!card) return "missing";
+          const nodes = [card, ...card.querySelectorAll<HTMLElement>("div, dl, dt, dd, button")].filter(
+            (node) => {
+              const inline = node.getAttribute("style") ?? "";
+              return inline.includes("opacity") || inline.includes("transform");
+            },
+          );
+          const moving = nodes.filter((node) => {
+            const style = getComputedStyle(node);
+            const opacity = Number(style.opacity);
+            const transform = style.transform;
+            let identity = transform === "none";
+            if (!identity) {
+              try {
+                const matrix = new DOMMatrixReadOnly(transform);
+                identity =
+                  Math.abs(matrix.a - 1) < 0.001 &&
+                  Math.abs(matrix.d - 1) < 0.001 &&
+                  Math.abs(matrix.b) < 0.001 &&
+                  Math.abs(matrix.c) < 0.001 &&
+                  Math.abs(matrix.e) < 0.25 &&
+                  Math.abs(matrix.f) < 0.25;
+              } catch {
+                identity = true;
+              }
+            }
+            return opacity < 0.999 || !identity;
+          });
+          return moving.length === 0
+            ? "settled"
+            : `${moving.length} moving: ${moving
+                .map((node) => `${node.tagName}.${node.className.slice(0, 24)} ${getComputedStyle(node).opacity} ${getComputedStyle(node).transform}`)
+                .join(" | ")}`;
+        }),
+      { timeout: 5_000 },
+    )
+    .toBe("settled");
+  // Two frames so the settled styles are painted before the screenshot.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
+/** P2-1: at 1440x900 all three H1 decision CTAs sit completely in the viewport without scrolling. */
+async function expectHuntReviewCtasInViewport(page: Page): Promise<void> {
+  for (const testId of ["hunt-review-accept", "hunt-review-request-changes", "hunt-review-reject"]) {
+    const control = page.getByTestId(testId);
+    await expect(control, `${testId} visible`).toBeVisible();
+    await expect(control, `${testId} fully in the 1440x900 viewport without scrolling`).toBeInViewport({
+      ratio: 1,
+    });
+    const box = await control.boundingBox();
+    expect(box, `${testId} box`).not.toBeNull();
+    expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(0);
+    expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900);
+  }
+  const scroll = await page.evaluate(() => ({
+    windowY: window.scrollY,
+    pageTop: document.querySelector<HTMLElement>(".page")?.scrollTop ?? 0,
+  }));
+  expect(scroll, "no scripted or accidental scroll before the 1440x900 CTA check").toEqual({
+    windowY: 0,
+    pageTop: 0,
+  });
+}
+
 async function openReviewNoteDetails(page: Page): Promise<void> {
   const details = page.getByTestId("hunt-review-note-details");
   await expect(details).toBeVisible();
@@ -719,6 +797,10 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     expect(originVisible).not.toContain(analystId);
     expect(originVisible).not.toContain(reviewerId);
     expect(originVisible).not.toMatch(/[0-9a-f]{32,}/);
+    // UI-pass v2 rework P2-1: let the card entrance settle and check all three decision
+    // CTAs fit in the 1440x900 first screen before any scrolling.
+    await settleApprovalRequest(page);
+    await expectHuntReviewCtasInViewport(page);
     await viewportScreenshot(page, "ui-pass-hunt-review-default-1440");
     const originDetails = page
       .getByTestId("harness-origin-note")
@@ -752,6 +834,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     // sits below the queue on phones; scrolling the pane to the primary action is expected.
     await page.getByTestId("hunt-review-accept").scrollIntoViewIfNeeded();
     await expect(page.getByTestId("hunt-review-accept")).toBeInViewport({ ratio: 1 });
+    await settleApprovalRequest(page);
     await viewportScreenshot(page, "ui-pass-hunt-review-default-360");
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(originDetails).not.toHaveAttribute("open", "");

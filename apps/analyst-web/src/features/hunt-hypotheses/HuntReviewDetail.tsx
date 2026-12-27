@@ -81,7 +81,8 @@ export function HuntReviewDetail({
         denyLabel="Отклонить"
         reworkLabel="На доработку"
         reworkDisabled={reworkDisabled}
-        busy={disabled}
+        busy={busy}
+        disabled={!canDecide}
         {...(decisionStatus ? { status: decisionStatus } : {})}
         onApprove={() => onDecide("ACCEPT")}
         onDeny={() => onDecide("REJECT")}
@@ -103,7 +104,7 @@ export function HuntReviewDetail({
         </div>
 
         <label
-          className="mt-2 block text-[13px] font-medium text-fg"
+          className="mt-1.5 block text-[13px] font-medium text-fg"
           htmlFor="hunt-review-note"
         >
           Заметка ревьюера
@@ -113,19 +114,19 @@ export function HuntReviewDetail({
           data-testid="hunt-review-note"
           value={note}
           maxLength={4000}
-          rows={3}
+          rows={2}
           placeholder="Что проверено и почему решение такое"
           onChange={(event) => onNoteChange(event.target.value)}
-          className="mt-1.5 min-h-[76px] rounded-[14px] border-[var(--line-strong)] bg-bg px-3 py-2 text-[13px] leading-5 text-fg placeholder:text-fg-subtle focus-visible:border-[var(--select)] focus-visible:ring-[var(--accent-soft)]"
+          className="mt-1 min-h-[64px] rounded-[14px] border-[var(--line-strong)] bg-bg px-3 py-2 text-[13px] leading-5 text-fg placeholder:text-fg-subtle focus-visible:border-[var(--select)] focus-visible:ring-[var(--accent-soft)]"
         />
-        <p className="mt-1.5 text-[12px] text-fg-muted">
+        <p className="mt-1 text-[12px] text-fg-muted">
           {showRequestChanges
             ? "Для «На доработку» заметка обязательна: пустая заметка оставляет кнопку неактивной."
             : "Заметка и решение записываются в аудит."}
         </p>
 
         <details
-          className="mt-3 rounded-[14px] border border-[var(--line)] bg-bg px-3 py-2"
+          className="mt-2 rounded-[14px] border border-[var(--line)] bg-bg px-3 py-1.5"
           data-testid="hunt-review-note-details"
         >
           <summary className="cursor-pointer select-none text-[13px] font-medium text-fg-muted">
