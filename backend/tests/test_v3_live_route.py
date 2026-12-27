@@ -13,7 +13,6 @@ import os
 import socket
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -58,11 +57,8 @@ from app.modules.intel.egress_policy import MAX_RESPONSE_BYTES
 from tests.conftest import build_settings
 from tests.m8_egress_spy import EgressSpy
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0048"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-0000000e30a1")
@@ -163,9 +159,6 @@ class _FakeMcp:
     ) -> Mapping[str, object]:
         self.calls.append((tool, args))
         return dict(self._response)
-
-
-# --- AC-1: wire table, q for search_threats, transport arguments ------------
 
 
 def test_wire_table_maps_search_threats_to_q() -> None:
@@ -398,9 +391,6 @@ def test_live_transport_maps_error_json_is_error_and_broken_json(
         transport.call_tool(build_wire("search_threats", ["phishing"]), 1000)
 
 
-# --- AC-7/AC-9 helper: normalized threats rows in the feed port -------------
-
-
 def test_feed_port_reads_normalized_threats_rows() -> None:
     mcp = _FakeMcp({"threats": [_row("v302-pure-1")], "page": {"next": None}})
     config = _config()
@@ -450,9 +440,6 @@ def test_feed_port_skips_malformed_normalized_threat_row() -> None:
     assert feed.skipped == 1
 
 
-# --- AC-2 (pure): guard before policy, audit or network ---------------------
-
-
 def test_fetch_source_live_without_factory_or_resolver_is_disabled() -> None:
     with pytest.raises(EgressDisabledError):
         live_fetch.fetch_source_live(
@@ -463,8 +450,6 @@ def test_fetch_source_live_without_factory_or_resolver_is_disabled() -> None:
             terms=("phishing",),
         )
 
-
-# --- database harness -------------------------------------------------------
 
 _GUARDED = (
     ("intel.mcp_egress_audit", "trg_intel_mcp_egress_audit_immutable"),
@@ -911,9 +896,6 @@ def _transport_factory(
     return factory
 
 
-# --- AC-2 (DB): guard makes zero audit rows and zero calls ------------------
-
-
 @db
 def test_guard_without_factory_or_resolver_zero_audit_and_calls(
     api: dict[str, Any],
@@ -940,9 +922,6 @@ def test_guard_without_factory_or_resolver_zero_audit_and_calls(
     assert _count(api["migrator"], "intel.feed_items") == 0
 
 
-# --- AC-3: deployment gate --------------------------------------------------
-
-
 @db
 def test_route_503_when_live_flag_is_off(api: dict[str, Any]) -> None:
     source_id = _seed_source(api["migrator"])
@@ -967,9 +946,6 @@ def test_route_503_when_vault_resolver_is_missing(api: dict[str, Any]) -> None:
     assert response.json()["code"] == "SERVICE_UNAVAILABLE"
     assert (spy.connects, spy.calls, spy.closes) == (0, 0, 0)
     assert spy.audit_rows(api["migrator"], ORG_A) == 0
-
-
-# --- AC-4: access, tenant scope, input validation and kill switch -----------
 
 
 @db
@@ -1066,9 +1042,6 @@ def test_route_kill_switch_is_503_with_zero_egress(
     assert spy.audit_rows(api["migrator"], ORG_A) == 0
 
 
-# --- AC-5: source flags off -> DISABLED ------------------------------------
-
-
 @db
 @pytest.mark.parametrize(
     "flags",
@@ -1098,9 +1071,6 @@ def test_route_disabled_source_flags_return_disabled_without_egress(
     assert (spy.connects, spy.calls, spy.closes) == (0, 0, 0)
     assert spy.audit_rows(api["migrator"], ORG_A) == 0
     assert _count(api["migrator"], "intel.feed_items") == 0
-
-
-# --- AC-6: successful live cycle through the real route ---------------------
 
 
 @db
@@ -1218,9 +1188,6 @@ def test_route_success_opens_no_real_socket(
     response = _post(api, source_id)
     assert response.status_code == 200, response.text
     assert response.json()["stored"] == 1
-
-
-# --- AC-7: terminal failures and adapter errors -----------------------------
 
 
 @db
@@ -1359,9 +1326,6 @@ def test_route_adapter_error_commits_ok_audit_and_returns_200(
     assert [row["id"] for row in listed.json()] == [body["auditId"]]
 
 
-# --- AC-8: mock port is never called by fetch-live --------------------------
-
-
 @db
 def test_route_success_ignores_a_poisoned_mock_feed_port(
     api: dict[str, Any],
@@ -1393,9 +1357,6 @@ def test_route_success_ignores_a_poisoned_mock_feed_port(
     assert body["tool"] == "search_threats"
     assert poison.calls == 0
     assert spy.calls == 1
-
-
-# --- AC-9: TLP restricted rows are rejected and audited --------------------
 
 
 @db
@@ -1436,9 +1397,6 @@ def test_route_tlp_restricted_is_not_stored_and_audited_rejected(
     assert rejected[0]["status"] == "OK"
     assert unknown[0]["status"] == "OK"
     assert unknown[0]["failure_reason"] is None
-
-
-# --- DI in create_app -------------------------------------------------------
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE", " On "])

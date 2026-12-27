@@ -30,7 +30,7 @@ MAX_EXTERNAL_ID = 300
 
 
 def build_v9_row_adapter(row: object) -> Mapping[str, Any]:
-    """V3-02 skeleton: accept only rows already in the normalized feed shape."""
+    """Accept only normalized rows; the unmapped lean v9 threat shape fails closed."""
     if not isinstance(row, Mapping):
         raise FeedAdapterUnavailableError(
             "the v9 threat row shape is not supported yet"

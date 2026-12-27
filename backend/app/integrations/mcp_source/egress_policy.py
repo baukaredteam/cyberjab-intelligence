@@ -2,7 +2,8 @@
 
 This is the control plane only. It reuses `validate_url` from the 0039 hardening
 without editing it, adds a host+path destination allowlist, a query-profile
-builder over a closed taxonomy and a single ``{"query": ...}`` argument shape.
+builder over a closed taxonomy and a single-key argument shape (``query`` by
+default, ``q`` for tools in ``WIRE_ARGUMENTS``).
 It never builds a transport or reads a secret; a caller must pass the
 kill-switch/flag gate before anything leaves the contour.
 """
