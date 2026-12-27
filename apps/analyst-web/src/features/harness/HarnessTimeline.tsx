@@ -145,7 +145,7 @@ function ChecksList({ gates }: { readonly gates: readonly GateResultView[] }) {
               </span>
             ) : null}
             {gate.details["memoryDeferred"] === true ? (
-              <span className="shrink-0 text-[11px] text-warning-text">
+              <span className="shrink-0 text-[12px] leading-4 text-warning-text">
                 MEMORY_CANDIDATE_DEFERRED
               </span>
             ) : null}
@@ -317,19 +317,15 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
                     }
                     size={16}
                     label={state === "current" ? "текущая" : state === "passed" ? "пройдена" : "ожидает"}
-                    className="shrink-0"
+                    className="mt-0.5 shrink-0"
                   />
-                  <strong className="font-mono text-[12px] text-fg">{stage}</strong>
-                  <span className="min-w-0 truncate text-[12px] text-fg-muted">
-                    {STAGE_LABELS[stage]}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <strong className="font-mono text-[12px] leading-4 text-fg">{stage}</strong>
+                    <span className="text-[12px] leading-4 text-fg-muted">{STAGE_LABELS[stage]}</span>
+                    <span className="sr-only">
+                      {state === "current" ? "текущая" : state === "passed" ? "пройдена" : "ожидает"}
+                    </span>
                   </span>
-                  <small className="ml-auto shrink-0 text-[11px] text-fg-subtle">
-                    {state === "current"
-                      ? "текущая"
-                      : state === "passed"
-                        ? "пройдена"
-                        : "ожидает"}
-                  </small>
                 </li>
               </Fragment>
             );
