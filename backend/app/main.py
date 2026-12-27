@@ -24,6 +24,7 @@ from app.core.db import (
 )
 from app.core.errors import ErrorEnvelope, install_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.integrations.vault_reader import VaultSecretResolver
 from app.integrations.vault_writer import (
     HttpVaultWriter,
     VaultConfigError,
@@ -105,6 +106,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vault_settings = None
     app.state.vault_writer = (
         HttpVaultWriter(vault_settings) if vault_settings is not None else None
+    )
+    app.state.vault_secret_resolver = (
+        VaultSecretResolver(vault_settings) if vault_settings is not None else None
+    )
+    app.state.threadlinqs_live_enabled = (
+        os.environ.get("THREADLINQS_LIVE_ENABLED", "").strip().lower()
+        in {"1", "true", "yes", "on"}
     )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(BodySizeLimitMiddleware)

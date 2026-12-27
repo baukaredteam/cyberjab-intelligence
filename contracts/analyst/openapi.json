@@ -4043,18 +4043,35 @@
       },
       "EgressQueryArguments": {
         "additionalProperties": false,
-        "description": "The only outbound argument shape: exactly one ``query`` key.",
+        "description": "The only outbound argument shape: exactly one ``query`` or ``q`` key.",
         "properties": {
+          "q": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
           "query": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Query",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
           }
         },
-        "required": [
-          "query"
-        ],
         "title": "EgressQueryArguments",
         "type": "object"
       },
@@ -8020,6 +8037,130 @@
           "toDigest"
         ],
         "title": "LinkOut",
+        "type": "object"
+      },
+      "LiveFetchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "terms"
+        ],
+        "title": "LiveFetchIn",
+        "type": "object"
+      },
+      "LiveFetchOut": {
+        "additionalProperties": false,
+        "properties": {
+          "adapterError": {
+            "title": "Adaptererror",
+            "type": "boolean"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "auditId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auditid"
+          },
+          "bytesIn": {
+            "title": "Bytesin",
+            "type": "integer"
+          },
+          "bytesOut": {
+            "title": "Bytesout",
+            "type": "integer"
+          },
+          "destinationHost": {
+            "title": "Destinationhost",
+            "type": "string"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "egressStatus": {
+            "enum": [
+              "OK",
+              "FAILED",
+              "DENIED",
+              "DISABLED"
+            ],
+            "title": "Egressstatus",
+            "type": "string"
+          },
+          "failureReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failurereason"
+          },
+          "queryDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Querydigest"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          },
+          "tlpRestricted": {
+            "title": "Tlprestricted",
+            "type": "integer"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "egressStatus",
+          "tool",
+          "attempts",
+          "bytesOut",
+          "bytesIn",
+          "destinationHost",
+          "stored",
+          "duplicates",
+          "tlpRestricted",
+          "adapterError"
+        ],
+        "title": "LiveFetchOut",
         "type": "object"
       },
       "MatchDetail": {
@@ -19709,6 +19850,130 @@
           }
         },
         "summary": "Fetch Feed Source",
+        "tags": [
+          "analyst",
+          "feed"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/fetch-live": {
+      "post": {
+        "operationId": "fetch_feed_source_live_api_analyst_v1_customers__customer_id__feed_sources__source_id__fetch_live_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveFetchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveFetchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Fetch Feed Source Live",
         "tags": [
           "analyst",
           "feed"

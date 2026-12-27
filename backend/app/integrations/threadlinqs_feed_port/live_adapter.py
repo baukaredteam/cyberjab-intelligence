@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from app.integrations.mcp_source.port import McpSourceConfig, McpSourcePort
 from app.integrations.threadlinqs_feed_port.port import (
@@ -23,8 +23,24 @@ from app.integrations.threadlinqs_feed_port.port import (
     require_page_limit,
 )
 
-_ITEM_KEYS = ("items", "reports", "results", "data")
+_ITEM_KEYS = ("items", "reports", "results", "data", "threats")
+_V9_REQUIRED_KEYS = frozenset({"external_id", "published_at", "payload"})
+_V9_ROW_KEYS = _V9_REQUIRED_KEYS | {"tlp"}
 MAX_EXTERNAL_ID = 300
+
+
+def build_v9_row_adapter(row: object) -> Mapping[str, Any]:
+    """V3-02 skeleton: accept only rows already in the normalized feed shape."""
+    if not isinstance(row, Mapping):
+        raise FeedAdapterUnavailableError(
+            "the v9 threat row shape is not supported yet"
+        )
+    keys = set(row)
+    if not _V9_REQUIRED_KEYS.issubset(keys) or not keys.issubset(_V9_ROW_KEYS):
+        raise FeedAdapterUnavailableError(
+            "the v9 threat row shape is not supported yet"
+        )
+    return cast(Mapping[str, Any], row)
 
 
 class _InvalidItem(ValueError):
@@ -73,13 +89,13 @@ def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
     )
 
 
-def _item_rows(result: Mapping[str, object]) -> Sequence[object]:
+def _item_rows(result: Mapping[str, object]) -> tuple[Sequence[object], str]:
     for key in _ITEM_KEYS:
         value = result.get(key)
         if isinstance(value, list):
-            return value
+            return value, key
     if "external_id" in result:
-        return [result]
+        return [result], "item"
     raise FeedAdapterUnavailableError("the tool result has no report array")
 
 
@@ -115,12 +131,14 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
 
     def _page(self, limit: int) -> FeedPage:
         result = self._mcp.call_tool(self._config, self._tool_name(), {})
-        rows = _item_rows(result)
+        rows, row_key = _item_rows(result)
         source_id = str(self._config.config_id)
         items: list[FeedItemRaw] = []
         for row in rows:
             if len(items) >= limit:
                 break
+            if row_key == "threats":
+                row = build_v9_row_adapter(row)
             if not isinstance(row, Mapping):
                 self.skipped += 1
                 continue
@@ -146,4 +164,4 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         return self._page(bounded)
 
 
-__all__ = ["LiveFeedItemRef", "LiveThreadlinqsFeedPort"]
+__all__ = ["LiveFeedItemRef", "LiveThreadlinqsFeedPort", "build_v9_row_adapter"]

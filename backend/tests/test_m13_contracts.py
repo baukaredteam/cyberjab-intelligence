@@ -71,6 +71,19 @@ V1_OPERATIONS = sorted(
 )
 V1_ADDED_SCHEMAS = ("ReportBodyIn", "ReportImportIn", "ReportImportOut")
 
+# V3-02 adds the fetch-live operation and two schemas on top of the same frozen
+# baseline; the shared EgressQueryArguments wire model gains the optional ``q``.
+V3_NEW_PATHS: dict[str, list[str]] = {
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/fetch-live": [
+        "post"
+    ],
+}
+V3_OPERATIONS = sorted(
+    (path, method) for path, methods in V3_NEW_PATHS.items() for method in methods
+)
+V3_ADDED_SCHEMAS = ("LiveFetchIn", "LiveFetchOut")
+V3_EXTENDED_SCHEMAS = ("EgressQueryArguments",)
+
 EXTENDED_SCHEMAS = ("ExportOut", "FeedbackOut")
 ADDED_SCHEMAS = (
     "DeliverableOut",
@@ -88,6 +101,11 @@ BASE_SCHEMAS_SHA256 = "e481fd4c4e0eb8bc9fa8b91ef2274924adef810b38fc5047c389a2c00
 EXTENDED_BASE_SHA256 = {
     "ExportOut": "68bc6740718f8aaf42fe34023861fa08827516f85643bb4cb54292295c0356c7",
     "FeedbackOut": "718a3b2b79a959114470040ecde61c6721771877753959370c87ef16f7e6c376",
+}
+V3_EXTENDED_BASE_SHA256 = {
+    "EgressQueryArguments": (
+        "1ec9d569c93184cf3c66e614b6cbdfbe2a78172124bf983994b294e010006c8c"
+    ),
 }
 ADDED_SCHEMAS_SHA256 = "38273a9bf7ffe0db1bfb78e30cfea8587a8a5b192d8d0cf6c96316d56cb9c537"
 FROZEN_DTO_SHA256 = {
@@ -111,7 +129,7 @@ OPERATOR_PATHS = [
     "/api/operator/v1/jobs",
 ]
 PINNED_GENERATED_TS_SHA256 = (
-    "b8aae3eb14e6bd81c0e5ff769b768bdb65396627143ab83d15f5746836fd59e2"
+    "27bdfefb64913ce53c50bcb55f777017f0017d9f08d7792736b11869300f52cf"
 )
 OPERATOR_ONLY_PROPERTIES = {
     "dedupe_key",
@@ -510,8 +528,8 @@ def test_openapi_delta_has_zero_removed_paths_and_five_new_operations() -> None:
     removed = sorted(set(BASE_PATH_NAMES) - set(paths))
     assert removed == [], f"REMOVED_PATHS={len(removed)}: {removed}"
 
-    expected_paths = {**NEW_PATHS, **V1_NEW_PATHS}
-    expected_operations = sorted([*NEW_OPERATIONS, *V1_OPERATIONS])
+    expected_paths = {**NEW_PATHS, **V1_NEW_PATHS, **V3_NEW_PATHS}
+    expected_operations = sorted([*NEW_OPERATIONS, *V1_OPERATIONS, *V3_OPERATIONS])
     added = sorted(set(paths) - set(BASE_PATH_NAMES))
     assert added == sorted(expected_paths), f"unexpected added paths: {added}"
     assert {path: sorted(paths[path]) for path in added} == {
@@ -521,6 +539,8 @@ def test_openapi_delta_has_zero_removed_paths_and_five_new_operations() -> None:
     assert len(NEW_OPERATIONS) == 5
     assert len(V1_NEW_PATHS) == 1
     assert len(V1_OPERATIONS) == 1
+    assert len(V3_NEW_PATHS) == 1
+    assert len(V3_OPERATIONS) == 1
     assert sorted(
         (path, method) for path in added for method in paths[path]
     ) == expected_operations
@@ -577,17 +597,24 @@ def test_base_schemas_unchanged_except_the_two_documented_extensions() -> None:
     assert removed == [], f"REMOVED_SCHEMAS={len(removed)}: {removed}"
 
     added = sorted(set(schemas) - set(BASE_SCHEMA_NAMES))
-    assert added == sorted((*ADDED_SCHEMAS, *V1_ADDED_SCHEMAS))
-    for name in V1_ADDED_SCHEMAS:
+    assert added == sorted((*ADDED_SCHEMAS, *V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS))
+    for name in (*V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS):
         assert schemas[name].get("additionalProperties") is False, name
 
+    skipped = set(EXTENDED_SCHEMAS) | set(V3_EXTENDED_SCHEMAS)
     unchanged = {
         name: schemas[name]
         for name in BASE_SCHEMA_NAMES
-        if name not in EXTENDED_SCHEMAS
+        if name not in skipped
     }
-    assert len(unchanged) == BASE_SCHEMA_COUNT - len(EXTENDED_SCHEMAS)
-    assert _sha(unchanged) == BASE_SCHEMAS_SHA256
+    assert len(unchanged) == BASE_SCHEMA_COUNT - len(skipped)
+    restored = {
+        **unchanged,
+        "EgressQueryArguments": _baseline_egress_query_arguments(
+            schemas["EgressQueryArguments"]
+        ),
+    }
+    assert _sha(restored) == BASE_SCHEMAS_SHA256
 
     for name, expected in FROZEN_DTO_SHA256.items():
         assert name in BASE_SCHEMA_NAMES, name
@@ -607,6 +634,42 @@ def test_base_schemas_unchanged_except_the_two_documented_extensions() -> None:
 
     for name in EXTENDED_SCHEMAS:
         assert _sha(schemas[name]) != EXTENDED_BASE_SHA256[name], name
+    for name, baseline in V3_EXTENDED_BASE_SHA256.items():
+        assert _sha(schemas[name]) != baseline, name
+
+
+def _baseline_egress_query_arguments(schema: dict[str, Any]) -> dict[str, Any]:
+    normalized = copy.deepcopy(schema)
+    normalized["properties"].pop("q", None)
+    normalized["properties"]["query"] = {
+        "maxLength": 512,
+        "minLength": 1,
+        "title": "Query",
+        "type": "string",
+    }
+    normalized["required"] = ["query"]
+    normalized["description"] = (
+        "The only outbound argument shape: exactly one ``query`` key."
+    )
+    return normalized
+
+
+def test_egress_query_arguments_adds_only_the_optional_q_key() -> None:
+    args = _analyst_contract()["components"]["schemas"]["EgressQueryArguments"]
+    assert set(args["properties"]) == {"query", "q"}
+    assert args.get("required", []) == []
+    nullable_str = {
+        "anyOf": [
+            {"maxLength": 512, "minLength": 1, "type": "string"},
+            {"type": "null"},
+        ],
+    }
+    assert args["properties"]["q"] == {**nullable_str, "title": "Q"}
+    assert args["properties"]["query"] == {**nullable_str, "title": "Query"}
+    assert (
+        _sha(_baseline_egress_query_arguments(args))
+        == V3_EXTENDED_BASE_SHA256["EgressQueryArguments"]
+    )
 
 
 def test_new_m13_dtos_match_their_contracts() -> None:
@@ -778,6 +841,9 @@ def test_generated_typescript_is_byte_stable_and_carries_the_m13_surface() -> No
         '"/api/analyst/v1/customers/{customer_id}/intel-notifications/{notification_id}": {',
         '"/api/analyst/v1/deliverables": {',
         '"/api/analyst/v1/feedback/{feedback_id}/triage": {',
+        '"/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/fetch-live": {',
+        "LiveFetchIn: {",
+        "LiveFetchOut: {",
         "DeliverableOut: {",
         "DeliverableRevisionOut: {",
         "HarnessArtifactRefOut: {",

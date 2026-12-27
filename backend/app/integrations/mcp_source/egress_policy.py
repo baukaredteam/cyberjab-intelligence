@@ -12,11 +12,23 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any, Final
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetJsonSchemaHandler,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+    model_validator,
+)
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 
@@ -25,6 +37,7 @@ THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
 MAX_DESTINATION_ALLOWLIST = 16
 MAX_QUERY_TERMS = 32
 MAX_QUERY_CHARS = 512
+WIRE_ARGUMENTS: Final[Mapping[str, str]] = {"search_threats": "q"}
 
 _TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _DOTTED_HOST_RE = re.compile(
@@ -122,12 +135,42 @@ class EgressDisabledError(EgressPolicyError):
     code = "EGRESS_DISABLED"
 
 
-class EgressQueryArguments(BaseModel):
-    """The only outbound argument shape: exactly one ``query`` key."""
+def wire_argument(tool: str) -> str:
+    """The MCP argument name for a tool; ``query`` stays the default."""
+    return WIRE_ARGUMENTS.get(tool, "query")
 
+
+class _EgressQueryArgumentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
+    query: str | None = Field(
+        default=None, min_length=1, max_length=MAX_QUERY_CHARS
+    )
+    q: str | None = Field(default=None, min_length=1, max_length=MAX_QUERY_CHARS)
+
+
+class EgressQueryArguments(_EgressQueryArgumentFields):
+    """The only outbound argument shape: exactly one ``query`` or ``q`` key."""
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> EgressQueryArguments:
+        if (self.query is None) == (self.q is None):
+            raise ValueError("exactly one of query or q is required")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_none(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        return {key: value for key, value in data.items() if value is not None}
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        schema = TypeAdapter(_EgressQueryArgumentFields).json_schema(mode="validation")
+        schema["title"] = cls.__name__
+        schema["description"] = (cls.__doc__ or "").strip()
+        return schema
 
 
 class EgressQueryWire(BaseModel):
@@ -240,7 +283,11 @@ def canonical_query_digest(terms: Sequence[str]) -> str:
 def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
     """Build the exact wire from a configured tool and allowlisted terms."""
     query = build_query(query_terms)
-    return EgressQueryWire(name=tool, arguments=EgressQueryArguments(query=query))
+    if wire_argument(tool) == "q":
+        arguments = EgressQueryArguments(q=query)
+    else:
+        arguments = EgressQueryArguments(query=query)
+    return EgressQueryWire(name=tool, arguments=arguments)
 
 
 @dataclass(frozen=True)
@@ -297,6 +344,7 @@ __all__ = [
     "MAX_QUERY_TERMS",
     "QUERY_TERM_ALLOWLIST",
     "THREADLINQS_DESTINATION",
+    "WIRE_ARGUMENTS",
     "EgressDisabledError",
     "EgressPolicy",
     "EgressPolicyError",
@@ -310,4 +358,5 @@ __all__ = [
     "pinned_destination",
     "select_tool",
     "validate_destination_allowlist",
+    "wire_argument",
 ]

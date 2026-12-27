@@ -8,24 +8,57 @@ the human gate live in `app.modules.intel`; these handlers only translate HTTP.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ErrorEnvelope
+from app.core.errors import ErrorEnvelope, ServiceUnavailableError
 from app.core.logging import get_correlation_id
+from app.core.policy import require_customer_access, require_role
 from app.integrations.admiralty_proposal_port import (
     AdmiraltyProposalPort,
     MockAdmiraltyProposalPort,
 )
+from app.integrations.mcp_source.egress_policy import EgressDisabledError
+from app.integrations.mcp_source.live_adapter import SecretResolver
 from app.integrations.threadlinqs_feed_port import ThreadlinqsFeedPort
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
-from app.modules.intel import admiralty, feed_ingestion, report_import
+from app.modules.intel import admiralty, feed_ingestion, live_fetch, report_import
+from app.modules.intel.egress_policy import TransportFactory
 
 router = APIRouter(tags=["feed"])
+
+LIVE_ROLES = ("ANALYST",)
+MAX_LIVE_TERMS = 32
+
+
+class LiveFetchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    terms: list[str] = Field(min_length=1, max_length=MAX_LIVE_TERMS)
+
+
+class LiveFetchOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sourceId: uuid.UUID
+    egressStatus: Literal["OK", "FAILED", "DENIED", "DISABLED"]
+    auditId: uuid.UUID | None = None
+    tool: str
+    queryDigest: str | None = None
+    attempts: int
+    bytesOut: int
+    bytesIn: int
+    destinationHost: str
+    failureReason: str | None = None
+    stored: int
+    duplicates: int
+    tlpRestricted: int
+    adapterError: bool
 
 RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorEnvelope},
@@ -202,6 +235,68 @@ def import_feed_report(
     if not created:
         response.status_code = 200
     return out
+
+
+@router.post(
+    "/customers/{customer_id}/feed-sources/{source_id}/fetch-live",
+    response_model=LiveFetchOut,
+    responses=RESPONSES,
+)
+def fetch_feed_source_live(
+    customer_id: uuid.UUID,
+    source_id: uuid.UUID,
+    body: LiveFetchIn,
+    request: Request,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> LiveFetchOut:
+    require_customer_access(identity, customer_id)
+    require_role(identity, *LIVE_ROLES)
+    enabled = bool(getattr(request.app.state, "threadlinqs_live_enabled", False))
+    resolver = cast(
+        SecretResolver | None,
+        getattr(request.app.state, "vault_secret_resolver", None),
+    )
+    if not enabled or resolver is None:
+        raise ServiceUnavailableError("live fetch is not enabled")
+    factory = cast(
+        TransportFactory | None,
+        getattr(request.app.state, "egress_transport_factory", None),
+    )
+    try:
+        result = live_fetch.fetch_source_live(
+            session,
+            identity,
+            customer_id=customer_id,
+            source_id=source_id,
+            terms=body.terms,
+            secret_resolver=resolver,
+            transport_factory=factory,
+        )
+    except EgressDisabledError as exc:
+        raise ServiceUnavailableError(str(exc)) from exc
+    session.commit()
+    outcome = result.outcome
+    return LiveFetchOut(
+        sourceId=source_id,
+        egressStatus=(
+            cast(Literal["OK", "FAILED", "DENIED", "DISABLED"], outcome.status)
+            if outcome is not None
+            else "DISABLED"
+        ),
+        auditId=uuid.UUID(result.auditId) if result.auditId is not None else None,
+        tool=outcome.tool if outcome is not None else "",
+        queryDigest=outcome.queryDigest if outcome is not None else None,
+        attempts=result.attempts,
+        bytesOut=outcome.bytesOut if outcome is not None else 0,
+        bytesIn=outcome.bytesIn if outcome is not None else 0,
+        destinationHost=outcome.destinationHost if outcome is not None else "",
+        failureReason=outcome.failureReason if outcome is not None else None,
+        stored=result.stored,
+        duplicates=result.duplicates,
+        tlpRestricted=result.rejectedTlp,
+        adapterError=result.adapter_error,
+    )
 
 
 @router.get(

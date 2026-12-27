@@ -98,7 +98,7 @@ class LiveMcpTransport:
             "method": "tools/call",
             "params": {
                 "name": wire.name,
-                "arguments": {"query": wire.arguments.query},
+                "arguments": wire.arguments.model_dump(exclude_none=True),
             },
         }
         body = json.dumps(
