@@ -260,53 +260,74 @@ test("UI-pass v2: Разведка single search, filter chips, table and lazy w
     const clearFixture = () =>
       executeSql("DELETE FROM search.search_documents WHERE title = 'Synthetic credential advisory';");
     clearFixture();
-    executeSql(
-      "INSERT INTO search.search_documents " +
-        "(customer_id, entity_type, entity_id, revision_id, content_digest, title, body) VALUES " +
-        `('${customerId}', 'REPORT', '00000000-0000-4000-8000-000000005001', ` +
-        `'00000000-0000-4000-8000-000000005002', '${"c".repeat(64)}', ` +
-        "'Synthetic credential advisory', 'Synthetic full-text search fixture about credential hygiene.');",
-    );
+    try {
+      executeSql(
+        "INSERT INTO search.search_documents " +
+          "(customer_id, entity_type, entity_id, revision_id, content_digest, title, body) VALUES " +
+          `('${customerId}', 'REPORT', '00000000-0000-4000-8000-000000005001', ` +
+          `'00000000-0000-4000-8000-000000005002', '${"c".repeat(64)}', ` +
+          "'Synthetic credential advisory', 'Synthetic full-text search fixture about credential hygiene.');",
+      );
 
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const panel = page.getByTestId("search-panel");
-    await expect(panel).toBeVisible();
-    await expect(page.getByRole("searchbox")).toHaveCount(2);
-    await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
+      // Accessible name equals the visible label; aria-controls is only present while the panel exists.
+      await expect(toggle).toHaveAccessibleName("Полнотекстовый поиск · по утверждённым ревизиям");
+      expect(await toggle.getAttribute("aria-controls")).toBeNull();
 
-    const searchResponse = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return url.pathname === "/api/analyst/v1/search" && response.request().method() === "POST";
-    });
-    await page.getByTestId("search-query").fill("credential");
-    await page.getByTestId("search-submit").click();
-    const response = await searchResponse;
-    expect(response.status()).toBe(200);
-    const payload = (await response.json()) as { hits?: unknown[]; total?: number };
-    expect(payload.total).toBeGreaterThanOrEqual(1);
-    await expect(page.getByTestId("search-hit").first()).toBeVisible();
-    await expect(page.getByTestId("search-hit").first()).toContainText("Synthetic credential advisory");
-    await expect(page.getByTestId("search-total")).toContainText("credential");
-    await expect(page.getByTestId("search-total")).toContainText(String(payload.total));
-    await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-1440.png") });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle).toHaveAccessibleName(
+        "Скрыть полнотекстовый поиск · по утверждённым ревизиям",
+      );
+      await expect(toggle).toHaveAttribute("aria-controls", "intel-fulltext-panel");
+      const panel = page.getByTestId("search-panel");
+      await expect(panel).toBeVisible();
+      await expect(page.locator("#intel-fulltext-panel")).toHaveCount(1);
+      await expect(page.getByRole("searchbox")).toHaveCount(2);
+      await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
 
-    // 360: the compact toggle stays ≥44px tall and the opened panel has no horizontal overflow.
-    await page.setViewportSize({ width: 360, height: 800 });
-    await expect(panel).toBeVisible();
-    await assertNoHorizontalOverflow(page, "intelligence fulltext 360");
-    const toggleBox = await toggle.boundingBox();
-    expect(toggleBox, "fulltext toggle box at 360").not.toBeNull();
-    expect(toggleBox!.height, "fulltext toggle tap target at 360").toBeGreaterThanOrEqual(44);
-    await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-360.png") });
-    await page.setViewportSize({ width: 1440, height: 900 });
+      const searchResponse = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/analyst/v1/search" && response.request().method() === "POST";
+      });
+      await page.getByTestId("search-query").fill("credential");
+      await page.getByTestId("search-submit").click();
+      const response = await searchResponse;
+      expect(response.status()).toBe(200);
+      const payload = (await response.json()) as { hits?: unknown[]; total?: number };
+      expect(payload.total).toBeGreaterThanOrEqual(1);
+      await expect(page.getByTestId("search-hit").first()).toBeVisible();
+      await expect(page.getByTestId("search-hit").first()).toContainText(
+        "Synthetic credential advisory",
+      );
+      await expect(page.getByTestId("search-total")).toContainText("credential");
+      await expect(page.getByTestId("search-total")).toContainText(String(payload.total));
+      await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-1440.png") });
 
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByTestId("search-panel")).toHaveCount(0);
-    await expect(page.getByRole("searchbox")).toHaveCount(1);
-    await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
-    clearFixture();
+      // 360: the compact toggle stays ≥44px tall and the opened panel has no horizontal overflow.
+      await page.setViewportSize({ width: 360, height: 800 });
+      await expect(panel).toBeVisible();
+      await expect(toggle).toHaveAccessibleName("Скрыть полнотекстовый поиск");
+      await assertNoHorizontalOverflow(page, "intelligence fulltext 360");
+      const toggleBox = await toggle.boundingBox();
+      expect(toggleBox, "fulltext toggle box at 360").not.toBeNull();
+      expect(toggleBox!.height, "fulltext toggle tap target at 360").toBeGreaterThanOrEqual(44);
+      await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-360.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(toggle).toHaveAccessibleName(
+        "Скрыть полнотекстовый поиск · по утверждённым ревизиям",
+      );
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAccessibleName("Полнотекстовый поиск · по утверждённым ревизиям");
+      expect(await toggle.getAttribute("aria-controls")).toBeNull();
+      await expect(page.locator("#intel-fulltext-panel")).toHaveCount(0);
+      await expect(page.getByTestId("search-panel")).toHaveCount(0);
+      await expect(page.getByRole("searchbox")).toHaveCount(1);
+      await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
+    } finally {
+      clearFixture();
+    }
 
     // The main search input, local filter and table keep working after closing the panel.
     await search.fill("macOS");
