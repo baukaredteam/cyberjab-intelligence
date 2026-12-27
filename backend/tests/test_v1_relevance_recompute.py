@@ -63,7 +63,6 @@ def _report_body(
     external_id: str,
     *,
     applicability: str = "exhaustive",
-    platforms: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "externalId": external_id,
@@ -72,9 +71,7 @@ def _report_body(
         "report": {
             "title": "Synthetic V1-02 advisory",
             "summary": "Synthetic summary for the relevance recompute test.",
-            "affectedPlatforms": (
-                ["windows_sysmon"] if platforms is None else platforms
-            ),
+            "affectedPlatforms": ["windows_sysmon"],
             "applicability": applicability,
             "sectors": ["finance"],
             "geography": ["Singapore"],
@@ -283,7 +280,6 @@ def _purge_all(engine: Engine, user_ids: Sequence[uuid.UUID]) -> None:
 def harness() -> Iterator[dict[str, Any]]:
     assert RUNTIME_URL and MIGRATOR_URL
     migrator = create_engine(MIGRATOR_URL)
-    runtime = create_engine(RUNTIME_URL)
     user_id = uuid.uuid4()
     email = f"v102-analyst-{uuid.uuid4().hex[:10]}@test.local"
     try:
@@ -376,16 +372,13 @@ def harness() -> Iterator[dict[str, Any]]:
             yield {
                 "client": client,
                 "migrator": migrator,
-                "runtime": runtime,
                 "email": email,
-                "user_id": user_id,
                 "base_org_count": base_org_count,
                 "base_report_count": base_report_count,
             }
     finally:
         _purge_all(migrator, [user_id])
         migrator.dispose()
-        runtime.dispose()
 
 
 @pytest.fixture
