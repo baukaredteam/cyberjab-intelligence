@@ -6,48 +6,48 @@
   "response": {
     "status": 200,
     "body": {
-      "id": "145a634b-d7b8-4f8f-9cb1-da8871a8d43d",
+      "id": "70c7de84-f1cd-48f0-bd79-1df521c0261a",
       "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
-      "hypothesis_id": "0123459f-828c-4563-acb4-39c40eed2a67",
+      "hypothesis_id": "f3aca8d5-3fe0-441d-bdf8-42b4a16ddce0",
       "current_revision": {
-        "id": "092cdbb3-0a3f-427f-bae6-794e0ff0ea14",
+        "id": "73d11311-8548-447c-b15c-db5c94885f54",
         "revision_no": 1,
         "title": "Beta-scope product draft",
         "body": "Draft in Organization B for isolation checks.",
         "source_refs": [
           {
             "entity": "report",
-            "revision_id": "85701f68-c256-49d5-9e14-0ef2d3a60102",
+            "revision_id": "10a461ab-958f-42f6-b4ab-5bf2efeb37b5",
             "digest": "870138d8a59dcfd13b6b104e81364df263b0ec0d89454ab9447e32616bd0fb66"
           },
           {
             "entity": "profile",
-            "revision_id": "9ad0ec06-7624-4ff2-b23c-8063053bb825",
+            "revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
             "digest": "058697710030b92dbe0a2029c078e15ecc2ac2648a101a04ec72586b0a0ae58d"
           },
           {
             "entity": "match",
-            "revision_id": "29e6ba35-c1b4-434f-84ee-ab8634641106",
-            "digest": "c5f4e044662c5e4de39434f71baa7463e17fec617e898da1d811f65f3a54f219"
+            "revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+            "digest": "442a53b637aefc13bdd6410def4223516ab81e7ac27b5b74cc7c90cb892f3822"
           },
           {
             "entity": "hypothesis",
-            "revision_id": "19ca98a3-cffc-4890-894f-b4872ca7dcf9",
+            "revision_id": "bf8360f3-b93b-48b3-83d2-25b04791b480",
             "digest": "a47f97dd705992cdea5b12256e053870222aa4b566f0675d9a06e0a3bfc24f75"
           }
         ],
-        "content_digest": "7122427ddb6fa065f4d0e0807a3a2a73a9a3b760461ed475dc1f54993a718efc",
-        "created_at": "2026-12-26T19:23:49.829185-08:00"
+        "content_digest": "033cf898fd72574da391f6b24e1083894f540ef26658bf36760cea82dffc4999",
+        "created_at": "2026-12-26T20:50:36.803374-08:00"
       }
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:23:49 GMT",
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
       "server": "uvicorn",
-      "content-length": "644",
+      "content-length": "645",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "ea0fc5a3-dfc9-4af6-ac9f-4a151d4a53d5"
+      "x-request-id": "3ad43d7e-60f1-4b18-963d-660056d7126b"
     }
   }
 }

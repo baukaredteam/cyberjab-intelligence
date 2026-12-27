@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-27T03:32:12.101Z",
+  "generated_at": "2026-12-27T04:57:41.904Z",
   "terms_loaded": 5,
   "targets": [
     "apps\\analyst-web\\src",
     "apps\\analyst-web\\e2e"
   ],
   "missing_targets": [],
-  "files_scanned": 147,
+  "files_scanned": 148,
   "total_hits": 0,
   "hits": []
 }
-DENYLIST PASS: 0 hits; 5 term(s) across 147 text file(s).
+DENYLIST PASS: 0 hits; 5 term(s) across 148 text file(s).

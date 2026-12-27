@@ -8,14 +8,14 @@
     "body": {
       "code": "NOT_FOUND",
       "message": "Not found",
-      "correlation_id": "93e16551-9df5-424d-a58f-a0b3a1a28962"
+      "correlation_id": "88fac4c0-6e29-42b5-8c84-d5c4f171c16a"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "date": "Sun, 27 Dec 2026 04:53:20 GMT",
       "server": "uvicorn",
       "content-length": "98",
       "content-type": "application/json",
-      "x-request-id": "93e16551-9df5-424d-a58f-a0b3a1a28962"
+      "x-request-id": "88fac4c0-6e29-42b5-8c84-d5c4f171c16a"
     }
   }
 }

@@ -1,21 +1,21 @@
 {
   "request": {
     "method": "POST",
-    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions/069a2905-ab7b-408a-bf6c-671157484311/enabled"
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions/f3bf979d-914b-428e-8644-56e411e76769/enabled"
   },
   "response": {
     "status": 200,
     "body": {
-      "definitionId": "069a2905-ab7b-408a-bf6c-671157484311",
+      "definitionId": "f3bf979d-914b-428e-8644-56e411e76769",
       "enabled": true,
-      "updatedAt": "2026-12-26T19:25:32.702701-08:00"
+      "updatedAt": "2026-12-26T20:52:19.774015-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:25:32 GMT",
+      "date": "Sun, 27 Dec 2026 04:52:19 GMT",
       "server": "uvicorn",
       "content-length": "117",
       "content-type": "application/json",
-      "x-request-id": "f672d20f-0fe3-480e-8bbc-72a8941f8f67"
+      "x-request-id": "0a47f39a-eeaa-44ba-8c41-99c285a01f5b"
     }
   }
 }

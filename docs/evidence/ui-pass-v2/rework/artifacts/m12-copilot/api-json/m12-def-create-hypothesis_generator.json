@@ -21,18 +21,18 @@
         "properties": {},
         "additionalProperties": false
       },
-      "id": "3a6a308e-58d6-4159-8815-b886d7c8b604",
+      "id": "c33b7705-0f68-4def-9840-85454ecfa608",
       "version": 1,
       "status": "PROPOSED",
       "approvedBy": null,
-      "createdAt": "2026-12-26T19:22:53.704465-08:00"
+      "createdAt": "2026-12-26T20:49:40.424162-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "date": "Sun, 27 Dec 2026 04:49:39 GMT",
       "server": "uvicorn",
       "content-length": "490",
       "content-type": "application/json",
-      "x-request-id": "9dbcd59a-20cd-492f-bf9a-fa0b15328e96"
+      "x-request-id": "a3eaf9bf-3e4c-4062-9800-069f72e06127"
     }
   }
 }

@@ -8,7 +8,7 @@
     "body": [
       {
         "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
-        "report_id": "12995b91-10cb-4aa9-8f8b-74f1154493fb",
+        "report_id": "25229209-578d-437a-8085-0e8e86d0ab35",
         "title": "M10-08 SYNTHETIC demo report A",
         "summary": "SYNTHETIC_TEST_DATA_REPORT_A The actor used a public-facing gateway. The loader executes PowerShell commands via technique T1059.001 on Windows hosts. Command and control used an internal relay only.",
         "outcome": "MATCH"
@@ -22,11 +22,11 @@
       }
     ],
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:25:39 GMT",
+      "date": "Sun, 27 Dec 2026 04:52:26 GMT",
       "server": "uvicorn",
       "content-length": "694",
       "content-type": "application/json",
-      "x-request-id": "186eed71-53c7-4762-b7e1-33b3fa4e09a8"
+      "x-request-id": "e911f769-72ad-44fb-aea3-7f527cecf45c"
     }
   }
 }

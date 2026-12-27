@@ -6,17 +6,17 @@
   "response": {
     "status": 201,
     "body": {
-      "id": "7ec1f491-50b3-4fc0-86da-e4ac37955f4f",
+      "id": "b94c49e1-cb00-4deb-99e2-13b60420d062",
       "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
       "title": "Онбординг логов",
-      "createdAt": "2026-12-26T19:22:53.838136-08:00"
+      "createdAt": "2026-12-26T20:49:40.556633-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "date": "Sun, 27 Dec 2026 04:49:39 GMT",
       "server": "uvicorn",
       "content-length": "184",
       "content-type": "application/json",
-      "x-request-id": "4306ee59-896b-4221-90ae-77a10b3edcd4"
+      "x-request-id": "884a67dd-f6bb-45f8-b082-6608e23debe7"
     }
   }
 }

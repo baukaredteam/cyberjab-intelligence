@@ -1,21 +1,21 @@
 {
   "request": {
     "method": "GET",
-    "path": "/api/analyst/v1/analyses/e2797e60-9e90-48fd-ab35-f536592af5bf/history"
+    "path": "/api/analyst/v1/analyses/c541cc5d-d792-439c-93b5-e8c7e1c91818/history"
   },
   "response": {
     "status": 404,
     "body": {
       "code": "NOT_FOUND",
       "message": "Not found",
-      "correlation_id": "d20df297-dc36-4aae-94c4-f154abab5071"
+      "correlation_id": "5ae12dae-0594-4dbe-a0b3-a2e812f2e390"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:23:50 GMT",
+      "date": "Sun, 27 Dec 2026 04:50:37 GMT",
       "server": "uvicorn",
       "content-length": "98",
       "content-type": "application/json",
-      "x-request-id": "d20df297-dc36-4aae-94c4-f154abab5071"
+      "x-request-id": "5ae12dae-0594-4dbe-a0b3-a2e812f2e390"
     }
   }
 }

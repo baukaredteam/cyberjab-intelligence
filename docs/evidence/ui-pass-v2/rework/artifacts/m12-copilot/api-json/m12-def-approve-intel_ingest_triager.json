@@ -1,7 +1,7 @@
 {
   "request": {
     "method": "POST",
-    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions/aa4a87d3-6688-4821-b367-f27ed81da523/decisions"
+    "path": "/api/analyst/v1/customers/185fbc6c-e185-5672-a63d-87776eb518dd/agents/definitions/bbd78985-b484-494f-80d4-a8e2158bea21/decisions"
   },
   "response": {
     "status": 200,
@@ -21,18 +21,18 @@
         "properties": {},
         "additionalProperties": false
       },
-      "id": "aa4a87d3-6688-4821-b367-f27ed81da523",
+      "id": "bbd78985-b484-494f-80d4-a8e2158bea21",
       "version": 1,
       "status": "APPROVED",
       "approvedBy": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
-      "createdAt": "2026-12-26T19:22:53.777368-08:00"
+      "createdAt": "2026-12-26T20:49:40.497312-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "date": "Sun, 27 Dec 2026 04:49:39 GMT",
       "server": "uvicorn",
       "content-length": "522",
       "content-type": "application/json",
-      "x-request-id": "424bfec9-4d8b-4cb4-b1bb-d60c27a12bf5"
+      "x-request-id": "160bfe21-31f6-498f-956d-a465bcc4e44c"
     }
   }
 }

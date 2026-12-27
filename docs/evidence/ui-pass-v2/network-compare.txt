@@ -12,8 +12,8 @@ candidate: network.log count=81 unique=19 external=0
   vs a6a8765: baseline network.log count=81 external=0 multisetDiff=0 []
 
 == m10-demo ==
-candidate: network.log count=71 unique=19 external=0
-  vs a6a8765: baseline network.log count=75 external=0 multisetDiff=4 [["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/history", 5, 4], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/inventory", 4, 3], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/pir", 4, 3], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/profile", 5, 4]]
+candidate: network.log count=75 unique=19 external=0
+  vs a6a8765: baseline network.log count=75 external=0 multisetDiff=0 []
 
 == m11-demo ==
 candidate: network.log count=134 unique=15 external=0
@@ -33,8 +33,8 @@ candidate: trace.zip x2 count=67 unique=21 external=0
   vs a6a8765: baseline trace.zip x2 count=67 external=0 multisetDiff=0 []
 
 == ui-pass ==
-candidate: trace.zip x1 count=110 unique=19 external=0
-  vs a6a8765: baseline trace.zip x1 count=110 external=0 multisetDiff=4 [["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 1, 0], ["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 0], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 3, 4], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 2]]
+candidate: trace.zip x1 count=110 unique=18 external=0
+  vs a6a8765: baseline trace.zip x1 count=110 external=0 multisetDiff=6 [["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 1, 0], ["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 0], ["GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me", 1, 0], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions", 3, 4], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions", 1, 2], ["GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me", 3, 4]]
 
 == ui-pass-v2 ==
 candidate: trace.zip x1 count=21 unique=9 external=0

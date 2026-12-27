@@ -27,36 +27,15 @@
   },
   "m10-demo": {
     "candidateMode": "network.log",
-    "candidateCount": 71,
+    "candidateCount": 75,
     "candidateExternal": 0,
     "candidateUnique": 19,
     "vs a6a8765": {
       "baselineMode": "network.log",
       "baselineCount": 75,
       "baselineExternal": 0,
-      "multisetDiffCount": 4,
-      "diff": [
-        [
-          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/history",
-          5,
-          4
-        ],
-        [
-          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/inventory",
-          4,
-          3
-        ],
-        [
-          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/pir",
-          4,
-          3
-        ],
-        [
-          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/profile",
-          5,
-          4
-        ]
-      ]
+      "multisetDiffCount": 0,
+      "diff": []
     }
   },
   "m11-demo": {
@@ -143,12 +122,12 @@
     "candidateMode": "trace.zip x1",
     "candidateCount": 110,
     "candidateExternal": 0,
-    "candidateUnique": 19,
+    "candidateUnique": 18,
     "vs a6a8765": {
       "baselineMode": "trace.zip x1",
       "baselineCount": 110,
       "baselineExternal": 0,
-      "multisetDiffCount": 4,
+      "multisetDiffCount": 6,
       "diff": [
         [
           "GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions",
@@ -161,6 +140,11 @@
           0
         ],
         [
+          "GET -1 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me",
+          1,
+          0
+        ],
+        [
           "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/definitions",
           3,
           4
@@ -169,6 +153,11 @@
           "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/agents/sessions",
           1,
           2
+        ],
+        [
+          "GET 200 http://<LOCAL>/api/analyst/v1/customers/<UUID>/analyst-keys/me",
+          3,
+          4
         ]
       ]
     }

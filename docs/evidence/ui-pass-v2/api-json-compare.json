@@ -2,7 +2,7 @@
   "candidate": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\<latest per spec>",
   "specs": {
     "m1-runtime": {
-      "candidate": "test-results/2026-12-27T03-23-37-470Z",
+      "candidate": "test-results/2026-12-27T04-50-24-395Z",
       "vsA6a8765": {
         "baseFiles": 34,
         "candFiles": 34,
@@ -13,7 +13,7 @@
       }
     },
     "m10-hunt-ui": {
-      "candidate": "test-results/2026-12-27T03-24-30-295Z",
+      "candidate": "test-results/2026-12-27T04-51-18-131Z",
       "vsA6a8765": {
         "baseFiles": 4,
         "candFiles": 4,
@@ -24,7 +24,7 @@
       }
     },
     "m10-demo": {
-      "candidate": "test-results/2026-12-27T03-25-26-903Z",
+      "candidate": "test-results/2026-12-27T04-52-14-061Z",
       "vsA6a8765": {
         "baseFiles": 10,
         "candFiles": 10,
@@ -35,7 +35,7 @@
       }
     },
     "m11-runtime.probe": {
-      "candidate": "test-results/2026-12-27T03-21-52-959Z",
+      "candidate": "test-results/2026-12-27T04-56-24-251Z",
       "vsA6a8765": {
         "baseFiles": 4,
         "candFiles": 4,
@@ -46,7 +46,7 @@
       }
     },
     "m11-demo": {
-      "candidate": "test-results/2026-12-27T03-20-39-589Z",
+      "candidate": "test-results/2026-12-27T04-41-56-116Z",
       "vsA6a8765": {
         "baseFiles": 5,
         "candFiles": 5,
@@ -56,7 +56,7 @@
         "orderOnlyFiles": [
           {
             "file": "m11-08-own-timeline.json",
-            "diff": "$.response.body.artifacts[5].body.card.evidence[0].quote: \"Persistence uses a scheduled task via technique T1053.005 on Windows hosts.\" != \"The loader executes PowerShell commands via technique T1059.001 on Windows hosts.\""
+            "diff": "$.response.body.artifacts[4].artifactType: \"QUERY_DRAFT\" != \"HUNT_HYPOTHESIS_CARD_VIEW\""
           }
         ]
       },
@@ -69,13 +69,13 @@
         "orderOnlyFiles": [
           {
             "file": "m11-08-own-timeline.json",
-            "diff": "$.response.body.artifacts[4].artifactType: \"HUNT_HYPOTHESIS_CARD_VIEW\" != \"QUERY_DRAFT\""
+            "diff": "$.response.body.artifacts[4].body.card.evidence[0].quote: \"The loader executes PowerShell commands via technique T1059.001 on Windows hosts.\" != \"Persistence uses a scheduled task via technique T1053.005 on Windows hosts.\""
           }
         ]
       }
     },
     "m12-copilot": {
-      "candidate": "test-results/2026-12-27T03-22-47-716Z",
+      "candidate": "test-results/2026-12-27T04-49-34-465Z",
       "vsA6a8765": {
         "baseFiles": 17,
         "candFiles": 17,
@@ -125,7 +125,7 @@
       }
     },
     "m13-cti-loop": {
-      "candidate": "test-results/2026-12-27T03-26-16-392Z",
+      "candidate": "test-results/2026-12-27T04-53-04-829Z",
       "vsA6a8765": {
         "baseFiles": 28,
         "candFiles": 28,

@@ -1,18 +1,18 @@
 {
   "request": {
     "method": "GET",
-    "path": "/api/analyst/v1/products/2c8db0ff-569e-4077-a475-b597e95682ca/export?export_id=9a3a646a-834e-4607-b369-16a9f7bfa6dc"
+    "path": "/api/analyst/v1/products/3aa2b810-4248-448d-a880-d9fb33cb8a82/export?export_id=8dfa39ed-3ecb-4c84-9cbb-b73d3f001440"
   },
   "response": {
     "status": 200,
-    "body": "# Endpoint hardening policy review\n\nM13 H-08 synthetic notification body 3b212dc8: plain prose only, no secrets.\n\n## Source refs\n\n- report: ea10fc51-5b61-41e7-bd37-a281769e8b81 (1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f)\n- match: af08035d-6c88-4e2c-9617-c6369e1a8542 (eed8b971611ee9015ee1634d16921536befb187e559375153dcdb6d16683e0b2)\n",
+    "body": "# Endpoint hardening policy review\n\nM13 H-08 synthetic notification body 9cbce59d: plain prose only, no secrets.\n\n## Source refs\n\n- report: 01cc5e58-c15e-45eb-a0e4-3f41c52a3fba (1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f)\n- match: 57f37892-567d-4b0e-a98a-89e5f1613b7f (160f9c050f6559839461fb00fea258247912233d9f0979e1d95c66ef4c94f57b)\n",
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:26:26 GMT",
+      "date": "Sun, 27 Dec 2026 04:53:14 GMT",
       "server": "uvicorn",
-      "content-disposition": "attachment; filename=\"product-2c8db0ff-569e-4077-a475-b597e95682ca-rev-1.md\"",
+      "content-disposition": "attachment; filename=\"product-3aa2b810-4248-448d-a880-d9fb33cb8a82-rev-1.md\"",
       "content-length": "357",
       "content-type": "text/markdown; charset=utf-8",
-      "x-request-id": "5c28fdb1-424b-4abd-ac05-4f6004816290"
+      "x-request-id": "7afe975c-434a-44eb-9762-ae56e3072c15"
     }
   }
 }

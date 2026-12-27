@@ -6,7 +6,7 @@
   "response": {
     "status": 200,
     "body": {
-      "id": "4e1a7727-b727-45a1-a94a-1030bcd3421b",
+      "id": "83e305f8-d4cd-4cde-a1f6-505a1e520477",
       "product_id": "00000000-0000-4000-8000-000000130901",
       "revision_id": "00000000-0000-4000-8000-000000130902",
       "content_digest": "026ce07b3f8b3fc4ea788d746fb9f3f01cca07a6e0157f23151fe91115806658",
@@ -22,14 +22,14 @@
       ],
       "format": "json",
       "actor_id": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
-      "created_at": "2026-12-26T19:26:32.419560-08:00"
+      "created_at": "2026-12-26T20:53:20.591628-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "date": "Sun, 27 Dec 2026 04:53:20 GMT",
       "server": "uvicorn",
       "content-length": "624",
       "content-type": "application/json",
-      "x-request-id": "af9a11ac-a04e-4d46-b6bb-0af1392ea0a0"
+      "x-request-id": "4f18cc36-a1ec-47cd-80de-5baba52b7b9e"
     }
   }
 }

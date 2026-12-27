@@ -7,9 +7,9 @@
     "status": 200,
     "body": [
       {
-        "id": "31b7facc-01ee-5ad2-ad7b-bbff27f5fcc4",
+        "id": "087d265e-45fe-508a-8827-902ef2a560c2",
         "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
-        "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
+        "reportId": "6b846884-4a0c-4ccb-8dfb-56f89a724a0c",
         "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
         "techniqueId": "T1059.001",
         "logSourceType": "windows_sysmon",
@@ -17,7 +17,7 @@
         "evidence": [
           {
             "quote": "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.",
-            "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+            "reportRevisionId": "53ecda52-4675-4313-9370-e837f49e931e",
             "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
             "verified": true
           }
@@ -42,25 +42,25 @@
             }
           ],
           "staticCheck": "PASS",
-          "note": "Static check: PASS against pinned approved inventory 2fd555ea-ea22-49b2-8a1e-20cb80bfbf68; queryDigest 49d9767e6890a37fc738061ce5ea7c35acb51d7f2ccbcc96fa51ddddb5c47b07. No query was executed; this is a draft for analyst review only."
+          "note": "Static check: PASS against pinned approved inventory 3b74ae9a-9718-4f55-8cbe-74fecddd547e; queryDigest 49d9767e6890a37fc738061ce5ea7c35acb51d7f2ccbcc96fa51ddddb5c47b07. No query was executed; this is a draft for analyst review only."
         },
         "status": "PROPOSED",
         "note": null,
         "linkedCustomerId": null,
         "linkedAsset": null,
-        "contentDigest": "a9c245cf869cee60c27a7bab6733b6e2a7939a3b13e351559c7739bd4e560e69",
-        "createdAt": "2026-12-26T19:22:54.342966-08:00",
-        "revisionId": "5f33469d-fc05-44a7-9131-4b80414c4c18"
+        "contentDigest": "e4f8c736671895e27355c972672b6549a6fdcaefb2cc4621775b30ac38eea4b5",
+        "createdAt": "2026-12-26T20:49:41.032350-08:00",
+        "revisionId": "d9ffb8d3-9086-4a18-9afa-7996ca024328"
       }
     ],
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:22:54 GMT",
+      "date": "Sun, 27 Dec 2026 04:49:40 GMT",
       "server": "uvicorn",
-      "content-length": "880",
+      "content-length": "879",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "c44833ca-5544-4b90-8755-31eb8c56528b"
+      "x-request-id": "2df79845-8411-4dff-88ec-731d9d687b6a"
     }
   }
 }

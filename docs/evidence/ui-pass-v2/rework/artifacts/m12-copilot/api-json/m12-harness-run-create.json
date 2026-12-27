@@ -6,12 +6,12 @@
   "response": {
     "status": 201,
     "body": {
-      "id": "13dc06fc-745a-4e8d-accd-7e57b5c55db4",
+      "id": "8911caec-87c9-4f5b-979b-dc5d36cd8c7e",
       "customerId": "185fbc6c-e185-5672-a63d-87776eb518dd",
       "triggerKind": "REPORT_REVISION",
       "triggerRef": {
-        "reportId": "b9b72a4c-d75e-430f-9758-3e19e222124b",
-        "reportRevisionId": "6cbadb1a-1405-4d41-b9f6-0b92a110df2c",
+        "reportId": "6b846884-4a0c-4ccb-8dfb-56f89a724a0c",
+        "reportRevisionId": "53ecda52-4675-4313-9370-e837f49e931e",
         "reportDigest": "494603c97e60e940a0efca0b4bacf4e9227ecd0a811f760444433c3c8a818c70",
         "analystQuestionDigest": null,
         "priorOutcomeId": null,
@@ -20,8 +20,8 @@
       "requestedBy": "5f57b220-56ca-56d5-9fee-dd1299ecc65f",
       "status": "RUNNING",
       "currentStage": "S0",
-      "revisionId": "e19e9993-4501-4cb9-9caa-e0c41b014761",
-      "idempotencyKey": "2098bf2ba87bfad3a967bb56552e3754551dc2275f0342d3a012a0d22eee9278",
+      "revisionId": "9c2bba67-3e64-4e35-ac7a-5db0e04d3e2d",
+      "idempotencyKey": "a7da5a721ddc53ac407231081ab1ca9ba5d16ab4c71d9ca7762362a04044bd43",
       "budgetLimits": {
         "maxTokens": 2000,
         "maxCost": 1,
@@ -34,15 +34,15 @@
         "maxToolCalls": 0,
         "maxStages": 0
       },
-      "createdAt": "2026-12-26T19:22:53.938253-08:00",
-      "updatedAt": "2026-12-26T19:22:53.938253-08:00"
+      "createdAt": "2026-12-26T20:49:40.650124-08:00",
+      "updatedAt": "2026-12-26T20:49:40.650124-08:00"
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:22:53 GMT",
+      "date": "Sun, 27 Dec 2026 04:49:39 GMT",
       "server": "uvicorn",
       "content-length": "889",
       "content-type": "application/json",
-      "x-request-id": "0e62b9ac-b478-4c4f-a4ea-6e443740416b"
+      "x-request-id": "b33dddad-aa6d-4e29-87d5-d8e8d46eb6f4"
     }
   }
 }

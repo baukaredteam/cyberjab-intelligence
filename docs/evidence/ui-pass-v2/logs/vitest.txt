@@ -3,11 +3,11 @@ $ vitest run
  RUN  v5.1.2 C:/Users/b.tole/AppData/Local/Temp/2/opencode/wt-ui-pass-v2/apps/analyst-web
 
 
- Test Files  31 passed (31)
-      Tests  288 passed (288)
-   Start at  19:34:10
-   Duration  4.81s (import 81%, tests 11%, transform 7%, worker 2%)
+ Test Files  32 passed (32)
+      Tests  292 passed (292)
+   Start at  20:38:56
+   Duration  3.98s (import 79%, tests 12%, transform 8%, worker 2%)
 
-    Isolate  31 workers spawned · ~521ms startup each (spawn + environment, per file)
-             at least ~556ms faster with isolate: false — reuses workers across files instead of one per file
+    Isolate  32 workers spawned · ~444ms startup each (spawn + environment, per file)
+             at least ~503ms faster with isolate: false — reuses workers across files instead of one per file
 

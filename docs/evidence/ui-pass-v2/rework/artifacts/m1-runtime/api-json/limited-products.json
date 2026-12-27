@@ -7,49 +7,49 @@
     "status": 200,
     "body": [
       {
-        "id": "66290e4e-e409-4514-9bcd-c74a71428f0b",
+        "id": "924f241d-7c31-4195-a534-37e807530580",
         "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
-        "hypothesis_id": "40c303b6-ab78-49c6-8cca-38e6e597d9c6",
+        "hypothesis_id": "72d2dc71-1e0d-407f-81d5-b239134c9f6a",
         "current_revision": {
-          "id": "f8c08057-9b84-4f95-aea2-fbe48d568db9",
+          "id": "05f71cbf-0ed1-4662-bc41-399a6a28f78d",
           "revision_no": 1,
-          "title": "Runtime notification 1798341829141",
+          "title": "Runtime notification 1798347036115",
           "body": "Synthetic notification draft for the approved hypothesis.",
           "source_refs": [
             {
               "entity": "report",
-              "revision_id": "f0f25843-a9b9-4e5e-8c8a-1603cb8a9f3a",
+              "revision_id": "85333227-7a6d-4d93-b262-e7eed458a7ac",
               "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
             },
             {
               "entity": "profile",
-              "revision_id": "bf9d6a49-9224-40d8-af0b-b494ba6645b3",
+              "revision_id": "4bf382fe-a844-4d1d-9c0d-0e5a19976acb",
               "digest": "7606e4d490dca6e545ccc29599d124d51e33eea96045ea86c73dd9922c84c8cf"
             },
             {
               "entity": "match",
-              "revision_id": "1dec8fe3-778d-47d2-9a96-45ef4254e401",
-              "digest": "271eaf003d965d4c4e4c6c230859543da3dad5bea6677cf0901e18a1a30bd41f"
+              "revision_id": "407c7c37-3f9e-4309-a466-7904ffa530c4",
+              "digest": "b2cfa341b8251873705037f93cd62e43b06d461e867c6c8c5c110ed7fc15c794"
             },
             {
               "entity": "hypothesis",
-              "revision_id": "9f490c24-a8b3-4c04-9001-c50ed7940ac4",
-              "digest": "570d39b00bdfff522d12ef368b43e1cb5a0f9d707ff6bfec157ea61809bd47b1"
+              "revision_id": "25a42144-0e39-4fa8-99fc-abcae022867c",
+              "digest": "59dfffdc03d3da8bd99800fe313b476d61e4f7227dc05d89ad6ad1c74cc75951"
             }
           ],
-          "content_digest": "a2e3f3591ae554274532a045be290e2703dab41be5f4692951ec07367e8bcb73",
-          "created_at": "2026-12-26T19:23:49.254776-08:00"
+          "content_digest": "dfbb6f96e8b5a1d6a7522ad8255d96839262a3bf8d198e1365e58341282901ac",
+          "created_at": "2026-12-26T20:50:36.230965-08:00"
         }
       }
     ],
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:23:50 GMT",
+      "date": "Sun, 27 Dec 2026 04:50:37 GMT",
       "server": "uvicorn",
-      "content-length": "647",
+      "content-length": "648",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "1e6613c8-edea-4c1f-85da-ff98b1f0161e"
+      "x-request-id": "b9f91d59-890e-4402-b228-be714913e6ab"
     }
   }
 }

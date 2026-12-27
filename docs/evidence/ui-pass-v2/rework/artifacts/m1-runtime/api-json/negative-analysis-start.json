@@ -6,19 +6,19 @@
   "response": {
     "status": 200,
     "body": {
-      "id": "e2797e60-9e90-48fd-ab35-f536592af5bf",
+      "id": "c541cc5d-d792-439c-93b5-e8c7e1c91818",
       "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
       "report_id": "e049b725-e308-5ca9-a3b0-36f77ba27b53",
       "title": "Reviewer-authored analysis",
-      "match_revision_id": "29e6ba35-c1b4-434f-84ee-ab8634641106",
-      "profile_revision_id": "9ad0ec06-7624-4ff2-b23c-8063053bb825",
-      "created_at": "2026-12-26T19:23:49.514866-08:00",
+      "match_revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+      "profile_revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
+      "created_at": "2026-12-26T20:50:36.495088-08:00",
       "hypothesis": {
-        "id": "0123459f-828c-4563-acb4-39c40eed2a67",
+        "id": "f3aca8d5-3fe0-441d-bdf8-42b4a16ddce0",
         "status": "DRAFT",
         "validation_outcome": null,
         "current_revision": {
-          "id": "e560c8d1-2399-4440-b2b3-8aa6276d2870",
+          "id": "04c97b7d-1361-4e08-afc3-e6a4d6744989",
           "revision_no": 1,
           "statement": "Reviewer-authored statement for the self-approval guard.",
           "rationale": "The author is the reviewer in this negative case.",
@@ -26,7 +26,7 @@
           "criteria": "",
           "content_digest": "6861fd0930a63b95d2a8b38319361345623a19ee3ce9d3cf56ebe1ae19ea52be",
           "author_id": "e2560c7f-0a04-5155-9862-c4594ae2b1b7",
-          "created_at": "2026-12-26T19:23:49.514866-08:00"
+          "created_at": "2026-12-26T20:50:36.495088-08:00"
         }
       },
       "steps": [
@@ -53,13 +53,13 @@
       ]
     },
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:23:49 GMT",
+      "date": "Sun, 27 Dec 2026 04:50:36 GMT",
       "server": "uvicorn",
-      "content-length": "616",
+      "content-length": "615",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "25799494-ce0b-4ce4-bede-4b218718a596"
+      "x-request-id": "68032d9a-35d4-4cc3-a70b-179b4e9b1c65"
     }
   }
 }

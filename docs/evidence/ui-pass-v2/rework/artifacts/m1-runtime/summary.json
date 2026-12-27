@@ -1,13 +1,13 @@
 {
-  "run_id": "2026-12-27T03-23-37-470Z",
-  "commit_sha": "4d78d2b4eb005e65a2765a80f7c5cd28ff50f3fa",
+  "run_id": "2026-12-27T04-50-24-395Z",
+  "commit_sha": "6af3a4b87cb7294a99f7a5b2547947a12303753c",
   "working_tree_dirty": true,
   "branch": "ui-pass-v2",
-  "started_at": "2026-12-27T03:23:37.513Z",
-  "finished_at": "2026-12-27T03:24:04.355Z",
+  "started_at": "2026-12-27T04:50:24.430Z",
+  "finished_at": "2026-12-27T04:50:51.048Z",
   "backend_url": "http://127.0.0.1:8000",
   "frontend_url": "http://127.0.0.1:5173",
-  "artifacts_dir": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z",
+  "artifacts_dir": "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z",
   "versions": {
     "node": "v22.23.1",
     "pnpm": "12.26.0",
@@ -18,80 +18,80 @@
     {
       "name": "step 1: clean start, /health and /ready, seeded scope",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:43.375Z",
-      "duration_ms": 1975
+      "started_at": "2026-12-27T04:50:30.248Z",
+      "duration_ms": 2036
     },
     {
       "name": "step 2: library A shows R1 and not R2",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:45.350Z",
-      "duration_ms": 307
+      "started_at": "2026-12-27T04:50:32.284Z",
+      "duration_ms": 329
     },
     {
       "name": "step 3: switch to B, R2 in feed, R1 only in needs-context as UNKNOWN",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:45.657Z",
-      "duration_ms": 308
+      "started_at": "2026-12-27T04:50:32.613Z",
+      "duration_ms": 328
     },
     {
       "name": "step 4: detail drawer shows four tabs and cited relevance reasons",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:45.965Z",
-      "duration_ms": 632
+      "started_at": "2026-12-27T04:50:32.941Z",
+      "duration_ms": 624
     },
     {
       "name": "step 5: edit hypothesis creates a new revision (CAS)",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:46.597Z",
-      "duration_ms": 614
+      "started_at": "2026-12-27T04:50:33.565Z",
+      "duration_ms": 617
     },
     {
       "name": "step 6: submit sends the exact revision to review",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:47.211Z",
-      "duration_ms": 188
+      "started_at": "2026-12-27T04:50:34.182Z",
+      "duration_ms": 230
     },
     {
       "name": "step 7: reviewer approves the exact revision",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:47.399Z",
-      "duration_ms": 698
+      "started_at": "2026-12-27T04:50:34.412Z",
+      "duration_ms": 693
     },
     {
       "name": "step 8: analyst sees APPROVED and review history",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:48.097Z",
-      "duration_ms": 970
+      "started_at": "2026-12-27T04:50:35.105Z",
+      "duration_ms": 936
     },
     {
       "name": "step 9: product draft references the approved revision; no send control",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:49.067Z",
-      "duration_ms": 385
+      "started_at": "2026-12-27T04:50:36.041Z",
+      "duration_ms": 383
     },
     {
       "name": "step 10: negative - stale approval and author self-approval",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:49.452Z",
-      "duration_ms": 643
+      "started_at": "2026-12-27T04:50:36.424Z",
+      "duration_ms": 644
     },
     {
       "name": "step 11: isolation - limited identity gets no Organization B data",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:50.095Z",
-      "duration_ms": 938
+      "started_at": "2026-12-27T04:50:37.068Z",
+      "duration_ms": 921
     },
     {
       "name": "step 12: restart persistence with cleared localStorage (AC-10/AC-11)",
       "status": "passed",
-      "started_at": "2026-12-27T03:23:51.033Z",
-      "duration_ms": 9616
+      "started_at": "2026-12-27T04:50:37.989Z",
+      "duration_ms": 9339
     },
     {
       "name": "step 13: console and network are clean",
       "status": "passed",
-      "started_at": "2026-12-27T03:24:00.649Z",
-      "duration_ms": 1165
+      "started_at": "2026-12-27T04:50:47.328Z",
+      "duration_ms": 1139
     }
   ],
   "console": {
@@ -106,8 +106,8 @@
   },
   "unexpected_errors": [],
   "expected_transition_events": [
-    "deliberate restart: request failed: GET http://127.0.0.1:5173/api/analyst/v1/me (net::ERR_ABORTED)",
-    "deliberate restart: request failed: GET http://127.0.0.1:5173/api/analyst/v1/customers (net::ERR_ABORTED)"
+    "deliberate restart: request failed: GET http://127.0.0.1:5173/api/analyst/v1/customers (net::ERR_ABORTED)",
+    "deliberate restart: request failed: GET http://127.0.0.1:5173/api/analyst/v1/me (net::ERR_ABORTED)"
   ],
   "psql_authentication": {
     "cases": {
@@ -127,12 +127,12 @@
   },
   "sql": {
     "files": [
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\hypothesis_revisions.csv",
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\review_decisions.csv",
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\products.csv",
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\audit_events.csv",
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\matches.csv",
-      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T03-23-37-470Z\\sql\\counts.json"
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\hypothesis_revisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\review_decisions.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\products.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\audit_events.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\matches.csv",
+      "C:\\Users\\b.tole\\AppData\\Local\\Temp\\2\\opencode\\wt-ui-pass-v2\\test-results\\2026-12-27T04-50-24-395Z\\sql\\counts.json"
     ],
     "error": null,
     "ok": true

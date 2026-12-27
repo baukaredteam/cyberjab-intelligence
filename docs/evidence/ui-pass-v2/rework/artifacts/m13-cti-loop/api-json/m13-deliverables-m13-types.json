@@ -7,31 +7,31 @@
     "status": 200,
     "body": [
       {
-        "id": "2c8db0ff-569e-4077-a475-b597e95682ca",
+        "id": "3aa2b810-4248-448d-a880-d9fb33cb8a82",
         "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
         "product_type": "INTEL_NOTIFICATION",
         "hypothesis_id": null,
-        "match_revision_id": "af08035d-6c88-4e2c-9617-c6369e1a8542",
+        "match_revision_id": "57f37892-567d-4b0e-a98a-89e5f1613b7f",
         "harness_run_id": null,
         "current_revision": {
-          "id": "5e752251-3452-4303-93c0-224b8f768a1a",
+          "id": "4edc7572-fa88-419b-bdc2-ba33d89fa252",
           "revision_no": 2,
-          "title": "Endpoint hardening policy review (обновлено 3b212dc8)",
-          "body": "M13 H-08 synthetic notification body 3b212dc8: plain prose only, no secrets.",
+          "title": "Endpoint hardening policy review (обновлено 9cbce59d)",
+          "body": "M13 H-08 synthetic notification body 9cbce59d: plain prose only, no secrets.",
           "source_refs": [
             {
               "entity": "report",
-              "revision_id": "ea10fc51-5b61-41e7-bd37-a281769e8b81",
+              "revision_id": "01cc5e58-c15e-45eb-a0e4-3f41c52a3fba",
               "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
             },
             {
               "entity": "match",
-              "revision_id": "af08035d-6c88-4e2c-9617-c6369e1a8542",
-              "digest": "eed8b971611ee9015ee1634d16921536befb187e559375153dcdb6d16683e0b2"
+              "revision_id": "57f37892-567d-4b0e-a98a-89e5f1613b7f",
+              "digest": "160f9c050f6559839461fb00fea258247912233d9f0979e1d95c66ef4c94f57b"
             }
           ],
-          "content_digest": "9088df0498dd2fe4136d73d7d75437c27e121a57d36eeeefdaf7f3bbf7ff1ad1",
-          "created_at": "2026-12-26T19:26:29.532311-08:00"
+          "content_digest": "bce1118c2f381ef7ceb367b9468ddc60a7ad44b39b7e01dfd3a12d9221cef7e0",
+          "created_at": "2026-12-26T20:53:17.648595-08:00"
         }
       },
       {
@@ -53,7 +53,7 @@
             }
           ],
           "content_digest": "54c55fd9ee0b53a10806ce42b06c6590fd4c8dc32104680479cbc2542b925ed4",
-          "created_at": "2026-12-26T19:26:22.521299-08:00"
+          "created_at": "2026-12-26T20:53:10.561602-08:00"
         }
       },
       {
@@ -79,18 +79,18 @@
             }
           ],
           "content_digest": "9af23cb1ad1ae37a95c8b7eae057f0d2ca8b51d5f8b3ae90c0dc5879f9b35a6e",
-          "created_at": "2026-12-26T19:26:22.521299-08:00"
+          "created_at": "2026-12-26T20:53:10.561602-08:00"
         }
       }
     ],
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:26:32 GMT",
+      "date": "Sun, 27 Dec 2026 04:53:20 GMT",
       "server": "uvicorn",
       "content-length": "909",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "35f60be0-5d02-4715-9a44-e3550a47d479"
+      "x-request-id": "e8a25633-11cc-45d1-915d-ddbdcddbf2ce"
     }
   }
 }

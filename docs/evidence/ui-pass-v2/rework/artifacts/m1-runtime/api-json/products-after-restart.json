@@ -7,84 +7,84 @@
     "status": 200,
     "body": [
       {
-        "id": "66290e4e-e409-4514-9bcd-c74a71428f0b",
+        "id": "924f241d-7c31-4195-a534-37e807530580",
         "customer_id": "0c74040a-7420-54db-81a6-ae82da757b64",
-        "hypothesis_id": "40c303b6-ab78-49c6-8cca-38e6e597d9c6",
+        "hypothesis_id": "72d2dc71-1e0d-407f-81d5-b239134c9f6a",
         "current_revision": {
-          "id": "f8c08057-9b84-4f95-aea2-fbe48d568db9",
+          "id": "05f71cbf-0ed1-4662-bc41-399a6a28f78d",
           "revision_no": 1,
-          "title": "Runtime notification 1798341829141",
+          "title": "Runtime notification 1798347036115",
           "body": "Synthetic notification draft for the approved hypothesis.",
           "source_refs": [
             {
               "entity": "report",
-              "revision_id": "f0f25843-a9b9-4e5e-8c8a-1603cb8a9f3a",
+              "revision_id": "85333227-7a6d-4d93-b262-e7eed458a7ac",
               "digest": "1b641acf821576bdadc5880276682dfe4814d0f746524977a06fd080a859f86f"
             },
             {
               "entity": "profile",
-              "revision_id": "bf9d6a49-9224-40d8-af0b-b494ba6645b3",
+              "revision_id": "4bf382fe-a844-4d1d-9c0d-0e5a19976acb",
               "digest": "7606e4d490dca6e545ccc29599d124d51e33eea96045ea86c73dd9922c84c8cf"
             },
             {
               "entity": "match",
-              "revision_id": "1dec8fe3-778d-47d2-9a96-45ef4254e401",
-              "digest": "271eaf003d965d4c4e4c6c230859543da3dad5bea6677cf0901e18a1a30bd41f"
+              "revision_id": "407c7c37-3f9e-4309-a466-7904ffa530c4",
+              "digest": "b2cfa341b8251873705037f93cd62e43b06d461e867c6c8c5c110ed7fc15c794"
             },
             {
               "entity": "hypothesis",
-              "revision_id": "9f490c24-a8b3-4c04-9001-c50ed7940ac4",
-              "digest": "570d39b00bdfff522d12ef368b43e1cb5a0f9d707ff6bfec157ea61809bd47b1"
+              "revision_id": "25a42144-0e39-4fa8-99fc-abcae022867c",
+              "digest": "59dfffdc03d3da8bd99800fe313b476d61e4f7227dc05d89ad6ad1c74cc75951"
             }
           ],
-          "content_digest": "a2e3f3591ae554274532a045be290e2703dab41be5f4692951ec07367e8bcb73",
-          "created_at": "2026-12-26T19:23:49.254776-08:00"
+          "content_digest": "dfbb6f96e8b5a1d6a7522ad8255d96839262a3bf8d198e1365e58341282901ac",
+          "created_at": "2026-12-26T20:50:36.230965-08:00"
         }
       },
       {
-        "id": "145a634b-d7b8-4f8f-9cb1-da8871a8d43d",
+        "id": "70c7de84-f1cd-48f0-bd79-1df521c0261a",
         "customer_id": "185fbc6c-e185-5672-a63d-87776eb518dd",
-        "hypothesis_id": "0123459f-828c-4563-acb4-39c40eed2a67",
+        "hypothesis_id": "f3aca8d5-3fe0-441d-bdf8-42b4a16ddce0",
         "current_revision": {
-          "id": "092cdbb3-0a3f-427f-bae6-794e0ff0ea14",
+          "id": "73d11311-8548-447c-b15c-db5c94885f54",
           "revision_no": 1,
           "title": "Beta-scope product draft",
           "body": "Draft in Organization B for isolation checks.",
           "source_refs": [
             {
               "entity": "report",
-              "revision_id": "85701f68-c256-49d5-9e14-0ef2d3a60102",
+              "revision_id": "10a461ab-958f-42f6-b4ab-5bf2efeb37b5",
               "digest": "870138d8a59dcfd13b6b104e81364df263b0ec0d89454ab9447e32616bd0fb66"
             },
             {
               "entity": "profile",
-              "revision_id": "9ad0ec06-7624-4ff2-b23c-8063053bb825",
+              "revision_id": "adcf5b24-399c-487c-b250-b3421b80d49f",
               "digest": "058697710030b92dbe0a2029c078e15ecc2ac2648a101a04ec72586b0a0ae58d"
             },
             {
               "entity": "match",
-              "revision_id": "29e6ba35-c1b4-434f-84ee-ab8634641106",
-              "digest": "c5f4e044662c5e4de39434f71baa7463e17fec617e898da1d811f65f3a54f219"
+              "revision_id": "1879b525-51e0-4bad-949a-364ab2d97a41",
+              "digest": "442a53b637aefc13bdd6410def4223516ab81e7ac27b5b74cc7c90cb892f3822"
             },
             {
               "entity": "hypothesis",
-              "revision_id": "19ca98a3-cffc-4890-894f-b4872ca7dcf9",
+              "revision_id": "bf8360f3-b93b-48b3-83d2-25b04791b480",
               "digest": "a47f97dd705992cdea5b12256e053870222aa4b566f0675d9a06e0a3bfc24f75"
             }
           ],
-          "content_digest": "7122427ddb6fa065f4d0e0807a3a2a73a9a3b760461ed475dc1f54993a718efc",
-          "created_at": "2026-12-26T19:23:49.829185-08:00"
+          "content_digest": "033cf898fd72574da391f6b24e1083894f540ef26658bf36760cea82dffc4999",
+          "created_at": "2026-12-26T20:50:36.803374-08:00"
         }
       }
     ],
     "headers": {
-      "date": "Sun, 27 Dec 2026 03:23:59 GMT",
+      "date": "Sun, 27 Dec 2026 04:50:46 GMT",
       "server": "uvicorn",
-      "content-length": "1113",
+      "content-length": "1116",
       "content-type": "application/json",
       "vary": "Accept-Encoding",
       "content-encoding": "gzip",
-      "x-request-id": "85e6ae2d-1005-4b73-835f-5828969fde52"
+      "x-request-id": "8843703f-76ac-4488-a30b-19238a995cfb"
     }
   }
 }
