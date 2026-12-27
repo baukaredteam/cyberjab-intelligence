@@ -28,6 +28,12 @@ LIMITED_ROUTES: tuple[RouteMatcher, ...] = (
     ("POST", re.compile(r"^/api/analyst/v1/customers/[^/]+/profile-imports:preview$")),
     ("POST", re.compile(r"^/api/analyst/v1/customers/[^/]+/profile-imports$")),
     ("PATCH", re.compile(r"^/api/analyst/v1/customers/[^/]+/profile$")),
+    (
+        "POST",
+        re.compile(
+            r"^/api/analyst/v1/customers/[^/]+/feed-sources/[^/]+/imports$"
+        ),
+    ),
 )
 
 

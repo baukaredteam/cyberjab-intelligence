@@ -1008,6 +1008,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Feed Report */
+        post: operations["import_feed_report_api_analyst_v1_customers__customer_id__feed_sources__source_id__imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/status": {
         parameters: {
             query?: never;
@@ -6438,6 +6455,32 @@ export interface components {
             ruleVersion: string;
         };
         /**
+         * ReportBodyIn
+         * @description Bounded report body; field names match the report revision columns.
+         */
+        ReportBodyIn: {
+            /** Affectedplatforms */
+            affectedPlatforms?: string[];
+            /**
+             * Applicability
+             * @default partial
+             * @enum {string}
+             */
+            applicability: "partial" | "exhaustive";
+            /** Geography */
+            geography?: string[];
+            /** Sectors */
+            sectors?: string[];
+            /** Sigma */
+            sigma?: string[];
+            /** Splunk */
+            splunk?: string[];
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /**
          * ReportContextRef
          * @description Pointers to the in-contour report; no title, body or digest text.
          */
@@ -6456,6 +6499,82 @@ export interface components {
              * Format: uuid
              */
             reportId: string;
+        };
+        /**
+         * ReportImportIn
+         * @description One manual report import request; unknown keys are refused, not ignored.
+         *     The canonical JSON payload is limited to 64512 bytes (422 above it);
+         *     publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T09:59:59Z.
+         */
+        ReportImportIn: {
+            /** Externalid */
+            externalId: string;
+            /**
+             * Publishedat
+             * Format: date-time
+             */
+            publishedAt: string;
+            report: components["schemas"]["ReportBodyIn"];
+            /**
+             * Tlp
+             * @default UNKNOWN
+             * @enum {string}
+             */
+            tlp: "CLEAR" | "GREEN" | "AMBER" | "UNKNOWN";
+        };
+        /**
+         * ReportImportOut
+         * @description The immutable result of one import; duplicates replay the same values.
+         */
+        ReportImportOut: {
+            /** Contentdigest */
+            contentDigest: string;
+            /** Created */
+            created: boolean;
+            /**
+             * Customerid
+             * Format: uuid
+             */
+            customerId: string;
+            /** Externalid */
+            externalId: string;
+            /**
+             * Feeditemid
+             * Format: uuid
+             */
+            feedItemId: string;
+            /**
+             * Publishedat
+             * Format: date-time
+             */
+            publishedAt: string;
+            /**
+             * Reportid
+             * Format: uuid
+             */
+            reportId: string;
+            /**
+             * Reportrevisionid
+             * Format: uuid
+             */
+            reportRevisionId: string;
+            /** Revisionno */
+            revisionNo: number;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "LINKED";
+            /**
+             * Tlp
+             * @enum {string}
+             */
+            tlp: "CLEAR" | "GREEN" | "AMBER" | "UNKNOWN";
         };
         /** ReviewDecisionRequest */
         ReviewDecisionRequest: {
@@ -12934,6 +13053,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedSyncOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    import_feed_report_api_analyst_v1_customers__customer_id__feed_sources__source_id__imports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportImportIn"];
+            };
+        };
+        responses: {
+            /** @description Identical report already imported (created: false) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportImportOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportImportOut"];
                 };
             };
             /** @description Unauthorized */

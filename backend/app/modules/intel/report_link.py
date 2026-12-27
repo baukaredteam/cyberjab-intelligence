@@ -59,6 +59,7 @@ class ReportLink:
     report_digest: str | None
     revision_no: int | None
     reason: str | None = None
+    report_revision_id: uuid.UUID | None = None
 
 
 class FeedReportLinkOut(BaseModel):
@@ -146,7 +147,11 @@ def _normalize(raw: FeedItemRaw) -> dict[str, Any]:
 
 
 def resolve_report_id(
-    session: Session, raw: FeedItemRaw, *, feed_digest: str
+    session: Session,
+    raw: FeedItemRaw,
+    *,
+    feed_digest: str,
+    source_kind: str = SOURCE_KIND,
 ) -> ReportLink:
     """Commit (or reuse) the immutable report revision for one feed item.
 
@@ -186,7 +191,7 @@ def resolve_report_id(
             "sectors": normalized["sectors"],
             "geography": normalized["geography"],
             "digest": feed_digest,
-            "source_kind": SOURCE_KIND,
+            "source_kind": source_kind,
         },
     ).mappings().one()
     return ReportLink(
@@ -194,6 +199,7 @@ def resolve_report_id(
         report_id=cast(uuid.UUID, row["report_id"]),
         report_digest=feed_digest,
         revision_no=int(row["revision_no"]),
+        report_revision_id=cast(uuid.UUID | None, row["report_revision_id"]),
     )
 
 

@@ -76,6 +76,12 @@ class ServiceUnavailableError(AppError):
     message = "Service unavailable"
 
 
+class InternalError(AppError):
+    status_code = 500
+    code = "INTERNAL"
+    message = "Internal server error"
+
+
 def _correlation_id(request: Request) -> str:
     state = request.scope.get("state") or {}
     value = state.get("correlation_id")

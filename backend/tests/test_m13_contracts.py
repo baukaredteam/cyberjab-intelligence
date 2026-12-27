@@ -59,6 +59,18 @@ NEW_PATHS: dict[str, list[str]] = {
 }
 NEW_OPERATIONS = sorted((path, method) for path, methods in NEW_PATHS.items() for method in methods)
 
+# V1-01 adds one manual report-import operation and three schemas on top of the
+# frozen M13 delta; the 1d10236 baseline itself is unchanged.
+V1_NEW_PATHS: dict[str, list[str]] = {
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/imports": [
+        "post"
+    ],
+}
+V1_OPERATIONS = sorted(
+    (path, method) for path, methods in V1_NEW_PATHS.items() for method in methods
+)
+V1_ADDED_SCHEMAS = ("ReportBodyIn", "ReportImportIn", "ReportImportOut")
+
 EXTENDED_SCHEMAS = ("ExportOut", "FeedbackOut")
 ADDED_SCHEMAS = (
     "DeliverableOut",
@@ -99,7 +111,7 @@ OPERATOR_PATHS = [
     "/api/operator/v1/jobs",
 ]
 PINNED_GENERATED_TS_SHA256 = (
-    "81d44ac5057e3efae741c7e976729566ec7ce2302e23e8f8b4446ac153362419"
+    "b8aae3eb14e6bd81c0e5ff769b768bdb65396627143ab83d15f5746836fd59e2"
 )
 OPERATOR_ONLY_PROPERTIES = {
     "dedupe_key",
@@ -498,16 +510,20 @@ def test_openapi_delta_has_zero_removed_paths_and_five_new_operations() -> None:
     removed = sorted(set(BASE_PATH_NAMES) - set(paths))
     assert removed == [], f"REMOVED_PATHS={len(removed)}: {removed}"
 
+    expected_paths = {**NEW_PATHS, **V1_NEW_PATHS}
+    expected_operations = sorted([*NEW_OPERATIONS, *V1_OPERATIONS])
     added = sorted(set(paths) - set(BASE_PATH_NAMES))
-    assert added == sorted(NEW_PATHS), f"unexpected added paths: {added}"
+    assert added == sorted(expected_paths), f"unexpected added paths: {added}"
     assert {path: sorted(paths[path]) for path in added} == {
-        path: sorted(methods) for path, methods in NEW_PATHS.items()
+        path: sorted(methods) for path, methods in expected_paths.items()
     }
-    assert len(added) == 4
+    assert len(NEW_PATHS) == 4
     assert len(NEW_OPERATIONS) == 5
+    assert len(V1_NEW_PATHS) == 1
+    assert len(V1_OPERATIONS) == 1
     assert sorted(
         (path, method) for path in added for method in paths[path]
-    ) == NEW_OPERATIONS
+    ) == expected_operations
 
     # Every pre-existing path item is byte-identical to the 1d10236 baseline.
     existing = {name: paths[name] for name in BASE_PATH_NAMES}
@@ -561,7 +577,9 @@ def test_base_schemas_unchanged_except_the_two_documented_extensions() -> None:
     assert removed == [], f"REMOVED_SCHEMAS={len(removed)}: {removed}"
 
     added = sorted(set(schemas) - set(BASE_SCHEMA_NAMES))
-    assert added == sorted(ADDED_SCHEMAS)
+    assert added == sorted((*ADDED_SCHEMAS, *V1_ADDED_SCHEMAS))
+    for name in V1_ADDED_SCHEMAS:
+        assert schemas[name].get("additionalProperties") is False, name
 
     unchanged = {
         name: schemas[name]

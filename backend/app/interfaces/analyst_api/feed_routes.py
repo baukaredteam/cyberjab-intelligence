@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,7 @@ from app.integrations.admiralty_proposal_port import (
 )
 from app.integrations.threadlinqs_feed_port import ThreadlinqsFeedPort
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
-from app.modules.intel import admiralty, feed_ingestion
+from app.modules.intel import admiralty, feed_ingestion, report_import
 
 router = APIRouter(tags=["feed"])
 
@@ -35,6 +35,14 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorEnvelope},
     500: {"model": ErrorEnvelope},
     503: {"model": ErrorEnvelope},
+}
+
+IMPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **RESPONSES,
+    200: {
+        "model": report_import.ReportImportOut,
+        "description": "Identical report already imported (created: false)",
+    },
 }
 
 
@@ -166,6 +174,33 @@ def fetch_feed_source(
         feed_port=feed_port,
     )
     session.commit()
+    return out
+
+
+@router.post(
+    "/customers/{customer_id}/feed-sources/{source_id}/imports",
+    response_model=report_import.ReportImportOut,
+    status_code=201,
+    responses=IMPORT_RESPONSES,
+)
+def import_feed_report(
+    customer_id: uuid.UUID,
+    source_id: uuid.UUID,
+    body: report_import.ReportImportIn,
+    response: Response,
+    identity: IdentityDep,
+    session: SessionDep,
+) -> report_import.ReportImportOut:
+    out, created = report_import.import_report(
+        session,
+        identity,
+        customer_id=customer_id,
+        source_id=source_id,
+        body=body,
+    )
+    report_import.commit_import(session)
+    if not created:
+        response.status_code = 200
     return out
 
 
