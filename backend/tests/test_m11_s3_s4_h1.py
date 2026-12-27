@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
+from app.core.errors import ValidationError as AppValidationError
 from app.main import create_app
 from app.modules.harness.contracts import (
     STAGE_SET_VERSION,
@@ -56,6 +57,7 @@ from app.modules.harness.gates import (
     parse_hypothesis_batch,
     parse_query_draft_batch,
 )
+from app.modules.harness.human_gates import decide_h1
 from app.modules.harness.stages.card_composition import (
     assert_not_self_review,
     compose_hunt_card,
@@ -968,6 +970,34 @@ def test_h1_self_review_round_limit_and_gate_details_are_pure() -> None:
         H1DecisionRequest.model_validate(
             {**request.model_dump(mode="json"), "unexpected": True}
         )
+
+
+def test_h1_request_changes_requires_non_empty_note_at_model_boundary() -> None:
+    base = {
+        "artifactId": str(uuid.uuid4()),
+        "expectedArtifactDigest": "a" * 64,
+        "hypothesisId": str(uuid.uuid4()),
+        "expectedRevisionId": str(uuid.uuid4()),
+        "decision": "REQUEST_CHANGES",
+    }
+    for payload in (
+        base,
+        {**base, "note": None},
+        {**base, "note": ""},
+        {**base, "note": "   "},
+        {**base, "note": "\t\n "},
+    ):
+        with pytest.raises(ValidationError):
+            H1DecisionRequest.model_validate(payload)
+    valid = H1DecisionRequest.model_validate({**base, "note": "  tighten scope  "})
+    assert valid.note == "tighten scope"
+    for decision in ("ACCEPT", "REJECT"):
+        for extra in ({}, {"note": None}, {"note": "   "}):
+            allowed = H1DecisionRequest.model_validate(
+                {**base, "decision": decision, **extra}
+            )
+            assert allowed.decision == decision
+            assert allowed.note is None
 
 
 def test_s3_s4_modules_have_no_network_or_aql_execution_imports() -> None:
@@ -3016,6 +3046,241 @@ def test_db_p2_2_request_changes_note_stored_and_visible_in_rework(
         assert len(new_cards) == 1
         assert new_cards[0]["body"]["reviewNote"] == note
         assert note in json.dumps([artifact["body"] for artifact in after["artifacts"]])
+
+
+@db
+def test_db_h1_request_changes_requires_note_without_mutations(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, runtime = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline_before = _timeline(client, analyst, run["id"])
+        card_artifact = next(
+            artifact
+            for artifact in timeline_before["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        view = parse_card_view(card_artifact)
+        hypotheses_before = [dict(row) for row in _hypotheses(migrator)]
+        hypothesis = next(
+            row for row in hypotheses_before if str(row["id"]) == str(view.card.id)
+        )
+
+        def feedback_count() -> int:
+            with migrator.connect() as connection:
+                return int(
+                    connection.execute(
+                        text(
+                            "SELECT count(*) FROM hunting.hunt_hypothesis_feedback "
+                            "WHERE customer_id = :c"
+                        ),
+                        {"c": CUSTOMER_A},
+                    ).scalar_one()
+                )
+
+        def snapshot() -> tuple[Any, ...]:
+            return (
+                _timeline(client, analyst, run["id"]),
+                [dict(row) for row in _hypotheses(migrator)],
+                [dict(row) for row in _gate_rows(migrator, run["id"])],
+                [dict(row) for row in _audits(migrator, run_id=run["id"])],
+                [dict(row) for row in _audits(migrator, customer=CUSTOMER_A)],
+                feedback_count(),
+            )
+
+        before = snapshot()
+        assert before[0]["run"]["status"] == "WAITING_HUMAN"
+        assert before[0]["run"]["currentStage"] == "H1"
+        url = f"{_runs_url()}/{run['id']}/h1/decisions"
+        base = {
+            "artifactId": card_artifact["id"],
+            "expectedArtifactDigest": card_artifact["digest"],
+            "hypothesisId": str(view.card.id),
+            "expectedRevisionId": str(hypothesis["revision_id"]),
+            "decision": "REQUEST_CHANGES",
+        }
+        invalid_bodies: tuple[dict[str, Any], ...] = (
+            base,
+            {**base, "note": None},
+            {**base, "note": ""},
+            {**base, "note": "   "},
+            {**base, "note": "\t\n  "},
+        )
+        for payload in invalid_bodies:
+            response = client.post(url, headers=reviewer, json=payload)
+            assert response.status_code == 422, response.text
+            assert response.json()["code"] == "VALIDATION"
+            assert snapshot() == before
+
+        identity = Identity(
+            user_id=REVIEWER_A,
+            email=_user_email(REVIEWER_A),
+            display_name="h05 reviewer",
+            roles=("REVIEWER",),
+            customer_ids=(CUSTOMER_A,),
+        )
+        for note in (None, "   "):
+            unvalidated = H1DecisionRequest.model_construct(
+                artifactId=uuid.UUID(card_artifact["id"]),
+                expectedArtifactDigest=card_artifact["digest"],
+                hypothesisId=view.card.id,
+                expectedRevisionId=hypothesis["revision_id"],
+                decision="REQUEST_CHANGES",
+                note=note,
+            )
+            with Session(runtime) as session, pytest.raises(
+                AppValidationError
+            ) as direct:
+                decide_h1(
+                    session,
+                    identity,
+                    customer_id=CUSTOMER_A,
+                    run_id=uuid.UUID(run["id"]),
+                    request=unvalidated,
+                )
+            assert direct.value.status_code == 422
+            assert snapshot() == before
+
+        note = "please clarify benign baseline"
+        changes = _h1(
+            client,
+            reviewer,
+            run["id"],
+            card_artifact,
+            view.card.id,
+            hypothesis["revision_id"],
+            "REQUEST_CHANGES",
+            note=f"  {note}  ",
+        )
+        assert changes.status_code == 200, changes.text
+        body = changes.json()
+        assert body["decision"] == "REQUEST_CHANGES"
+        assert body["round"] == 1
+        assert body["hypothesisStatus"] == "PROPOSED"
+        assert body["run"]["status"] == "RUNNING"
+        assert body["run"]["currentStage"] == "S2"
+        assert body["gateResult"]["details"]["note"] == note
+        assert body["gateResult"]["details"]["noteDigest"] == hashlib.sha256(
+            note.encode()
+        ).hexdigest()
+        after = _timeline(client, analyst, run["id"])
+        statuses = {artifact["id"]: artifact["status"] for artifact in after["artifacts"]}
+        assert statuses[card_artifact["id"]] == "SUPERSEDED"
+        h1_rows = [g for g in _gate_rows(migrator, run["id"]) if g["gate"] == "H1"]
+        assert len(h1_rows) == 1
+        assert h1_rows[0]["details"]["note"] == note
+        assert h1_rows[0]["details"]["noteDigest"] == hashlib.sha256(
+            note.encode()
+        ).hexdigest()
+        stored = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+        assert stored["status"] == "PROPOSED"
+
+
+@db
+def test_db_h1_accept_without_note_is_200_and_repeat_is_409_and_invalid_decision_422(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        reviewer = _headers(REVIEWER_A)
+        run, _ = _to_h1(client, analyst)
+        timeline = _timeline(client, analyst, run["id"])
+        card_artifact = next(
+            artifact
+            for artifact in timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        view = parse_card_view(card_artifact)
+        hypothesis = next(
+            row for row in _hypotheses(migrator) if str(row["id"]) == str(view.card.id)
+        )
+        url = f"{_runs_url()}/{run['id']}/h1/decisions"
+        base = {
+            "artifactId": card_artifact["id"],
+            "expectedArtifactDigest": card_artifact["digest"],
+            "hypothesisId": str(view.card.id),
+            "expectedRevisionId": str(hypothesis["revision_id"]),
+        }
+        wrong = client.post(
+            url, headers=reviewer, json={**base, "decision": "APPROVE"}
+        )
+        assert wrong.status_code == 422, wrong.text
+        assert wrong.json()["code"] == "VALIDATION"
+        accepted = client.post(
+            url, headers=reviewer, json={**base, "decision": "ACCEPT"}
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["hypothesisStatus"] == "ACCEPTED"
+        assert accepted.json()["run"]["status"] == "WAITING_HUMAN"
+        assert accepted.json()["run"]["currentStage"] == "H1"
+        repeat_accept = client.post(
+            url, headers=reviewer, json={**base, "decision": "ACCEPT"}
+        )
+        assert repeat_accept.status_code == 409, repeat_accept.text
+
+
+@db
+def test_db_h1_self_review_403_and_reject_without_note_then_repeat_409(
+    seeded: tuple[Engine, Engine],
+) -> None:
+    migrator, _ = seeded
+    with _client() as client:
+        analyst = _headers(ANALYST_A)
+        requester = _headers(SELF_A)
+        reviewer = _headers(REVIEWER_A)
+        created = _create(client, requester)
+        assert created.status_code == 201, created.text
+        self_run = created.json()
+        s0 = _advance(
+            client, analyst, self_run, key="self-s0", body=_context_body(self_run)
+        )
+        assert s0.status_code == 200, s0.text
+        self_run = s0.json()["run"]
+        for key in ("self-s1", "self-s2", "self-s3", "self-s4"):
+            step = _advance(client, analyst, self_run, key=key)
+            assert step.status_code == 200, step.text
+            self_run = step.json()["run"]
+        assert (self_run["status"], self_run["currentStage"]) == ("WAITING_HUMAN", "H1")
+        self_timeline = _timeline(client, analyst, self_run["id"])
+        self_card = next(
+            artifact
+            for artifact in self_timeline["artifacts"]
+            if artifact["artifactType"] == "HUNT_HYPOTHESIS_CARD_VIEW"
+        )
+        self_view = parse_card_view(self_card)
+        self_hypothesis = next(
+            row
+            for row in _hypotheses(migrator)
+            if str(row["id"]) == str(self_view.card.id)
+        )
+        self_url = f"{_runs_url()}/{self_run['id']}/h1/decisions"
+        self_base = {
+            "artifactId": self_card["id"],
+            "expectedArtifactDigest": self_card["digest"],
+            "hypothesisId": str(self_view.card.id),
+            "expectedRevisionId": str(self_hypothesis["revision_id"]),
+        }
+        self_review = client.post(
+            self_url, headers=requester, json={**self_base, "decision": "REJECT"}
+        )
+        assert self_review.status_code == 403, self_review.text
+        assert self_review.json()["code"] == "FORBIDDEN"
+        assert [g for g in _gate_rows(migrator, self_run["id"]) if g["gate"] == "H1"] == []
+        rejected = client.post(
+            self_url, headers=reviewer, json={**self_base, "decision": "REJECT"}
+        )
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json()["hypothesisStatus"] == "REJECTED"
+        repeat_reject = client.post(
+            self_url, headers=reviewer, json={**self_base, "decision": "REJECT"}
+        )
+        assert repeat_reject.status_code == 409, repeat_reject.text
 
 
 @db
