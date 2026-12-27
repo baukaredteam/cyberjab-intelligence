@@ -322,9 +322,6 @@ export function HarnessTimeline({ timeline }: { readonly timeline: RunTimelineVi
                   <span className="flex min-w-0 flex-1 flex-col">
                     <strong className="font-mono text-[12px] leading-4 text-fg">{stage}</strong>
                     <span className="text-[12px] leading-4 text-fg-muted">{STAGE_LABELS[stage]}</span>
-                    <span className="sr-only">
-                      {state === "current" ? "текущая" : state === "passed" ? "пройдена" : "ожидает"}
-                    </span>
                   </span>
                 </li>
               </Fragment>

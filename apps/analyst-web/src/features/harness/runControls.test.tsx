@@ -187,6 +187,19 @@ describe("HarnessRunDetails", () => {
     expect(html).toContain("ID и digest артефакта");
   });
 
+  it("announces each stage status once through the StatusIcon title, without a duplicate sr-only copy", () => {
+    const html = renderToStaticMarkup(<HarnessRunDetails timeline={timeline()} />);
+    const stageItems = html
+      .split('data-testid="harness-stage-item"')
+      .slice(1)
+      .map((part) => part.slice(0, part.indexOf("</li>")));
+    expect(stageItems.length).toBeGreaterThan(0);
+    for (const item of stageItems) {
+      expect(item).not.toContain('class="sr-only"');
+      expect(item.match(/текущая|пройдена|ожидает/g) ?? []).toHaveLength(1);
+    }
+  });
+
   it("counts touched stages and artifacts from the timeline data", () => {
     expect(harnessTimelineStats(timeline())).toEqual({
       stages: 3,
