@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { artifactsDir, ensureArtifacts } from "./support/env";
+import { executeSql } from "./support/evidence";
 import { startAll, stopAll } from "./support/servers";
 
 /**
@@ -130,6 +131,45 @@ test("UI-pass v2: Разведка single search, filter chips, table and lazy w
     await waitSettled(page);
   });
 
+  await test.step("P2-2: a 201-character query is clamped to 200 — no 422 banner, one SearchInput, clear restores scope", async () => {
+    const long = "z".repeat(201);
+    const clamped = "z".repeat(200);
+    const before = feedQueries.length;
+    await search.fill(long);
+    await expect(search).toHaveValue(clamped);
+    await expect(search).toHaveAttribute("maxlength", "200");
+    await expect(page.getByRole("searchbox")).toHaveCount(1);
+    // Local filtering only: typing must not send a request.
+    await page.waitForTimeout(450);
+    expect(feedQueries.length).toBe(before);
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("error-banner")).toHaveCount(0);
+
+    const [clampedRequest] = await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === "/api/analyst/v1/intelligence" && url.searchParams.has("q");
+      }),
+      search.press("Enter"),
+    ]);
+    expect(new URL(clampedRequest.url()).searchParams.get("q")).toBe(clamped);
+    await waitSettled(page);
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("empty-state")).toContainText("Ничего не найдено");
+    await expect(page.getByTestId("error-banner")).toHaveCount(0);
+    await expect(page.getByRole("searchbox")).toHaveCount(1);
+    const lastQuery = feedQueries[feedQueries.length - 1] ?? "";
+    expect(lastQuery.length).toBeLessThanOrEqual(200);
+    expect(lastQuery.length).toBe(200);
+
+    // Clear still goes back to the organization scope (cached or refetched).
+    await search.fill("");
+    await expect(search).toHaveValue("");
+    await expect(rows.first()).toBeVisible();
+    await waitSettled(page);
+    expect(detailRequests).toEqual([]);
+  });
+
   await test.step("FilterChips Все/Соответствие/Требует контекста keep counts and swap the same tables", async () => {
     const filters = page.getByTestId("intel-filters");
     await expect(filters).toContainText("Все");
@@ -199,6 +239,82 @@ test("UI-pass v2: Разведка single search, filter chips, table and lazy w
     await expect(drawer).toContainText("Маршрут:");
     await page.getByRole("button", { name: "Закрыть разбор" }).click();
     await expect(drawer).toHaveCount(0);
+  });
+
+  await test.step("P2-4: full-text search is back behind a compact toggle — closed by default, POST /search on submit, hidden on second click", async () => {
+    const detailCountBefore = detailRequests.length;
+    await page.goto("/intelligence");
+    await waitSettled(page);
+    const toggle = page.getByTestId("intel-fulltext-toggle");
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("search-panel")).toHaveCount(0);
+    await expect(page.getByRole("searchbox")).toHaveCount(1);
+    await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
+
+    // The prepared database has no indexed search documents; seed one synthetic
+    // authorized revision for the selected organization so the existing
+    // SearchPanel renders search-hit and search-total (removed again below).
+    const customerId = await page.getByTestId("org-selector").inputValue();
+    expect(customerId).toMatch(/^[0-9a-f-]{36}$/i);
+    const clearFixture = () =>
+      executeSql("DELETE FROM search.search_documents WHERE title = 'Synthetic credential advisory';");
+    clearFixture();
+    executeSql(
+      "INSERT INTO search.search_documents " +
+        "(customer_id, entity_type, entity_id, revision_id, content_digest, title, body) VALUES " +
+        `('${customerId}', 'REPORT', '00000000-0000-4000-8000-000000005001', ` +
+        `'00000000-0000-4000-8000-000000005002', '${"c".repeat(64)}', ` +
+        "'Synthetic credential advisory', 'Synthetic full-text search fixture about credential hygiene.');",
+    );
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const panel = page.getByTestId("search-panel");
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole("searchbox")).toHaveCount(2);
+    await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
+
+    const searchResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/analyst/v1/search" && response.request().method() === "POST";
+    });
+    await page.getByTestId("search-query").fill("credential");
+    await page.getByTestId("search-submit").click();
+    const response = await searchResponse;
+    expect(response.status()).toBe(200);
+    const payload = (await response.json()) as { hits?: unknown[]; total?: number };
+    expect(payload.total).toBeGreaterThanOrEqual(1);
+    await expect(page.getByTestId("search-hit").first()).toBeVisible();
+    await expect(page.getByTestId("search-hit").first()).toContainText("Synthetic credential advisory");
+    await expect(page.getByTestId("search-total")).toContainText("credential");
+    await expect(page.getByTestId("search-total")).toContainText(String(payload.total));
+    await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-1440.png") });
+
+    // 360: the compact toggle stays ≥44px tall and the opened panel has no horizontal overflow.
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(panel).toBeVisible();
+    await assertNoHorizontalOverflow(page, "intelligence fulltext 360");
+    const toggleBox = await toggle.boundingBox();
+    expect(toggleBox, "fulltext toggle box at 360").not.toBeNull();
+    expect(toggleBox!.height, "fulltext toggle tap target at 360").toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: path.join(SHOTS, "intel-fulltext-360.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("search-panel")).toHaveCount(0);
+    await expect(page.getByRole("searchbox")).toHaveCount(1);
+    await expect(page.getByTestId("intel-list").getByTestId("intel-card").first()).toBeVisible();
+    clearFixture();
+
+    // The main search input, local filter and table keep working after closing the panel.
+    await search.fill("macOS");
+    await expect(rows.first()).toBeVisible();
+    await search.fill("");
+    await expect(rows.first()).toBeVisible();
+    await waitSettled(page);
+    expect(detailRequests.length).toBe(detailCountBefore);
   });
 
   await test.step("1440/360 light/dark screenshots and 360 has no horizontal overflow", async () => {

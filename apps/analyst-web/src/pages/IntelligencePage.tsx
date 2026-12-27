@@ -53,7 +53,11 @@ import type { CopilotEntryContext } from "../features/copilot/api";
 import { fetchReportRunContext } from "../features/harness/api";
 import { OverrideDialog } from "../features/intelligence/OverrideDialog";
 import { ReassessmentBadge } from "../features/intelligence/ReassessmentBadge";
+import { SearchPanel } from "../features/search/SearchPanel";
 import { useWorkspace } from "../workspace";
+
+/** /intelligence?q= accepts at most 200 characters (longer returns 422). */
+const MAX_SEARCH_LENGTH = 200;
 
 type Tab = "overview" | "analysis" | "evidence" | "history";
 
@@ -1222,6 +1226,7 @@ export function IntelligencePage() {
   const { customerId, identity, devEmail, customersStatus, customersError, customers } = useWorkspace();
   const [search, setSearch] = useState("");
   const [submitted, setSubmitted] = useState("");
+  const [fulltextOpen, setFulltextOpen] = useState(false);
   const [filter, setFilter] = useState<IntelFilter>("all");
   const [expandedWhy, setExpandedWhy] = useState<string | null>(null);
   const context = { identity, devEmail };
@@ -1261,27 +1266,44 @@ export function IntelligencePage() {
         className="library flex min-h-0 min-w-0 flex-col gap-2 overflow-auto p-2 sm:gap-3 sm:p-3 md:p-4"
         aria-label="Библиотека разведки"
       >
-        <header className="library__head flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+        <header className="library__head flex flex-wrap items-center justify-between gap-2 px-0.5">
           <div>
             <h1>Разведка</h1>
             <p className="m-0 mt-0.5 hidden text-[13px] text-fg-muted sm:block">
               Отчёты, релевантные профилю клиента. «Почему релевантно» открывается по клику.
             </p>
           </div>
+          <Button
+            variant="secondary"
+            size="md"
+            data-testid="intel-fulltext-toggle"
+            aria-expanded={fulltextOpen}
+            aria-controls="intel-fulltext-panel"
+            aria-label="Полнотекстовый поиск по утверждённым ревизиям"
+            onClick={() => setFulltextOpen((open) => !open)}
+            className="min-h-11 sm:min-h-9"
+          >
+            <span aria-hidden="true">{fulltextOpen ? "Скрыть полнотекстовый поиск" : "Полнотекстовый поиск"}</span>
+            <span aria-hidden="true" className="hidden text-fg-muted md:inline">
+              {" "}· по утверждённым ревизиям
+            </span>
+          </Button>
         </header>
 
         <div className="library__toolbar flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div className="min-w-[220px] flex-1" data-testid="intel-search">
             <SearchInput
               value={search}
+              maxLength={MAX_SEARCH_LENGTH}
               onValueChange={(value) => {
-                setSearch(value);
-                if (value.trim() === "") {
+                const next = value.slice(0, MAX_SEARCH_LENGTH);
+                setSearch(next);
+                if (next.trim() === "") {
                   setSubmitted("");
                 }
               }}
               onSearch={(query) => {
-                setSubmitted(query.trim());
+                setSubmitted(query.trim().slice(0, MAX_SEARCH_LENGTH));
               }}
               recent={[]}
               maxRecent={0}
@@ -1312,6 +1334,12 @@ export function IntelligencePage() {
             />
           </div>
         </div>
+
+        {fulltextOpen ? (
+          <div id="intel-fulltext-panel" data-testid="intel-fulltext-panel" className="min-w-0">
+            <SearchPanel context={context} customerId={customerId} />
+          </div>
+        ) : null}
 
         {customersStatus === "error" && <ErrorBanner error={customersError} />}
         {customersStatus === "pending" && <LoadingState label="Загрузка организаций…" />}
