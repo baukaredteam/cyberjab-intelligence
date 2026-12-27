@@ -101,7 +101,7 @@ export function FilterChips({
   const allLabel = all === false ? null : typeof all === "string" ? all : "All";
   const total = allCount ?? (options.some((o) => o.count !== undefined) ? options.reduce((n, o) => n + (o.count ?? 0), 0) : undefined);
   const items: (FilterChipOption & { key: string })[] = [
-    ...(allLabel ? [{ value: ALL, key: ALL, label: allLabel, count: total }] : []),
+    ...(allLabel ? [{ value: ALL, key: ALL, label: allLabel, ...(total !== undefined ? { count: total } : {}) }] : []),
     ...options.map((o) => ({ ...o, key: o.value })),
   ];
   const isOn = (k: string) => (k === ALL ? selected.length === 0 : on.has(k));
@@ -124,7 +124,8 @@ export function FilterChips({
               : -1;
     if (to < 0) return;
     e.preventDefault();
-    const next = enabled[to].key;
+    const next = enabled[to]?.key;
+    if (next === undefined) return;
     setFocusKey(next);
     chips.current.get(next)?.focus();
     // a radio group selects as focus moves
@@ -160,7 +161,7 @@ export function FilterChips({
             aria-checked={multiple ? undefined : active}
             disabled={off}
             tabIndex={o.key === tabKey ? 0 : -1}
-            whileTap={reduce || off ? undefined : { scale: 0.96 }}
+            {...(reduce || off ? {} : { whileTap: { scale: 0.96 } })}
             onFocus={() => setFocusKey(o.key)}
             onKeyDown={(e) => onKeyDown(e, o.key)}
             onClick={() => toggle(o.key)}

@@ -93,6 +93,8 @@ export interface SearchInputProps {
   /** The letter that focuses the field with ⌘ or Ctrl (k). False turns the shortcut and its keycap off. */
   shortcut?: string | false;
   placeholder?: string;
+  /** Local extension (MIT): maximum characters accepted by the field (native input maxLength). */
+  maxLength?: number;
   size?: SearchInputSize;
   disabled?: boolean;
   /** The list's heading. */
@@ -140,6 +142,7 @@ export function SearchInput({
   loading = false,
   shortcut = "k",
   placeholder = "Search",
+  maxLength,
   size = "md",
   disabled = false,
   recentLabel = "Recent",
@@ -248,7 +251,7 @@ export function SearchInput({
       setActive(hot < 0 ? (k === "ArrowDown" ? 0 : n - 1) : (hot + (k === "ArrowDown" ? 1 : -1) + n) % n);
     } else if (k === "Enter") {
       e.preventDefault();
-      submit(hot >= 0 ? rows[hot] : query);
+      submit((hot >= 0 ? rows[hot] : undefined) ?? query);
     } else if (k === "Escape") {
       // first Escape closes the list, the next clears the text, the next leaves the field
       if (showList) {
@@ -261,7 +264,8 @@ export function SearchInput({
     } else if (k === "Delete" && hot >= 0 && (e.shiftKey || input.current?.selectionStart === query.length)) {
       // Delete at the end of the text (or Shift Delete) removes the highlighted recent search
       e.preventDefault();
-      remove(rows[hot]);
+      const row = rows[hot];
+      if (row !== undefined) remove(row);
     } else if (k === "Tab") setOpen(false);
   };
 
@@ -312,6 +316,7 @@ export function SearchInput({
           aria-busy={loading || undefined}
           disabled={disabled}
           placeholder={placeholder}
+          maxLength={maxLength}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

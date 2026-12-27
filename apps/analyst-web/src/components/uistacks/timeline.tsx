@@ -77,7 +77,7 @@ function groupByDay(events: TimelineEvent[]) {
   for (const e of events) {
     const last = groups[groups.length - 1];
     if (last && last.day === e.day) last.events.push(e);
-    else groups.push({ day: e.day, events: [e] });
+    else groups.push({ ...(e.day !== undefined ? { day: e.day } : {}), events: [e] });
   }
   return groups;
 }
@@ -213,7 +213,7 @@ export function Timeline({
         <div className="mt-4 pl-10">
           <motion.button
             type="button"
-            whileTap={reduce ? undefined : { scale: 0.97 }}
+            {...(reduce ? {} : { whileTap: { scale: 0.97 } })}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
             className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface pl-3 pr-2.5 text-[13px] font-medium leading-5 text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 ${focusRing}`}

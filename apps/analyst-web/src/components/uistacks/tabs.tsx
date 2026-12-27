@@ -170,8 +170,11 @@ export function Tabs({ items, value, defaultValue, onValueChange, variant = "und
     if (at < 0) return;
     e.preventDefault();
     const to = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (at + (e.key === next ? 1 : -1) + tabs.length) % tabs.length;
-    tabs[to].focus();
-    if (tabs[to].dataset.value) select(tabs[to].dataset.value);
+    const target = tabs[to];
+    if (!target) return;
+    target.focus();
+    const nextValue = target.dataset.value;
+    if (nextValue) select(nextValue);
   };
 
   const list = {

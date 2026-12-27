@@ -104,15 +104,15 @@ function ActionButton({ action, kind, size, reduce }: { action: EmptyStateAction
       {action.label}
     </>
   );
-  const tap = reduce || action.loading ? undefined : { scale: 0.97 };
+  const tap = reduce || action.loading ? {} : { whileTap: { scale: 0.97 } };
   if (action.href)
     return (
-      <motion.a href={action.href} whileTap={tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
+      <motion.a href={action.href} {...tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
         {body}
       </motion.a>
     );
   return (
-    <motion.button type="button" whileTap={tap} onClick={() => !action.loading && action.onClick?.()} aria-busy={action.loading || undefined} className={box}>
+    <motion.button type="button" {...tap} onClick={() => !action.loading && action.onClick?.()} aria-busy={action.loading || undefined} className={box}>
       {body}
     </motion.button>
   );

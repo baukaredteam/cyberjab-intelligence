@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { ComponentProps, ReactNode } from "react";
-import { AnimatePresence, motion, useReducedMotion, useReducedMotionConfig } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, useReducedMotionConfig, type MotionStyle } from "motion/react";
 
 const noSubscribe = () => () => {};
 /** Reduced motion, read only after hydration so the server and the first client render match. */
@@ -17,9 +17,11 @@ export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "des
 export type ButtonSize = "xs" | "sm" | "md" | "lg" | "xl";
 export type ButtonShape = "pill" | "rounded";
 
-type NativeButton = Omit<ComponentProps<"button">, "onAnimationStart" | "onAnimationEnd" | "onDrag" | "onDragStart" | "onDragEnd">;
+type NativeButton = Omit<ComponentProps<"button">, "onAnimationStart" | "onAnimationEnd" | "onDrag" | "onDragStart" | "onDragEnd" | "style">;
 
 export interface ButtonProps extends NativeButton {
+  /** Explicit motion styles; motion adds its own transform values. */
+  style?: MotionStyle;
   /** One Primary per view. Destructive is for actions that delete or can't be undone. */
   variant?: ButtonVariant;
   /** 28, 32, 36, 40 and 48 px tall. */
@@ -112,7 +114,7 @@ export function Button({
         onClick?.(e);
       }}
       // Keep whileTap mounted: removing it mid-press (Enter starts loading) would leave the button scaled down.
-      whileTap={reduce ? undefined : { scale: disabled || loading ? 1 : 0.97 }}
+      {...(reduce ? {} : { whileTap: { scale: disabled || loading ? 1 : 0.97 } })}
       transition={spring}
       className={`relative isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap border-0 font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round} ${VARIANTS[variant]} ${className}`}
     >

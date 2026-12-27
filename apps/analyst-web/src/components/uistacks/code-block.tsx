@@ -101,7 +101,7 @@ export function tokenize(code: string, language: CodeLanguage): Tok[][] {
   };
   let i = 0;
   while (language !== "text" && i < code.length) {
-    const c = code[i];
+    const c = code[i] ?? "";
     if (SLASH.has(language) && code.startsWith("//", i)) {
       const j = toEol(i);
       push("com", code.slice(i, j));
@@ -111,7 +111,7 @@ export function tokenize(code: string, language: CodeLanguage): Tok[][] {
       const j = end < 0 ? code.length : end + 2;
       push("com", code.slice(i, j));
       i = j;
-    } else if (HASH.has(language) && c === "#" && (i === 0 || /\s/.test(code[i - 1]))) {
+    } else if (HASH.has(language) && c === "#" && (i === 0 || /\s/.test(code[i - 1] ?? ""))) {
       const j = toEol(i);
       push("com", code.slice(i, j));
       i = j;
@@ -123,7 +123,7 @@ export function tokenize(code: string, language: CodeLanguage): Tok[][] {
       i = end;
     } else if (/[A-Za-z_$]/.test(c)) {
       let j = i + 1;
-      while (j < code.length && /[\w$]/.test(code[j])) j += 1;
+      while (j < code.length && /[\w$]/.test(code[j] ?? "")) j += 1;
       const word = code.slice(i, j);
       // A word followed by ":" in an object is a key, not a keyword ("default: …").
       if (kw.has(word) && code[j] !== ":") push("kw", word);
@@ -141,7 +141,7 @@ export function tokenize(code: string, language: CodeLanguage): Tok[][] {
   for (const t of out) {
     t.v.split("\n").forEach((part, n) => {
       if (n > 0) lines.push([]);
-      if (part) lines[lines.length - 1].push({ k: t.k, v: part });
+      if (part) lines[lines.length - 1]?.push({ k: t.k, v: part });
     });
   }
   return lines;
@@ -174,10 +174,14 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const reduce = useReduce();
   const id = useId();
-  const tabs = useMemo<CodeBlockTab[]>(() => (tabsProp?.length ? tabsProp : [{ id: "code", label: title ?? "", language, code, highlight }]), [tabsProp, title, language, code, highlight]);
+  const singleTab = useMemo<CodeBlockTab>(
+    () => ({ id: "code", label: title ?? "", language, code, ...(highlight ? { highlight } : {}) }),
+    [title, language, code, highlight],
+  );
+  const tabs = useMemo<CodeBlockTab[]>(() => (tabsProp?.length ? tabsProp : [singleTab]), [tabsProp, singleTab]);
   const [innerValue, setInnerValue] = useState(defaultValue ?? tabs[0]?.id);
   const value = valueProp ?? innerValue;
-  const tab = tabs.find((t) => t.id === value) ?? tabs[0];
+  const tab = tabs.find((t) => t.id === value) ?? tabs[0] ?? singleTab;
   const lines = useMemo(() => tokenize(tab.code.replace(/\n$/, ""), tab.language), [tab]);
   const marked = new Set(tab.highlight ?? []);
   const [copied, setCopied] = useState(false);
@@ -229,7 +233,9 @@ export function CodeBlock({
     else if (e.key === "End") n = tabs.length - 1;
     else return;
     e.preventDefault();
-    select(tabs[n].id);
+    const next = tabs[n];
+    if (!next) return;
+    select(next.id);
     tabRefs.current[n]?.focus();
   };
 
@@ -297,7 +303,7 @@ export function CodeBlock({
         )}
         <motion.button
           type="button"
-          whileTap={reduce ? undefined : { scale: 0.97 }}
+          {...(reduce ? {} : { whileTap: { scale: 0.97 } })}
           onClick={copy}
           aria-label={copied ? copiedLabel : copyLabel}
           // In a narrow card the button folds to its icon; the label stays for screen readers.

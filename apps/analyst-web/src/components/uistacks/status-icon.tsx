@@ -108,8 +108,8 @@ const fade: Variants = { hidden: { opacity: 0 }, shown: { opacity: 1, transition
 function Marks({ status, g, still }: { status: WorkflowStatus; g: (typeof GRID)[StatusIconSize]; still: boolean }) {
   const { c, r } = g;
   // With reduced motion the marks are simply there (the glyph cross-fades).
-  const draw = still ? undefined : drawIn;
-  const sweep = still ? undefined : sweepIn;
+  const draw: Variants = still ? {} : drawIn;
+  const sweep: Variants = still ? {} : sweepIn;
   const stroke = { fill: "none", stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round" } as const;
   switch (status) {
     case "backlog":

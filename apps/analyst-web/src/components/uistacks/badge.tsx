@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
-import { AnimatePresence, motion, useReducedMotion, useReducedMotionConfig } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, useReducedMotionConfig, type MotionStyle } from "motion/react";
 import { Zap } from "lucide-react";
 
 const noSubscribe = () => () => {};
@@ -18,7 +18,14 @@ export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" 
 export type BadgeVariant = "soft" | "outline" | "solid";
 export type BadgeSize = "sm" | "md" | "lg";
 
-export interface BadgeProps extends ComponentProps<"span"> {
+type NativeSpan = Omit<
+  ComponentProps<"span">,
+  "onAnimationStart" | "onAnimationEnd" | "onDrag" | "onDragStart" | "onDragEnd" | "style"
+>;
+
+export interface BadgeProps extends NativeSpan {
+  /** Explicit CSS colours for the badge (motion styles are added by the component). */
+  style?: CSSProperties;
   /** Pro is the plan marker: green, with a bolt. */
   tone?: BadgeTone;
   /** The Figma "Style" axis. Use Outline on a tinted row, where Soft would disappear. */
@@ -87,11 +94,11 @@ export function Badge({ tone = "neutral", variant = "soft", size = "md", dot = f
 
   return (
     <motion.span
-      {...(rest as ComponentProps<typeof motion.span>)}
+      {...rest}
       // The pill eases to a new label's width with the label's spring.
       layout={reduce ? false : "size"}
       transition={spring}
-      style={{ ...TONES[tone], borderRadius: 9999, ...style }}
+      style={{ ...TONES[tone], borderRadius: 9999, ...style } as MotionStyle}
       className={`relative inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full font-medium transition-[background-color,color,box-shadow] duration-200 ${s.box} ${VARIANTS[variant]} ${className}`}
     >
       {lead ? (
