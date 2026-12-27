@@ -44,17 +44,33 @@ MAX_RAW_BYTES = 64 * 1024
 # canonical payload under the constraint.
 RAW_JSONB_SAFETY_BYTES = 1024
 MAX_CANONICAL_RAW_BYTES = MAX_RAW_BYTES - RAW_JSONB_SAFETY_BYTES
+MIN_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=UTC)
+MAX_PUBLISHED_AT = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
 
 ListText = Annotated[str, Field(min_length=1, max_length=100)]
 QueryText = Annotated[str, Field(min_length=1, max_length=MAX_ATTACHMENT_ITEM_CHARS)]
 AllowedTlp = Literal["CLEAR", "GREEN", "AMBER", "UNKNOWN"]
+_INVISIBLE_FILLERS = frozenset(
+    {
+        "\u00ad",
+        "\u034f",
+        "\u115f",
+        "\u1160",
+        "\u180e",
+        "\u2800",
+        "\u3164",
+        "\uffa0",
+        "\ufeff",
+    }
+)
 
 
 def _has_visible_char(value: str) -> bool:
     return any(
-        ch.isprintable()
+        ch not in _INVISIBLE_FILLERS
+        and ch.isprintable()
         and not ch.isspace()
-        and unicodedata.category(ch)[0] not in {"C", "Z"}
+        and unicodedata.category(ch)[0] not in {"C", "Z", "M"}
         for ch in value
     )
 
@@ -109,7 +125,8 @@ class ReportBodyIn(BaseModel):
 
 class ReportImportIn(BaseModel):
     """One manual report import request; unknown keys are refused, not ignored.
-    The canonical JSON payload is limited to 64512 bytes (422 above it)."""
+    The canonical JSON payload is limited to 64512 bytes (422 above it);
+    publishedAt must normalize to UTC within 1970-01-01T00:00:00Z..9999-12-31T23:59:59Z."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -133,9 +150,12 @@ class ReportImportIn(BaseModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("publishedAt must include a timezone offset")
         try:
-            return value.astimezone(UTC)
+            utc = value.astimezone(UTC)
         except (OverflowError, ValueError) as exc:
             raise ValueError("publishedAt is out of the supported range") from exc
+        if not MIN_PUBLISHED_AT <= utc <= MAX_PUBLISHED_AT:
+            raise ValueError("publishedAt is out of the supported range")
+        return utc
 
     @model_validator(mode="after")
     def _canonical_raw_budget(self) -> ReportImportIn:
@@ -385,7 +405,9 @@ __all__ = [
     "MAX_ATTACHMENTS",
     "MAX_ATTACHMENT_CHARS",
     "MAX_CANONICAL_RAW_BYTES",
+    "MAX_PUBLISHED_AT",
     "MAX_RAW_BYTES",
+    "MIN_PUBLISHED_AT",
     "PUBLISHED_AT_PATTERN",
     "RAW_JSONB_SAFETY_BYTES",
     "SOURCE_KIND_MANUAL",

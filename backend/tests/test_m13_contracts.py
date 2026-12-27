@@ -111,7 +111,7 @@ OPERATOR_PATHS = [
     "/api/operator/v1/jobs",
 ]
 PINNED_GENERATED_TS_SHA256 = (
-    "71db08c57e6beb552799a0e4fed10832bcf1e56cff2d722490c2e36e110ce111"
+    "1b20da819f4f519775ea0fd21020688618b6f7654a25dcc7b728574c90f974da"
 )
 OPERATOR_ONLY_PROPERTIES = {
     "dedupe_key",

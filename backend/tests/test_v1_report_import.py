@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
@@ -144,6 +146,19 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
             "published-at-overflow-low",
             set_path("publishedAt", "0001-01-01T00:00:00+05:00"),
         ),
+        ("published-at-year-1-utc", set_path("publishedAt", "0001-01-01T00:00:00Z")),
+        (
+            "published-at-before-1970-utc",
+            set_path("publishedAt", "1969-12-31T23:59:59Z"),
+        ),
+        (
+            "published-at-before-1970-offset",
+            set_path("publishedAt", "1969-12-31T18:59:59-05:00"),
+        ),
+        (
+            "published-at-before-1970-plus-minute",
+            set_path("publishedAt", "1970-01-01T00:00:00+00:01"),
+        ),
         ("title-empty", set_path("report.title", "")),
         ("title-blank", set_path("report.title", "   ")),
         ("summary-empty", set_path("report.summary", "")),
@@ -182,6 +197,15 @@ def _invalid_bodies() -> list[tuple[str, dict[str, Any]]]:
         ("geography-zero-width-only", set_path("report.geography", ["\u200c"])),
         ("sigma-zero-width-only", set_sigma(["\u200b"])),
         ("splunk-zero-width-only", set_splunk(["\u200b"])),
+        ("title-combining-only", set_path("report.title", "\u0301")),
+        ("title-hangul-filler", set_path("report.title", "\u3164")),
+        ("summary-choseong-filler", set_path("report.summary", "\u115f")),
+        ("summary-braille-blank", set_path("report.summary", "\u2800")),
+        ("affected-platforms-combining-only", set_report_platforms(["\u0301"])),
+        ("sectors-hangul-filler", set_path("report.sectors", ["\u3164"])),
+        ("geography-choseong-filler", set_path("report.geography", ["\u115f"])),
+        ("sigma-braille-blank", set_sigma(["\u2800"])),
+        ("splunk-combining-only", set_splunk(["\u0301"])),
     ]
     return [(name, _mutation(mutate_fn)) for name, mutate_fn in cases]
 
@@ -1532,8 +1556,6 @@ def test_commit_error_returns_safe_500_logged_without_report_body(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from sqlalchemy.exc import IntegrityError as SqlIntegrityError
-
     source_id = _create_source(api)
     body = _body("v101-commit-failure-0001")
     title_sentinel = "SENTINEL-COMMIT-TITLE-1a2b"
@@ -1544,7 +1566,7 @@ def test_commit_error_returns_safe_500_logged_without_report_body(
     original_commit = Session.commit
 
     def failing_commit(self: Session) -> None:
-        raise SqlIntegrityError(
+        raise IntegrityError(
             "COMMIT-SQL-SENTINEL",
             {
                 "raw": json.dumps(
@@ -1586,6 +1608,80 @@ def test_utc_year_9999_control_is_accepted(api: dict[str, Any]) -> None:
     assert out["publishedAt"] == "9999-12-31T23:59:59Z"
     assert _counts(api["migrator"])["feed_items"] == 1
 
+    items_response = api["client"].get(
+        f"{BASE}/customers/{ORG_A}/feed-items", headers=_headers(api)
+    )
+    assert items_response.status_code == 200, items_response.text
+    assert any(
+        row["externalId"] == "v101-year-9999" for row in items_response.json()
+    )
+
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        session.execute(text("SET LOCAL TIME ZONE 'America/Los_Angeles'"))
+        items = feed_ingestion.list_items(
+            session, _identity(api, "analyst"), customer_id=ORG_A
+        )
+        session.rollback()
+    listed = [item for item in items if item.externalId == "v101-year-9999"]
+    assert len(listed) == 1
+    assert listed[0].publishedAt is not None
+    assert listed[0].publishedAt.year == 9999
+
+
+@db
+def test_published_at_lower_bound_1970_is_accepted_and_listable(
+    api: dict[str, Any],
+) -> None:
+    source_id = _create_source(api)
+    body = _body("v101-year-1970")
+    body["publishedAt"] = "1970-01-01T00:00:00Z"
+    response = _import(api, source_id, body)
+    assert response.status_code == 201, response.text
+    out = response.json()
+    assert out["created"] is True
+    assert out["publishedAt"] == "1970-01-01T00:00:00Z"
+
+    same_instant = _body("v101-year-1970")
+    same_instant["publishedAt"] = "1970-01-01T05:00:00+05:00"
+    duplicate = _import(api, source_id, same_instant)
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["created"] is False
+    assert duplicate.json()["contentDigest"] == out["contentDigest"]
+    assert duplicate.json()["reportRevisionId"] == out["reportRevisionId"]
+
+    items_response = api["client"].get(
+        f"{BASE}/customers/{ORG_A}/feed-items", headers=_headers(api)
+    )
+    assert items_response.status_code == 200, items_response.text
+    visible = [
+        row
+        for row in items_response.json()
+        if row["externalId"] == "v101-year-1970"
+    ]
+    assert len(visible) == 1
+    assert visible[0]["reportId"] == out["reportId"]
+    assert visible[0]["contentDigest"] == out["contentDigest"]
+
+    with Session(api["runtime"]) as session:
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(ORG_A)},
+        )
+        session.execute(text("SET LOCAL TIME ZONE 'America/Los_Angeles'"))
+        items = feed_ingestion.list_items(
+            session, _identity(api, "analyst"), customer_id=ORG_A
+        )
+        session.rollback()
+    listed = [item for item in items if item.externalId == "v101-year-1970"]
+    assert len(listed) == 1
+    assert listed[0].publishedAt is not None
+    assert listed[0].publishedAt.year == 1969
+    assert listed[0].publishedAt.utcoffset() is not None
+
 
 @db
 def test_visible_text_with_zero_width_adjacent_is_accepted(
@@ -1600,3 +1696,75 @@ def test_visible_text_with_zero_width_adjacent_is_accepted(
     assert response.status_code == 201, response.text
     assert response.json()["created"] is True
     assert _counts(api["migrator"])["feed_items"] == 1
+
+
+@db
+def test_visible_text_with_combining_marks_and_indic_base_is_accepted(
+    api: dict[str, Any],
+) -> None:
+    source_id = _create_source(api)
+    body = _body("v101-combining-base")
+    body["report"]["title"] = "e\u0301"
+    body["report"]["summary"] = "हिन्दी العربية क\u093f"
+    body["report"]["sectors"] = ["e\u0301"]
+    response = _import(api, source_id, body)
+    assert response.status_code == 201, response.text
+    assert response.json()["created"] is True
+    raw = _scalar(
+        api["migrator"],
+        "SELECT raw FROM intel.feed_items WHERE id = :id",
+        id=uuid.UUID(response.json()["feedItemId"]),
+    )
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    assert raw["title"] == "e\u0301"
+    assert raw["summary"] == "हिन्दी العربية क\u093f"
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (
+            IntegrityError(
+                "SQL-LEAK INSERT",
+                {"raw": "BODY-LEAK"},
+                SimpleNamespace(sqlstate=None, pgcode="23505"),
+            ),
+            "IntegrityError 23505",
+        ),
+        (
+            OperationalError(
+                "SQL-LEAK INSERT",
+                {"raw": "BODY-LEAK"},
+                SimpleNamespace(sqlstate="", pgcode="40001"),
+            ),
+            "OperationalError 40001",
+        ),
+        (
+            IntegrityError(
+                "SQL-LEAK INSERT",
+                {"raw": "BODY-LEAK"},
+                SimpleNamespace(sqlstate="", pgcode=""),
+            ),
+            "IntegrityError -",
+        ),
+        (
+            OperationalError(
+                "SQL-LEAK INSERT",
+                {"raw": "BODY-LEAK"},
+                SimpleNamespace(),
+            ),
+            "OperationalError -",
+        ),
+        (SQLAlchemyError("SQL-LEAK BODY-LEAK"), "SQLAlchemyError -"),
+    ],
+)
+def test_log_db_failure_fallback_codes_are_safe(
+    caplog: pytest.LogCaptureFixture, exc: SQLAlchemyError, expected: str
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="app.modules.intel.report_import"):
+        report_import._log_db_failure(exc)
+    assert f"report import db failure: {expected} -" in caplog.text
+    assert "SQL-LEAK" not in caplog.text
+    assert "BODY-LEAK" not in caplog.text
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]

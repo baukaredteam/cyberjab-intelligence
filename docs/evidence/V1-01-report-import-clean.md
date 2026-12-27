@@ -4,7 +4,7 @@
 - **CLEAN-коммит кода:** `1400286c5a7a8fded30bef8c266968e1fbfa449d` — `refactor(V1-01): strip narration docstrings, test banners and comments (CLEAN)`; поверх — docs-коммит с этим файлом.
 - **Worktree:** `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-v1-01`.
 - `main` не тронут; push/merge не выполнялись. `contracts/analyst/openapi.json`, `apps/analyst-web/src/api/generated.ts`, `contracts/operator/openapi.json` не изменялись и не перегенерировались. Миграций нет (head `0048`).
-- Исходный `docs/evidence/V1-01-report-import.md` (версия на `62a9dcf`) датирован раньше; в rework-коммитах после `62a9dcf` (P1-1/P1-2 и финальная валидационная зачистка P2/P3) он обновлён — актуальные exit-коды, raw-бюджет, валидации, лог-регресс и §9.1 diffstat на финальный HEAD. Этот файл остаётся историческим CLEAN-рекордом диапазона `9e26835..1400286`.
+- Исходный `docs/evidence/V1-01-report-import.md` (версия на `62a9dcf`) датирован раньше; в rework-коммитах после `62a9dcf` (P1-1/P1-2, валидационная зачистка P2/P3 и финальный P2 `publishedAt`/P3-D1/D3) он обновлён — актуальные exit-коды, raw-бюджет, валидации, лог-регресс и §9.1 diffstat на финальный HEAD. Этот файл остаётся историческим CLEAN-рекордом диапазона `9e26835..1400286`.
 
 ## Diffstat чистки (`9e26835..1400286`)
 
