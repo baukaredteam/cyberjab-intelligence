@@ -1210,6 +1210,7 @@ def test_route_transport_error_is_failed_with_audit(api: dict[str, Any]) -> None
     assert audit[0]["failure_reason"] == "transport_error"
     assert audit[0]["attempts"] == 1
     assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
 
 
 @db
@@ -1230,6 +1231,8 @@ def test_route_timeout_is_failed_with_audit(api: dict[str, Any]) -> None:
     assert audit[0]["status"] == "FAILED"
     assert audit[0]["failure_reason"] == "timeout"
     assert audit[0]["attempts"] == 2
+    assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
 
 
 @db
@@ -1246,12 +1249,126 @@ def test_route_oversized_response_fails_without_retry(
     assert body["failureReason"] == "response_too_large"
     assert body["attempts"] == 1
     assert body["stored"] == 0
+    assert body["duplicates"] == 0
+    assert body["tlpRestricted"] == 0
+    assert body["adapterError"] is False
     assert spy.calls == 1
     audit = _audit_rows(api["migrator"])
     assert len(audit) == 1
     assert audit[0]["status"] == "FAILED"
     assert audit[0]["failure_reason"] == "response_too_large"
     assert audit[0]["attempts"] == 1
+    assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "intel.feed_report_link_events") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
+
+
+@db
+def test_route_failed_oversize_with_valid_threat_row_does_not_ingest(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=1)
+    spy = EgressSpy(
+        response={
+            "threats": [_row("v302-oversize-valid")],
+            "padding": "x" * (MAX_RESPONSE_BYTES + 32),
+        }
+    )
+    api["app"].state.egress_transport_factory = spy.factory
+    response = _post(api, source_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["egressStatus"] == "FAILED"
+    assert body["failureReason"] == "response_too_large"
+    assert body["attempts"] == 1
+    assert body["stored"] == 0
+    assert body["duplicates"] == 0
+    assert body["tlpRestricted"] == 0
+    assert body["adapterError"] is False
+    assert (spy.connects, spy.calls, spy.closes) == (1, 1, 1)
+    audit = _audit_rows(api["migrator"])
+    assert len(audit) == 1
+    assert audit[0]["status"] == "FAILED"
+    assert audit[0]["failure_reason"] == "response_too_large"
+    assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "intel.feed_report_link_events") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
+
+
+@db
+def test_route_failed_late_timeout_with_valid_threat_row_does_not_ingest(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=1, timeout_ms=100)
+    spy = EgressSpy(
+        call_delay=0.2,
+        response={"threats": [_row("v302-timeout-late-valid")]},
+    )
+    api["app"].state.egress_transport_factory = spy.factory
+    response = _post(api, source_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["egressStatus"] == "FAILED"
+    assert body["failureReason"] == "timeout"
+    assert body["attempts"] == 1
+    assert body["stored"] == 0
+    assert body["duplicates"] == 0
+    assert body["tlpRestricted"] == 0
+    assert body["adapterError"] is False
+    assert (spy.connects, spy.calls, spy.closes) == (1, 1, 1)
+    audit = _audit_rows(api["migrator"])
+    assert len(audit) == 1
+    assert audit[0]["status"] == "FAILED"
+    assert audit[0]["failure_reason"] == "timeout"
+    assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "intel.feed_report_link_events") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
+
+
+@db
+def test_route_real_transport_oversize_with_valid_threat_row_does_not_ingest(
+    api: dict[str, Any],
+) -> None:
+    source_id = _seed_source(api["migrator"], max_attempts=1)
+    raw = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": "1",
+            "result": {
+                "structuredContent": {
+                    "threats": [_row("v302-real-oversize-valid")],
+                    "counts": [1] * 9000,
+                }
+            },
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert 16384 < len(raw) <= MAX_RESPONSE_BYTES
+    requests: list[Any] = []
+    api["app"].state.egress_transport_factory = _transport_factory(raw, requests)
+    response = _post(api, source_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["egressStatus"] == "FAILED"
+    assert body["failureReason"] == "response_too_large"
+    assert body["attempts"] == 1
+    assert body["stored"] == 0
+    assert body["duplicates"] == 0
+    assert body["tlpRestricted"] == 0
+    assert body["adapterError"] is False
+    assert len(requests) == 1
+    posted = json.loads(bytes(requests[0].data).decode("utf-8"))
+    assert posted["params"] == {
+        "name": "search_threats",
+        "arguments": {"q": "phishing"},
+    }
+    audit = _audit_rows(api["migrator"])
+    assert len(audit) == 1
+    assert audit[0]["status"] == "FAILED"
+    assert audit[0]["failure_reason"] == "response_too_large"
+    assert _count(api["migrator"], "intel.feed_items") == 0
+    assert _count(api["migrator"], "intel.feed_report_link_events") == 0
+    assert _count(api["migrator"], "governance.audit_events") == 0
 
 
 @db

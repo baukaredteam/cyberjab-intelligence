@@ -180,7 +180,6 @@ def fetch_source_live(
         raise NotFoundError("Feed source not found")
 
     captured: list[Mapping[str, object]] = []
-    state: dict[str, EgressAuditOut | None] = {"outcome": None}
     base: Callable[[EgressPolicy], TransportLike]
     if transport_factory is not None:
         base = transport_factory
@@ -190,22 +189,32 @@ def fetch_source_live(
     def factory(inner: EgressPolicy) -> CapturingTransport:
         return CapturingTransport(base(inner), captured)
 
-    def runner() -> Mapping[str, object] | None:
-        captured.clear()
-        outcome = egress_policy.run_egress(
-            session,
-            identity,
-            customer_id=customer_id,
-            source_id=source_id,
-            terms=terms,
-            transport_factory=factory,
-            kill_switch=kill_switch,
-            runtime=runtime,
+    outcome = egress_policy.run_egress(
+        session,
+        identity,
+        customer_id=customer_id,
+        source_id=source_id,
+        terms=terms,
+        transport_factory=factory,
+        kill_switch=kill_switch,
+        runtime=runtime,
+    )
+    if outcome is None:
+        return LiveFetchResult()
+    if outcome.status != "OK":
+        return LiveFetchResult(
+            queryDigest=outcome.queryDigest,
+            attempts=outcome.attempts,
+            auditId=str(outcome.id),
+            outcome=outcome,
         )
-        state["outcome"] = outcome
-        return captured[-1] if captured else None
 
-    mcp = LiveMcpSourcePort(source, tool=policy.tool, runner=runner)
+    response = captured[-1] if captured else None
+
+    def replay() -> Mapping[str, object] | None:
+        return response
+
+    mcp = LiveMcpSourcePort(source, tool=policy.tool, runner=replay)
     feed = LiveThreadlinqsFeedPort(mcp, source, tool=policy.tool)
     try:
         sync = feed_ingestion.fetch_source(
@@ -216,9 +225,6 @@ def fetch_source_live(
             feed_port=feed,
         )
     except FeedAdapterUnavailableError:
-        outcome = state["outcome"]
-        if outcome is None:
-            return LiveFetchResult(adapter_error=True)
         return LiveFetchResult(
             queryDigest=outcome.queryDigest,
             attempts=outcome.attempts,
@@ -226,9 +232,6 @@ def fetch_source_live(
             outcome=outcome,
             adapter_error=True,
         )
-    outcome = state["outcome"]
-    if outcome is None:
-        return LiveFetchResult()
     if sync.tlpRestricted:
         _record_tlp_rejection(
             session,
