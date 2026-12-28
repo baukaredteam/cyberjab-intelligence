@@ -41,6 +41,7 @@ from app.integrations.mcp_source.port import McpSourceConfig
 from app.integrations.threadlinqs_feed_port.live_adapter import (
     LiveThreadlinqsFeedPort,
 )
+from app.integrations.threadlinqs_feed_port.port import FeedAdapterUnavailableError
 from app.modules.intel import egress_policy, feed_ingestion
 from app.modules.intel.egress_policy import (
     EgressAuditOut,
@@ -64,6 +65,7 @@ class LiveFetchResult:
     attempts: int = 0
     auditId: str | None = None
     outcome: EgressAuditOut | None = None
+    adapter_error: bool = False
 
 
 def _live_factory(
@@ -158,6 +160,8 @@ def fetch_source_live(
     Without it the real MCP transport is built, but it stays inert until a Vault
     resolver is supplied (gate G-3).
     """
+    if transport_factory is None and secret_resolver is None:
+        raise EgressDisabledError("no live transport or Vault resolver is configured")
     if kill_switch_active(kill_switch):
         raise EgressDisabledError("egress kill switch is set")
     policy = egress_policy.egress_status(
@@ -176,7 +180,6 @@ def fetch_source_live(
         raise NotFoundError("Feed source not found")
 
     captured: list[Mapping[str, object]] = []
-    state: dict[str, EgressAuditOut | None] = {"outcome": None}
     base: Callable[[EgressPolicy], TransportLike]
     if transport_factory is not None:
         base = transport_factory
@@ -186,33 +189,49 @@ def fetch_source_live(
     def factory(inner: EgressPolicy) -> CapturingTransport:
         return CapturingTransport(base(inner), captured)
 
-    def runner() -> Mapping[str, object] | None:
-        captured.clear()
-        outcome = egress_policy.run_egress(
-            session,
-            identity,
-            customer_id=customer_id,
-            source_id=source_id,
-            terms=terms,
-            transport_factory=factory,
-            kill_switch=kill_switch,
-            runtime=runtime,
-        )
-        state["outcome"] = outcome
-        return captured[-1] if captured else None
-
-    mcp = LiveMcpSourcePort(source, tool=policy.tool, runner=runner)
-    feed = LiveThreadlinqsFeedPort(mcp, source, tool=policy.tool)
-    sync = feed_ingestion.fetch_source(
+    outcome = egress_policy.run_egress(
         session,
         identity,
         customer_id=customer_id,
         source_id=source_id,
-        feed_port=feed,
+        terms=terms,
+        transport_factory=factory,
+        kill_switch=kill_switch,
+        runtime=runtime,
     )
-    outcome = state["outcome"]
     if outcome is None:
         return LiveFetchResult()
+    if outcome.status != "OK":
+        return LiveFetchResult(
+            queryDigest=outcome.queryDigest,
+            attempts=outcome.attempts,
+            auditId=str(outcome.id),
+            outcome=outcome,
+        )
+
+    response = captured[-1] if captured else None
+
+    def replay() -> Mapping[str, object] | None:
+        return response
+
+    mcp = LiveMcpSourcePort(source, tool=policy.tool, runner=replay)
+    feed = LiveThreadlinqsFeedPort(mcp, source, tool=policy.tool)
+    try:
+        sync = feed_ingestion.fetch_source(
+            session,
+            identity,
+            customer_id=customer_id,
+            source_id=source_id,
+            feed_port=feed,
+        )
+    except FeedAdapterUnavailableError:
+        return LiveFetchResult(
+            queryDigest=outcome.queryDigest,
+            attempts=outcome.attempts,
+            auditId=str(outcome.id),
+            outcome=outcome,
+            adapter_error=True,
+        )
     if sync.tlpRestricted:
         _record_tlp_rejection(
             session,

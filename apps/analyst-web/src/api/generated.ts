@@ -1008,6 +1008,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/fetch-live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch Feed Source Live */
+        post: operations["fetch_feed_source_live_api_analyst_v1_customers__customer_id__feed_sources__source_id__fetch_live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/imports": {
         parameters: {
             query?: never;
@@ -3888,11 +3905,13 @@ export interface components {
         };
         /**
          * EgressQueryArguments
-         * @description The only outbound argument shape: exactly one ``query`` key.
+         * @description The only outbound argument shape: exactly one ``query`` or ``q`` key.
          */
         EgressQueryArguments: {
+            /** Q */
+            q?: string | null;
             /** Query */
-            query: string;
+            query?: string | null;
         };
         /**
          * EgressQueryWire
@@ -5592,6 +5611,48 @@ export interface components {
              * @enum {string}
              */
             type: "DERIVED_FROM" | "SUPPORTS" | "CONTRADICTS" | "SUPERSEDES" | "RELATES_TO";
+        };
+        /** LiveFetchIn */
+        LiveFetchIn: {
+            /** Terms */
+            terms: string[];
+        };
+        /** LiveFetchOut */
+        LiveFetchOut: {
+            /** Adaptererror */
+            adapterError: boolean;
+            /** Attempts */
+            attempts: number;
+            /** Auditid */
+            auditId?: string | null;
+            /** Bytesin */
+            bytesIn: number;
+            /** Bytesout */
+            bytesOut: number;
+            /** Destinationhost */
+            destinationHost: string;
+            /** Duplicates */
+            duplicates: number;
+            /**
+             * Egressstatus
+             * @enum {string}
+             */
+            egressStatus: "OK" | "FAILED" | "DENIED" | "DISABLED";
+            /** Failurereason */
+            failureReason?: string | null;
+            /** Querydigest */
+            queryDigest?: string | null;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
+            /** Stored */
+            stored: number;
+            /** Tlprestricted */
+            tlpRestricted: number;
+            /** Tool */
+            tool: string;
         };
         /** MatchDetail */
         MatchDetail: {
@@ -13053,6 +13114,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedSyncOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    fetch_feed_source_live_api_analyst_v1_customers__customer_id__feed_sources__source_id__fetch_live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveFetchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveFetchOut"];
                 };
             };
             /** @description Unauthorized */

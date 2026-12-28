@@ -88,6 +88,10 @@ V1_IMPORT_PATH = (
     "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/imports"
 )
 
+V3_LIVE_FETCH_PATH = (
+    "/api/analyst/v1/customers/{customer_id}/feed-sources/{source_id}/fetch-live"
+)
+
 
 def _property_names(node: Any) -> set[str]:
     names: set[str] = set()
@@ -188,6 +192,24 @@ def test_v1_import_path_is_registered_once() -> None:
         "$ref": "#/components/schemas/ReportImportOut"
     }
     assert "created: false" in responses["200"]["description"]
+    assert not any(path.startswith("/api/operator") for path in expected["paths"])
+
+
+def test_v3_fetch_live_path_is_registered_once() -> None:
+    raw = SNAPSHOT.read_text(encoding="utf-8")
+    assert raw.count(f'"{V3_LIVE_FETCH_PATH}":') == 1
+    expected = json.loads(raw)
+    assert V3_LIVE_FETCH_PATH in expected["paths"]
+    operation = expected["paths"][V3_LIVE_FETCH_PATH]
+    assert set(operation) == {"post"}
+    responses = operation["post"]["responses"]
+    assert "200" in responses
+    assert responses["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/LiveFetchOut"
+    }
+    assert operation["post"]["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/LiveFetchIn"
+    }
     assert not any(path.startswith("/api/operator") for path in expected["paths"])
 
 
