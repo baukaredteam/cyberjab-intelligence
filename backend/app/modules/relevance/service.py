@@ -223,11 +223,14 @@ def _revision_payload(
     }
 
 
-def recompute_all(session: Session) -> int:
-    """Recompute every (organization, report) pair; return the number of new revisions."""
+def recompute_all(session: Session, *, report_id: uuid.UUID | None = None) -> int:
+    """Recompute every (organization, report) pair, or one report; return new revisions."""
     created = 0
     organizations = session.execute(select(Organization)).scalars().all()
-    reports = session.execute(select(Report)).scalars().all()
+    report_query = select(Report)
+    if report_id is not None:
+        report_query = report_query.where(Report.id == report_id)
+    reports = session.execute(report_query).scalars().all()
 
     for organization in organizations:
         profile = _latest_profile(session, organization.id)

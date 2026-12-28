@@ -1,13 +1,15 @@
-"""Recompute relevance for every organization and report.
+"""Recompute relevance for every organization and report, or one report.
 
     DATABASE_URL_MIGRATOR=postgresql+psycopg://cyberjab_migrator@localhost:5432/cyberjab_dev \
-        uv run --directory backend python scripts/recompute_relevance.py
+        uv run --directory backend python scripts/recompute_relevance.py [--report-id UUID]
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
+import uuid
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +25,15 @@ LOCK_KEY = 741_852_963
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Recompute relevance match revisions.")
+    parser.add_argument(
+        "--report-id",
+        type=uuid.UUID,
+        default=None,
+        metavar="UUID",
+        help="Recompute only this report id instead of every report.",
+    )
+    args = parser.parse_args()
     url = os.environ.get("DATABASE_URL_MIGRATOR")
     if not url:
         raise SystemExit("DATABASE_URL_MIGRATOR is required")
@@ -33,7 +44,7 @@ def main() -> None:
             lock_connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": LOCK_KEY})
             try:
                 with Session(engine) as session, session.begin():
-                    created = recompute_all(session)
+                    created = recompute_all(session, report_id=args.report_id)
             finally:
                 lock_connection.execute(
                     text("SELECT pg_advisory_unlock(:key)"), {"key": LOCK_KEY}
