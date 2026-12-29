@@ -3,8 +3,10 @@
 Vertical integration over HTTP: V1-01 report import, V1-02 single-report
 relevance recompute, Admiralty (OQ-12), the M11 harness through every gate and
 the H3 DRAFT ``HUNT_REPORT`` product read back through ``GET /deliverables``.
-All data is synthetic. The test opens no sockets, does not call a cloud model
-and cleans up its own rows so it can be re-run safely.
+All data is synthetic. The test makes no outbound network connections (guarded
+by tests.m8_llm_spy.socket_guard), does not call a cloud model and cleans up
+its own rows, including cross-tenant matches for its report, so it can be
+re-run safely.
 """
 
 from __future__ import annotations
@@ -239,6 +241,23 @@ def _cleanup(engine: Engine) -> None:
             connection.execute(
                 text(f"DELETE FROM {table} WHERE customer_id = :c"), params
             )
+        # recompute_all(report_id=...) evaluates this report for every
+        # organization, so seeded databases hold Match/MatchRevision rows for
+        # other tenants too; remove all of them by report before the reports.
+        for statement in (
+            "DELETE FROM relevance.match_reasons WHERE match_revision_id IN "
+            "(SELECT mr.id FROM relevance.match_revisions mr "
+            "JOIN intelligence.reports r ON r.id = mr.report_id "
+            "WHERE r.source_key LIKE 'feed:v201-%')",
+            "UPDATE relevance.matches SET current_revision_id = NULL, "
+            "effective_revision_id = NULL WHERE report_id IN "
+            "(SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:v201-%')",
+            "DELETE FROM relevance.match_revisions WHERE report_id IN "
+            "(SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:v201-%')",
+            "DELETE FROM relevance.matches WHERE report_id IN "
+            "(SELECT id FROM intelligence.reports WHERE source_key LIKE 'feed:v201-%')",
+        ):
+            connection.execute(text(statement))
         connection.execute(
             text(
                 "DELETE FROM relevance.match_reasons WHERE match_revision_id IN "
@@ -553,8 +572,9 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
     reviewer = {"X-Dev-User": REVIEWER_EMAIL}
 
     # The ASGI TestClient portal owns an in-process event-loop socket pair on
-    # Windows; it is created before the guard. Every request and DB step below
-    # runs while the guard forbids opening any socket.
+    # Windows; it is created before the guard. Below it, socket_guard patches
+    # socket.socket.connect, socket.create_connection and socket.getaddrinfo
+    # (Python-level outbound connect/DNS), not socket creation or UDP sendto.
     with _client() as client, socket_guard():
         source_response = client.post(
             _customer_path("/feed-sources"),
@@ -592,8 +612,28 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         feed_item_id = str(imported["feedItemId"])
 
         with Session(migrator) as session, session.begin():
+            organization_count = int(
+                session.scalar(text("SELECT count(*) FROM customers.organizations")) or 0
+            )
             new_revisions = recompute_all(session, report_id=report_id)
-        assert new_revisions == 1
+        # recompute evaluates the report for every organization: one revision
+        # per organization on an empty database or on a seeded CI database.
+        assert organization_count >= 1
+        assert new_revisions == organization_count
+        with migrator.connect() as connection:
+            latest_outcomes = dict(
+                connection.execute(
+                    text(
+                        "SELECT DISTINCT ON (customer_id) customer_id::text, outcome "
+                        "FROM relevance.match_revisions WHERE report_id = :report "
+                        "ORDER BY customer_id, revision_no DESC"
+                    ),
+                    {"report": report_id},
+                ).all()
+            )
+        assert len(latest_outcomes) == organization_count
+        assert latest_outcomes.pop(str(CUSTOMER_ID)) == "MATCH"
+        assert "MATCH" not in latest_outcomes.values()
 
         intelligence_response = client.get(
             f"{BASE}/intelligence",
@@ -666,10 +706,8 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
                 customer_id=CUSTOMER_ID,
                 report_id=report_id,
             )
-        assert accepted_codes == (
-            rating["sourceReliability"],
-            str(rating["credibility"]),
-        )
+        assert rating["sourceReliability"] == "B"
+        assert accepted_codes == ("B", "5")
 
         draft_response = client.get(
             _customer_path("/harness/report-run-context"),
@@ -737,8 +775,8 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
             assert judgment.quotes
             for quote in judgment.quotes:
                 assert verify_quote(report_summary, quote) is True
-        assert brief.admiraltyProposal.sourceReliability == accepted_codes[0]
-        assert brief.admiraltyProposal.informationCredibility == accepted_codes[1]
+        assert brief.admiraltyProposal.sourceReliability == "B"
+        assert brief.admiraltyProposal.informationCredibility == "5"
         run = s1["run"]
 
         s2_response = _advance(client, analyst, run, key="v201-s2")
@@ -764,6 +802,7 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         s3 = s3_response.json()
         assert s3["gateResult"]["gate"] == "G3"
         assert s3["gateResult"]["outcome"] == "GO"
+        assert s3["gateResult"]["reasonCode"] == "FEASIBILITY_OK"
         assert (s3["run"]["status"], s3["run"]["currentStage"]) == ("RUNNING", "S4")
         run = s3["run"]
 
