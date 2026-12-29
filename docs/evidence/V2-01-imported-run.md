@@ -2,6 +2,7 @@
 
 - **Ticket:** V2-01 (`V1-V3-tickets.md` §V2-01), spec `V1-V3-grill-spec.md` §5.
 - **Branch:** `v2-01-imported-run` in isolated worktree `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-v2-01`, based on `origin/main` = `be7c7c9e18fcf86dbdfa4bc52d4cbb1628388f2e`.
+- **CLEAN:** `refactor(V2-01): strip AC narration comments (CLEAN)` — removed AC-narration comments from the test; assertions, fixtures, SQL and `fixtures/reports/v2_canonical_import_report.json` are unchanged (the test AST is identical). Post-CLEAN verification is in §3.
 - **Date:** 2026-12-29.
 - **Touched files:**
   - `fixtures/reports/v2_canonical_import_report.json` (new) — synthetic canonical V1-01 request body (`report` + `publishedAt` + `tlp`; `externalId` added by the test).
@@ -37,7 +38,7 @@ This is a test-only ticket: the V1-01 → V1-02 → M11 production path already 
 | RED-5 | same | **1** | Asserted the external report title in the DRAFT product body, but the existing S7 renderer titles it `Threat hunt report — REFUTED (<runId>)`; assertion corrected to the actual contract (`Status: DRAFT`, `Verdict: REFUTED`, `Threat hunt report`). |
 | GREEN | `uv run --directory backend pytest tests/test_v2_imported_report_run.py -q -s` | **0** | `1 passed, 1 warning in 3.22s`; subsequent repeat runs also exit 0. |
 
-## 3. Verification commands (exit codes and counts, final HEAD)
+## 3. Verification commands (exit codes and counts; candidate `afaf51b`, plus post-CLEAN re-run)
 
 | # | Command | Exit | Output / counts |
 |---|---|---|---|
@@ -50,6 +51,8 @@ This is a test-only ticket: the V1-01 → V1-02 → M11 production path already 
 | 5 | `uv run --directory backend mypy app` | **0** | `Success: no issues found in 212 source files` |
 | 6 | `uv run --directory backend lint-imports` | **0** | `Contracts: 2 kept, 0 broken.` |
 | 7 | SQL check after teardown | **0** | 0 rows for `customer_id = 00000000-0000-4000-8000-0000000c2001` across all tables; Alembic version `0048` |
+
+CLEAN re-run after the comment-only cleanup: `uv run --directory backend pytest tests/test_v2_imported_report_run.py -q` → exit **0**, `1 passed, 1 warning in 2.98s`; immediate repeat → exit **0**, `1 passed, 1 warning in 2.94s`. `ruff check .` → exit **0**, `All checks passed!`; `mypy app` → exit **0**, `Success: no issues found in 212 source files`; `lint-imports` → exit **0**, `Contracts: 2 kept, 0 broken.` Database after teardown: 0 organizations/reports/runs, Alembic version `0048`.
 
 What the single test covers (all 11 AC):
 
@@ -118,13 +121,13 @@ Raw `V2-01 EVIDENCE` JSON from the pytest log is the source of the values above.
 - **Admiralty ordering:** OQ-12 proposals/decisions are performed before `POST /harness/runs` so the accepted codes `("B", "5")` are active while G1 and G2 evaluate; both gates pass with `admiraltyProposal` carrying those codes. The mock-AI proposal is never accepted.
 - **Socket guard scope:** `tests/m8_llm_spy.socket_guard` patches `socket.socket.connect`, `socket.create_connection` and `socket.getaddrinfo` for every HTTP request and in-test DB step. The Starlette `TestClient` portal's in-process event-loop socket pair is created before the guard; local PostgreSQL traffic uses libpq (C) to `hostaddr=127.0.0.1` and is not Python-socket traffic. No outbound/cloud/SIEM call is made.
 - **Cloud model:** not configured or required; the run uses the existing in-contour deterministic model (`InContourHypothesisModel`).
-- **Repeatability:** test ran 4 times green (2 consecutive repeats, after the 101-test regression, and the evidence run); teardown deletes all rows for its tenant (verified by SQL count) and setup cleans first, so re-runs do not depend on prior state.
+- **Repeatability:** test ran 6 times green (2 consecutive repeats, after the 101-test regression, the evidence run, and 2 post-CLEAN repeats); teardown deletes all rows for its tenant (verified by SQL count) and setup cleans first, so re-runs do not depend on prior state.
 - **Not verified (out of scope for V2-01):** UI/Playwright, real owner CTI report (V2-02), real SIEM execution (manual outcome used), external cloud model, merge/deploy.
 - **Diffstat** (`git diff --stat origin/main`, evidence file included):
 
 ```text
- backend/tests/test_v2_imported_report_run.py     | 1049 ++++++++++++++++++++++
- docs/evidence/V2-01-imported-run.md              |  130 +++
+ backend/tests/test_v2_imported_report_run.py     | 1040 ++++++++++++++++++++++
+ docs/evidence/V2-01-imported-run.md              |  133 +++
  fixtures/reports/v2_canonical_import_report.json |   18 +
- 3 files changed, 1197 insertions(+)
+ 3 files changed, 1191 insertions(+)
 ```

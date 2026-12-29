@@ -556,7 +556,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
     # Windows; it is created before the guard. Every request and DB step below
     # runs while the guard forbids opening any socket.
     with _client() as client, socket_guard():
-        # AC1: source is created through the public route and stays disabled.
         source_response = client.post(
             _customer_path("/feed-sources"),
             headers=analyst,
@@ -577,7 +576,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         assert source["authSecretRef"] == "vault://test/v2"
         source_id = source["id"]
 
-        # AC2: import -> LINKED; migrator recompute -> 1 revision; MATCH visible.
         imported_response = client.post(
             _customer_path(f"/feed-sources/{source_id}/imports"),
             headers=analyst,
@@ -612,8 +610,8 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         assert matched["outcome"] == "MATCH"
         assert matched["title"] == fixture["report"]["title"]
 
-        # AC6 (OQ-12): Admiralty proposals and human ACCEPT run before G1/G2 so
-        # an ACCEPTED rating is in force while both gates pass.
+        # OQ-12: Admiralty proposals and human ACCEPT run before G1/G2 so an
+        # ACCEPTED rating is in force while both gates pass.
         proposals_response = client.post(
             _customer_path("/feed-proposals"),
             headers=analyst,
@@ -673,7 +671,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
             str(rating["credibility"]),
         )
 
-        # AC3: server pins -> run -> S0 RUN_CONTEXT -> G0 PASS, RUNNING/S1.
         draft_response = client.get(
             _customer_path("/harness/report-run-context"),
             params={"report_id": str(report_id)},
@@ -725,7 +722,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         assert s0["artifact"]["artifactType"] == "RUN_CONTEXT"
         run = s0["run"]
 
-        # AC4: S1 -> S2 -> S3 -> S4 -> WAITING_HUMAN/H1 with PROPOSED cards.
         s1_response = _advance(client, analyst, run, key="v201-s1")
         assert s1_response.status_code == 200, s1_response.text
         s1 = s1_response.json()
@@ -803,7 +799,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
             for artifact in card_artifacts
         )
 
-        # AC5: ANALYST self-review is 403 and leaves the run untouched.
         first_card = card_artifacts[0]
         first_view = parse_card_view(first_card)
         hypothesis_url = _customer_path(
@@ -832,7 +827,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         assert after_self_review.status_code == 200, after_self_review.text
         assert after_self_review.json() == before_self_review.json()
 
-        # REVIEWER accepts each card; the last ACCEPT moves the run to S6.
         last_decision: dict[str, Any] = {}
         for index, artifact in enumerate(card_artifacts):
             view = parse_card_view(artifact)
@@ -877,7 +871,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         accepted_card_digest = str(accepted_cards[0]["digest"])
         plan_body = plan_artifact["body"]
 
-        # AC7: ANALYST records the manual outcome -> REFUTED, G5 PASS, H2.
         outcome_payload = {
             "hypothesisRef": plan_body["hypothesisRef"],
             "cardDigest": accepted_card_digest,
@@ -913,7 +906,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         assert outcome_artifact["artifactType"] == "HUNT_OUTCOME"
         run = recorded["run"]
 
-        # AC8: REVIEWER accepts H2 -> RUNNING/S7; ANALYST advances -> H3.
         h2_response = client.post(
             f"{_runs_url()}/{run_id}/h2/decisions",
             headers=reviewer,
@@ -953,7 +945,6 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
         )
         run = s7["run"]
 
-        # AC9: REVIEWER accepts H3 -> COMPLETED/DONE, DRAFT product, memory deferred.
         h3_response = client.post(
             f"{_runs_url()}/{run_id}/h3/decisions",
             headers=reviewer,
