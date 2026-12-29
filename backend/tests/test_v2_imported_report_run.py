@@ -707,7 +707,9 @@ def test_imported_report_runs_s0_to_h3_with_draft_report_and_deferred_memory(
                 report_id=report_id,
             )
         assert rating["sourceReliability"] == "B"
+        assert rating["credibility"] == 5
         assert accepted_codes == ("B", "5")
+        assert accepted_codes == (rating["sourceReliability"], str(rating["credibility"]))
 
         draft_response = client.get(
             _customer_path("/harness/report-run-context"),
