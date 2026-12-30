@@ -28,10 +28,10 @@ from app.modules.hunting.attack_catalog import (
     ATTACK_ID_PATTERN,
     AttackCatalog,
 )
+from app.modules.hunting.hypothesis_assessment import ExactFieldName
 
 ATTACK_TELEMETRY_VERSION: Final = "attack-telemetry-v1"
 _SOURCE_TOKEN_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
-_FIELD_PATTERN = r"^[A-Za-z_][A-Za-z0-9_.-]{0,119}$"
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 Purpose = Literal[
@@ -48,9 +48,7 @@ Purpose = Literal[
 TelemetrySource = Annotated[
     str, Field(min_length=1, max_length=80, pattern=_SOURCE_TOKEN_PATTERN)
 ]
-TelemetryField = Annotated[
-    str, Field(min_length=1, max_length=120, pattern=_FIELD_PATTERN)
-]
+TelemetryField = ExactFieldName
 
 
 class TelemetryCatalogIntegrityError(ValueError):
@@ -61,14 +59,17 @@ def normalize_source_token(value: str) -> str:
     """Normalize a source/alias token: trim, casefold, underscores, max 80.
 
     Beyond the literal ticket steps the result also drops leading/trailing
-    underscores, so any token that passes this function unchanged is made of
-    lowercase alphanumerics joined by single underscores (max 80 characters).
+    underscores, including any underscore exposed by the 80-character cut, so
+    every non-empty result is a fixed point of this function and a valid
+    ``SourceToken`` (lowercase alphanumerics joined by single underscores,
+    1..80 characters). Input with no alphanumeric content yields ``""``, which
+    is not a valid token and is rejected by every ``SourceToken`` consumer.
     """
     if not isinstance(value, str):
         raise TypeError("source token must be a string")
     folded = value.strip().casefold()
     collapsed = _NON_ALNUM_RE.sub("_", folded).strip("_")
-    return collapsed[:80]
+    return collapsed[:80].rstrip("_")
 
 
 class TelemetrySourceSpec(BaseModel):
@@ -79,7 +80,7 @@ class TelemetrySourceSpec(BaseModel):
     source: TelemetrySource
     aliases: tuple[TelemetrySource, ...] = Field(default=(), max_length=10)
     purpose: Purpose
-    fields: tuple[TelemetryField, ...] = Field(default=(), max_length=20)
+    fields: tuple[TelemetryField, ...] = Field(default=(), max_length=10)
 
     @field_validator("source")
     @classmethod

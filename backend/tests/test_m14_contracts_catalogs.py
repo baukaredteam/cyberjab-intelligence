@@ -46,6 +46,7 @@ from app.modules.hunting.attack_telemetry import (
     ATTACK_TELEMETRY,
     ATTACK_TELEMETRY_VERSION,
     TelemetryCatalogIntegrityError,
+    TelemetryField,
     TelemetrySourceSpec,
     TelemetryTechniqueSpec,
     lookup_telemetry,
@@ -62,6 +63,7 @@ from app.modules.hunting.hypothesis_assessment import (
     DataRequirement,
     Discriminator,
     EvidenceAtom,
+    ExactFieldName,
     GroundedText,
     HypothesisAssessment,
     Novelty,
@@ -503,6 +505,8 @@ def _max_v2_payload() -> dict[str, Any]:
     payload["relatedTechniqueIds"] = ["T1059.001", "T1053.005", "T1071.001"]
     payload["rubric"]["reasons"] = [_fill(f"RR{i}_", 200) for i in range(20)]
     assessment = payload["assessment"]
+    assessment["attackCatalogVersion"] = "A" * 100
+    assessment["telemetryCatalogVersion"] = "t" * 100
     assessment["why"] = "w" * 420
     assessment["legitimateContrast"] = "c" * 420
     assessment["able"] = {
@@ -558,6 +562,7 @@ def _max_v2_payload() -> dict[str, Any]:
         ],
     }
     assessment["score"]["reasons"] = ["R" * 200 for _ in range(10)]
+    assessment["modelScoreAudit"] = 100
     assessment["novelty"]["matchedHypothesisIds"] = [
         _fill(f"H{i}_", 128) for i in range(5)
     ]
@@ -776,16 +781,25 @@ def test_v2_seal_populates_defaults_before_digest_and_is_stable() -> None:
     assert explicit_sealed.contentDigest == sealed.contentDigest
     assert explicit_sealed.model_dump(mode="json") == body
 
-    # Each defaulted field may be omitted on its own and still seals.
+    # Each independently omittable defaulted field may be omitted on its own
+    # and still seals (25 paths from this fixture; coverage defaults coupled to
+    # count invariants, and QUOTE forces behavior/evidenceToLookFor indexes).
     optional_paths: tuple[tuple[Any, ...], ...] = (
+        ("schemaVersion",),
         ("relatedTechniqueIds",),
         ("alternatives",),
         ("expectedMalicious",),
         ("expectedBenign",),
         ("disproofCriterion",),
+        ("rubric", "reasons"),
+        ("rubric", "convention"),
         ("assessment", "modelScoreAudit"),
         ("assessment", "precedentDigests"),
+        ("assessment", "quality", "ruleVersion"),
         ("assessment", "quality", "failures"),
+        ("assessment", "score", "ruleVersion"),
+        ("assessment", "score", "calculatedBy"),
+        ("assessment", "score", "reasons"),
         ("assessment", "coverage", "gapCodes"),
         ("assessment", "coverage", "requirements", 0, "matchedSource"),
         ("assessment", "coverage", "requirements", 0, "missingFields"),
@@ -796,7 +810,6 @@ def test_v2_seal_populates_defaults_before_digest_and_is_stable() -> None:
         ("assessment", "novelty", "threshold"),
         ("assessment", "novelty", "windowDays"),
         ("assessment", "novelty", "corpus"),
-        ("assessment", "score", "reasons"),
     )
     for path in optional_paths:
         candidate = copy.deepcopy(_v2_payload())
@@ -1033,6 +1046,9 @@ def test_v2_max_three_proposal_batch_fits_artifact_body_budget() -> None:
     assert len(sealed.assessment.score.reasons) == 10
     assert len(sealed.assessment.novelty.matchedHypothesisIds) == 5
     assert len(sealed.assessment.precedentDigests) == 3
+    assert len(sealed.assessment.attackCatalogVersion) == 100
+    assert len(sealed.assessment.telemetryCatalogVersion) == 100
+    assert sealed.assessment.modelScoreAudit == 100
 
     single_bytes = len(canonical_body(sealed).encode("utf-8"))
     assert single_bytes <= 80_000
@@ -1388,7 +1404,8 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     payload["evidenceAtoms"][0]["quoteIndex"] = -1
     _assert_invalid(HypothesisAssessment, payload)
 
-    # DataRequirement fields: unique exact names, 0..10, max 100 chars.
+    # DataRequirement fields: unique exact telemetry field names, 0..10,
+    # max 100 chars (same pattern as TelemetryField / ExactFieldName).
     for purpose in (
         "PROCESS",
         "FILE",
@@ -1406,9 +1423,10 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     payload = _assessment_payload()
     payload["dataRequired"][0]["purpose"] = "HTTP"
     _assert_invalid(HypothesisAssessment, payload)
-    payload = _assessment_payload()
-    payload["dataRequired"][0]["fields"] = ["bad field"]
-    HypothesisAssessment.model_validate(payload)
+    for bad_field in ("bad field", "1abc", "field!", "a" * 101):
+        payload = _assessment_payload()
+        payload["dataRequired"][0]["fields"] = [bad_field]
+        _assert_invalid(HypothesisAssessment, payload)
     payload = _assessment_payload()
     payload["dataRequired"][0]["fields"] = [""]
     _assert_invalid(HypothesisAssessment, payload)
@@ -2315,7 +2333,10 @@ def test_normalize_source_token() -> None:
     assert normalize_source_token("A__B---C") == "a_b_c"
     assert normalize_source_token("Sysmon\nEDR") == "sysmon_edr"
     assert normalize_source_token("a" * 120) == "a" * 80
-    assert len(normalize_source_token("Web Proxy " * 20)) == 80
+    truncated = normalize_source_token("Web Proxy " * 20)
+    assert truncated == "web_proxy_" * 7 + "web_proxy"
+    assert len(truncated) == 79
+    assert normalize_source_token(truncated) == truncated
     assert normalize_source_token("") == ""
     assert normalize_source_token("   ") == ""
     assert normalize_source_token("___---!!!") == ""
@@ -2323,6 +2344,61 @@ def test_normalize_source_token() -> None:
     assert normalize_source_token("__Sysmon__") == "sysmon"
     assert normalize_source_token("a..b") == "a_b"
     assert normalize_source_token("windows.sysmon-v1") == "windows_sysmon_v1"
+
+
+def test_normalize_source_token_is_idempotent_and_valid_at_boundaries() -> None:
+    valid_token = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
+    raw_inputs = (
+        "a" * 79 + "_" + "b" * 10,  # truncation originally left a trailing "_"
+        "a" * 79 + "_" + "b",
+        "a" * 80,
+        "a" * 81,
+        "A" * 79 + "-" + "B" * 10,
+        "_" + "a" * 79 + "_" + "b" * 10,
+        "a" * 80 + "_",
+        "a_b" * 40,
+        "a_b" * 41,
+        "",
+        "   ",
+        "___---!!!",
+        "__Sysmon__",
+        "A__B---C",
+    )
+    for raw in raw_inputs:
+        normalized = normalize_source_token(raw)
+        assert len(normalized) <= 80
+        assert normalized == normalize_source_token(normalized)
+        if normalized:
+            assert valid_token.fullmatch(normalized) is not None
+            assert DataRequirement.model_validate(
+                {"source": normalized, "fields": [], "purpose": "PROCESS"}
+            ).source == normalized
+            assert RequirementCoverage.model_validate(
+                {"source": normalized, "status": "READY"}
+            ).source == normalized
+        else:
+            # Explicitly empty only when the input has no alphanumeric content;
+            # an empty token is rejected by every SourceToken consumer.
+            assert not re.search(r"[a-z0-9]", raw.casefold())
+            with pytest.raises(PydanticValidationError):
+                DataRequirement.model_validate(
+                    {"source": normalized, "fields": [], "purpose": "PROCESS"}
+                )
+            with pytest.raises(PydanticValidationError):
+                RequirementCoverage.model_validate(
+                    {"source": normalized, "status": "READY"}
+                )
+            with pytest.raises(PydanticValidationError):
+                TelemetrySourceSpec.model_validate(
+                    {"source": normalized, "purpose": "PROCESS"}
+                )
+
+    assert normalize_source_token("a" * 79 + "_" + "b" * 10) == "a" * 79
+    assert normalize_source_token("a" * 80) == "a" * 80
+    assert normalize_source_token("a" * 81) == "a" * 80
+    assert normalize_source_token("_" + "a" * 79 + "_" + "b" * 10) == "a" * 79
+    assert normalize_source_token("a" * 80 + "_") == "a" * 80
+    assert normalize_source_token("___---!!!") == ""
 
 
 def _telemetry_row(
@@ -2420,13 +2496,24 @@ def test_telemetry_spec_validators_reject_bad_shapes() -> None:
     bad = copy.deepcopy(good)
     bad["requirements"][0]["purpose"] = "HTTP"
     bad_specs.append(("bad purpose", bad))
-    for field in ("", "1abc", "bad field", "a" * 121, "field!", "field\n"):
+    for field in (
+        "",
+        "1abc",
+        "bad field",
+        "a" * 101,
+        "a" * 121,
+        "field!",
+        "field\n",
+    ):
         bad = copy.deepcopy(good)
         bad["requirements"][0]["fields"] = [field]
         bad_specs.append((f"bad field {field!r}", bad))
     bad = copy.deepcopy(good)
     bad["requirements"][0]["fields"] = ["Image", "Image"]
     bad_specs.append(("duplicate field", bad))
+    bad = copy.deepcopy(good)
+    bad["requirements"][0]["fields"] = [f"Field{i}" for i in range(11)]
+    bad_specs.append(("11 fields", bad))
     bad = copy.deepcopy(good)
     bad["requirements"][0]["fields"] = [f"Field{i}" for i in range(21)]
     bad_specs.append(("too many fields", bad))
@@ -2438,15 +2525,69 @@ def test_telemetry_spec_validators_reject_bad_shapes() -> None:
         with pytest.raises(PydanticValidationError):
             TelemetryTechniqueSpec.model_validate(payload)
 
-    # Empty aliases/fields, up to 20 fields, and a valid root technique work.
+    # Empty aliases/fields, the exact 10/100 bounds, and a root technique work.
     assert _telemetry_row(aliases=(), fields=()).requirements[0].fields == ()
-    twenty = _telemetry_row(fields=tuple(f"Field{i}" for i in range(20)))
-    assert len(twenty.requirements[0].fields) == 20
+    maxed = _telemetry_row(
+        fields=(("x" * 100), *(f"Field{i}" for i in range(9)))
+    )
+    assert len(maxed.requirements[0].fields) == 10
+    assert all(len(field) <= 100 for field in maxed.requirements[0].fields)
     assert _telemetry_row("T1566").techniqueId == "T1566"
 
     row = _telemetry_row()
     with pytest.raises(PydanticValidationError):
         row.techniqueId = "T1059.001"  # type: ignore[misc]
+
+
+def test_telemetry_catalog_rows_fit_assessment_and_catalog_rejects_wide_rows() -> None:
+    assert TelemetryField is ExactFieldName
+    for spec in ATTACK_TELEMETRY.values():
+        for requirement in spec.requirements:
+            data = DataRequirement.model_validate(
+                {
+                    "source": requirement.source,
+                    "fields": list(requirement.fields),
+                    "purpose": requirement.purpose,
+                }
+            )
+            assert data.source == requirement.source
+            assert data.fields == requirement.fields
+            coverage = RequirementCoverage.model_validate(
+                {
+                    "source": requirement.source,
+                    "matchedSource": requirement.source,
+                    "requiredFields": list(requirement.fields),
+                    "matchedFields": list(requirement.fields),
+                    "missingFields": [],
+                    "status": "READY",
+                }
+            )
+            assert coverage.source == requirement.source
+            assert coverage.requiredFields == requirement.fields
+            assert coverage.matchedFields == requirement.fields
+
+    # The catalog validator rejects constructed rows outside assessment bounds:
+    # 11 fields or a 101-character field name.
+    base = ATTACK_TELEMETRY["T1566.001"].requirements[0]
+    bad_field_sets = (
+        tuple(f"Field{i}" for i in range(11)),
+        ("x" * 101,),
+    )
+    for fields in bad_field_sets:
+        bad_row = TelemetryTechniqueSpec.model_construct(
+            version="attack-telemetry-v1",
+            techniqueId="T1566.001",
+            requirements=(
+                TelemetrySourceSpec.model_construct(
+                    source=base.source,
+                    aliases=base.aliases,
+                    purpose=base.purpose,
+                    fields=fields,
+                ),
+            ),
+        )
+        with pytest.raises(TelemetryCatalogIntegrityError):
+            validate_telemetry_catalog({"T1566.001": bad_row})
 
 
 def test_validate_telemetry_catalog_rejects_tampered_copies() -> None:

@@ -32,7 +32,10 @@ TechniqueId = Annotated[str, Field(pattern=r"^T[0-9]{4}(\.[0-9]{3})?$")]
 SourceToken = Annotated[
     str, Field(min_length=1, max_length=80, pattern=r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
 ]
-ExactFieldName = Annotated[str, Field(min_length=1, max_length=100)]
+ExactFieldName = Annotated[
+    str,
+    Field(min_length=1, max_length=100, pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,99}$"),
+]
 NonNegativeIndex = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 NonNegativeCount = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 BoundedString = Annotated[str, Field(min_length=1, max_length=200)]
@@ -347,6 +350,7 @@ __all__ = [
     "DataRequirement",
     "Discriminator",
     "EvidenceAtom",
+    "ExactFieldName",
     "GroundedText",
     "HarnessAssessmentModel",
     "HypothesisAssessment",
