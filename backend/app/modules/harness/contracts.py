@@ -15,7 +15,14 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.modules.hunting.contracts import (
@@ -25,6 +32,10 @@ from app.modules.hunting.contracts import (
     HuntFieldMapping,
     HuntHypothesisCard,
     HuntLinkedAsset,
+)
+from app.modules.hunting.hypothesis_assessment import (
+    HypothesisAssessment,
+    StarterHunt,
 )
 
 SCHEMA_VERSION = 1
@@ -408,19 +419,47 @@ class HypothesisProposal(HarnessModel):
         return self
 
 
+class HypothesisProposalV2(HypothesisProposal):
+    """One v2 hunt hypothesis proposal carrying its code-computed assessment.
+
+    It extends the unchanged v1 proposal shape with a narrower statement,
+    required evidence, related techniques and the assessment. The inherited
+    content-digest validator covers every dumped field, so the v2 digest also
+    binds the whole assessment while still excluding runId.
+    """
+
+    schemaVersion: Literal[2] = 2  # type: ignore[assignment]
+    statement: Annotated[str, Field(min_length=40, max_length=600)]
+    evidence: tuple[HuntEvidenceQuote, ...] = Field(min_length=1, max_length=5)
+    relatedTechniqueIds: tuple[TechniqueIdStr, ...] = Field(default=(), max_length=3)
+    assessment: HypothesisAssessment
+
+    @model_validator(mode="after")
+    def _check_related_techniques(self) -> Self:
+        if len(set(self.relatedTechniqueIds)) != len(self.relatedTechniqueIds):
+            raise ValueError("relatedTechniqueIds must be unique")
+        if self.techniqueId in self.relatedTechniqueIds:
+            raise ValueError("relatedTechniqueIds must not repeat the primary technique")
+        return self
+
+
 class HypothesisProposalBatch(HarnessModel):
     """S2 artifact body: one active artifact carries up to three proposals."""
 
-    schemaVersion: Literal[1] = 1
+    schemaVersion: Literal[1, 2] = 1
     customerId: uuid.UUID
     runId: uuid.UUID
-    proposals: tuple[HypothesisProposal, ...] = Field(default=(), max_length=10)
+    proposals: tuple[HypothesisProposal | HypothesisProposalV2, ...] = Field(
+        default=(), max_length=10
+    )
     reworkRound: NonNegativeInt = 0
     reviewNote: ReviewNoteStr | None = None
 
     @model_validator(mode="after")
     def _check_binding(self) -> Self:
         for proposal in self.proposals:
+            if proposal.schemaVersion != self.schemaVersion:
+                raise ValueError("proposal schemaVersion does not match its batch")
             if proposal.customerId != self.customerId or proposal.runId != self.runId:
                 raise ValueError("proposal tenant/run does not match its batch")
         return self
@@ -481,6 +520,36 @@ class HuntPlan(HarnessModel):
     reviewNote: ReviewNoteStr | None = None
 
 
+class PlanRequirementV2(HarnessModel):
+    """One v2 plan requirement carrying its source-scoped field list."""
+
+    dataComponent: BoundedText
+    source: BoundedText
+    available: bool
+    fields: tuple[BoundedText, ...] = Field(max_length=20)
+
+
+class HuntPlanV2(HarnessModel):
+    """S3 v2 artifact: same plan shape with source-scoped field requirements."""
+
+    schemaVersion: Literal[2] = 2
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    hypothesisRef: ArtifactRef
+    inventoryRevisionId: uuid.UUID
+    scope: Scope
+    window: PlanWindow
+    requirements: tuple[PlanRequirementV2, ...] = Field(default=(), max_length=50)
+    telemetryGaps: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    feasibility: Literal["GO", "CONDITIONAL", "NO-GO"]
+    conditions: tuple[BoundedText, ...] = Field(default=(), max_length=50)
+    stories: tuple[PlanStory, ...] = Field(default=(), max_length=10)
+    validationPlan: StageText
+    intelQuestion: StageText
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
+
+
 class QueryDraft(HarnessModel):
     """S4 artifact item: one statically checked AQL draft for one story."""
 
@@ -522,6 +591,27 @@ class HuntCardView(HarnessModel):
     queryRef: ArtifactRef
     reworkRound: NonNegativeInt = 0
     reviewNote: ReviewNoteStr | None = None
+
+
+class HuntCardViewV2(HarnessModel):
+    """S4_VIEW v2 artifact body wrapping the unchanged M10 card and assessment."""
+
+    schemaVersion: Literal[2] = 2
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    card: HuntHypothesisCard
+    assessment: HypothesisAssessment
+    starterHunt: StarterHunt
+    planRef: ArtifactRef
+    queryRef: ArtifactRef
+    reworkRound: NonNegativeInt = 0
+    reviewNote: ReviewNoteStr | None = None
+
+    @model_validator(mode="after")
+    def _check_card_tenant(self) -> Self:
+        if self.card.customerId != self.customerId:
+            raise ValueError("card.customerId does not match the card view customerId")
+        return self
 
 
 class OutcomeWindow(HarnessModel):
@@ -624,6 +714,8 @@ def _jsonable(value: object) -> object:
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
+    if isinstance(value, uuid.UUID):
+        return str(value)
     return value
 
 
@@ -640,6 +732,41 @@ def seal_hypothesis_proposal(values: Mapping[str, Any]) -> HypothesisProposal:
     digest_base = {key: item for key, item in model_base.items() if key != "runId"}
     content_digest = digest_body(digest_base)
     return HypothesisProposal.model_validate(
+        {**model_base, "contentDigest": content_digest}
+    )
+
+
+# Same fields as HypothesisProposalV2 without contentDigest and its digest
+# check: validates the payload once so model defaults are populated before the
+# canonical digest is taken.
+_V2_SEAL_FIELDS: dict[str, Any] = {
+    name: (field.annotation, field)
+    for name, field in HypothesisProposalV2.model_fields.items()
+    if name != "contentDigest"
+}
+_V2_SEAL_DRAFT: type[BaseModel] = create_model(
+    "_HypothesisProposalV2SealDraft", __base__=HarnessModel, **_V2_SEAL_FIELDS
+)
+
+
+def seal_hypothesis_proposal_v2(values: Mapping[str, Any]) -> HypothesisProposalV2:
+    """Validate a v2 proposal after deriving its contentDigest from the content.
+
+    The digest covers the v2 core and the whole assessment, including catalog
+    versions, profile/inventory pins and rule versions, while keeping runId
+    outside so the same hypothesis can be deduplicated across runs. Model
+    defaults are populated before hashing, so a payload may omit any optional
+    field and still seal to the same digest as its fully expanded form.
+    """
+    model_base = {
+        key: _jsonable(item) for key, item in values.items() if key != "contentDigest"
+    }
+    model_base.setdefault("schemaVersion", 2)
+    draft = _V2_SEAL_DRAFT.model_validate(model_base)
+    digest_base = draft.model_dump(mode="json")
+    digest_base.pop("runId")
+    content_digest = digest_body(digest_base)
+    return HypothesisProposalV2.model_validate(
         {**model_base, "contentDigest": content_digest}
     )
 
@@ -1131,14 +1258,17 @@ __all__ = [
     "HarnessTenantDenied",
     "HitDisposition",
     "HuntCardView",
+    "HuntCardViewV2",
     "HuntOutcome",
     "HuntOutcomeIntake",
     "HuntOutcomeType",
     "HuntPlan",
+    "HuntPlanV2",
     "HuntReportDraft",
     "HuntVerdict",
     "HypothesisProposal",
     "HypothesisProposalBatch",
+    "HypothesisProposalV2",
     "HypothesisRubric",
     "IntelBrief",
     "IntelIoc",
@@ -1154,6 +1284,7 @@ __all__ = [
     "OutcomeRecordOut",
     "OutcomeWindow",
     "PlanRequirement",
+    "PlanRequirementV2",
     "PlanStory",
     "PlanWindow",
     "QueryDraft",
@@ -1185,6 +1316,7 @@ __all__ = [
     "digest_body",
     "rework_note_missing",
     "seal_hypothesis_proposal",
+    "seal_hypothesis_proposal_v2",
     "sqlstate",
     "trigger_digest",
     "validate_trigger_pair",
