@@ -30,7 +30,7 @@ from app.modules.hunting.attack_catalog import (
 )
 
 ATTACK_TELEMETRY_VERSION: Final = "attack-telemetry-v1"
-_SOURCE_TOKEN_PATTERN = r"^[a-z0-9_.-]{1,80}$"
+_SOURCE_TOKEN_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
 _FIELD_PATTERN = r"^[A-Za-z_][A-Za-z0-9_.-]{0,119}$"
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
@@ -58,7 +58,12 @@ class TelemetryCatalogIntegrityError(ValueError):
 
 
 def normalize_source_token(value: str) -> str:
-    """Normalize a source/alias token: trim, casefold, underscores, max 80."""
+    """Normalize a source/alias token: trim, casefold, underscores, max 80.
+
+    Beyond the literal ticket steps the result also drops leading/trailing
+    underscores, so any token that passes this function unchanged is made of
+    lowercase alphanumerics joined by single underscores (max 80 characters).
+    """
     if not isinstance(value, str):
         raise TypeError("source token must be a string")
     folded = value.strip().casefold()
@@ -167,6 +172,8 @@ def validate_telemetry_catalog(
                 f"inactive ATT&CK technique {row.techniqueId}"
             )
         validated[row.techniqueId] = row
+    if not validated:
+        raise TelemetryCatalogIntegrityError("telemetry catalog must not be empty")
     return MappingProxyType(validated)
 
 

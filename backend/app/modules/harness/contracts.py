@@ -15,7 +15,14 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.modules.hunting.contracts import (
@@ -423,7 +430,7 @@ class HypothesisProposalV2(HypothesisProposal):
 
     schemaVersion: Literal[2] = 2  # type: ignore[assignment]
     statement: Annotated[str, Field(min_length=40, max_length=600)]
-    evidence: tuple[HuntEvidenceQuote, ...] = Field(min_length=1, max_length=10)
+    evidence: tuple[HuntEvidenceQuote, ...] = Field(min_length=1, max_length=5)
     relatedTechniqueIds: tuple[TechniqueIdStr, ...] = Field(default=(), max_length=3)
     assessment: HypothesisAssessment
 
@@ -707,6 +714,8 @@ def _jsonable(value: object) -> object:
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
+    if isinstance(value, uuid.UUID):
+        return str(value)
     return value
 
 
@@ -727,18 +736,35 @@ def seal_hypothesis_proposal(values: Mapping[str, Any]) -> HypothesisProposal:
     )
 
 
+# Same fields as HypothesisProposalV2 without contentDigest and its digest
+# check: validates the payload once so model defaults are populated before the
+# canonical digest is taken.
+_V2_SEAL_FIELDS: dict[str, Any] = {
+    name: (field.annotation, field)
+    for name, field in HypothesisProposalV2.model_fields.items()
+    if name != "contentDigest"
+}
+_V2_SEAL_DRAFT: type[BaseModel] = create_model(
+    "_HypothesisProposalV2SealDraft", __base__=HarnessModel, **_V2_SEAL_FIELDS
+)
+
+
 def seal_hypothesis_proposal_v2(values: Mapping[str, Any]) -> HypothesisProposalV2:
     """Validate a v2 proposal after deriving its contentDigest from the content.
 
     The digest covers the v2 core and the whole assessment, including catalog
     versions, profile/inventory pins and rule versions, while keeping runId
-    outside so the same hypothesis can be deduplicated across runs.
+    outside so the same hypothesis can be deduplicated across runs. Model
+    defaults are populated before hashing, so a payload may omit any optional
+    field and still seal to the same digest as its fully expanded form.
     """
     model_base = {
         key: _jsonable(item) for key, item in values.items() if key != "contentDigest"
     }
     model_base.setdefault("schemaVersion", 2)
-    digest_base = {key: item for key, item in model_base.items() if key != "runId"}
+    draft = _V2_SEAL_DRAFT.model_validate(model_base)
+    digest_base = draft.model_dump(mode="json")
+    digest_base.pop("runId")
     content_digest = digest_body(digest_base)
     return HypothesisProposalV2.model_validate(
         {**model_base, "contentDigest": content_digest}

@@ -25,10 +25,14 @@ TenantFeasibility = TENANT_FEASIBILITY
 
 Digest = Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
 TechniqueId = Annotated[str, Field(pattern=r"^T[0-9]{4}(\.[0-9]{3})?$")]
+# Fixed points of ``normalize_source_token``: lowercase alphanumerics joined by
+# single underscores, no leading/trailing underscore, at most 80 characters.
+# Dots, dashes and any other punctuation normalize to ``_`` and are therefore
+# not accepted as already-normalized tokens.
 SourceToken = Annotated[
-    str, Field(min_length=1, max_length=80, pattern=r"^[a-z0-9_.-]{1,80}$")
+    str, Field(min_length=1, max_length=80, pattern=r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
 ]
-ExactFieldName = Annotated[str, Field(min_length=1, max_length=200)]
+ExactFieldName = Annotated[str, Field(min_length=1, max_length=100)]
 NonNegativeIndex = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 NonNegativeCount = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 BoundedString = Annotated[str, Field(min_length=1, max_length=200)]
@@ -97,7 +101,7 @@ class DataRequirement(HarnessAssessmentModel):
     """One telemetry requirement drawn from the versioned catalog."""
 
     source: SourceToken
-    fields: tuple[ExactFieldName, ...] = Field(default=(), max_length=20)
+    fields: tuple[ExactFieldName, ...] = Field(default=(), max_length=10)
     purpose: Literal[
         "PROCESS",
         "FILE",
@@ -123,9 +127,9 @@ class RequirementCoverage(HarnessAssessmentModel):
 
     source: SourceToken
     matchedSource: BoundedString | None = None
-    requiredFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=20)
-    matchedFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=20)
-    missingFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=20)
+    requiredFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=10)
+    matchedFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=10)
+    missingFields: tuple[ExactFieldName, ...] = Field(default=(), max_length=10)
     status: TENANT_FEASIBILITY
 
 
@@ -135,10 +139,10 @@ class TelemetryCoverage(HarnessAssessmentModel):
     status: TENANT_FEASIBILITY
     inventoryRevisionId: UUID
     inventoryDigest: Digest
-    requirements: tuple[RequirementCoverage, ...] = Field(default=(), max_length=10)
+    requirements: tuple[RequirementCoverage, ...] = Field(default=(), max_length=5)
     requiredFieldCount: NonNegativeCount
     matchedFieldCount: NonNegativeCount
-    gapCodes: tuple[BoundedString, ...] = Field(default=(), max_length=20)
+    gapCodes: tuple[BoundedString, ...] = Field(default=(), max_length=10)
 
     @model_validator(mode="after")
     def _check_counts(self) -> Self:
@@ -155,10 +159,10 @@ class Novelty(HarnessAssessmentModel):
     """Tenant-scoped novelty snapshot over the hunting ledger."""
 
     maxSimilarity: Annotated[
-        float, Field(ge=0, le=1, allow_inf_nan=False)
+        float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)
     ]
-    threshold: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 0.8
-    lowNovelty: bool
+    threshold: Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)] = 0.8
+    lowNovelty: Annotated[bool, Field(strict=True)]
     matchedHypothesisIds: tuple[
         Annotated[str, Field(min_length=1, max_length=128)], ...
     ] = Field(default=(), max_length=5)
@@ -200,7 +204,7 @@ class Discriminator(HarnessAssessmentModel):
         "TEMPORAL_SEQUENCE",
     ]
     statement: Annotated[str, Field(min_length=1, max_length=300)]
-    atomIndexes: tuple[NonNegativeIndex, ...] = Field(min_length=1, max_length=20)
+    atomIndexes: tuple[NonNegativeIndex, ...] = Field(min_length=1, max_length=10)
 
     @field_validator("atomIndexes")
     @classmethod
@@ -223,7 +227,7 @@ class EvidenceAtom(HarnessAssessmentModel):
         "FILE_OR_OBJECT",
         "EVENT_FIELD",
     ]
-    value: Annotated[str, Field(min_length=1, max_length=2000)]
+    value: Annotated[str, Field(min_length=1, max_length=500)]
     quoteIndex: NonNegativeIndex
 
 
@@ -232,7 +236,7 @@ class QualityFailure(HarnessAssessmentModel):
 
     code: Annotated[str, Field(min_length=1, max_length=100)]
     field: Annotated[str, Field(min_length=1, max_length=200)]
-    detail: Annotated[str, Field(max_length=1000)] | None = None
+    detail: Annotated[str, Field(max_length=300)] | None = None
 
 
 class QualityCheck(HarnessAssessmentModel):
@@ -240,7 +244,7 @@ class QualityCheck(HarnessAssessmentModel):
 
     status: Literal["PASS", "FAIL"]
     ruleVersion: Literal["m14-quality-v1"] = "m14-quality-v1"
-    failures: tuple[QualityFailure, ...] = Field(default=(), max_length=100)
+    failures: tuple[QualityFailure, ...] = Field(default=(), max_length=10)
 
     @model_validator(mode="after")
     def _check_failures(self) -> Self:
@@ -252,9 +256,9 @@ class QualityCheck(HarnessAssessmentModel):
 class ScoreComponents(HarnessAssessmentModel):
     """Workflow score components stored with two decimal places."""
 
-    relevance: Annotated[float, Field(ge=0, le=20, allow_inf_nan=False)]
-    coverage: Annotated[float, Field(ge=0, le=55, allow_inf_nan=False)]
-    novelty: Annotated[float, Field(ge=0, le=25, allow_inf_nan=False)]
+    relevance: Annotated[float, Field(strict=True, ge=0, le=20, allow_inf_nan=False)]
+    coverage: Annotated[float, Field(strict=True, ge=0, le=55, allow_inf_nan=False)]
+    novelty: Annotated[float, Field(strict=True, ge=0, le=25, allow_inf_nan=False)]
 
     @field_validator("relevance", "coverage", "novelty")
     @classmethod
@@ -267,12 +271,12 @@ class ScoreComponents(HarnessAssessmentModel):
 class WorkflowScore(HarnessAssessmentModel):
     """CODE-calculated queue priority (workflow priority, not probability)."""
 
-    value: Annotated[int, Field(ge=0, le=100)]
+    value: Annotated[int, Field(strict=True, ge=0, le=100)]
     band: Literal["HIGH", "MEDIUM", "LOW"]
     components: ScoreComponents
     ruleVersion: Literal["m14-score-v1"] = "m14-score-v1"
     calculatedBy: Literal["CODE"] = "CODE"
-    reasons: tuple[BoundedString, ...] = Field(default=(), max_length=20)
+    reasons: tuple[BoundedString, ...] = Field(default=(), max_length=10)
 
     @model_validator(mode="after")
     def _check_formula(self) -> Self:
@@ -304,11 +308,11 @@ class HypothesisAssessment(HarnessAssessmentModel):
     profileRevisionId: UUID
     profileDigest: Digest
     able: AbleBlock
-    dataRequired: tuple[DataRequirement, ...] = Field(max_length=10)
+    dataRequired: tuple[DataRequirement, ...] = Field(max_length=5)
     coverage: TelemetryCoverage
     novelty: Novelty
-    discriminators: tuple[Discriminator, ...] = Field(min_length=1, max_length=5)
-    evidenceAtoms: tuple[EvidenceAtom, ...] = Field(min_length=2, max_length=20)
+    discriminators: tuple[Discriminator, ...] = Field(min_length=1, max_length=3)
+    evidenceAtoms: tuple[EvidenceAtom, ...] = Field(min_length=2, max_length=8)
     why: Annotated[str, Field(min_length=80, max_length=420)]
     legitimateContrast: Annotated[str, Field(min_length=20, max_length=420)]
     quality: QualityCheck

@@ -45,6 +45,7 @@ from app.modules.hunting.attack_catalog import (
 from app.modules.hunting.attack_telemetry import (
     ATTACK_TELEMETRY,
     ATTACK_TELEMETRY_VERSION,
+    TelemetryCatalogIntegrityError,
     TelemetrySourceSpec,
     TelemetryTechniqueSpec,
     lookup_telemetry,
@@ -440,6 +441,130 @@ def _v2_sealed() -> HypothesisProposalV2:
     return seal_hypothesis_proposal_v2(_v2_payload())
 
 
+def _minimal_assessment_payload() -> dict[str, Any]:
+    """Schema-valid assessment omitting every field that carries a default."""
+    payload = _assessment_payload()
+    payload.pop("modelScoreAudit")
+    payload.pop("precedentDigests")
+    for field in ("actor", "location"):
+        payload["able"][field].pop("quoteIndexes")
+    payload["dataRequired"][0].pop("fields")
+    coverage = payload["coverage"]
+    coverage.pop("gapCodes")
+    coverage["requirements"][0].pop("matchedSource")
+    coverage["requirements"][0].pop("missingFields")
+    novelty = payload["novelty"]
+    for field in ("threshold", "matchedHypothesisIds", "windowDays", "corpus"):
+        novelty.pop(field)
+    for field in ("ruleVersion", "failures"):
+        payload["quality"].pop(field)
+    for field in ("ruleVersion", "calculatedBy", "reasons"):
+        payload["score"].pop(field)
+    return payload
+
+
+def _minimal_v2_payload() -> dict[str, Any]:
+    """Schema-valid v2 proposal omitting every field that carries a default."""
+    payload = _v2_payload(assessment=_minimal_assessment_payload())
+    for field in (
+        "schemaVersion",
+        "relatedTechniqueIds",
+        "alternatives",
+        "expectedMalicious",
+        "expectedBenign",
+        "disproofCriterion",
+    ):
+        payload.pop(field)
+    return payload
+
+
+def _fill(prefix: str, length: int) -> str:
+    return (prefix + "x" * length)[:length]
+
+
+def _max_v2_payload() -> dict[str, Any]:
+    """Largest schema-valid v2 proposal under the tightened contract bounds."""
+    payload = _v2_payload()
+    payload["statement"] = "s" * 600
+    payload["logSourceType"] = "l" * 200
+    payload["alternatives"] = ["a" * 500] * 10
+    payload["expectedMalicious"] = "m" * 2000
+    payload["expectedBenign"] = "b" * 2000
+    payload["disproofCriterion"] = "d" * 2000
+    payload["evidence"] = [
+        {
+            "quote": "q" * 2000,
+            "reportRevisionId": REPORT_REVISION_ID,
+            "reportDigest": REPORT_DIGEST,
+            "verified": True,
+        }
+        for _ in range(5)
+    ]
+    payload["relatedTechniqueIds"] = ["T1059.001", "T1053.005", "T1071.001"]
+    payload["rubric"]["reasons"] = [_fill(f"RR{i}_", 200) for i in range(20)]
+    assessment = payload["assessment"]
+    assessment["why"] = "w" * 420
+    assessment["legitimateContrast"] = "c" * 420
+    assessment["able"] = {
+        field: {
+            "text": "t" * 500,
+            "quoteIndexes": list(range(10)),
+            "basis": "QUOTE",
+        }
+        for field in ("actor", "behavior", "location", "evidenceToLookFor")
+    }
+    assessment["dataRequired"] = [
+        {
+            "source": _fill(f"source{i}_", 80),
+            "fields": [_fill(f"R{i}F{j}_", 100) for j in range(10)],
+            "purpose": "PROCESS",
+        }
+        for i in range(5)
+    ]
+    assessment["coverage"]["requirements"] = [
+        {
+            "source": _fill(f"covsrc{i}_", 80),
+            "matchedSource": "m" * 200,
+            "requiredFields": [_fill(f"C{i}R{j}_", 100) for j in range(10)],
+            "matchedFields": [_fill(f"C{i}M{j}_", 100) for j in range(10)],
+            "missingFields": [_fill(f"C{i}X{j}_", 100) for j in range(10)],
+            "status": "PARTIAL",
+        }
+        for i in range(5)
+    ]
+    assessment["coverage"]["status"] = "PARTIAL"
+    assessment["tenantFeasibility"] = "PARTIAL"
+    assessment["coverage"]["requiredFieldCount"] = 50
+    assessment["coverage"]["matchedFieldCount"] = 50
+    assessment["coverage"]["gapCodes"] = [_fill(f"GAP{i}_", 200) for i in range(10)]
+    assessment["evidenceAtoms"] = [
+        {"kind": "EVENT_FIELD", "value": _fill(f"ATOM{i}_", 500), "quoteIndex": 0}
+        for i in range(8)
+    ]
+    assessment["discriminators"] = [
+        {
+            "code": "PROCESS_ANCESTRY",
+            "statement": "d" * 300,
+            "atomIndexes": list(range(10)),
+        }
+        for _ in range(3)
+    ]
+    assessment["quality"] = {
+        "status": "FAIL",
+        "ruleVersion": "m14-quality-v1",
+        "failures": [
+            {"code": "C" * 100, "field": "F" * 200, "detail": "D" * 300}
+            for _ in range(10)
+        ],
+    }
+    assessment["score"]["reasons"] = ["R" * 200 for _ in range(10)]
+    assessment["novelty"]["matchedHypothesisIds"] = [
+        _fill(f"H{i}_", 128) for i in range(5)
+    ]
+    assessment["precedentDigests"] = ["ab" * 32, "cd" * 32, "ef" * 32]
+    return payload
+
+
 def _assert_invalid(model: Any, payload: Any) -> None:
     with pytest.raises(PydanticValidationError):
         model.model_validate(payload)
@@ -568,6 +693,135 @@ def test_v2_seal_roundtrip_is_deterministic_and_run_id_independent() -> None:
     defaulted = seal_hypothesis_proposal_v2(no_version)
     assert defaulted.schemaVersion == 2
     assert defaulted.model_dump(mode="json")["schemaVersion"] == 2
+
+
+def test_v2_seal_populates_defaults_before_digest_and_is_stable() -> None:
+    minimal = _minimal_v2_payload()
+    sealed = seal_hypothesis_proposal_v2(minimal)
+    assert sealed.schemaVersion == 2
+    assert sealed.relatedTechniqueIds == ()
+    assert sealed.alternatives == ()
+    assert sealed.expectedMalicious == ""
+    assert sealed.expectedBenign == ""
+    assert sealed.disproofCriterion == ""
+
+    assessment = sealed.assessment
+    assert assessment.modelScoreAudit is None
+    assert assessment.precedentDigests == ()
+    assert assessment.able.actor.quoteIndexes == ()
+    assert assessment.able.location.quoteIndexes == ()
+    assert assessment.dataRequired[0].fields == ()
+    assert assessment.coverage.requirements[0].matchedSource is None
+    assert assessment.coverage.requirements[0].missingFields == ()
+    assert assessment.coverage.gapCodes == ()
+    assert assessment.novelty.threshold == 0.8
+    assert assessment.novelty.windowDays == 180
+    assert assessment.novelty.corpus == "TENANT_HUNTING_LEDGER"
+    assert assessment.novelty.matchedHypothesisIds == ()
+    assert assessment.quality.ruleVersion == QUALITY_RULE_VERSION
+    assert assessment.quality.failures == ()
+    assert assessment.score.ruleVersion == SCORE_RULE_VERSION
+    assert assessment.score.calculatedBy == "CODE"
+    assert assessment.score.reasons == ()
+
+    body = sealed.model_dump(mode="json")
+    assert sealed.contentDigest == digest_body(
+        {key: value for key, value in body.items() if key not in {"contentDigest", "runId"}}
+    )
+    assert HypothesisProposalV2.model_validate(body) == sealed
+    assert HypothesisProposalV2.model_validate_json(sealed.model_dump_json()) == sealed
+
+    # Repeated seal is deterministic and re-sealing the dump is idempotent.
+    assert seal_hypothesis_proposal_v2(minimal) == sealed
+    assert seal_hypothesis_proposal_v2(body) == sealed
+    assert seal_hypothesis_proposal_v2(body).contentDigest == sealed.contentDigest
+
+    # Spelling out the defaults produces the same bytes and digest.
+    explicit = copy.deepcopy(minimal)
+    explicit.update(
+        {
+            "schemaVersion": 2,
+            "relatedTechniqueIds": [],
+            "alternatives": [],
+            "expectedMalicious": "",
+            "expectedBenign": "",
+            "disproofCriterion": "",
+        }
+    )
+    explicit_assessment = explicit["assessment"]
+    explicit_assessment["modelScoreAudit"] = None
+    explicit_assessment["precedentDigests"] = []
+    explicit_assessment["able"]["actor"]["quoteIndexes"] = []
+    explicit_assessment["able"]["location"]["quoteIndexes"] = []
+    explicit_assessment["dataRequired"][0]["fields"] = []
+    explicit_assessment["coverage"]["gapCodes"] = []
+    explicit_assessment["coverage"]["requirements"][0]["matchedSource"] = None
+    explicit_assessment["coverage"]["requirements"][0]["missingFields"] = []
+    explicit_assessment["novelty"].update(
+        {
+            "threshold": 0.8,
+            "windowDays": 180,
+            "corpus": "TENANT_HUNTING_LEDGER",
+            "matchedHypothesisIds": [],
+        }
+    )
+    explicit_assessment["quality"].update(
+        {"ruleVersion": QUALITY_RULE_VERSION, "failures": []}
+    )
+    explicit_assessment["score"].update(
+        {"ruleVersion": SCORE_RULE_VERSION, "calculatedBy": "CODE", "reasons": []}
+    )
+    explicit_sealed = seal_hypothesis_proposal_v2(explicit)
+    assert explicit_sealed == sealed
+    assert explicit_sealed.contentDigest == sealed.contentDigest
+    assert explicit_sealed.model_dump(mode="json") == body
+
+    # Each defaulted field may be omitted on its own and still seals.
+    optional_paths: tuple[tuple[Any, ...], ...] = (
+        ("relatedTechniqueIds",),
+        ("alternatives",),
+        ("expectedMalicious",),
+        ("expectedBenign",),
+        ("disproofCriterion",),
+        ("assessment", "modelScoreAudit"),
+        ("assessment", "precedentDigests"),
+        ("assessment", "quality", "failures"),
+        ("assessment", "coverage", "gapCodes"),
+        ("assessment", "coverage", "requirements", 0, "matchedSource"),
+        ("assessment", "coverage", "requirements", 0, "missingFields"),
+        ("assessment", "able", "actor", "quoteIndexes"),
+        ("assessment", "able", "location", "quoteIndexes"),
+        ("assessment", "dataRequired", 0, "fields"),
+        ("assessment", "novelty", "matchedHypothesisIds"),
+        ("assessment", "novelty", "threshold"),
+        ("assessment", "novelty", "windowDays"),
+        ("assessment", "novelty", "corpus"),
+        ("assessment", "score", "reasons"),
+    )
+    for path in optional_paths:
+        candidate = copy.deepcopy(_v2_payload())
+        target: Any = candidate
+        for key in path[:-1]:
+            target = target[key]
+        target.pop(path[-1])
+        omitted = seal_hypothesis_proposal_v2(candidate)
+        assert seal_hypothesis_proposal_v2(candidate).contentDigest == omitted.contentDigest
+        assert seal_hypothesis_proposal_v2(omitted.model_dump(mode="json")) == omitted
+
+    # A different runId still leaves the content digest untouched.
+    other_run = seal_hypothesis_proposal_v2({**minimal, "runId": _uid(999)})
+    assert other_run.contentDigest == sealed.contentDigest
+    assert other_run.runId == uuid.UUID(_uid(999))
+
+    # Missing required fields and invariant violations still fail closed.
+    missing_run = copy.deepcopy(minimal)
+    missing_run.pop("runId")
+    with pytest.raises(PydanticValidationError):
+        seal_hypothesis_proposal_v2(missing_run)
+    bad_counts = copy.deepcopy(minimal)
+    bad_counts["assessment"]["coverage"]["requiredFieldCount"] = 99
+    with pytest.raises(PydanticValidationError):
+        seal_hypothesis_proposal_v2(bad_counts)
 
 
 def test_v2_digest_covers_assessment_pins_rules_and_all_fields() -> None:
@@ -747,6 +1001,61 @@ def test_batch_homogeneity_and_size_limits() -> None:
     _assert_invalid(HypothesisProposalV2, v2_with_v1_only)
 
 
+def test_v2_max_three_proposal_batch_fits_artifact_body_budget() -> None:
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "0045_harness_schema.py"
+    )
+    match = re.search(
+        r"octet_length\(body::text\) <= (\d+)",
+        migration.read_text(encoding="utf-8"),
+    )
+    assert match is not None
+    budget = int(match.group(1))
+    assert budget == 262_144
+
+    maximal = _max_v2_payload()
+    sealed = seal_hypothesis_proposal_v2(maximal)
+    # The fixture really is at the tightened upper bounds.
+    assert len(sealed.statement) == 600
+    assert len(sealed.evidence) == 5
+    assert len(sealed.relatedTechniqueIds) == 3
+    assert len(sealed.alternatives) == 10
+    assert len(sealed.assessment.dataRequired) == 5
+    assert len(sealed.assessment.dataRequired[0].fields) == 10
+    assert len(sealed.assessment.coverage.requirements) == 5
+    assert len(sealed.assessment.coverage.gapCodes) == 10
+    assert len(sealed.assessment.evidenceAtoms) == 8
+    assert len(sealed.assessment.discriminators) == 3
+    assert len(sealed.assessment.quality.failures) == 10
+    assert len(sealed.assessment.score.reasons) == 10
+    assert len(sealed.assessment.novelty.matchedHypothesisIds) == 5
+    assert len(sealed.assessment.precedentDigests) == 3
+
+    single_bytes = len(canonical_body(sealed).encode("utf-8"))
+    assert single_bytes <= 80_000
+
+    proposal_body = sealed.model_dump(mode="json")
+    batch = HypothesisProposalBatch.model_validate(
+        {
+            "schemaVersion": 2,
+            "customerId": CUSTOMER_ID,
+            "runId": RUN_ID,
+            "proposals": [proposal_body, proposal_body, proposal_body],
+        }
+    )
+    assert len(batch.proposals) == 3
+    assert type(batch.proposals[0]) is HypothesisProposalV2
+    canonical = canonical_body(batch)
+    canonical_bytes = len(canonical.encode("utf-8"))
+    assert canonical_bytes <= 240_000
+    assert canonical_bytes < budget
+    # jsonb renders one space after each ':' and ',' separator.
+    assert canonical_bytes + canonical.count(":") + canonical.count(",") < budget
+
+
 def test_assessment_models_are_frozen_strict_and_export_contract_constants() -> None:
     assert ATTACK_CATALOG_VERSION == "attack-enterprise-20.2"
     assert TELEMETRY_CATALOG_VERSION == "attack-telemetry-v1"
@@ -831,7 +1140,7 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     payload["coverage"]["requiredFieldCount"] = 3
     _assert_invalid(HypothesisAssessment, payload)
 
-    # dataRequired is 0..10; empty dataRequired requires UNKNOWN coverage.
+    # dataRequired is 0..5; empty dataRequired requires UNKNOWN coverage.
     payload = _assessment_payload()
     payload["dataRequired"] = []
     payload["coverage"] = {
@@ -860,7 +1169,9 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     _assert_invalid(HypothesisAssessment, payload)
 
     payload = _assessment_payload()
-    payload["dataRequired"] = copy.deepcopy(payload["dataRequired"] * 11)
+    payload["dataRequired"] = copy.deepcopy(payload["dataRequired"] * 5)
+    assert len(HypothesisAssessment.model_validate(payload).dataRequired) == 5
+    payload["dataRequired"] = copy.deepcopy(payload["dataRequired"] * 6)
     _assert_invalid(HypothesisAssessment, payload)
 
     # Quality status is PASS iff failures is empty; rule version is fixed.
@@ -1077,14 +1388,7 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     payload["evidenceAtoms"][0]["quoteIndex"] = -1
     _assert_invalid(HypothesisAssessment, payload)
 
-    # DataRequirement source token and fields.
-    payload = _assessment_payload()
-    payload["dataRequired"][0]["source"] = "windows.sysmon-v1"
-    HypothesisAssessment.model_validate(payload)
-    for source in ("Windows Sysmon", "windows sysmon", "", "x" * 81):
-        payload = _assessment_payload()
-        payload["dataRequired"][0]["source"] = source
-        _assert_invalid(HypothesisAssessment, payload)
+    # DataRequirement fields: unique exact names, 0..10, max 100 chars.
     for purpose in (
         "PROCESS",
         "FILE",
@@ -1109,13 +1413,72 @@ def test_assessment_invariants_reject_inconsistent_state() -> None:
     payload["dataRequired"][0]["fields"] = [""]
     _assert_invalid(HypothesisAssessment, payload)
     payload = _assessment_payload()
-    payload["dataRequired"][0]["fields"] = ["x" * 201]
+    payload["dataRequired"][0]["fields"] = ["x" * 100]
+    HypothesisAssessment.model_validate(payload)
+    payload = _assessment_payload()
+    payload["dataRequired"][0]["fields"] = ["x" * 101]
     _assert_invalid(HypothesisAssessment, payload)
     payload = _assessment_payload()
     payload["dataRequired"][0]["fields"] = ["Image", "Image"]
     _assert_invalid(HypothesisAssessment, payload)
     payload = _assessment_payload()
-    payload["dataRequired"][0]["fields"] = [f"Field{i}" for i in range(21)]
+    payload["dataRequired"][0]["fields"] = [f"Field{i}" for i in range(10)]
+    HypothesisAssessment.model_validate(payload)
+    payload["dataRequired"][0]["fields"] = [f"Field{i}" for i in range(11)]
+    _assert_invalid(HypothesisAssessment, payload)
+
+    # Quality failures: 0..10, detail max 300 chars.
+    payload = _assessment_payload()
+    payload["quality"] = {
+        "status": "FAIL",
+        "ruleVersion": QUALITY_RULE_VERSION,
+        "failures": [
+            {"code": "WEAK_WHY", "field": "why", "detail": "D" * 300}
+            for _ in range(10)
+        ],
+    }
+    assert len(HypothesisAssessment.model_validate(payload).quality.failures) == 10
+    payload["quality"]["failures"] = payload["quality"]["failures"] * 2
+    _assert_invalid(HypothesisAssessment, payload)
+    payload = _assessment_payload()
+    payload["quality"] = {
+        "status": "FAIL",
+        "ruleVersion": QUALITY_RULE_VERSION,
+        "failures": [{"code": "WEAK_WHY", "field": "why", "detail": "D" * 301}],
+    }
+    _assert_invalid(HypothesisAssessment, payload)
+
+    # Score reasons: 0..10.
+    payload = _assessment_payload()
+    payload["score"]["reasons"] = [f"REASON_{i}" for i in range(10)]
+    assert len(HypothesisAssessment.model_validate(payload).score.reasons) == 10
+    payload["score"]["reasons"] = [f"REASON_{i}" for i in range(11)]
+    _assert_invalid(HypothesisAssessment, payload)
+
+    # Coverage requirements: 0..5; gapCodes: 0..10.
+    payload = _assessment_payload()
+    requirement = payload["coverage"]["requirements"][0]
+    payload["coverage"]["requirements"] = [copy.deepcopy(requirement) for _ in range(5)]
+    payload["coverage"]["requiredFieldCount"] = 15
+    payload["coverage"]["matchedFieldCount"] = 15
+    assert len(HypothesisAssessment.model_validate(payload).coverage.requirements) == 5
+    payload["coverage"]["requirements"] = [
+        copy.deepcopy(requirement) for _ in range(6)
+    ]
+    payload["coverage"]["requiredFieldCount"] = 18
+    payload["coverage"]["matchedFieldCount"] = 18
+    _assert_invalid(HypothesisAssessment, payload)
+    payload = _assessment_payload()
+    payload["coverage"]["gapCodes"] = [f"GAP_{i}" for i in range(10)]
+    assert len(HypothesisAssessment.model_validate(payload).coverage.gapCodes) == 10
+    payload["coverage"]["gapCodes"] = [f"GAP_{i}" for i in range(11)]
+    _assert_invalid(HypothesisAssessment, payload)
+
+    # Discriminator atom indexes: 1..10.
+    payload = _assessment_payload()
+    payload["discriminators"][0]["atomIndexes"] = list(range(10))
+    HypothesisAssessment.model_validate(payload)
+    payload["discriminators"][0]["atomIndexes"] = list(range(11))
     _assert_invalid(HypothesisAssessment, payload)
 
     # Coverage status/tenant feasibility share the same closed literal.
@@ -1159,6 +1522,157 @@ def test_able_and_grounded_text_contract() -> None:
             _assert_invalid(AbleBlock, payload)
 
 
+def test_score_and_novelty_reject_numeric_and_bool_coercion() -> None:
+    base_score = _assessment_payload()["score"]
+    # WorkflowScore.value is a strict int: strings, floats and bools fail.
+    for bad_value in ("100", 100.0, True):
+        payload = copy.deepcopy(base_score)
+        payload["value"] = bad_value
+        _assert_invalid(WorkflowScore, payload)
+    _assert_invalid(
+        WorkflowScore,
+        {
+            "value": True,
+            "band": "LOW",
+            "components": {"relevance": 1.0, "coverage": 0.0, "novelty": 0.0},
+        },
+    )
+    assert WorkflowScore.model_validate(
+        {
+            "value": 1,
+            "band": "LOW",
+            "components": {"relevance": 1.0, "coverage": 0.0, "novelty": 0.0},
+        }
+    ).value == 1
+
+    # ScoreComponents reject numeric strings and bools; ints convert losslessly.
+    for key in ("relevance", "coverage", "novelty"):
+        for bad_value in ("20.0", True, False, [20.0]):
+            components = {"relevance": 20.0, "coverage": 55.0, "novelty": 25.0}
+            components[key] = bad_value
+            _assert_invalid(ScoreComponents, components)
+    int_components = ScoreComponents.model_validate(
+        {"relevance": 20, "coverage": 55, "novelty": 25}
+    )
+    assert (
+        int_components.relevance,
+        int_components.coverage,
+        int_components.novelty,
+    ) == (20.0, 55.0, 25.0)
+    assert isinstance(int_components.relevance, float)
+
+    # Novelty floats, bool and window literal are strict.
+    base_novelty = _assessment_payload()["novelty"]
+    for key, bad_value in (
+        ("maxSimilarity", "0.5"),
+        ("maxSimilarity", True),
+        ("maxSimilarity", False),
+        ("threshold", "0.8"),
+        ("threshold", True),
+        ("lowNovelty", 0),
+        ("lowNovelty", 1),
+        ("lowNovelty", "false"),
+        ("windowDays", "180"),
+        ("windowDays", True),
+    ):
+        payload = copy.deepcopy(base_novelty)
+        payload[key] = bad_value
+        _assert_invalid(Novelty, payload)
+    assert Novelty.model_validate(base_novelty).windowDays == 180
+
+
+def test_source_tokens_are_fixed_points_of_normalize_source_token() -> None:
+    for token in ("windows_sysmon", "proxy", "a", "a" * 80, "microsoft_sysmon", "a_b_c"):
+        requirement = DataRequirement.model_validate(
+            {"source": token, "fields": [], "purpose": "PROCESS"}
+        )
+        assert requirement.source == normalize_source_token(token) == token
+        coverage = RequirementCoverage.model_validate({"source": token, "status": "READY"})
+        assert coverage.source == normalize_source_token(token) == token
+
+    for bad_token in (
+        "",
+        "_",
+        "__windows_sysmon__",
+        "windows__sysmon",
+        "windows_",
+        "_windows",
+        "a..b",
+        "windows.sysmon-v1",
+        "windows.sysmon",
+        "a-b",
+        "Windows Sysmon",
+        "windows sysmon",
+        "x" * 81,
+    ):
+        if bad_token:
+            assert normalize_source_token(bad_token) != bad_token
+        with pytest.raises(PydanticValidationError):
+            DataRequirement.model_validate(
+                {"source": bad_token, "fields": [], "purpose": "PROCESS"}
+            )
+        with pytest.raises(PydanticValidationError):
+            RequirementCoverage.model_validate({"source": bad_token, "status": "READY"})
+
+    # normalize_source_token strips leading/trailing underscores beyond the
+    # literal ticket steps; this is the documented canonical token shape.
+    assert normalize_source_token("__Sysmon__") == "sysmon"
+    assert normalize_source_token("___---!!!") == ""
+
+
+def test_seal_and_validate_accept_native_uuid_values() -> None:
+    from_uuids = _v2_payload()
+    for key in ("customerId", "runId", "reportId", "reportRevisionId"):
+        from_uuids[key] = uuid.UUID(from_uuids[key])
+    from_uuids["assessment"]["profileRevisionId"] = uuid.UUID(PROFILE_REVISION_ID)
+    from_uuids["assessment"]["coverage"]["inventoryRevisionId"] = uuid.UUID(
+        INVENTORY_REVISION_ID
+    )
+    sealed = seal_hypothesis_proposal_v2(from_uuids)
+    assert sealed == _v2_sealed()
+    assert sealed.contentDigest == _v2_sealed().contentDigest
+
+    # model_validate on the JSON dump with native UUID objects stays consistent.
+    dumped = sealed.model_dump(mode="json")
+    native_dump = {**dumped, "customerId": uuid.UUID(dumped["customerId"])}
+    assert HypothesisProposalV2.model_validate(native_dump) == sealed
+
+    # The v1 seal helper gets the same UUID normalization.
+    v1_payload = _v1_proposal_payload()
+    for key in ("customerId", "runId", "reportId", "reportRevisionId"):
+        v1_payload[key] = uuid.UUID(v1_payload[key])
+    v1_sealed = seal_hypothesis_proposal(v1_payload)
+    assert v1_sealed.contentDigest == V1_PROPOSAL_CONTENT_DIGEST
+    assert digest_body(v1_sealed) == V1_PROPOSAL_DIGEST
+
+
+def test_v2_inheritance_hazard_is_documented_for_m14_03_and_m14_05() -> None:
+    # gates.py and card_composition.py are frozen for M14-01. They currently
+    # branch on isinstance(..., HypothesisProposal), which cannot tell v2 apart.
+    # M14-03 must branch G2 on schemaVersion (and add a regression that a v2
+    # batch cannot receive a v1-only PASS); M14-05 must do the same for the
+    # card/plan consumers.
+    sealed = _v2_sealed()
+    assert isinstance(sealed, HypothesisProposal)
+    # Instance pass-through is the hazard; the JSON path still rejects v2.
+    assert HypothesisProposal.model_validate(sealed) is sealed
+    with pytest.raises(PydanticValidationError):
+        HypothesisProposal.model_validate(sealed.model_dump(mode="json"))
+    batch = HypothesisProposalBatch.model_validate(
+        {
+            "schemaVersion": 2,
+            "customerId": CUSTOMER_ID,
+            "runId": RUN_ID,
+            "proposals": [sealed.model_dump(mode="json")],
+        }
+    )
+    parsed = parse_hypothesis_batch(
+        {"body": batch.model_dump(mode="json"), "digest": digest_body(batch)}
+    )
+    assert type(parsed.proposals[0]) is HypothesisProposalV2
+    assert parsed.schemaVersion == 2
+
+
 def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
     # Statement 40..600; why 80..420; contrast 20..420.
     for length in (40, 600):
@@ -1184,17 +1698,27 @@ def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
             payload["assessment"][key] = "w" * length
             _assert_invalid(HypothesisAssessment, payload["assessment"])
 
-    # evidenceAtoms 2..20 (HypothesisAssessment) and discriminators 1..5.
+    # evidenceAtoms 2..8 (HypothesisAssessment) and discriminators 1..3.
     def atoms(n: int) -> list[dict[str, Any]]:
         return [{"kind": "PATH", "value": f"atom-{i}", "quoteIndex": 0} for i in range(n)]
 
-    for count in (2, 20):
+    for count in (2, 8):
         payload = _assessment_payload()
         payload["evidenceAtoms"] = atoms(count)
         HypothesisAssessment.model_validate(payload)
-    for count in (1, 21):
+    for count in (1, 9):
         payload = _assessment_payload()
         payload["evidenceAtoms"] = atoms(count)
+        _assert_invalid(HypothesisAssessment, payload)
+
+    # EvidenceAtom.value 1..500.
+    for length in (1, 500):
+        payload = _assessment_payload()
+        payload["evidenceAtoms"][0]["value"] = "v" * length
+        HypothesisAssessment.model_validate(payload)
+    for length in (0, 501):
+        payload = _assessment_payload()
+        payload["evidenceAtoms"][0]["value"] = "v" * length
         _assert_invalid(HypothesisAssessment, payload)
 
     def discriminators(n: int) -> list[dict[str, Any]]:
@@ -1203,20 +1727,20 @@ def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
             for i in range(n)
         ]
 
-    for count in (1, 5):
+    for count in (1, 3):
         payload = _assessment_payload()
         payload["discriminators"] = discriminators(count)
         HypothesisAssessment.model_validate(payload)
-    for count in (0, 6):
+    for count in (0, 4):
         payload = _assessment_payload()
         payload["discriminators"] = discriminators(count)
         _assert_invalid(HypothesisAssessment, payload)
 
-    # dataRequired 10 upper bound.
+    # dataRequired 5 upper bound.
     payload = _assessment_payload()
     payload["dataRequired"] = [
         {"source": "windows_sysmon", "fields": ["Image"], "purpose": "PROCESS"}
-        for _ in range(10)
+        for _ in range(5)
     ]
     HypothesisAssessment.model_validate(payload)
     payload["dataRequired"].append(
@@ -1224,8 +1748,8 @@ def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
     )
     _assert_invalid(HypothesisAssessment, payload)
 
-    # evidence 1..10.
-    for count in (1, 10):
+    # evidence 1..5.
+    for count in (1, 5):
         payload = _v2_payload()
         payload["evidence"] = [
             {
@@ -1248,7 +1772,7 @@ def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
             "reportDigest": REPORT_DIGEST,
             "verified": True,
         }
-    ] * 11
+    ] * 6
     with pytest.raises(PydanticValidationError):
         seal_hypothesis_proposal_v2(too_much_evidence)
 
@@ -1795,6 +2319,10 @@ def test_normalize_source_token() -> None:
     assert normalize_source_token("") == ""
     assert normalize_source_token("   ") == ""
     assert normalize_source_token("___---!!!") == ""
+    # Documented deviation: leading/trailing underscores are stripped too.
+    assert normalize_source_token("__Sysmon__") == "sysmon"
+    assert normalize_source_token("a..b") == "a_b"
+    assert normalize_source_token("windows.sysmon-v1") == "windows_sysmon_v1"
 
 
 def _telemetry_row(
@@ -1872,7 +2400,17 @@ def test_telemetry_spec_validators_reject_bad_shapes() -> None:
         bad = copy.deepcopy(good)
         bad["requirements"][0]["aliases"] = [alias]
         bad_specs.append((f"bad alias {alias!r}", bad))
-    for source in ("Windows Sysmon", "Sysmon", "windows sysmon", "x" * 81, ""):
+    for source in (
+        "Windows Sysmon",
+        "Sysmon",
+        "windows sysmon",
+        "x" * 81,
+        "",
+        "_sysmon",
+        "sysmon_",
+        "a..b",
+        "a__b",
+    ):
         bad = copy.deepcopy(good)
         bad["requirements"][0]["source"] = source
         bad_specs.append((f"bad source {source!r}", bad))
@@ -1981,6 +2519,38 @@ def test_validate_telemetry_catalog_rejects_tampered_copies() -> None:
     )
     with pytest.raises(ValueError):
         validate_telemetry_catalog({"T1099": inactive_row})
+
+    # An empty mapping or row sequence is rejected.
+    for empty in ({}, []):
+        with pytest.raises(TelemetryCatalogIntegrityError):
+            validate_telemetry_catalog(empty)
+
+    # An injected attack catalog can only narrow the accepted rows.
+    validate_telemetry_catalog(current, attack_catalog=ATTACK_CATALOG)
+    missing_technique = dict(ATTACK_CATALOG.techniques)
+    missing_technique.pop("T1566.001")
+    narrowed = AttackCatalog(
+        catalogVersion=ATTACK_CATALOG.catalogVersion,
+        sourceUrl=ATTACK_CATALOG.sourceUrl,
+        sourceRelease=ATTACK_CATALOG.sourceRelease,
+        sourceSha256=ATTACK_CATALOG.sourceSha256,
+        techniques=missing_technique,
+    )
+    with pytest.raises(TelemetryCatalogIntegrityError):
+        validate_telemetry_catalog(current, attack_catalog=narrowed)
+    revoked_techniques = dict(ATTACK_CATALOG.techniques)
+    revoked_techniques["T1566.001"] = ATTACK_CATALOG.techniques[
+        "T1566.001"
+    ].model_copy(update={"revoked": True})
+    narrowed = AttackCatalog(
+        catalogVersion=ATTACK_CATALOG.catalogVersion,
+        sourceUrl=ATTACK_CATALOG.sourceUrl,
+        sourceRelease=ATTACK_CATALOG.sourceRelease,
+        sourceSha256=ATTACK_CATALOG.sourceSha256,
+        techniques=revoked_techniques,
+    )
+    with pytest.raises(TelemetryCatalogIntegrityError):
+        validate_telemetry_catalog(current, attack_catalog=narrowed)
 
 
 def _new_module_paths() -> list[Path]:
