@@ -9,6 +9,7 @@ no I/O, no network, no database.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -249,6 +250,7 @@ _ADVISORY_PHRASES: Final[tuple[str, ...]] = (
     "researchers found", "new campaign", "advisory",
     "исследователи обнаружили", "новая кампания",
 )
+_DASH_RE = re.compile(r"[\u2010-\u2015\u2212\ufe63\uff0d]")
 
 
 @dataclass(frozen=True)
@@ -272,8 +274,11 @@ SHAPE_LEXICON = ShapeLexicon()
 
 
 def normalize_text(value: str) -> str:
-    """Casefold and collapse whitespace for phrase and stopword matching."""
-    return " ".join(value.casefold().split())
+    """NFKC/casefold, unify dashes, strip combining marks and collapse whitespace."""
+    folded = _DASH_RE.sub("-", unicodedata.normalize("NFKC", value).casefold())
+    decomposed = unicodedata.normalize("NFD", folded)
+    stripped = "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
+    return " ".join(unicodedata.normalize("NFC", stripped).split())
 
 
 def matched_banned_shapes(text: str, *, lexicon: ShapeLexicon = SHAPE_LEXICON) -> tuple[str, ...]:
@@ -285,7 +290,7 @@ def matched_banned_shapes(text: str, *, lexicon: ShapeLexicon = SHAPE_LEXICON) -
             if re.search(rf"(?<!\w){re.escape(normalize_text(phrase))}(?!\w)", normalized):
                 codes.append(code)
                 break
-    if _RESTATEMENT_PATTERN_RE.search(text) and "TECHNIQUE_RESTATEMENT" not in codes:
+    if _RESTATEMENT_PATTERN_RE.search(normalized) and "TECHNIQUE_RESTATEMENT" not in codes:
         codes.append("TECHNIQUE_RESTATEMENT")
     return tuple(sorted(set(codes)))
 

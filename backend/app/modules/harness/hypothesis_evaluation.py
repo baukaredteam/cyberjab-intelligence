@@ -16,7 +16,6 @@ from typing import Any, Final, Literal
 
 from app.modules.harness.contracts import HypothesisProposalV2, PlanRequirementV2
 from app.modules.harness.shape_lexicon import (
-    _ADVISORY_PHRASES,
     _API_RE,
     _BACKTICK_RE,
     _EVENT_FIELD_RE,
@@ -154,6 +153,13 @@ def _norm_atom(value: str) -> str:
     return " ".join(value.casefold().split())
 
 
+def _norm_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    return normalized or None
+
+
 def _is_atom_excluded(value: str, *, lexicon: ShapeLexicon) -> bool:
     if _TECHNIQUE_ID_RE.fullmatch(value) or _TIME_WINDOW_RE.fullmatch(value):
         return True
@@ -273,9 +279,14 @@ def _finalize_quality(failures: list[QualityFailure]) -> QualityCheck:
 
 
 def _quality_banned_shapes(
-    statement: str, atoms: Sequence[Any], lexicon: ShapeLexicon, attack_catalog: AttackCatalog
-) -> set[str]:
-    codes = set(matched_banned_shapes(statement, lexicon=lexicon))
+    statement: str,
+    atoms: Sequence[Any],
+    signal_texts: Mapping[str, str],
+    lexicon: ShapeLexicon,
+    attack_catalog: AttackCatalog,
+) -> dict[str, str]:
+    """Structural banned shapes keyed by code with their originating signal field."""
+    codes: dict[str, str] = {}
     atom_values = {_norm_atom(_text(atom.get("value"))) for atom in atoms}
     remaining = _TECHNIQUE_ID_RE.sub(" ", statement)
     catalog_names = _catalog_names(attack_catalog)
@@ -283,14 +294,17 @@ def _quality_banned_shapes(
         remaining = re.sub(re.escape(name), " ", remaining, flags=re.IGNORECASE)
     lowered = remaining.casefold()
     grounded = sum(1 for value in atom_values if value and value in lowered)
-    if _RESTATEMENT_PATTERN_RE.search(statement) or grounded < 2:
-        codes.add("TECHNIQUE_RESTATEMENT")
+    if _RESTATEMENT_PATTERN_RE.search(normalize_text(statement)) or grounded < 2:
+        codes["TECHNIQUE_RESTATEMENT"] = "statement"
     if _IOC_RE.search(statement) and grounded < 2:
-        codes.add("IOC_ONLY")
-    if (not atom_values or not any(value in statement.casefold() for value in atom_values)) and any(
-        phrase in normalize_text(statement) for phrase in _ADVISORY_PHRASES
-    ):
-        codes.add("ADVISORY_SUMMARY")
+        codes["IOC_ONLY"] = "statement"
+    if not any(value in statement.casefold() for value in atom_values):
+        advisory_phrases = lexicon.banned_shape_phrases.get("ADVISORY_SUMMARY", ())
+        for field, signal_text in signal_texts.items():
+            normalized_signal = normalize_text(signal_text)
+            if any(phrase in normalized_signal for phrase in advisory_phrases):
+                codes["ADVISORY_SUMMARY"] = field
+                break
     return codes
 
 
@@ -330,7 +344,7 @@ def assess_quality(
     for index, raw_item in enumerate(evidence):
         item = _as_mapping(raw_item)
         quote = _text(item.get("quote"))
-        if item.get("verified") is not True or (report_text and quote not in report_text):
+        if item.get("verified") is not True or not quote.strip() or quote not in report_text:
             _failed(failures, "UNVERIFIED_EVIDENCE", f"evidence[{index}]")
         else:
             verified_quotes.append(quote)
@@ -478,14 +492,18 @@ def assess_quality(
             _text(_as_mapping(item).get("statement")) for item in discriminators
         ),
     }
-    shape_codes: set[str] = set()
-    for signal_text in signal_texts.values():
-        shape_codes.update(matched_banned_shapes(signal_text, lexicon=lexicon))
-    shape_codes.update(
-        _quality_banned_shapes(statement, atoms, lexicon, attack_catalog)
-    )
-    for code in shape_codes & set(BANNED_SHAPE_CODES):
-        _failed(failures, f"BANNED_SHAPE_{code}", "statement")
+    shape_fields: dict[str, str] = {}
+    for field, signal_text in signal_texts.items():
+        for code in matched_banned_shapes(signal_text, lexicon=lexicon):
+            if code != "ADVISORY_SUMMARY":
+                shape_fields.setdefault(code, field)
+    for code, field in _quality_banned_shapes(
+        statement, atoms, signal_texts, lexicon, attack_catalog
+    ).items():
+        shape_fields.setdefault(code, field)
+    for code in shape_fields:
+        if code in BANNED_SHAPE_CODES:
+            _failed(failures, f"BANNED_SHAPE_{code}", shape_fields[code])
 
     data_required = _sequence(section.get("dataRequired"))
     if len(data_required) > 5:
@@ -662,13 +680,16 @@ def assess_novelty(
     now_utc = _as_utc(now)
     cutoff = now_utc - timedelta(days=_NOVELTY_WINDOW_DAYS)
     current_tokens = novelty_tokens(statement)
-    similarities: list[tuple[float, str]] = []
+    customer = _norm_id(customer_id)
+    report = _norm_id(report_id)
+    technique = _norm_id(technique_id)
+    similarities: list[tuple[float, str | None]] = []
     for raw_row in ledger_rows:
         row = _as_mapping(raw_row)
         if (
-            str(row.get("customer_id")) != str(customer_id)
-            or str(row.get("technique_id")) != technique_id
-            or str(row.get("report_id")) == str(report_id)
+            _norm_id(row.get("customer_id")) != customer
+            or _norm_id(row.get("technique_id")) != technique
+            or (report is not None and _norm_id(row.get("report_id")) == report)
         ):
             continue
         created_at = row.get("created_at")
@@ -679,10 +700,19 @@ def assess_novelty(
         other_tokens = novelty_tokens(_text(row.get("statement")))
         union = current_tokens | other_tokens
         raw_similarity = len(current_tokens & other_tokens) / len(union) if union else 0.0
-        similarities.append((_round_half_up(raw_similarity, 3), str(row.get("id", ""))[:128]))
+        row_id = _norm_id(row.get("id"))
+        similarities.append(
+            (_round_half_up(raw_similarity, 3), row_id[:128] if row_id else None)
+        )
     max_similarity = max((score for score, _ in similarities), default=0.0)
     matched_ids = tuple(
-        sorted({row_id for score, row_id in similarities if score == max_similarity > 0})[:5]
+        sorted(
+            {
+                row_id
+                for score, row_id in similarities
+                if row_id and score == max_similarity > 0
+            }
+        )[:5]
     )
     return Novelty(
         maxSimilarity=max_similarity,

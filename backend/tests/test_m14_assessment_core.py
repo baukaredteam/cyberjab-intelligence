@@ -37,6 +37,9 @@ from app.modules.harness.shape_lexicon import (
     NOVELTY_STOPWORDS,
     SHAPE_LEXICON_VERSION,
     WHY_PLACEHOLDERS,
+    has_unsafe_text,
+    matched_banned_shapes,
+    normalize_text,
 )
 from app.modules.hunting.attack_catalog import ATTACK_CATALOG
 from app.modules.hunting.attack_telemetry import lookup_telemetry
@@ -47,6 +50,7 @@ from app.modules.hunting.hypothesis_assessment import (
     SCORE_RULE_VERSION,
     TELEMETRY_CATALOG_VERSION,
     DataRequirement,
+    EvidenceAtom,
     HypothesisAssessment,
     Novelty,
     RequirementCoverage,
@@ -84,6 +88,12 @@ STATEMENT = (
     "Hunt for WINWORD.EXE spawning powershell.exe with -enc from "
     "C:\\Users\\alice\\AppData\\Temp\\dropper.bin and contacting cdn.example.net."
 )
+ATOM_FREE_STATEMENT = (
+    "Investigate the reported behavior across the available telemetry "
+    "using the quoted context and the documented escalation path."
+)
+HEX_CUSTOMER_ID = "aabbccdd-eeff-4000-8000-000000000001"
+HEX_REPORT_ID = "aabbccdd-eeff-4000-8000-000000000002"
 WHY = (
     "WINWORD.EXE spawning powershell.exe with -enc from an attachment gives "
     "analysts a concrete process ancestry signal for triage."
@@ -522,9 +532,12 @@ def test_banned_shapes_trigger_on_signal_fields(
     code: str, field: str, language: str
 ) -> None:
     phrase = BANNED_PHRASES[code][0 if language == "en" else 1]
-    draft = _draft()
+    draft = _draft(
+        statement=ATOM_FREE_STATEMENT if code == "ADVISORY_SUMMARY" else STATEMENT
+    )
     if field == "statement":
-        draft["statement"] = f"{STATEMENT} Observed: {phrase}."
+        base = ATOM_FREE_STATEMENT if code == "ADVISORY_SUMMARY" else STATEMENT
+        draft["statement"] = f"{base} Observed: {phrase}."
     elif field == "able.behavior":
         draft["assessment"]["able"]["behavior"]["text"] = phrase
     elif field == "able.evidenceToLookFor":
@@ -1187,3 +1200,193 @@ def test_new_modules_are_pure() -> None:
 
         assert shape_lexicon.SHAPE_LEXICON_VERSION == "shape-lexicon-v1"
         assert callable(hypothesis_evaluation.assess_proposal)
+
+
+def _quality_with_report_text(
+    draft: dict[str, Any], report_text: str, *, allowed_techniques: tuple[str, ...] = ALLOWED
+) -> Any:
+    return assess_quality(
+        draft,
+        report_text=report_text,
+        report_revision_id=REPORT_REVISION_ID,
+        report_digest=REPORT_DIGEST,
+        allowed_techniques=allowed_techniques,
+    )
+
+
+@pytest.mark.parametrize("report_text", ("", "   "))
+def test_quality_empty_report_text_fails_unverified_evidence(report_text: str) -> None:
+    check = _quality_with_report_text(_draft(), report_text)
+    assert "UNVERIFIED_EVIDENCE" in _failures(check)
+    assert check.status == "FAIL"
+
+
+@pytest.mark.parametrize("quote", ("", "   "))
+def test_quality_blank_quote_fails_unverified_evidence(quote: str) -> None:
+    draft = _draft()
+    draft["evidence"][0]["quote"] = quote
+    assert "UNVERIFIED_EVIDENCE" in _failures(_quality(draft))
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ("researchers found", "new campaign", "advisory",
+     "исследователи обнаружили", "новая кампания"),
+)
+def test_advisory_phrase_with_grounded_atoms_is_not_banned(phrase: str) -> None:
+    draft = _draft(statement=f"{STATEMENT} Related context: {phrase} from the report.")
+    assert _quality(draft).status == "PASS"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ("researchers found", "new campaign", "advisory",
+     "исследователи обнаружили", "новая кампания"),
+)
+def test_advisory_summary_without_atoms_is_banned(phrase: str) -> None:
+    draft = _draft(
+        statement=f"{ATOM_FREE_STATEMENT} Summary: {phrase} affecting enterprise environments."
+    )
+    assert "BANNED_SHAPE_ADVISORY_SUMMARY" in _failures(_quality(draft))
+
+
+@pytest.mark.parametrize(
+    ("obfuscated", "normalized", "code"),
+    (
+        ("first\u2011seen", "first-seen", "FIRST_SEEN"),
+        ("first\u2013seen", "first-seen", "FIRST_SEEN"),
+        ("first\u2212seen", "first-seen", "FIRST_SEEN"),
+        ("\uff46\uff49\uff52\uff53\uff54 \uff53\uff45\uff45\uff4e", "first seen", "FIRST_SEEN"),
+        ("authoriz\u0301ed here", "authorized here", "AUTHORIZED_TOOL"),
+    ),
+)
+def test_banned_shapes_survive_unicode_obfuscation(
+    obfuscated: str, normalized: str, code: str
+) -> None:
+    assert normalize_text(obfuscated) == normalized
+    assert has_unsafe_text(obfuscated) is False
+    assert code in matched_banned_shapes(obfuscated)
+    draft = _draft()
+    draft["assessment"]["able"]["behavior"]["text"] = obfuscated
+    assert f"BANNED_SHAPE_{code}" in _failures(_quality(draft))
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("statement", "able.behavior", "able.evidenceToLookFor", "discriminator.statement"),
+)
+def test_banned_shape_failure_field_matches_signal_source(field: str) -> None:
+    draft = _draft()
+    if field == "statement":
+        draft["statement"] = f"{STATEMENT} First seen in the report."
+    elif field == "able.behavior":
+        draft["assessment"]["able"]["behavior"]["text"] = "first seen"
+    elif field == "able.evidenceToLookFor":
+        draft["assessment"]["able"]["evidenceToLookFor"]["text"] = "first seen"
+    else:
+        draft["assessment"]["discriminators"][0]["statement"] = "first seen"
+    failures = [item for item in _quality(draft).failures if item.code == "BANNED_SHAPE_FIRST_SEEN"]
+    assert [item.field for item in failures] == [field]
+
+
+def test_novelty_normalizes_uuid_case_and_ignores_missing_ids() -> None:
+    statement = "alpha bravo charlie delta"
+    row = _ledger_row(
+        11, statement, customer_id=HEX_CUSTOMER_ID.upper(), report_id=_uid(900).upper()
+    )
+    result = assess_novelty(
+        statement,
+        customer_id=uuid.UUID(HEX_CUSTOMER_ID),
+        report_id=uuid.UUID(REPORT_ID),
+        technique_id="t1566.001",
+        ledger_rows=[row],
+        now=NOW,
+    )
+    assert result.maxSimilarity == 1.0
+    assert result.matchedHypothesisIds == (_uid(11),)
+
+    same_report = _ledger_row(12, statement, report_id=HEX_REPORT_ID.upper())
+    excluded = assess_novelty(
+        statement,
+        customer_id=uuid.UUID(HEX_CUSTOMER_ID),
+        report_id=uuid.UUID(HEX_REPORT_ID),
+        technique_id="T1566.001",
+        ledger_rows=[same_report],
+        now=NOW,
+    )
+    assert excluded.maxSimilarity == 0.0
+    assert excluded.matchedHypothesisIds == ()
+
+    no_id = _ledger_row(13, statement)
+    no_id["id"] = None
+    without_id = assess_novelty(
+        statement,
+        customer_id=CUSTOMER_ID,
+        report_id=REPORT_ID,
+        technique_id="T1566.001",
+        ledger_rows=[no_id],
+        now=NOW,
+    )
+    assert without_id.maxSimilarity == 1.0
+    assert without_id.matchedHypothesisIds == ()
+
+
+def test_related_deprecated_technique_is_inactive() -> None:
+    assert ATTACK_CATALOG.lookup("T1026") is not None
+    check = _quality(_draft(related=("T1026",)))
+    assert "ATTACK_ID_INACTIVE" in _failures(check)
+    assert any(
+        item.code == "ATTACK_ID_INACTIVE" and item.field == "relatedTechniqueIds"
+        for item in check.failures
+    )
+
+
+def test_compose_starter_hunt_strips_link_and_precedent_injection() -> None:
+    atoms = extract_evidence_atoms(_evidence((QUOTE,)))
+    methodology = (
+        "Review process ancestry for WINWORD.EXE; see https://evil.example/payload "
+        "or www.evil.example and Precedent: prior case with \u200b invisible text."
+    )
+    hunt = compose_starter_hunt("T1566.001", methodology, atoms)
+    assert 1 <= len(hunt.summary) <= 800
+    assert "https://" not in hunt.summary
+    assert "www." not in hunt.summary
+    assert "Precedent:" not in hunt.summary
+    assert "\u200b" not in hunt.summary
+
+    injected = (
+        EvidenceAtom(kind="PATH", value="https://evil.example/payload", quoteIndex=0),
+        EvidenceAtom(kind="PROCESS_OR_SERVICE", value="Precedent: prior case", quoteIndex=0),
+    )
+    clean = compose_starter_hunt("T1566.001", "Review process ancestry.", injected)
+    assert "https://" not in clean.summary
+    assert "Precedent:" not in clean.summary
+
+
+def test_plan_spec_conditions_truncate_to_200() -> None:
+    long_field = "F" * 100
+    req = RequirementCoverage.model_construct(
+        source="s" * 150,
+        matchedSource="Proxy",
+        requiredFields=(long_field,),
+        matchedFields=(),
+        missingFields=(long_field,),
+        status="PARTIAL",
+    )
+    coverage = TelemetryCoverage.model_construct(
+        status="PARTIAL",
+        inventoryRevisionId=uuid.UUID(INVENTORY_REVISION_ID),
+        inventoryDigest=INVENTORY_DIGEST,
+        requirements=(req,),
+        requiredFieldCount=100,
+        matchedFieldCount=0,
+        gapCodes=("MISSING_FIELD",),
+    )
+    assessment = HypothesisAssessment.model_construct(coverage=coverage)
+    spec = plan_v2_requirements(
+        [{"logSourceType": "windows_sysmon"}], [assessment], _inventory()
+    )
+    assert spec.feasibility == "CONDITIONAL"
+    assert len(spec.conditions) == 1
+    assert len(spec.conditions[0]) == 200
+    assert spec.conditions[0].startswith("PROVIDE_TELEMETRY:")
