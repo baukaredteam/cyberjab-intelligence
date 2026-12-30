@@ -2,6 +2,7 @@
 
 - **Ticket:** M14-01 (`M14-tickets.md` §M14-01, lines 102–135; spec `M14-hypothesis-from-report-grill-spec.md` §5.1–5.2, §8.1).
 - **Branch / worktree:** `m14-01-contracts-catalogs` in `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-m14-01`, based on `origin/main` = `f896be924f4a3605afe5d7ac6e37d11ba3190345`.
+- **CLEAN:** `refactor(M14-01): strip test banners, dead alias and wrapper (CLEAN)` on top of candidate `bc8d75a` — removed 8 decorative AC section banners and two redundant `Frozen` labels from the test, corrected two misleading test comments, dropped the unused `AttackCatalog.catalog_version` alias and the `_reject` pass-through wrapper in `attack_catalog.py`. Assertions, payloads, production validation logic, the JSON catalog and its SHA-256 are unchanged (test AST is identical). Post-CLEAN re-run is in §3.
 - **Date:** 2026-12-30.
 - **Touched files:**
   - `backend/app/modules/hunting/hypothesis_assessment.py` (new) — frozen `HarnessAssessmentModel` v2 assessment contracts, closed lists and constants.
@@ -52,6 +53,8 @@
 | 8 | Frozen-scope broad check: `git diff --exit-code f896be9 --` all §1 frozen files (`backend/alembic`, `hunting/{contracts,technique_requirements,generation_service,review_service,few_shot,hunt_card_generator}.py`, frozen harness files, `relevance/**`, `memory/**`, `products/**`, `copilot/**`, `integrations/**`, `interfaces/analyst_api/**`, both OpenAPI JSONs, `generated.ts`, `HuntHypothesisCardView.tsx`, `App.tsx`) | **0** | empty diff |
 | 9 | Static scan of the three new modules for `httpx\|requests\|urllib\|aiohttp\|socket\|psycopg\|sqlalchemy\|technique_requirements` | **0** | `hits=0` in each of `hypothesis_assessment.py`, `attack_catalog.py`, `attack_telemetry.py`; also covered by pytest static test. |
 | 10 | Distilled snapshot probe: SHA-256 / size / counts (`867 149 12 497 149`) | **0** | `0ecbb136b7d07c3cff4d9a7c3c3a6005144709d83e415c87dfcc841907208f1b`, 134,114 bytes |
+
+CLEAN re-run after the cleanup: `uv run --directory backend pytest -q tests/test_m14_contracts_catalogs.py` → exit **0**, `21 passed, 1 warning in 2.12s` (same pre-existing warning); `ruff check .` → exit **0**, `All checks passed!`; `mypy app` → exit **0**, `Success: no issues found in 215 source files`; `lint-imports` → exit **0**, `Contracts: 2 kept, 0 broken.`; frozen-scope `git diff --exit-code f896be9 -- backend/alembic backend/app/modules/hunting/contracts.py backend/app/modules/hunting/technique_requirements.py backend/app/integrations/model_port/cloud_model_adapter.py contracts/analyst/openapi.json apps/analyst-web/src/api/generated.ts` → exit **0** (empty). Distilled JSON SHA-256 unchanged (`0ecbb136…f1b`); parsed AST of the test file is identical to candidate `bc8d75a`.
 
 ## 4. What the tests cover
 

@@ -89,10 +89,6 @@ class AttackCatalog:
     sourceSha256: str
     techniques: Mapping[str, AttackTechnique]
 
-    @property
-    def catalog_version(self) -> str:
-        return self.catalogVersion
-
     def __len__(self) -> int:
         return len(self.techniques)
 
@@ -139,22 +135,18 @@ class AttackCatalog:
                     )
 
 
-def _reject(message: str) -> AttackCatalogIntegrityError:
-    return AttackCatalogIntegrityError(message)
-
-
 def load_attack_catalog(path: str | Path) -> AttackCatalog:
     """Load and validate the distilled catalog from a local JSON file."""
     try:
         raw_text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
-        raise _reject(f"cannot read attack catalog: {exc}") from exc
+        raise AttackCatalogIntegrityError(f"cannot read attack catalog: {exc}") from exc
     try:
         raw: Any = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        raise _reject("attack catalog is not valid JSON") from exc
+        raise AttackCatalogIntegrityError("attack catalog is not valid JSON") from exc
     if not isinstance(raw, Mapping):
-        raise _reject("attack catalog root must be an object")
+        raise AttackCatalogIntegrityError("attack catalog root must be an object")
     expected_keys = {
         "catalogVersion",
         "sourceUrl",
@@ -163,28 +155,30 @@ def load_attack_catalog(path: str | Path) -> AttackCatalog:
         "techniques",
     }
     if set(raw.keys()) != expected_keys:
-        raise _reject("attack catalog header keys do not match the contract")
+        raise AttackCatalogIntegrityError("attack catalog header keys do not match the contract")
     catalog_version = raw["catalogVersion"]
     source_url = raw["sourceUrl"]
     source_release = raw["sourceRelease"]
     source_sha256 = raw["sourceSha256"]
     if not isinstance(catalog_version, str) or not isinstance(source_url, str):
-        raise _reject("attack catalog header values must be strings")
+        raise AttackCatalogIntegrityError("attack catalog header values must be strings")
     if not isinstance(source_release, str) or not isinstance(source_sha256, str):
-        raise _reject("attack catalog header values must be strings")
+        raise AttackCatalogIntegrityError("attack catalog header values must be strings")
     techniques_raw = raw["techniques"]
     if not isinstance(techniques_raw, list) or not techniques_raw:
-        raise _reject("attack catalog techniques must be a non-empty list")
+        raise AttackCatalogIntegrityError("attack catalog techniques must be a non-empty list")
     techniques: dict[str, AttackTechnique] = {}
     for item in techniques_raw:
         if not isinstance(item, Mapping):
-            raise _reject("attack catalog technique entry must be an object")
+            raise AttackCatalogIntegrityError("attack catalog technique entry must be an object")
         try:
             technique = AttackTechnique.model_validate(item)
         except PydanticValidationError as exc:
-            raise _reject("attack catalog technique entry failed validation") from exc
+            raise AttackCatalogIntegrityError(
+                "attack catalog technique entry failed validation"
+            ) from exc
         if technique.id in techniques:
-            raise _reject(f"duplicate technique ID {technique.id}")
+            raise AttackCatalogIntegrityError(f"duplicate technique ID {technique.id}")
         techniques[technique.id] = technique
     catalog = AttackCatalog(
         catalogVersion=catalog_version,

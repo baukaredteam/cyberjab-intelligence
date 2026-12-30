@@ -457,11 +457,6 @@ def _deep_keys(value: Any) -> set[str]:
     return keys
 
 
-# ---------------------------------------------------------------------------
-# AC1: v1 byte compatibility and golden digests
-# ---------------------------------------------------------------------------
-
-
 def test_v1_proposal_batch_plan_card_view_roundtrip_and_golden_digests() -> None:
     sealed = seal_hypothesis_proposal(_v1_proposal_payload())
     assert sealed.schemaVersion == 1
@@ -526,11 +521,6 @@ def test_v1_batch_proposals_parse_through_existing_parse_hypothesis_batch() -> N
     assert parsed_v2 == v2_batch
     assert parsed_v2.schemaVersion == 2
     assert type(parsed_v2.proposals[0]) is HypothesisProposalV2
-
-
-# ---------------------------------------------------------------------------
-# AC2: v2 seal, digest coverage, tamper matrix
-# ---------------------------------------------------------------------------
 
 
 def test_v2_seal_roundtrip_is_deterministic_and_run_id_independent() -> None:
@@ -644,11 +634,6 @@ def test_v2_digest_covers_assessment_pins_rules_and_all_fields() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# AC3: batch version homogeneity, size limits, v1 extra fields
-# ---------------------------------------------------------------------------
-
-
 def test_batch_homogeneity_and_size_limits() -> None:
     v1_proposal = seal_hypothesis_proposal(_v1_proposal_payload())
     v2_proposal = _v2_sealed()
@@ -760,11 +745,6 @@ def test_batch_homogeneity_and_size_limits() -> None:
     _assert_invalid(HypothesisProposalV2, v2_with_extra)
     v2_with_v1_only = {key: value for key, value in _v2_payload().items() if key != "assessment"}
     _assert_invalid(HypothesisProposalV2, v2_with_v1_only)
-
-
-# ---------------------------------------------------------------------------
-# AC4: assessment invariants, closed lists, boundary values
-# ---------------------------------------------------------------------------
 
 
 def test_assessment_models_are_frozen_strict_and_export_contract_constants() -> None:
@@ -1244,7 +1224,7 @@ def test_v2_proposal_boundaries_related_ids_and_evidence() -> None:
     )
     _assert_invalid(HypothesisAssessment, payload)
 
-    # evidence 1..10 and alternatives <=10.
+    # evidence 1..10.
     for count in (1, 10):
         payload = _v2_payload()
         payload["evidence"] = [
@@ -1317,11 +1297,6 @@ def test_starter_hunt_boundaries() -> None:
         _assert_invalid(StarterHunt, {"summary": "s" * length})
 
 
-# ---------------------------------------------------------------------------
-# AC5: HuntPlanV2 / HuntCardViewV2 round-trip and v1 rejection
-# ---------------------------------------------------------------------------
-
-
 def test_plan_requirement_v2_and_hunt_plan_v2_roundtrip() -> None:
     base_requirement = {
         "dataComponent": "windows_sysmon",
@@ -1382,11 +1357,9 @@ def test_plan_requirement_v2_and_hunt_plan_v2_roundtrip() -> None:
     v1_plan = HuntPlan.model_validate(_v1_plan_payload())
     assert "fields" not in v1_plan.model_dump(mode="json")["requirements"][0]
 
-    # v2 plan rejects v1-only requirement shape? It accepts the v1 keys because
-    # fields is optional in PlanRequirementV2 only if omitted; check default.
+    # PlanRequirementV2 requires `fields`, so the v1 requirement shape is rejected.
     v1_requirement_payload = _v1_plan_payload()
     v1_requirement_payload["schemaVersion"] = 2
-    # fields is required by the PlanRequirementV2 contract.
     _assert_invalid(HuntPlanV2, v1_requirement_payload)
 
 
@@ -1463,7 +1436,6 @@ def test_hunt_card_view_v2_roundtrip_and_v1_rejection() -> None:
     payload["card"]["reportId"] = _uid(902)
     assert HuntCardViewV2.model_validate(payload).card.reportId == uuid.UUID(_uid(902))
 
-    # Frozen.
     with pytest.raises(PydanticValidationError):
         view.reviewNote = "changed"  # type: ignore[misc]
 
@@ -1481,11 +1453,6 @@ def test_hunt_card_view_v2_roundtrip_and_v1_rejection() -> None:
     v1_dump = HuntCardView.model_validate(v1_payload).model_dump(mode="json")
     assert "assessment" not in v1_dump
     assert "starterHunt" not in v1_dump
-
-
-# ---------------------------------------------------------------------------
-# AC6: pinned ATT&CK Enterprise v20.2 catalog, offline loader, integrity
-# ---------------------------------------------------------------------------
 
 
 ATTACK_SOURCE_SHA256 = "82ad877c34aa191782b1792af212b0efdd01c6bbe3d11fb570ad6765138bec49"
@@ -1747,11 +1714,6 @@ def test_attack_catalog_validate_rechecks_direct_instances() -> None:
         bad.validate()
 
 
-# ---------------------------------------------------------------------------
-# AC7: ATTACK_TELEMETRY v1 and normalization
-# ---------------------------------------------------------------------------
-
-
 EXPECTED_TELEMETRY: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "T1566.001": (
         "windows_sysmon",
@@ -1944,7 +1906,6 @@ def test_telemetry_spec_validators_reject_bad_shapes() -> None:
     assert len(twenty.requirements[0].fields) == 20
     assert _telemetry_row("T1566").techniqueId == "T1566"
 
-    # Frozen model.
     row = _telemetry_row()
     with pytest.raises(PydanticValidationError):
         row.techniqueId = "T1059.001"  # type: ignore[misc]
@@ -2020,11 +1981,6 @@ def test_validate_telemetry_catalog_rejects_tampered_copies() -> None:
     )
     with pytest.raises(ValueError):
         validate_telemetry_catalog({"T1099": inactive_row})
-
-
-# ---------------------------------------------------------------------------
-# AC8 / AC9: frozen scope, no legacy imports, no network/DB calls
-# ---------------------------------------------------------------------------
 
 
 def _new_module_paths() -> list[Path]:
