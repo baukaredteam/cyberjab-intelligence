@@ -2,6 +2,7 @@
 
 - **Ticket:** M14-02 (`M14-tickets.md` §M14-02, lines 176–221; spec `M14-hypothesis-from-report-grill-spec.md` §5.2–5.5, §8.1).
 - **Branch / worktree:** `m14-02-assessment-core` in `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-m14-02`, based on `origin/main` = `8e90aff` (merge of M14-01 `ae79d4a`, whose base was `f896be9`).
+- **CLEAN:** `refactor(M14-02): strip AC banners, dead constants and duplicate test args (CLEAN)` on top of candidate `74feb1d` — removed 13 decorative AC section banners, 5 inline imports, a tautological assertion and 3 verbose `assess_quality` call duplicates in the test; consolidated the duplicated `assess_proposal` argument dicts into `_proposal_args` and allowed `_quality` to override `allowed_techniques`; dropped unused `_RELEVANCE_SCORE`/`_SIGNAL_FIELDS`, a redundant `matched_fields = []`, an unused `_name` and `is False` in `hypothesis_evaluation.py`. Public API and function signatures are AST-identical; all lexicon phrases, codes, bounds and scoring math are unchanged. Post-CLEAN re-run in §2 row 12.
 - **Date:** 2026-12-30 (America/Los_Angeles).
 - **Touched files (all new, 4 files):**
   - `backend/app/modules/harness/shape_lexicon.py` — `shape-lexicon-v1`: published banned shapes + en/ru phrases, `ATOM_KINDS`, `DISCRIMINATOR_CODES`, atom regexes/exclusions, `NOVELTY_STOPWORDS`, `WHY_PLACEHOLDERS`, `CONTRAST_CUES`, `NEGATIONS`, `has_unsafe_text`, `matched_banned_shapes`, `novelty_tokens`.
@@ -35,6 +36,7 @@
 | 9 | `git diff --stat f896be9 8e90aff -- backend/app/modules/harness/contracts.py backend/app/modules/hunting/contracts.py backend/alembic` | **0** | `contracts.py \| 138 +++-` — entirely merged M14-01, no M14-02 changes to frozen/contract files |
 | 10 | Static forbidden-import scan of the two new modules (`sqlalchemy\|httpx\|requests\|urllib\|aiohttp\|socket\|psycopg\|cloud_model_adapter\|memory\.\|technique_requirements`) | **1** (rg: no hits) | `hits=0` in both modules; enforced by `test_new_modules_are_pure` under `socket_guard` |
 | 11 | `socket_guard()` around `assess_proposal` (integration test) and around import of both new modules | **0** | no network calls; functions accept no model text and no SQLAlchemy session |
+| 12 | post-CLEAN: `pytest` ×2, `ruff check .`, `mypy app`, `lint-imports`, frozen `git diff --exit-code 8e90aff` | **0** | `145 passed in 7.10s`; `29 passed in 2.04s`; `All checks passed!`; `217 source files`; `2 kept, 0 broken`; frozen diff empty |
 
 ## 3. Implementation notes / decisions for review
 

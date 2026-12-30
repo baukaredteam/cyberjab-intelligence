@@ -81,13 +81,6 @@ from app.modules.hunting.hypothesis_assessment import (
 _AVAILABLE_STATUS_CODES: Final = frozenset({"source_sampled", "verified"})
 _NOVELTY_WINDOW_DAYS: Final = 180
 _NOVELTY_THRESHOLD: Final = 0.8
-_RELEVANCE_SCORE: Final = 20.0
-_SIGNAL_FIELDS: Final = (
-    "statement",
-    "able.behavior",
-    "able.evidenceToLookFor",
-    "discriminator.statement",
-)
 
 _KIND_TO_DISCRIMINATOR: Final[Mapping[AtomKind, DiscriminatorCode]] = {
     "PATH": "FILESYSTEM_CHANGE",
@@ -618,7 +611,6 @@ def assess_coverage(
         matched_source = matched_names[0] if matched_names else first_field_source
         if not sampled_sources and not matched_fields:
             status: TenantFeasibility = "BLOCKED"
-            matched_fields = []
             missing_fields = tuple(req.fields)
             gap_codes.add("MISSING_SOURCE")
             if declared_sources:
@@ -891,7 +883,7 @@ def _legacy_available(
                 )
     if not matches:
         return False, "NONE"
-    source, _name = sorted(matches)[0]
+    source = sorted(matches)[0][0]
     return True, (source or "NONE")[:200]
 
 
@@ -963,7 +955,7 @@ def compose_starter_hunt(
     clean_methodology = re.sub(r"https?://\S+|www\.\S+", "", story_methodology)
     clean_methodology = re.sub(invisible, "", clean_methodology)
     values = [re.sub(invisible, "", atom.value) for atom in atoms]
-    values = [value for value in values if value and has_unsafe_text(value) is False][:5]
+    values = [value for value in values if value and not has_unsafe_text(value)][:5]
     intro = f"Starter hunt for {technique_id}: "
     body = f"{clean_methodology.strip()} Observed values: {', '.join(values)}."
     summary = f"{intro}{body}".strip()

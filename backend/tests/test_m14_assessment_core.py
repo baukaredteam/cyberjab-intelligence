@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -48,6 +49,7 @@ from app.modules.hunting.hypothesis_assessment import (
     DataRequirement,
     HypothesisAssessment,
     Novelty,
+    RequirementCoverage,
     StarterHunt,
     TelemetryCoverage,
     WorkflowScore,
@@ -225,8 +227,6 @@ def _coverage(
     required_field_count: int = 3,
     matched_field_count: int = 3,
 ) -> TelemetryCoverage:
-    from app.modules.hunting.hypothesis_assessment import RequirementCoverage
-
     if requirements is None:
         requirements = (
             RequirementCoverage(
@@ -316,17 +316,34 @@ def _failures(check: Any) -> set[str]:
     return {item.code for item in check.failures}
 
 
-def _quality(draft: dict[str, Any]) -> Any:
+def _quality(
+    draft: dict[str, Any], *, allowed_techniques: tuple[str, ...] = ALLOWED
+) -> Any:
     return assess_quality(
         draft,
         report_text=" ".join(item["quote"] for item in draft["evidence"]),
         report_revision_id=REPORT_REVISION_ID,
         report_digest=REPORT_DIGEST,
-        allowed_techniques=ALLOWED,
+        allowed_techniques=allowed_techniques,
     )
 
 
-# --- AC1: evidence atoms ----------------------------------------------------
+def _proposal_args(**overrides: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "report_text": QUOTE,
+        "report_revision_id": REPORT_REVISION_ID,
+        "report_digest": REPORT_DIGEST,
+        "allowed_techniques": ALLOWED,
+        "profile_revision_id": uuid.UUID(PROFILE_REVISION_ID),
+        "profile_digest": PROFILE_DIGEST,
+        "inventory_content": _inventory(),
+        "inventory_revision_id": uuid.UUID(INVENTORY_REVISION_ID),
+        "inventory_digest": INVENTORY_DIGEST,
+        "ledger_rows": [],
+        "now": NOW,
+    }
+    args.update(overrides)
+    return args
 
 
 @pytest.mark.parametrize(
@@ -407,9 +424,6 @@ def test_atoms_keep_valid_quote_index_across_multiple_quotes() -> None:
     assert all(a.value in evidence[a.quoteIndex]["quote"] for a in atoms)
 
 
-# --- AC2: quality negatives and grounding ----------------------------------
-
-
 def test_quality_positive_baseline() -> None:
     check = _quality(_draft())
     assert check.status == "PASS"
@@ -487,9 +501,6 @@ def test_quality_deterministic_failure_order() -> None:
     assert _quality(draft) == check
 
 
-# --- AC3: banned shapes en/ru across four signal fields ---------------------
-
-
 BANNED_PHRASES: dict[str, tuple[str, str]] = {
     "FIRST_SEEN": ("first seen", "впервые увиден"),
     "NEW_INSTALL": ("newly installed", "недавно установлен"),
@@ -510,7 +521,6 @@ BANNED_PHRASES: dict[str, tuple[str, str]] = {
 def test_banned_shapes_trigger_on_signal_fields(
     code: str, field: str, language: str
 ) -> None:
-    assert code in BANNED_SHAPE_CODES
     phrase = BANNED_PHRASES[code][0 if language == "en" else 1]
     draft = _draft()
     if field == "statement":
@@ -581,9 +591,6 @@ def test_lexicon_contracts() -> None:
     assert CONTRAST_CUES and NEGATIONS
 
 
-# --- AC4: why/contrast boundaries ------------------------------------------
-
-
 @pytest.mark.parametrize("why", ("x" * 79, "x" * 421, "why this matters because " + WHY[26:]))
 def test_weak_why(why: str) -> None:
     assert "WEAK_WHY" in _failures(_quality(_draft(why=why)))
@@ -633,32 +640,13 @@ def test_contrast_boundaries_pass(contrast: str) -> None:
     assert "MISSING_LEGITIMATE_CONTRAST" not in _failures(_quality(_draft(contrast=contrast)))
 
 
-# --- AC5: ATT&CK rules -----------------------------------------------------
-
-
 def test_attack_primary_and_related_rules() -> None:
     not_in_brief = _draft(technique_id="T1053.005")
-    assert "TECHNIQUE_NOT_IN_BRIEF" in _failures(
-        assess_quality(
-            not_in_brief,
-            report_text=QUOTE,
-            report_revision_id=REPORT_REVISION_ID,
-            report_digest=REPORT_DIGEST,
-            allowed_techniques=ALLOWED,
-        )
-    )
+    assert "TECHNIQUE_NOT_IN_BRIEF" in _failures(_quality(not_in_brief))
     unknown = _draft(technique_id="T9999.001")
     assert "ATTACK_ID_UNKNOWN" in _failures(_quality(unknown))
     inactive = _draft(technique_id="T1099")
-    assert "ATTACK_ID_INACTIVE" in _failures(
-        assess_quality(
-            inactive,
-            report_text=QUOTE,
-            report_revision_id=REPORT_REVISION_ID,
-            report_digest=REPORT_DIGEST,
-            allowed_techniques=("T1099",),
-        )
-    )
+    assert "ATTACK_ID_INACTIVE" in _failures(_quality(inactive, allowed_techniques=("T1099",)))
     assert "ATTACK_ID_UNKNOWN" in _failures(_quality(_draft(related=("T9999.001",))))
     assert "RELATED_TECHNIQUE_UNGROUNDED" in _failures(_quality(_draft(related=("T1059.001",))))
     assert "RELATED_TECHNIQUE_UNGROUNDED" in _failures(_quality(_draft(related=("T1566.001",))))
@@ -676,9 +664,6 @@ def test_related_grounded_in_verified_quote_passes() -> None:
     assert not _failures(_quality(draft))
     assert ATTACK_CATALOG.lookup("T1059.001") is not None
     assert lookup_telemetry("T1566.001") is not None
-
-
-# --- AC6: ABLE grounding and lengths ---------------------------------------
 
 
 @pytest.mark.parametrize("field", ("behavior", "evidenceToLookFor"))
@@ -710,19 +695,7 @@ def test_quality_pin_and_verification_codes() -> None:
     draft["evidence"][0]["verified"] = False
     draft["evidence"][0]["reportDigest"] = "00" * 32
     draft["evidence"][0]["reportRevisionId"] = _uid(999)
-    codes = _failures(
-        assess_quality(
-            draft,
-            report_text=QUOTE,
-            report_revision_id=REPORT_REVISION_ID,
-            report_digest=REPORT_DIGEST,
-            allowed_techniques=ALLOWED,
-        )
-    )
-    assert {"UNVERIFIED_EVIDENCE", "REPORT_PIN_MISMATCH"} <= codes
-
-
-# --- AC7: coverage matrix --------------------------------------------------
+    assert {"UNVERIFIED_EVIDENCE", "REPORT_PIN_MISMATCH"} <= _failures(_quality(draft))
 
 
 def test_coverage_full_ready() -> None:
@@ -844,9 +817,6 @@ def test_coverage_unknown_for_empty_data_required() -> None:
     assert coverage.requiredFieldCount == coverage.matchedFieldCount == 0
 
 
-# --- AC8: novelty ----------------------------------------------------------
-
-
 def test_novelty_exact_jaccard_and_half_up() -> None:
     statement = "alpha bravo charlie delta"
     rows = [
@@ -936,9 +906,6 @@ def test_novelty_threshold_boundaries_and_top_five() -> None:
     assert empty.matchedHypothesisIds == ()
 
 
-# --- AC9: score table ------------------------------------------------------
-
-
 def test_score_table() -> None:
     ready = _coverage("READY")
     assert score_assessment(ready, _novelty(0.0)) == WorkflowScore(
@@ -958,8 +925,6 @@ def test_score_table() -> None:
 
 
 def test_score_partial_half_up_and_boundaries() -> None:
-    from app.modules.hunting.hypothesis_assessment import RequirementCoverage
-
     reqs = (
         RequirementCoverage(
             source="windows_sysmon", matchedSource="Windows Sysmon",
@@ -1014,9 +979,6 @@ def test_score_partial_half_up_and_boundaries() -> None:
     assert SCORE_RULE_VERSION == "m14-score-v1"
 
 
-# --- AC10: assess_proposal integration -------------------------------------
-
-
 def test_assess_proposal_full_and_deterministic() -> None:
     draft = _draft(
         data_required=tuple(
@@ -1024,20 +986,7 @@ def test_assess_proposal_full_and_deterministic() -> None:
             for spec in lookup_telemetry("T1566.001").requirements
         )
     )
-    args: dict[str, Any] = {
-        "report_text": QUOTE,
-        "report_revision_id": REPORT_REVISION_ID,
-        "report_digest": REPORT_DIGEST,
-        "allowed_techniques": ALLOWED,
-        "profile_revision_id": uuid.UUID(PROFILE_REVISION_ID),
-        "profile_digest": PROFILE_DIGEST,
-        "inventory_content": _inventory(),
-        "inventory_revision_id": uuid.UUID(INVENTORY_REVISION_ID),
-        "inventory_digest": INVENTORY_DIGEST,
-        "ledger_rows": [],
-        "now": NOW,
-        "model_score_audit": 100,
-    }
+    args = _proposal_args(model_score_audit=100)
     with socket_guard():
         first = assess_proposal(draft, **args)
         second = assess_proposal(draft, **args)
@@ -1057,19 +1006,7 @@ def test_assess_proposal_full_and_deterministic() -> None:
 
 
 def test_assess_proposal_unknown_technique_and_no_atoms_fail_closed() -> None:
-    args: dict[str, Any] = {
-        "report_text": QUOTE,
-        "report_revision_id": REPORT_REVISION_ID,
-        "report_digest": REPORT_DIGEST,
-        "allowed_techniques": ("T1105",),
-        "profile_revision_id": uuid.UUID(PROFILE_REVISION_ID),
-        "profile_digest": PROFILE_DIGEST,
-        "inventory_content": _inventory(),
-        "inventory_revision_id": uuid.UUID(INVENTORY_REVISION_ID),
-        "inventory_digest": INVENTORY_DIGEST,
-        "ledger_rows": [],
-        "now": NOW,
-    }
+    args = _proposal_args(allowed_techniques=("T1105",))
     draft = _draft(technique_id="T1105")
     result = assess_proposal(draft, **args)
     assert result.dataRequired == ()
@@ -1094,12 +1031,7 @@ def test_extract_discriminators_are_grounded() -> None:
     assert extract_discriminators(evidence, ()) == ()
 
 
-# --- AC11: plan_v2_requirements -------------------------------------------
-
-
 def test_plan_spec_ready_partial_blocked_unknown() -> None:
-    from app.modules.hunting.hypothesis_assessment import RequirementCoverage
-
     proposal = {
         "techniqueId": "T1566.001",
         "logSourceType": "windows_sysmon",
@@ -1175,9 +1107,6 @@ def test_plan_spec_ready_partial_blocked_unknown() -> None:
     assert unknown_absent.conditions == ()
 
 
-# --- AC12: starter hunt ----------------------------------------------------
-
-
 def test_compose_starter_hunt() -> None:
     atoms = extract_evidence_atoms(_evidence((QUOTE,)))
     methodology = "Review process ancestry for WINWORD.EXE spawning powershell.exe."
@@ -1195,9 +1124,6 @@ def test_compose_starter_hunt() -> None:
     long_hunt = compose_starter_hunt("T1566.001", "word " * 600, atoms)
     assert len(long_hunt.summary) <= 800
     assert not long_hunt.summary.endswith(" ")
-
-
-# --- AC13: purity / freeze -------------------------------------------------
 
 
 def test_length_bound_on_optional_assessment_sections() -> None:
@@ -1220,8 +1146,6 @@ def test_length_bound_on_optional_assessment_sections() -> None:
 
 
 def test_plan_spec_gap_sorting_uniqueness_and_condition_prefix() -> None:
-    from app.modules.hunting.hypothesis_assessment import RequirementCoverage
-
     reqs = (
         RequirementCoverage(
             source="proxy", matchedSource="Proxy",
@@ -1250,8 +1174,6 @@ def test_plan_spec_gap_sorting_uniqueness_and_condition_prefix() -> None:
 
 
 def test_new_modules_are_pure() -> None:
-    from pathlib import Path
-
     root = Path(__file__).resolve().parents[1] / "app" / "modules" / "harness"
     forbidden = (
         "sqlalchemy", "httpx", "requests", "urllib", "aiohttp", "socket",
