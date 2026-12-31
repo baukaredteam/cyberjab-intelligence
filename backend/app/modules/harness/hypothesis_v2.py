@@ -6,6 +6,7 @@ its text never enters any v2 field.
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
@@ -73,10 +74,12 @@ _FALLBACK_CONTRAST = (
 
 
 def hypothesis_schema_version(env: Mapping[str, object] | None = None) -> Literal[1, 2]:
-    """Resolve the S2 flag; default and unknown values stay fail-safe v1."""
-    if env is None:
-        return 1
-    value = env.get("HARNESS_HYPOTHESIS_V2")
+    """Resolve the S2 flag; unset defaults to v2, unknown values fail-safe to v1."""
+    source: Mapping[str, object] = os.environ if env is None else env
+    missing = object()
+    value = source.get("HARNESS_HYPOTHESIS_V2", missing)
+    if value is missing:
+        return 2
     if isinstance(value, bool):
         return 2 if value else 1
     if isinstance(value, int):

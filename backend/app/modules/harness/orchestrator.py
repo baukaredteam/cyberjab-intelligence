@@ -1383,19 +1383,17 @@ class Orchestrator:
         rework_round, rework_technique, review_note = self._rework_context(
             gates, artifacts
         )
-        prior = (
-            latest_artifact(
-                artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2"
-            )
-            if rework_round > 0
-            else None
+        prior = latest_artifact(
+            artifacts, artifact_type="HYPOTHESIS_PROPOSAL", stage="S2"
         )
         prior_body = prior.get("body") if prior is not None else None
         prior_version = (
             prior_body.get("schemaVersion") if isinstance(prior_body, Mapping) else None
         )
-        schema_version = (
-            2 if prior_version == 2 else hypothesis_schema_version(self.env)
+        schema_version: Literal[1, 2] = (
+            cast(Literal[1, 2], prior_version)
+            if prior_version in (1, 2)
+            else hypothesis_schema_version(self.env)
         )
         try:
             _context_row, context = load_run_context_artifact(artifacts)

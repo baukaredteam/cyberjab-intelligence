@@ -26,6 +26,12 @@ def build_settings(**overrides: object) -> Settings:
     return Settings(**values)  # type: ignore[arg-type]
 
 
+@pytest.fixture(autouse=True)
+def _pin_legacy_v1_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep pre-M14-07 v1 fixtures deterministic; cutover tests override the flag."""
+    monkeypatch.setenv("HARNESS_HYPOTHESIS_V2", "0")
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app(build_settings())) as test_client:
