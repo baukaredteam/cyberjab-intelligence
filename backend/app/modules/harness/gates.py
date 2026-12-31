@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
@@ -30,6 +30,7 @@ from app.modules.harness.contracts import (
     HuntReportDraft,
     HypothesisProposal,
     HypothesisProposalBatch,
+    HypothesisProposalV2,
     IntelBrief,
     MemoryCandidateBatch,
     QueryDraftBatch,
@@ -40,6 +41,8 @@ from app.modules.harness.contracts import (
     assert_safe_value,
     digest_body,
 )
+from app.modules.harness.hypothesis_evaluation import assess_proposal
+from app.modules.harness.hypothesis_ledger import LedgerRow
 from app.modules.harness.stages.outcome import recompute_outcome_validation
 from app.modules.harness.stages.planner import (
     component_available,
@@ -49,6 +52,13 @@ from app.modules.harness.stages.query import query_digest
 from app.modules.hunting.aql_static_check import ClosedFieldSchema, static_check_aql
 from app.modules.hunting.contracts import HuntAdmiralty
 from app.modules.hunting.evidence_verifier import verify_quote
+from app.modules.hunting.hypothesis_assessment import (
+    ATTACK_CATALOG_VERSION,
+    NOVELTY_RULE_VERSION,
+    QUALITY_RULE_VERSION,
+    SCORE_RULE_VERSION,
+    TELEMETRY_CATALOG_VERSION,
+)
 from app.modules.intel.admiralty import weakest_admiralty
 
 GATE_OUTCOMES: dict[str, tuple[str, ...]] = {
@@ -543,6 +553,138 @@ def evaluate_g2(
     )
 
 
+def evaluate_g2_v2(
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    *,
+    report_text: str,
+    report_revision_id: uuid.UUID,
+    report_digest: str,
+    report_id: uuid.UUID | None = None,
+    allowed_techniques: Sequence[str] | None = None,
+    report_platforms: Sequence[str] = (),
+    existing_keys: Sequence[tuple[str, str, str, str]] = (),
+    context: RunContext | None = None,
+    inventory_content: Mapping[str, Any] | None = None,
+    ledger_rows: Sequence[LedgerRow] = (),
+    now: datetime | None = None,
+    model_score_audit: int | None = None,
+) -> GateEvaluation:
+    """G2 over a v2 batch: v1 invariants plus code-recomputed assessment."""
+    _check_artifact_binding(
+        run, artifact, artifact_type=GATE_ARTIFACT_TYPE["G2"], stage="S2"
+    )
+    batch = parse_hypothesis_batch(artifact)
+    if batch.customerId != run.get("customer_id") or batch.runId != run.get("id"):
+        raise StageArtifactInvalid("HypothesisProposal batch tenant/run mismatch")
+
+    failures: list[str] = []
+    if batch.schemaVersion != 2:
+        failures.append("ASSESSMENT_MISMATCH")
+    if len(batch.proposals) > _MAX_PROPOSALS:
+        failures.append("TOO_MANY_HYPOTHESES")
+    if not batch.proposals:
+        failures.append("EMPTY_HYPOTHESES")
+    inputs_valid = (
+        context is not None
+        and isinstance(inventory_content, Mapping)
+        and now is not None
+    )
+    if not inputs_valid:
+        failures.append("ASSESSMENT_MISMATCH")
+
+    seen: set[tuple[str, str, str, str]] = {
+        (str(key[0]), str(key[1]), str(key[2]), str(key[3])) for key in existing_keys
+    }
+    duplicates = 0
+    for proposal in batch.proposals:
+        for failure in _proposal_failures(
+            proposal,
+            report_text=report_text,
+            report_revision_id=report_revision_id,
+            report_digest=report_digest,
+            report_platforms=report_platforms,
+            report_id=report_id,
+            allowed_techniques=allowed_techniques,
+        ):
+            failures.append(failure)
+        key = (
+            str(proposal.customerId),
+            str(proposal.reportId),
+            proposal.techniqueId,
+            proposal.contentDigest,
+        )
+        if key in seen:
+            duplicates += 1
+            failures.append("DUPLICATE_HYPOTHESIS")
+        seen.add(key)
+        if (
+            not inputs_valid
+            or context is None
+            or not isinstance(inventory_content, Mapping)
+            or now is None
+            or not isinstance(proposal, HypothesisProposalV2)
+        ):
+            failures.append("ASSESSMENT_MISMATCH")
+            continue
+        stored = proposal.assessment
+        if (
+            stored.attackCatalogVersion != ATTACK_CATALOG_VERSION
+            or stored.telemetryCatalogVersion != TELEMETRY_CATALOG_VERSION
+        ):
+            failures.append("ASSESSMENT_MISMATCH")
+        try:
+            recomputed = assess_proposal(
+                proposal.model_dump(mode="json"),
+                report_text=report_text,
+                report_revision_id=report_revision_id,
+                report_digest=report_digest,
+                allowed_techniques=allowed_techniques or (),
+                profile_revision_id=context.profileRevisionId,
+                profile_digest=context.profileDigest,
+                inventory_content=inventory_content,
+                inventory_revision_id=context.inventoryRevisionId,
+                inventory_digest=context.inventoryDigest,
+                ledger_rows=tuple(
+                    row if isinstance(row, Mapping) else asdict(row)
+                    for row in ledger_rows
+                ),
+                now=now,
+                model_score_audit=model_score_audit,
+            )
+        except Exception:
+            failures.append("ASSESSMENT_MISMATCH")
+            continue
+        if stored != recomputed:
+            failures.append("ASSESSMENT_MISMATCH")
+        for quality_failure in recomputed.quality.failures:
+            failures.append(quality_failure.code)
+
+    codes = _unique_codes(failures)
+    details: dict[str, Any] = {
+        "artifactId": str(artifact.get("id")),
+        "artifactDigest": str(artifact.get("digest")),
+        "proposalCount": len(batch.proposals),
+        "duplicates": duplicates,
+        "failures": list(codes),
+        "schemaVersion": 2,
+        "assessmentRuleVersions": {
+            "attackCatalogVersion": ATTACK_CATALOG_VERSION,
+            "telemetryCatalogVersion": TELEMETRY_CATALOG_VERSION,
+            "qualityRuleVersion": QUALITY_RULE_VERSION,
+            "scoreRuleVersion": SCORE_RULE_VERSION,
+            "noveltyRuleVersion": NOVELTY_RULE_VERSION,
+        },
+    }
+    if codes:
+        return GateEvaluation(
+            gate="G2", outcome="FAIL", reason_code=codes[0], details=details
+        )
+    return GateEvaluation(
+        gate="G2", outcome="PASS", reason_code="HYPOTHESIS_QUALITY_OK", details=details
+    )
+
+
 def _unique_codes(codes: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(codes))
 
@@ -838,6 +980,10 @@ def evaluate_gate(
     plan: HuntPlan | None = None,
     query_batch: QueryDraftBatch | None = None,
     accepted_card_digests: Sequence[str] | None = None,
+    context: RunContext | None = None,
+    ledger_rows: Sequence[LedgerRow] = (),
+    now: datetime | None = None,
+    model_score_audit: int | None = None,
 ) -> GateEvaluation:
     """Dispatch a quality gate; G0-G5 are implemented."""
     if gate == "G0":
@@ -865,6 +1011,23 @@ def evaluate_gate(
                 report_revision_id=report_revision_id,
                 report_digest=report_digest,
                 accepted_admiralty=accepted_admiralty,
+            )
+        if parse_hypothesis_batch(artifact).schemaVersion == 2:
+            return evaluate_g2_v2(
+                run,
+                artifact,
+                report_text=report_text,
+                report_revision_id=report_revision_id,
+                report_digest=report_digest,
+                report_id=report_id,
+                allowed_techniques=allowed_techniques,
+                report_platforms=report_platforms,
+                existing_keys=existing_keys,
+                context=context,
+                inventory_content=inventory_content,
+                ledger_rows=ledger_rows,
+                now=now,
+                model_score_audit=model_score_audit,
             )
         return evaluate_g2(
             run,
@@ -928,6 +1091,7 @@ __all__ = [
     "evaluate_g0",
     "evaluate_g1",
     "evaluate_g2",
+    "evaluate_g2_v2",
     "evaluate_g3",
     "evaluate_g4",
     "evaluate_g5",

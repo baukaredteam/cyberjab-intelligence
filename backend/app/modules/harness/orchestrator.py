@@ -14,6 +14,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
 from sqlalchemy import text
@@ -60,6 +61,7 @@ from app.modules.harness.gates import (
     evaluate_g0,
     evaluate_g1,
     evaluate_g2,
+    evaluate_g2_v2,
     evaluate_g3,
     evaluate_g4,
     parse_card_view,
@@ -70,6 +72,11 @@ from app.modules.harness.gates import (
     parse_run_context,
 )
 from app.modules.harness.human_gates import record_harness_card_published
+from app.modules.harness.hypothesis_ledger import LedgerRow, read_novelty_ledger
+from app.modules.harness.hypothesis_v2 import (
+    build_hypothesis_batch_v2,
+    hypothesis_schema_version,
+)
 from app.modules.harness.policy_gate import (
     PolicyGate,
     ToolRequest,
@@ -1317,6 +1324,13 @@ class Orchestrator:
             if rework_round > 0
             else None
         )
+        prior_body = prior.get("body") if prior is not None else None
+        prior_version = (
+            prior_body.get("schemaVersion") if isinstance(prior_body, Mapping) else None
+        )
+        schema_version = (
+            2 if prior_version == 2 else hypothesis_schema_version(self.env)
+        )
         try:
             _context_row, context = load_run_context_artifact(artifacts)
             brief_row, brief = load_intel_brief_artifact(artifacts)
@@ -1398,18 +1412,46 @@ class Orchestrator:
             if spent.maxTokens > budget.maxTokens or spent.maxCost > budget.maxCost:
                 raise StageBudgetStopped()
 
-        batch, _usages = build_hypothesis_batch(
-            context,
-            report,
-            brief,
-            model=model,
-            few_shot_source=SqlFewShotFeedback(self.session),
-            metadata_registry=registry,
-            sector=sector,
-            authorize=authorize_hypothesis,
-            on_usage=on_usage,
-            admiralty_proposal=admiralty_from_codes(codes),
-        )
+        now: datetime | None = None
+        inventory_content: Mapping[str, Any] | None = None
+        ledger_rows: tuple[LedgerRow, ...] = ()
+        if schema_version == 2:
+            now = datetime.now(UTC)
+            inventory_content = self._pinned_inventory_content(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                context=context,
+            )
+            ledger_rows = read_novelty_ledger(self.session, customer_id, now=now)
+            batch, _usages = build_hypothesis_batch_v2(
+                context,
+                report,
+                brief,
+                inventory_content=inventory_content,
+                inventory_revision_id=context.inventoryRevisionId,
+                inventory_digest=context.inventoryDigest,
+                ledger_rows=ledger_rows,
+                now=now,
+                model=model,
+                metadata_registry=registry,
+                authorize=authorize_hypothesis,
+                on_usage=on_usage,
+                admiralty_proposal=admiralty_from_codes(codes),
+            )
+        else:
+            batch, _usages = build_hypothesis_batch(
+                context,
+                report,
+                brief,
+                model=model,
+                few_shot_source=SqlFewShotFeedback(self.session),
+                metadata_registry=registry,
+                sector=sector,
+                authorize=authorize_hypothesis,
+                on_usage=on_usage,
+                admiralty_proposal=admiralty_from_codes(codes),
+            )
         existing_key_set = set(existing_keys)
         novel_proposals = tuple(
             proposal
@@ -1479,17 +1521,34 @@ class Orchestrator:
             raise HarnessAdvanceBlocked(
                 "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
             )
-        gate_eval = evaluate_g2(
-            run_row,
-            artifact_row,
-            report_text=report.body,
-            report_revision_id=report.report_revision_id,
-            report_digest=report.report_digest,
-            report_id=context.reportId,
-            allowed_techniques=tuple(technique.id for technique in brief.techniques),
-            report_platforms=report.affected_platforms,
-            existing_keys=existing_keys,
-        )
+        if batch.schemaVersion == 2:
+            gate_eval = evaluate_g2_v2(
+                run_row,
+                artifact_row,
+                report_text=report.body,
+                report_revision_id=report.report_revision_id,
+                report_digest=report.report_digest,
+                report_id=context.reportId,
+                allowed_techniques=tuple(technique.id for technique in brief.techniques),
+                report_platforms=report.affected_platforms,
+                existing_keys=existing_keys,
+                context=context,
+                inventory_content=inventory_content,
+                ledger_rows=ledger_rows,
+                now=now,
+            )
+        else:
+            gate_eval = evaluate_g2(
+                run_row,
+                artifact_row,
+                report_text=report.body,
+                report_revision_id=report.report_revision_id,
+                report_digest=report.report_digest,
+                report_id=context.reportId,
+                allowed_techniques=tuple(technique.id for technique in brief.techniques),
+                report_platforms=report.affected_platforms,
+                existing_keys=existing_keys,
+            )
         return self._record_stage_gate(
             customer_id=customer_id,
             run_id=run_id,
