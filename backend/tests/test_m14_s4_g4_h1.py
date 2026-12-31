@@ -46,6 +46,7 @@ from app.modules.harness.human_gates import decide_h1
 from app.modules.harness.hypothesis_evaluation import compose_starter_hunt
 from app.modules.harness.run_service import fetch_artifacts
 from app.modules.harness.stages.card_composition import compose_hunt_card
+from app.modules.harness.stages.intel import build_intel_brief
 from app.modules.harness.stages.planner import (
     build_hunt_plan_v2,
     inventory_field_schema,
@@ -62,6 +63,11 @@ from tests.m8_llm_spy import socket_guard
 
 migrator_engine = pytest.fixture(name="migrator_engine")(s2.migrator_engine.__wrapped__)
 m110 = s2.m11
+_HYPOTHESIS_TABLES = (
+    "hunting.hunt_hypotheses",
+    "hunting.hunt_hypothesis_evidence",
+    "hunting.hunt_hypothesis_feedback",
+)
 
 
 def _clear_feed(engine: Engine) -> None:
@@ -105,26 +111,14 @@ def _m1405_seeded(migrator_engine: Engine) -> Iterator[tuple[Engine, Engine]]:
             yield seeded
         finally:
             with migrator_engine.begin() as connection:
-                for table in (
-                    "hunting.hunt_hypotheses",
-                    "hunting.hunt_hypothesis_evidence",
-                    "hunting.hunt_hypothesis_feedback",
-                ):
+                for table in _HYPOTHESIS_TABLES:
                     connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
                 connection.execute(
                     text("UPDATE hunting.hunt_hypotheses SET feedback_ref = NULL")
                 )
-                for table in (
-                    "hunting.hunt_hypothesis_feedback",
-                    "hunting.hunt_hypothesis_evidence",
-                    "hunting.hunt_hypotheses",
-                ):
+                for table in reversed(_HYPOTHESIS_TABLES):
                     connection.execute(text(f"DELETE FROM {table}"))
-                for table in (
-                    "hunting.hunt_hypotheses",
-                    "hunting.hunt_hypothesis_evidence",
-                    "hunting.hunt_hypothesis_feedback",
-                ):
+                for table in _HYPOTHESIS_TABLES:
                     connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER USER"))
             _clear_feed(migrator_engine)
 
@@ -604,8 +598,6 @@ def test_v2_inheritance_hazard_is_documented_for_m14_03_and_m14_05() -> None:
     assert "field_schemas" in sig_batch.parameters
     sig_card = inspect.signature(compose_hunt_card)
     assert "HypothesisProposalV2" in str(sig_card.parameters["proposal"].annotation)
-    from app.modules.harness.stages.intel import build_intel_brief
-
     brief = build_intel_brief(_context(), s2._report())
     allowed = tuple(item.id for item in brief.techniques)
     g2_kwargs = {
@@ -679,13 +671,7 @@ def _insert_inventory(
     )
 
 
-def _set_v2_sigma(
-    engine: Engine,
-    sigma: str,
-    *,
-    report: uuid.UUID = s2.REPORT_V2,
-    digest: str = s2.V2_DIGEST,
-) -> None:
+def _set_v2_sigma(engine: Engine, sigma: str) -> None:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE intel.feed_items DISABLE TRIGGER USER"))
         connection.execute(
@@ -703,8 +689,8 @@ def _set_v2_sigma(
                 "customer": CUSTOMER_A,
                 "scope": f"customer:{CUSTOMER_A}",
                 "source": FEED_SOURCE_M14,
-                "digest": digest,
-                "report": report,
+                "digest": s2.V2_DIGEST,
+                "report": s2.REPORT_V2,
                 "raw": json.dumps(
                     {
                         "title": "M14-05 synthetic report",
@@ -723,7 +709,6 @@ def _start_v2_run(
     key_prefix: str = "m1405",
     inventory_id: uuid.UUID = INVENTORY_REV,
     inventory_digest: str = INVENTORY_DIGEST,
-    env: Mapping[str, str] | None = None,
 ) -> tuple[Any, Any]:
     identity = m110._analyst_identity()
     run = m110._service_run(
@@ -741,11 +726,10 @@ def _start_v2_run(
         run.id,
         run.revisionId,
         f"{key_prefix}-s0",
-        env=env,
         body=s3._v2_context_body(run, inventory_id, inventory_digest),
     )
-    out = _advance(runtime, run.id, out.run.revisionId, f"{key_prefix}-s1", env=env)
-    out = _advance(runtime, run.id, out.run.revisionId, f"{key_prefix}-s2", env=env)
+    out = _advance(runtime, run.id, out.run.revisionId, f"{key_prefix}-s1")
+    out = _advance(runtime, run.id, out.run.revisionId, f"{key_prefix}-s2")
     return run, out
 
 
@@ -755,7 +739,6 @@ def _advance(
     expected: uuid.UUID,
     key: str,
     *,
-    env: Mapping[str, str] | None = None,
     body: Mapping[str, Any] | None = None,
 ) -> Any:
     identity = m110._analyst_identity()
@@ -766,7 +749,6 @@ def _advance(
             run_id=run_id,
             expected=expected,
             key=key,
-            env=env,
             body=body,
         )
 
@@ -891,12 +873,11 @@ def test_db_v2_happy_path_s0_to_h1_card_and_accept(
         == 0
     )
     assert _count(migrator, "SELECT count(*) FROM hunting.hunt_hypotheses") == 3
-    first = cards[0]
     accepted = _decide_h1(
         migrator,
         runtime,
         run_id=run.id,
-        card=first,
+        card=cards[0],
         decision="ACCEPT",
     )
     assert accepted.decision == "ACCEPT"
@@ -941,9 +922,7 @@ def test_db_v2_partial_and_declared_field_fail(m1405_seeded: tuple[Engine, Engin
     cards = _cards(runtime, run.id)
     assert len(cards) == 3
     partial = [
-        parse_card_view(row)
-        for row in cards
-        if parse_card_view(row).card.techniqueId == "T1059.001"
+        view for row in cards if (view := parse_card_view(row)).card.techniqueId == "T1059.001"
     ]
     assert len(partial) == 1
     assert partial[0].assessment.coverage.status == "PARTIAL"
@@ -1015,9 +994,7 @@ def test_db_v2_unknown_uses_log_source_type_scoped_schema(
     assert s4_out.gateResult.outcome == "PASS"
     cards = _cards(runtime, run.id)
     unknown = [
-        parse_card_view(row)
-        for row in cards
-        if parse_card_view(row).card.techniqueId == "T1105"
+        view for row in cards if (view := parse_card_view(row)).card.techniqueId == "T1105"
     ]
     assert len(unknown) == 1
     assert unknown[0].assessment.coverage.status == "UNKNOWN"

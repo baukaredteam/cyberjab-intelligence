@@ -203,15 +203,18 @@ def parse_query_draft_batch(artifact: Mapping[str, Any]) -> QueryDraftBatch:
         ) from exc
 
 
-def parse_card_view_v2(artifact: Mapping[str, Any]) -> HuntCardViewV2:
-    """Parse an S4_VIEW artifact strictly as a v2 card view."""
-    body = _parse_body(artifact)
+def _card_view_v2_from_body(body: Mapping[str, Any]) -> HuntCardViewV2:
     try:
         return HuntCardViewV2.model_validate(body)
     except PydanticValidationError as exc:
         raise StageArtifactInvalid(
             "artifact body failed the HuntCardViewV2 contract"
         ) from exc
+
+
+def parse_card_view_v2(artifact: Mapping[str, Any]) -> HuntCardViewV2:
+    """Parse an S4_VIEW artifact strictly as a v2 card view."""
+    return _card_view_v2_from_body(_parse_body(artifact))
 
 
 def parse_card_view(artifact: Mapping[str, Any]) -> HuntCardView | HuntCardViewV2:
@@ -221,7 +224,7 @@ def parse_card_view(artifact: Mapping[str, Any]) -> HuntCardView | HuntCardViewV
     if isinstance(version, bool) or version not in (1, 2):
         raise StageArtifactInvalid("artifact body has an unsupported HuntCardView schemaVersion")
     if version == 2:
-        return parse_card_view_v2(artifact)
+        return _card_view_v2_from_body(body)
     try:
         return HuntCardView.model_validate(body)
     except PydanticValidationError as exc:
