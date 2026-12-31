@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { ApprovalRequest, type ApprovalStatus } from "../../components/uistacks/approval-request";
 import { Badge } from "../../components/uistacks/badge";
 import { StatusIcon } from "../../components/uistacks/status-icon";
@@ -28,6 +30,9 @@ export type HuntReviewDetailProps = {
   readonly showRequestChanges?: boolean | undefined;
   readonly onRequestChanges?: (() => void) | undefined;
   readonly decisionStatus?: ApprovalStatus | undefined;
+  readonly assessmentSlot?: ReactNode | undefined;
+  readonly v1AssessmentNote?: boolean | undefined;
+  readonly assessmentFallbackNote?: string | undefined;
 };
 
 const fieldClass =
@@ -55,6 +60,9 @@ export function HuntReviewDetail({
   showRequestChanges = false,
   onRequestChanges,
   decisionStatus,
+  assessmentSlot,
+  v1AssessmentNote = false,
+  assessmentFallbackNote,
 }: HuntReviewDetailProps) {
   const disabled = !canDecide || busy;
   const statusSpec = huntStatus(card.status);
@@ -95,6 +103,16 @@ export function HuntReviewDetail({
         }}
         className="max-w-none"
       >
+        {assessmentSlot ? (
+          <div className="m14-assessment-slot" data-testid="m14-assessment-slot">
+            {assessmentSlot}
+          </div>
+        ) : null}
+        {v1AssessmentNote || assessmentFallbackNote ? (
+          <p className="m14-v1-note" data-testid="m14-v1-note">
+            {assessmentFallbackNote ?? "Карточка v1 · оценка недоступна"}
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="neutral" variant="soft" size="md" data-testid="hunt-review-status">
             {statusSpec.label}

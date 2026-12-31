@@ -10,6 +10,12 @@ import type {
   RunTimelineView,
   RunView,
 } from "./api";
+import {
+  parseHypothesisAssessment,
+  parseStarterHunt,
+  type HypothesisAssessment,
+  type StarterHunt,
+} from "./hypothesis-assessment";
 import { HUNT_STATUS_LABELS } from "./labels";
 
 export type HarnessCardBinding = {
@@ -24,6 +30,10 @@ export type HarnessCardBinding = {
   readonly statement: string;
   readonly techniqueId: string;
   readonly createdAt: string;
+  readonly schemaVersion?: 1 | 2 | undefined;
+  readonly assessment?: HypothesisAssessment | null | undefined;
+  readonly starterHunt?: StarterHunt | null | undefined;
+  readonly v2Invalid?: boolean | undefined;
 };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,6 +119,10 @@ export function buildCardBindings(
       if (!hypothesisId || !statement || !techniqueId) {
         continue;
       }
+      const isV2 = isRecord(artifact.body) && artifact.body["schemaVersion"] === 2;
+      const assessment = isV2 ? parseHypothesisAssessment(artifact) : null;
+      const starterHunt = isV2 ? parseStarterHunt(artifact) : null;
+      const v2 = isV2 && assessment && starterHunt ? { assessment, starterHunt } : null;
       bindings.set(hypothesisId, {
         runId: run.id,
         runStatus: run.status,
@@ -121,6 +135,10 @@ export function buildCardBindings(
         statement,
         techniqueId,
         createdAt: artifact.createdAt,
+        schemaVersion: v2 ? 2 : 1,
+        assessment: v2?.assessment ?? null,
+        starterHunt: v2?.starterHunt ?? null,
+        v2Invalid: isV2 && !v2,
       });
     }
   }
