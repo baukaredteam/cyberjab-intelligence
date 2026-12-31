@@ -31,7 +31,7 @@ from app.integrations.mcp_source.egress_policy import (
     EgressPolicy,
     build_wire,
     canonical_terms,
-    destination_host,
+    pinned_destination,
 )
 from app.integrations.mcp_source.live_adapter import (
     CapturingTransport,
@@ -44,9 +44,11 @@ from app.integrations.mcp_source.port import McpSourceConfig
 from app.integrations.threadlinqs_feed_port.credits import (
     THREAT_CREDIT_COST,
     CreditGuard,
+    CreditStatus,
     classify_provider_marker,
 )
 from app.integrations.threadlinqs_feed_port.live_adapter import (
+    FlightResult,
     LiveThreadlinqsFeedPort,
     V9GlobalCache,
 )
@@ -210,21 +212,22 @@ def fetch_source_live(
     response: Mapping[str, object] | None = None
     outcome: EgressAuditOut | None = None
     request_digest = ""
-    source_key = destination_host(source.url)
+    # Pinned host+path: shared CTI cache, never a per-customer source id.
+    source_key = pinned_destination(source.url)
     if global_cache is not None or credit_guard is not None:
         request_digest = V9GlobalCache.request_digest(
             build_wire(policy.tool, canonical_terms(terms))
         )
 
-    cached: Mapping[str, object] | None = None
-    cache_hit = False
     if global_cache is not None:
-        cached = global_cache.get_response(source_key, request_digest)
-    if cached is not None:
-        response = cached
-        cache_hit = True
+        is_leader, shared = global_cache.start_flight(source_key, request_digest)
     else:
+        is_leader, shared = True, FlightResult()
+    response = shared.response
+    cache_hit = response is not None
+    if is_leader:
         credit_decision = None
+        effective_guard = None
         if credit_guard is not None:
             account_policy = EgressPolicy(
                 enabled=True,
@@ -251,6 +254,14 @@ def fetch_source_live(
             effective_guard = replace(credit_guard, account_reader=read_account)
             credit_decision = effective_guard.authorize(cost=THREAT_CREDIT_COST)
             if credit_decision.status != "ALLOW":
+                if global_cache is not None:
+                    global_cache.finish_flight(
+                        source_key,
+                        request_digest,
+                        FlightResult(
+                            status=credit_decision.status, reason=credit_decision.reason
+                        ),
+                    )
                 return LiveFetchResult(
                     creditStatus=credit_decision.status,
                     creditReason=credit_decision.reason,
@@ -267,37 +278,74 @@ def fetch_source_live(
             kill_switch=kill_switch,
             runtime=runtime,
         )
-        if paid_outcome is None:
-            return LiveFetchResult()
-        if paid_outcome.status != "OK":
+        if paid_outcome is None or paid_outcome.status != "OK":
+            status: CreditStatus = "ACCOUNT_UNAVAILABLE" if paid_outcome is None else "FAILED"
+            reason = "egress_failed" if paid_outcome is None else (
+                paid_outcome.failureReason or "egress_failed"
+            )
+            if credit_decision is not None and effective_guard is not None:
+                effective_guard.rollback(credit_decision, status, reason)
+            if global_cache is not None:
+                global_cache.finish_flight(
+                    source_key, request_digest, FlightResult(status=status, reason=reason)
+                )
+            if paid_outcome is None:
+                return LiveFetchResult()
             return LiveFetchResult(
                 queryDigest=paid_outcome.queryDigest,
                 attempts=paid_outcome.attempts,
                 auditId=str(paid_outcome.id),
                 outcome=paid_outcome,
+                creditStatus=status,
+                creditReason=reason,
             )
         outcome = paid_outcome
         response = captured[-1] if captured else None
-        if credit_guard is not None and credit_decision is not None:
-            marker = (
-                classify_provider_marker(response)
-                if response is not None
-                else "ACCOUNT_UNAVAILABLE"
-            )
-            if marker is not None:
-                effective_guard.record_stop(marker)
-                return LiveFetchResult(
-                    queryDigest=outcome.queryDigest,
-                    attempts=outcome.attempts,
-                    auditId=str(outcome.id),
-                    outcome=outcome,
-                    creditStatus=marker,
-                    creditReason=f"{marker.lower()}:paid_call",
-                    spent=effective_guard.budget.ledger.spent_today,
+        marker = (
+            classify_provider_marker(response)
+            if response is not None
+            else "ACCOUNT_UNAVAILABLE"
+        )
+        if marker is not None:
+            reason = f"{marker.lower()}:paid_call"
+            if credit_decision is not None and effective_guard is not None:
+                effective_guard.rollback(credit_decision, marker, reason)
+            if global_cache is not None:
+                global_cache.finish_flight(
+                    source_key, request_digest, FlightResult(status=marker, reason=reason)
                 )
-            effective_guard.record_spend(THREAT_CREDIT_COST, credit_decision)
-        if global_cache is not None and response is not None:
-            global_cache.put_response(source_key, request_digest, response)
+            return LiveFetchResult(
+                queryDigest=outcome.queryDigest,
+                attempts=outcome.attempts,
+                auditId=str(outcome.id),
+                outcome=outcome,
+                creditStatus=marker,
+                creditReason=reason,
+                spent=(
+                    effective_guard.budget.ledger.spent_today
+                    if effective_guard is not None
+                    else 0
+                ),
+            )
+        if credit_decision is not None and effective_guard is not None:
+            effective_guard.commit(credit_decision)
+        if global_cache is not None:
+            global_cache.finish_flight(
+                source_key,
+                request_digest,
+                FlightResult(response=response)
+                if response is not None
+                else FlightResult(
+                    status="ACCOUNT_UNAVAILABLE", reason="empty_response"
+                ),
+            )
+    elif response is None:
+        return LiveFetchResult(
+            creditStatus=shared.status,
+            creditReason=shared.reason,
+            cacheHit=True,
+            spent=credit_guard.budget.ledger.spent_today if credit_guard is not None else 0,
+        )
 
     def replay() -> Mapping[str, object] | None:
         return response

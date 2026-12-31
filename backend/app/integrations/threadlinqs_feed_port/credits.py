@@ -10,6 +10,8 @@ stops before the provider cap. No network, no secrets, no paid ``unlock``.
 from __future__ import annotations
 
 import os
+import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -29,6 +31,7 @@ CreditStatus = Literal[
     "API_CAP_REACHED",
     "RATE_LIMITED",
     "ACCOUNT_UNAVAILABLE",
+    "FAILED",
 ]
 
 _REMAINING_KEYS = ("credits_remaining", "remaining_credits", "remaining")
@@ -169,56 +172,82 @@ class CreditAuditEvent:
 
 @dataclass
 class CreditLedger:
-    """In-memory service-wide ledger; inject a persisted store in M15-SVC-01."""
+    """Thread-safe in-memory service-wide ledger; persist in M15-SVC-01."""
 
     clock: Callable[[], datetime] = field(default_factory=lambda: lambda: datetime.now(UTC))
     daily_cap: int = field(default_factory=configured_daily_cap)
     spent_today: int = 0
+    reserved_today: int = 0
     events: list[CreditAuditEvent] = field(default_factory=list)
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock, init=False, repr=False, compare=False
+    )
+    _window: str | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def day_window(self) -> str:
         return self.clock().astimezone(UTC).strftime("%Y-%m-%d")
 
     def roll_day(self) -> None:
-        if not self.events or self.events[-1].day_window != self.day_window:
-            self.spent_today = 0
+        with self._lock:
+            window = self.day_window
+            if self._window != window:
+                self._window = window
+                self.spent_today = 0
+                self.reserved_today = 0
 
     def record(self, decision: CreditDecision) -> CreditAuditEvent:
-        self.roll_day()
-        if decision.status == "ALLOW":
-            self.spent_today += decision.cost
-        event = CreditAuditEvent(
-            at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
-            reason=decision.reason,
-            status=decision.status,
-            cost=decision.cost,
-            spent=self.spent_today,
-            remaining=decision.remaining,
-            day_window=decision.day_window,
-        )
-        self.events.append(event)
-        if len(self.events) > MAX_AUDIT_EVENTS:
-            del self.events[: len(self.events) - MAX_AUDIT_EVENTS]
-        return event
+        with self._lock:
+            self.roll_day()
+            if decision.status == "ALLOW":
+                self.spent_today += decision.cost
+            event = CreditAuditEvent(
+                at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                reason=decision.reason,
+                status=decision.status,
+                cost=decision.cost,
+                spent=self.spent_today,
+                remaining=decision.remaining,
+                day_window=decision.day_window,
+            )
+            self.events.append(event)
+            if len(self.events) > MAX_AUDIT_EVENTS:
+                del self.events[: len(self.events) - MAX_AUDIT_EVENTS]
+            return event
+
+    def commit(self, decision: CreditDecision) -> CreditAuditEvent:
+        """Convert an atomic reservation into a confirmed spend."""
+        with self._lock:
+            self.roll_day()
+            self.reserved_today = max(0, self.reserved_today - decision.cost)
+            return self.record(decision)
+
+    def rollback(self, decision: CreditDecision) -> CreditAuditEvent:
+        """Release an atomic reservation and audit the stop/failure reason."""
+        with self._lock:
+            self.roll_day()
+            self.reserved_today = max(0, self.reserved_today - decision.cost)
+            return self.record(decision)
 
     def record_spend(
         self, cost: int, decision: CreditDecision | None = None
     ) -> CreditAuditEvent:
-        if decision is not None:
-            return self.record(decision)
-        return self.record(
-            CreditDecision(
-                status="ALLOW",
-                reason=f"allow:cost={cost}:{self.day_window}",
-                cost=cost,
-                spent=self.spent_today,
-                remaining=0,
-                daily_cap=self.daily_cap,
-                reserve=0,
-                day_window=self.day_window,
+        with self._lock:
+            if decision is not None:
+                self.reserved_today = max(0, self.reserved_today - decision.cost)
+                return self.record(decision)
+            return self.record(
+                CreditDecision(
+                    status="ALLOW",
+                    reason=f"allow:cost={cost}:{self.day_window}",
+                    cost=cost,
+                    spent=self.spent_today,
+                    remaining=0,
+                    daily_cap=self.daily_cap,
+                    reserve=0,
+                    day_window=self.day_window,
+                )
             )
-        )
 
 
 @dataclass(frozen=True)
@@ -241,50 +270,60 @@ class CreditBudget:
 
     @property
     def remaining_credits(self) -> int:
-        self.ledger.clock = self.clock or self.ledger.clock
-        self.ledger.roll_day()
-        return max(0, self.daily_cap - self.ledger.spent_today)
+        with self.ledger._lock:
+            self.ledger.clock = self.clock or self.ledger.clock
+            self.ledger.roll_day()
+            return max(
+                0,
+                self.daily_cap - self.ledger.spent_today - self.ledger.reserved_today,
+            )
 
     def authorize(self, account: AccountSnapshot, *, cost: int) -> CreditDecision:
-        window = self.day_window
-        spent = self.ledger.spent_today
-        common: dict[str, Any] = {
-            "cost": cost,
-            "spent": spent,
-            "remaining": account.remaining,
-            "daily_cap": self.daily_cap,
-            "reserve": self.reserve,
-            "day_window": window,
-        }
-        if cost < 1 or cost > self.daily_cap:
+        """Atomically check the day window and reserve ``cost`` before any paid call."""
+        with self.ledger._lock:
+            self.ledger.clock = self.clock or self.ledger.clock
+            self.ledger.roll_day()
+            window = self.day_window
+            spent = self.ledger.spent_today
+            committed = spent + self.ledger.reserved_today
+            common: dict[str, Any] = {
+                "cost": cost,
+                "spent": spent,
+                "remaining": account.remaining,
+                "daily_cap": self.daily_cap,
+                "reserve": self.reserve,
+                "day_window": window,
+            }
+            if cost < 1 or cost > self.daily_cap:
+                return CreditDecision(
+                    status="BUDGET_STOP",
+                    reason=f"budget_stop:invalid_cost:{window}",
+                    **common,
+                )
+            if account.remaining < cost:
+                return CreditDecision(
+                    status="CREDITS_REQUIRED",
+                    reason=f"credits_required:remaining={account.remaining}:{window}",
+                    **common,
+                )
+            if account.remaining < self.reserve:
+                return CreditDecision(
+                    status="BUDGET_STOP",
+                    reason=f"budget_stop:reserve={self.reserve}:{window}",
+                    **common,
+                )
+            if self.daily_cap - self.reserve - committed < cost:
+                return CreditDecision(
+                    status="BUDGET_STOP",
+                    reason=f"budget_stop:daily_cap={self.daily_cap}:spent={committed}:{window}",
+                    **common,
+                )
+            self.ledger.reserved_today += cost
             return CreditDecision(
-                status="BUDGET_STOP",
-                reason=f"budget_stop:invalid_cost:{window}",
+                status="ALLOW",
+                reason=f"allow:cost={cost}:spent={spent}:{window}",
                 **common,
             )
-        if account.remaining < cost:
-            return CreditDecision(
-                status="CREDITS_REQUIRED",
-                reason=f"credits_required:remaining={account.remaining}:{window}",
-                **common,
-            )
-        if account.remaining < self.reserve:
-            return CreditDecision(
-                status="BUDGET_STOP",
-                reason=f"budget_stop:reserve={self.reserve}:{window}",
-                **common,
-            )
-        if self.daily_cap - self.reserve - spent < cost:
-            return CreditDecision(
-                status="BUDGET_STOP",
-                reason=f"budget_stop:daily_cap={self.daily_cap}:spent={spent}:{window}",
-                **common,
-            )
-        return CreditDecision(
-            status="ALLOW",
-            reason=f"allow:cost={cost}:spent={spent}:{window}",
-            **common,
-        )
 
 
 @dataclass(frozen=True)
@@ -293,7 +332,7 @@ class CreditGuard:
 
     budget: CreditBudget
     account_reader: Callable[[], Mapping[str, object]]
-    sleeper: Callable[[float], None] = field(default=lambda _seconds: None)
+    sleeper: Callable[[float], None] = field(default=time.sleep)
     max_backoff_retries: int = MAX_BACKOFF_RETRIES
     backoff_seconds: float = DEFAULT_BACKOFF_SECONDS
 
@@ -315,39 +354,73 @@ class CreditGuard:
         return decision
 
     def authorize(self, *, cost: int = THREAT_CREDIT_COST) -> CreditDecision:
-        window = self.budget.day_window
-        if self.budget.remaining_credits - self.budget.reserve < cost:
-            return self._deny(
-                "BUDGET_STOP",
-                f"budget_stop:daily_cap={self.budget.daily_cap}:"
-                f"spent={self.budget.ledger.spent_today}:{window}",
-                cost,
-            )
-
-        retries = 0
-        for attempt in range(self.max_backoff_retries + 1):
-            try:
-                response = self.account_reader()
-            except Exception:
-                return self._deny("ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries)
-            marker = classify_provider_marker(response)
-            if marker == "RATE_LIMITED" and attempt < self.max_backoff_retries:
-                retries += 1
-                self.sleeper(self.backoff_seconds * retries)
-                continue
-            if marker is not None:
-                return self._deny(marker, f"{marker.lower()}:{window}", cost, retries)
-            try:
-                account = parse_account_response(
-                    response, daily_cap=self.budget.daily_cap
+        """Serialize account preflight + atomic reservation service-wide."""
+        with self.budget.ledger._lock:
+            window = self.budget.day_window
+            if self.budget.remaining_credits - self.budget.reserve < cost:
+                return self._deny(
+                    "BUDGET_STOP",
+                    f"budget_stop:daily_cap={self.budget.daily_cap}:"
+                    f"spent={self.budget.ledger.spent_today}:{window}",
+                    cost,
                 )
-            except ValueError:
-                return self._deny("ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries)
-            decision = replace(self.budget.authorize(account, cost=cost), retries=retries)
-            if decision.status != "ALLOW":
-                self.budget.ledger.record(decision)
-            return decision
-        return self._deny("RATE_LIMITED", f"rate_limited:{window}", cost, retries)
+
+            retries = 0
+            for attempt in range(self.max_backoff_retries + 1):
+                try:
+                    response = self.account_reader()
+                except Exception:
+                    return self._deny(
+                        "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
+                    )
+                marker = classify_provider_marker(response)
+                if marker == "RATE_LIMITED" and attempt < self.max_backoff_retries:
+                    retries += 1
+                    self.sleeper(self.backoff_seconds * retries)
+                    continue
+                if marker is not None:
+                    return self._deny(marker, f"{marker.lower()}:{window}", cost, retries)
+                try:
+                    account = parse_account_response(
+                        response, daily_cap=self.budget.daily_cap
+                    )
+                except ValueError:
+                    return self._deny(
+                        "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
+                    )
+                decision = replace(
+                    self.budget.authorize(account, cost=cost), retries=retries
+                )
+                if decision.status != "ALLOW":
+                    self.budget.ledger.record(decision)
+                return decision
+            return self._deny("RATE_LIMITED", f"rate_limited:{window}", cost, retries)
+
+    def commit(
+        self, decision: CreditDecision, cost: int = THREAT_CREDIT_COST
+    ) -> CreditAuditEvent:
+        """Confirm the reservation after a successful paid call."""
+        with self.budget.ledger._lock:
+            confirmed = replace(decision, status="ALLOW", cost=cost)
+            return self.budget.ledger.commit(confirmed)
+
+    def rollback(
+        self,
+        decision: CreditDecision,
+        status: CreditStatus,
+        reason: str,
+        cost: int = THREAT_CREDIT_COST,
+    ) -> CreditAuditEvent:
+        """Release the reservation and audit a failed/stopped paid call."""
+        with self.budget.ledger._lock:
+            stopped = replace(
+                decision,
+                status=status,
+                reason=reason,
+                cost=cost,
+                spent=self.budget.ledger.spent_today,
+            )
+            return self.budget.ledger.rollback(stopped)
 
     def record_spend(
         self, cost: int = THREAT_CREDIT_COST, decision: CreditDecision | None = None
@@ -355,17 +428,18 @@ class CreditGuard:
         return self.budget.ledger.record_spend(cost, decision)
 
     def record_stop(self, marker: CreditStatus) -> CreditAuditEvent:
-        decision = CreditDecision(
-            status=marker,
-            reason=f"{marker.lower()}:paid_call",
-            cost=0,
-            spent=self.budget.ledger.spent_today,
-            remaining=self.budget.remaining_credits,
-            daily_cap=self.budget.daily_cap,
-            reserve=self.budget.reserve,
-            day_window=self.budget.day_window,
-        )
-        return self.budget.ledger.record(decision)
+        with self.budget.ledger._lock:
+            decision = CreditDecision(
+                status=marker,
+                reason=f"{marker.lower()}:paid_call",
+                cost=0,
+                spent=self.budget.ledger.spent_today,
+                remaining=self.budget.remaining_credits,
+                daily_cap=self.budget.daily_cap,
+                reserve=self.budget.reserve,
+                day_window=self.budget.day_window,
+            )
+            return self.budget.ledger.record(decision)
 
 
 __all__ = [

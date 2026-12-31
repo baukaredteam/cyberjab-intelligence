@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -62,6 +63,21 @@ class _CacheEntry:
     value: Mapping[str, Any]
 
 
+@dataclass(frozen=True)
+class FlightResult:
+    """Outcome shared by a single-flight cohort waiting on one cache miss."""
+
+    response: Mapping[str, object] | None = None
+    status: str | None = None
+    reason: str | None = None
+
+
+@dataclass
+class _Flight:
+    event: threading.Event
+    result: FlightResult | None = None
+
+
 class V9GlobalCache:
     """Global (customer-free) bounded TTL cache of shared CTI rows and responses.
 
@@ -84,8 +100,11 @@ class V9GlobalCache:
         self._ttl = ttl_seconds
         self._max_entries = max_entries
         self._clock = clock
+        self._lock = threading.RLock()
+        self._flight_timeout = 30.0
         self._rows: dict[tuple[str, str, str], _CacheEntry] = {}
         self._responses: dict[tuple[str, str], _CacheEntry] = {}
+        self._flights: dict[tuple[str, str], _Flight] = {}
         self.hits = 0
         self.misses = 0
 
@@ -107,33 +126,7 @@ class V9GlobalCache:
             oldest = min(store, key=lambda item: store[item].expires_at)
             del store[oldest]
 
-    def get(
-        self, source_key: str, external_id: str, digest: str
-    ) -> Mapping[str, Any] | None:
-        key = (source_key, external_id, digest)
-        entry = self._rows.get(key)
-        if entry is None:
-            return None
-        if not self._alive(entry):
-            del self._rows[key]
-            return None
-        return entry.value
-
-    def put(
-        self,
-        source_key: str,
-        external_id: str,
-        digest: str,
-        row: Mapping[str, Any],
-    ) -> None:
-        key = (source_key, external_id, digest)
-        if key not in self._rows:
-            self._evict(self._rows)
-        self._rows[key] = _CacheEntry(
-            expires_at=self._clock() + self._ttl, value=dict(row)
-        )
-
-    def get_response(
+    def _get_response_unlocked(
         self, source_key: str, request_digest: str
     ) -> Mapping[str, object] | None:
         key = (source_key, request_digest)
@@ -148,11 +141,18 @@ class V9GlobalCache:
         self.hits += 1
         return entry.value
 
-    def put_response(
-        self,
-        source_key: str,
-        request_digest: str,
-        response: Mapping[str, object],
+    def _put_unlocked(
+        self, source_key: str, external_id: str, digest: str, row: Mapping[str, Any]
+    ) -> None:
+        key = (source_key, external_id, digest)
+        if key not in self._rows:
+            self._evict(self._rows)
+        self._rows[key] = _CacheEntry(
+            expires_at=self._clock() + self._ttl, value=dict(row)
+        )
+
+    def _put_response_unlocked(
+        self, source_key: str, request_digest: str, response: Mapping[str, object]
     ) -> None:
         try:
             rows = _item_rows(response, "search_threats")
@@ -164,26 +164,105 @@ class V9GlobalCache:
             except FeedAdapterUnavailableError:
                 continue
             digest = payload_digest(dict(normalized["payload"]))
-            self.put(source_key, str(normalized["external_id"]), digest, normalized)
-        if self._responses and (source_key, request_digest) not in self._responses:
+            self._put_unlocked(
+                source_key, str(normalized["external_id"]), digest, normalized
+            )
+        key = (source_key, request_digest)
+        if key not in self._responses:
             self._evict(self._responses)
-        self._responses[(source_key, request_digest)] = _CacheEntry(
+        self._responses[key] = _CacheEntry(
             expires_at=self._clock() + self._ttl, value=dict(response)
         )
 
+    def get(
+        self, source_key: str, external_id: str, digest: str
+    ) -> Mapping[str, Any] | None:
+        with self._lock:
+            key = (source_key, external_id, digest)
+            entry = self._rows.get(key)
+            if entry is None:
+                return None
+            if not self._alive(entry):
+                del self._rows[key]
+                return None
+            return entry.value
+
+    def put(
+        self,
+        source_key: str,
+        external_id: str,
+        digest: str,
+        row: Mapping[str, Any],
+    ) -> None:
+        with self._lock:
+            self._put_unlocked(source_key, external_id, digest, row)
+
+    def get_response(
+        self, source_key: str, request_digest: str
+    ) -> Mapping[str, object] | None:
+        with self._lock:
+            return self._get_response_unlocked(source_key, request_digest)
+
+    def put_response(
+        self,
+        source_key: str,
+        request_digest: str,
+        response: Mapping[str, object],
+    ) -> None:
+        with self._lock:
+            self._put_response_unlocked(source_key, request_digest, response)
+
+    def start_flight(
+        self, source_key: str, request_digest: str
+    ) -> tuple[bool, FlightResult]:
+        """Return ``(is_leader, shared_result)`` for one global cache-miss cohort."""
+        key = (source_key, request_digest)
+        with self._lock:
+            cached = self._get_response_unlocked(source_key, request_digest)
+            if cached is not None:
+                return False, FlightResult(response=cached)
+            flight = self._flights.get(key)
+            if flight is None:
+                self._flights[key] = _Flight(event=threading.Event())
+                return True, FlightResult()
+        if not flight.event.wait(timeout=self._flight_timeout):
+            return False, FlightResult(status="ACCOUNT_UNAVAILABLE", reason="flight_timeout")
+        with self._lock:
+            shared = flight.result
+        if shared is None or shared.response is None:
+            return False, shared or FlightResult(
+                status="ACCOUNT_UNAVAILABLE", reason="flight_failed"
+            )
+        return False, shared
+
+    def finish_flight(
+        self, source_key: str, request_digest: str, result: FlightResult
+    ) -> None:
+        """Publish the leader's result or stop reason and wake all followers."""
+        with self._lock:
+            if result.response is not None:
+                self._put_response_unlocked(source_key, request_digest, result.response)
+            flight = self._flights.pop((source_key, request_digest), None)
+            if flight is not None:
+                flight.result = result
+                flight.event.set()
+
     def row_keys(self) -> tuple[tuple[str, str, str], ...]:
-        return tuple(self._rows)
+        with self._lock:
+            return tuple(self._rows)
 
     def snapshot(self) -> dict[str, Any]:
-        return {
-            "rows": [
-                {"sourceKey": key, "externalId": ext, "digest": digest}
-                for key, ext, digest in self._rows
-            ],
-            "responses": len(self._responses),
-            "hits": self.hits,
-            "misses": self.misses,
-        }
+        with self._lock:
+            return {
+                "rows": [
+                    {"sourceKey": key, "externalId": ext, "digest": digest}
+                    for key, ext, digest in self._rows
+                ],
+                "responses": len(self._responses),
+                "inflight": len(self._flights),
+                "hits": self.hits,
+                "misses": self.misses,
+            }
 
 
 def build_v9_row_adapter(row: object) -> Mapping[str, Any]:
@@ -342,6 +421,7 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
 
 
 __all__ = [
+    "FlightResult",
     "LiveFeedItemRef",
     "LiveThreadlinqsFeedPort",
     "V9GlobalCache",

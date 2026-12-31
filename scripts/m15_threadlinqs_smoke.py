@@ -28,7 +28,6 @@ from app.integrations.mcp_source.egress_policy import (  # noqa: E402
     THREADLINQS_DESTINATION,
     EgressPolicy,
     build_wire,
-    canonical_query_digest,
 )
 from app.integrations.mcp_source.live_adapter import LiveMcpTransport  # noqa: E402
 from app.integrations.threadlinqs_feed_port.credits import (  # noqa: E402
@@ -39,6 +38,7 @@ from app.integrations.threadlinqs_feed_port.credits import (  # noqa: E402
     classify_provider_marker,
     parse_account_response,
 )
+from app.integrations.threadlinqs_feed_port.live_adapter import V9GlobalCache  # noqa: E402
 
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 DEFAULT_TERM = "phishing"
@@ -108,19 +108,32 @@ def main(argv: list[str] | None = None) -> int:
     )
     ledger = CreditLedger()
     budget = CreditBudget(ledger=ledger)
-    guard: CreditGuard | None = None
+    snapshot: dict[str, Any] | None = None
 
     def read_account() -> dict[str, Any]:
+        nonlocal snapshot
         transport.connect(10000)
         try:
-            result = transport.call_tool(account_wire, 10000)
+            result = dict(transport.call_tool(account_wire, 10000))
         finally:
             transport.close()
-        return dict(result)
+        try:
+            account = parse_account_response(result, daily_cap=budget.daily_cap)
+            snapshot = {
+                "remaining": account.remaining,
+                "spent": account.spent,
+                "dailyLimit": account.daily_limit,
+                "resetAt": account.reset_at,
+            }
+        except ValueError:
+            snapshot = None
+        return result
+
+    guard = CreditGuard(budget=budget, account_reader=read_account)
 
     def call_once() -> dict[str, Any]:
-        decision = guard.authorize(cost=THREAT_CREDIT_COST) if guard else None
-        if decision is not None and decision.status != "ALLOW":
+        decision = guard.authorize(cost=THREAT_CREDIT_COST)
+        if decision.status != "ALLOW":
             return {
                 "status": "STOP",
                 "reason": decision.reason,
@@ -136,18 +149,17 @@ def main(argv: list[str] | None = None) -> int:
             transport.close()
         marker = classify_provider_marker(result)
         if marker is not None:
-            if guard is not None:
-                guard.record_stop(marker)
+            reason = f"{marker.lower()}:paid_call"
+            guard.rollback(decision, marker, reason)
             return {
                 "status": "STOP",
-                "reason": f"{marker.lower()}:paid_call",
+                "reason": reason,
                 "code": marker,
                 "dayWindow": budget.day_window,
                 "spent": ledger.spent_today,
                 "remaining": budget.remaining_credits,
             }
-        if decision is not None:
-            ledger.record(decision)
+        guard.commit(decision)
         rows = [
             row
             for key in ("threats", "items", "reports", "results")
@@ -162,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         return {
             "status": "OK",
             "tool": wire.name,
-            "queryDigest": canonical_query_digest([value]),
+            "queryDigest": V9GlobalCache.request_digest(wire),
             "threats": len(rows),
             "externalIds": ids,
             "spent": ledger.spent_today,
@@ -171,23 +183,12 @@ def main(argv: list[str] | None = None) -> int:
         }
 
     try:
-        first_account = read_account()
-        marker = classify_provider_marker(first_account)
-        if marker is not None:
-            return _refuse(f"account returned {marker.lower()}; no paid call was made")
-        snapshot = parse_account_response(first_account, daily_cap=budget.daily_cap)
-        guard = CreditGuard(budget=budget, account_reader=read_account)
         outcome = call_once()
         print(
             json.dumps(
                 {
                     **outcome,
-                    "account": {
-                        "remaining": snapshot.remaining,
-                        "spent": snapshot.spent,
-                        "dailyLimit": snapshot.daily_limit,
-                        "resetAt": snapshot.reset_at,
-                    },
+                    "account": snapshot,
                     "creditsSpent": ledger.spent_today,
                     "budgetRemaining": budget.remaining_credits,
                     "audit": [

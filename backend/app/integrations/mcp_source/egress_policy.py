@@ -64,6 +64,9 @@ WIRE_ARGUMENTS: Final[Mapping[str, str]] = {
 }
 
 _TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+# Closed identifier shape for runtime ``get_threat`` / ``get_detection`` ids;
+# never applies to ``q``/``query`` terms, which stay in the taxonomy allowlist.
+_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,300}$")
 _DOTTED_HOST_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -343,16 +346,20 @@ def build_account_wire() -> EgressQueryWire:
 
 
 def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
-    """Build the exact wire from a read-only tool and allowlisted terms."""
+    """Build the exact wire from a read-only tool and allowlisted terms/id."""
     require_read_only_tool(tool)
-    query = build_query(query_terms)
     key = wire_argument(tool)
-    if key == "q":
-        arguments = EgressQueryArguments(q=query)
-    elif key == "id":
-        arguments = EgressQueryArguments(id=query)
+    if key == "id":
+        if len(query_terms) != 1 or not isinstance(query_terms[0], str):
+            raise EgressPolicyError("exactly one identifier is required")
+        identifier = query_terms[0].strip()
+        if not _ID_RE.fullmatch(identifier):
+            raise EgressPolicyError("identifier is outside the closed id shape")
+        arguments = EgressQueryArguments(id=identifier)
+    elif key == "q":
+        arguments = EgressQueryArguments(q=build_query(query_terms))
     else:
-        arguments = EgressQueryArguments(query=query)
+        arguments = EgressQueryArguments(query=build_query(query_terms))
     return EgressQueryWire(name=tool, arguments=arguments)
 
 
