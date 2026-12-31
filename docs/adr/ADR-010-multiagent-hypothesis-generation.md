@@ -1,6 +1,6 @@
 # ADR-010 — Мультиагентная генерация хант-гипотез (M15)
 
-- **Статус:** proposed (docs-only; код, миграции и merge в main не выполнялись; требуется письменный GO владельца и ответ на OQ-01 A/B)
+- **Статус:** proposed (docs-only; **OQ-01 = A подтверждено владельцем 2026-12-30**; код, миграции и merge в main не выполнялись; требуется письменное GO на реализацию и ★ DDL/OpenAPI)
 - **Дата:** 2026-12-30
 - **База:** `main @ b659fe18d93560c73a187ece1aeebb70743a1a75` (M14-01/02/03/06; head миграций `0048`)
 - **Полная спецификация и тикеты:** `M15-multiagent-grill-spec.md`, `M15-tickets.md` в папке задачи `C:\Users\b.tole\.openmausbot\task-workspaces\f16bafc7-e02c-4127-a28a-b085d17583c5\f6baa646-b460-4dfb-9718-4605e4b78779\`
@@ -18,7 +18,7 @@
 
 1. **Аддитивный слой, без переписывания.** Существующие 48 миграций (head `0048`), RLS ENABLE+FORCE, definer-проекции, multi-tenant, H1–H3, G0–G5, `CloudModelAdapter`, `VaultWriter`, `socket_guard`, denylist, 1269 backend + 366 frontend тестов сохраняются без изменений. M15 добавляет новый слой `backend/app/modules/multiagent/**`, новую миграцию `0049` (★ отдельный GO) и аддитивные API/UI.
 
-2. **OQ-01A: in-contour LLM gateway (default).** Модель получает пинный отчёт, детерминированный YAML-снимок контекста клиента и PIR **внутри границы контура** через OpenAI-совместимый endpoint с pin host+path (`MULTIAGENT_LLM_BASE_URL`, `validate_url`), kill-switch `MULTIAGENT_LLM_KILL_SWITCH` до чтения секрета и транспорта, egress-аудит `multiagent.model_calls`. `cloud_model_adapter.py` и `vault_writer.py` не меняются; облачный путь остаётся metadata-only 4-полевым. Расширение облачного egress (вариант B) — только отдельный ADR + письменный GO. **Единственный высоколевередж вопрос владельцу: A или B? Default — A.**
+2. **OQ-01 = A (решение владельца 2026-12-30): in-contour LLM gateway.** Модель получает пинный отчёт, детерминированный YAML-снимок контекста клиента и PIR **внутри границы контура** через OpenAI-совместимый endpoint (vLLM / Ollama / self-hosted) с pin host+path (`MULTIAGENT_LLM_BASE_URL`, `validate_url`), kill-switch `MULTIAGENT_LLM_KILL_SWITCH` до чтения секрета и транспорта, egress-аудит `multiagent.model_calls`. `cloud_model_adapter.py` и `vault_writer.py` не меняются; облачный путь остаётся metadata-only 4-полевым; отчёт/YAML/PIR/цитаты в облако не уходят; ключи провайдеров — per-user через Vault/secure card по образцу M9; новый in-contour адаптер — **отдельный порт**, не трогающий `cloud_model_adapter.py`. Вариант B (расширение облачного egress) зафиксирован как альтернатива только для отдельного ADR + письменного GO и **в M15 не закладывается**.
 
 3. **Гибрид «LLM порождает → код проверяет» (OQ-04B).** In-contour модель возвращает 3–5 структурированных кандидатов по закрытой схеме `LlmCandidateDraft` (`extra="forbid"`, без tool/function output). Кандидаты — отдельные append-only строки `multiagent.hypothesis_candidates`; замороженные `HypothesisProposalV2`, `HypothesisAssessment`, `hypothesis_evaluation.py`, `hypothesis_v2.py` **не меняются**. Детерминированный промоушен пропускает кандидат через точную проверку цитат пинного отчёта и существующий `assess_proposal` (quality/coverage/novelty/score 20/55/25, band HIGH≥75/MEDIUM≥45); PASS → `HypothesisProposalBatch` v2 (`seal_hypothesis_proposal_v2`), FAIL → `reason_codes` вне H1-очереди. G2 ≠ G3, score ≠ gate.
 
