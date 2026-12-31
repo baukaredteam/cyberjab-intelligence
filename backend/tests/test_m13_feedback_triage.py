@@ -422,40 +422,44 @@ def runtime_engine() -> Iterator[Engine]:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _cleanup_feedback_triage(migrator_engine: Engine) -> Iterator[None]:
+def _cleanup_feedback_triage() -> Iterator[None]:
     try:
         yield
     finally:
-        if _CREATED_FEEDBACK_IDS:
+        if _CREATED_FEEDBACK_IDS and MIGRATOR_URL:
             tracked = list(_CREATED_FEEDBACK_IDS)
-            with migrator_engine.begin() as connection:
-                connection.execute(
-                    text(
-                        "ALTER TABLE products.feedback_triage DISABLE TRIGGER "
-                        "trg_products_feedback_triage_immutable"
+            migrator_engine = create_engine(MIGRATOR_URL)
+            try:
+                with migrator_engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE products.feedback_triage DISABLE TRIGGER "
+                            "trg_products_feedback_triage_immutable"
+                        )
                     )
-                )
-                connection.execute(
-                    text(
-                        "DELETE FROM products.feedback_triage "
-                        "WHERE feedback_id = ANY(CAST(:ids AS uuid[]))"
-                    ),
+                    connection.execute(
+                        text(
+                            "DELETE FROM products.feedback_triage "
+                            "WHERE feedback_id = ANY(CAST(:ids AS uuid[]))"
+                        ),
+                        {"ids": tracked},
+                    )
+                    connection.execute(
+                        text(
+                            "ALTER TABLE products.feedback_triage ENABLE TRIGGER "
+                            "trg_products_feedback_triage_immutable"
+                        )
+                    )
+                remaining = _scalar(
+                    migrator_engine,
+                    "SELECT count(*) FROM products.feedback_triage "
+                    "WHERE feedback_id = ANY(CAST(:ids AS uuid[]))",
                     {"ids": tracked},
                 )
-                connection.execute(
-                    text(
-                        "ALTER TABLE products.feedback_triage ENABLE TRIGGER "
-                        "trg_products_feedback_triage_immutable"
-                    )
-                )
-            remaining = _scalar(
-                migrator_engine,
-                "SELECT count(*) FROM products.feedback_triage "
-                "WHERE feedback_id = ANY(CAST(:ids AS uuid[]))",
-                {"ids": tracked},
-            )
-            _CREATED_FEEDBACK_IDS.clear()
-            assert remaining == 0
+                _CREATED_FEEDBACK_IDS.clear()
+                assert remaining == 0
+            finally:
+                migrator_engine.dispose()
 
 
 def test_constants_and_dto_contracts_stay_strict() -> None:
