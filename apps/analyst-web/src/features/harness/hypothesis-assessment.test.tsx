@@ -196,8 +196,9 @@ describe("parseHypothesisAssessment", () => {
     ["mismatched tenantFeasibility", cardBody({ assessment: { ...assessment(), tenantFeasibility: "READY" } })],
     ["broken modelScoreAudit", cardBody({ assessment: { ...assessment(), modelScoreAudit: "77" } })],
   ])("returns null without throwing for %s", (_label, body) => {
-    expect(() => parseHypothesisAssessment(artifact("art-bad", body, "2026-12-30T10:00:00Z"))).not.toThrow();
-    expect(parseHypothesisAssessment(artifact("art-bad", body, "2026-12-30T10:00:00Z"))).toBeNull();
+    const candidate = artifact("art-bad", body, "2026-12-30T10:00:00Z");
+    expect(() => parseHypothesisAssessment(candidate)).not.toThrow();
+    expect(parseHypothesisAssessment(candidate)).toBeNull();
   });
 
   it("returns null for v1/M10 bodies", () => {

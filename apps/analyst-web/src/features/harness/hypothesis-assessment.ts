@@ -136,29 +136,13 @@ export type StarterHunt = {
   readonly summary: string;
 };
 
-export type HuntCardViewV2 = {
-  readonly schemaVersion: 2;
-  readonly customerId: string;
-  readonly runId: string;
-  readonly card: Record<string, unknown>;
-  readonly assessment: HypothesisAssessment;
-  readonly starterHunt: StarterHunt;
-  readonly planRef: Record<string, unknown>;
-  readonly queryRef: Record<string, unknown>;
-  readonly reworkRound: number;
-  readonly reviewNote: string | null;
-};
-
-/** Parsed, allowlisted v2 assessment view; unknown artifact fields are stripped. */
-export type HypothesisAssessmentView = HypothesisAssessment;
-
 export type HuntReviewSortRow = {
   readonly id: string;
   readonly createdAt?: string | null | undefined;
 };
 
 export type HuntReviewSortBinding = {
-  readonly assessment?: HypothesisAssessmentView | null | undefined;
+  readonly assessment?: HypothesisAssessment | null | undefined;
   readonly createdAt?: string | null | undefined;
 };
 
@@ -594,7 +578,7 @@ export function parseStarterHunt(value: unknown): StarterHunt | null {
   return summary === null || summary.length === 0 ? null : { summary };
 }
 
-export function parseHypothesisAssessment(artifact: ArtifactView): HypothesisAssessmentView | null {
+export function parseHypothesisAssessment(artifact: ArtifactView): HypothesisAssessment | null {
   if (!isRecord(artifact.body) || artifact.body["schemaVersion"] !== 2) {
     return null;
   }
@@ -618,8 +602,10 @@ export function sortHuntReviewRows<R extends HuntReviewSortRow>(
   bindings: ReadonlyMap<string, HuntReviewSortBinding>,
 ): R[] {
   return [...rows].sort((left, right) => {
-    const leftScore = bindings.get(left.id)?.assessment?.score.value;
-    const rightScore = bindings.get(right.id)?.assessment?.score.value;
+    const leftBinding = bindings.get(left.id);
+    const rightBinding = bindings.get(right.id);
+    const leftScore = leftBinding?.assessment?.score.value;
+    const rightScore = rightBinding?.assessment?.score.value;
     const leftScored = typeof leftScore === "number";
     const rightScored = typeof rightScore === "number";
     if (leftScored !== rightScored) {
@@ -628,8 +614,8 @@ export function sortHuntReviewRows<R extends HuntReviewSortRow>(
     if (leftScored && rightScored && leftScore !== rightScore) {
       return rightScore - leftScore;
     }
-    const leftTime = bindings.get(left.id)?.createdAt ?? left.createdAt;
-    const rightTime = bindings.get(right.id)?.createdAt ?? right.createdAt;
+    const leftTime = leftBinding?.createdAt ?? left.createdAt;
+    const rightTime = rightBinding?.createdAt ?? right.createdAt;
     const byTime = compareIso(leftTime, rightTime);
     return byTime !== 0 ? byTime : compareId(left.id, right.id);
   });

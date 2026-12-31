@@ -15,9 +15,9 @@ function shortId(value: string): string {
   return value.length > 16 ? `${value.slice(0, 12)}…` : value;
 }
 
-function PlainList({ values, testId }: { readonly values: readonly string[]; readonly testId?: string | undefined }) {
+function PlainList({ values }: { readonly values: readonly string[] }) {
   return (
-    <ul className="m14-list" data-testid={testId}>
+    <ul className="m14-list">
       {values.map((value, index) => (
         <li key={`${index}-${value}`} className="m14-list__item">
           {value}
@@ -27,10 +27,6 @@ function PlainList({ values, testId }: { readonly values: readonly string[]; rea
   );
 }
 
-/**
- * Read-only v2 assessment panel for H1 review. Renders parsed artifact fields as
- * plain text only; never issues network requests and never interprets HTML.
- */
 export function HarnessHypothesisAssessment({
   assessment,
   starterHunt,

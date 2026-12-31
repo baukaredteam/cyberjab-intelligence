@@ -334,7 +334,6 @@ export function HuntReviewQueuePage() {
             <ul className="flex flex-col gap-1">
               {sortedRows.map((row) => {
                 const cardBinding = bindings.get(row.id);
-                const queueAssessment = cardBinding?.assessment ?? null;
                 const active = row.id === selectedId;
                 return (
                   <li key={row.id}>
@@ -371,13 +370,13 @@ export function HuntReviewQueuePage() {
                               уверенность {CONFIDENCE_LABELS[row.admiralty.confidence]}
                             </span>
                             <span aria-hidden="true">·</span>
-                            {queueAssessment ? (
+                            {cardBinding?.assessment ? (
                               <span
                                 className="m14-queue-score"
                                 data-testid="m14-queue-score"
                               >
-                                {queueAssessment.score.value} / 100 ·{" "}
-                                {SCORE_BAND_LABELS[queueAssessment.score.band]}
+                                {cardBinding.assessment.score.value} / 100 ·{" "}
+                                {SCORE_BAND_LABELS[cardBinding.assessment.score.band]}
                               </span>
                             ) : (
                               <span>{cardBinding ? "harness H1" : "M10"}</span>
