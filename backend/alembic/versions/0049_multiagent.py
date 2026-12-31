@@ -4,29 +4,11 @@ Revision ID: 0049
 Revises: 0048
 Create Date: 2026-12-31
 
-The migration adds the `multiagent` schema with eight append-only tables:
-
-* `agent_profiles` - immutable profile revisions bound to a same-tenant
-  `agents.agent_definitions` version through a composite FK; no `system_prompt`;
-* `agent_memory` - per-agent, per-tenant digest/fact entries;
-* `provider_keys` - per-user Vault references and a fixed key mask, never a key;
-* `candidate_runs` - pinned report/inventory/PIR revisions, YAML snapshot digest,
-  routing snapshot and a closed four-key budget object;
-* `worker_tasks` - idempotent per-profile scoped tasks bound to a candidate run;
-* `hypothesis_candidates` - LLM draft bodies in a closed JSONB envelope, never
-  frozen v2 artifacts, with validation status and reason codes;
-* `model_calls` - digest/token/cost/status audit with only a Vault ref and mask;
-* `consolidations` - one deterministic consolidation per candidate run.
-
-Every table is ENABLE+FORCE RLS with `cyberjab_migrator FOR ALL USING(true)`,
-scoped SELECT/INSERT policies for `cyberjab_app` and `app.forbid_mutation()`
-BEFORE UPDATE OR DELETE. Reads go through eight STABLE SECURITY DEFINER
-`authorized_*` projections with `SET search_path = multiagent, pg_catalog` and a
-double `p_customer_ids` / `app.current_customer_ids()` filter; the internal
-`key_ref_for_provider()` returns the caller's own Vault ref only.
-
-The downgrade guard always requires `app.allow_m15_drop=true` and drops only the
-0049 objects. Migrations 0001-0048 are untouched.
+Append-only tables use ENABLE+FORCE RLS with `app.forbid_mutation()` and scoped
+SELECT/INSERT for `cyberjab_app`. Definer projections require both
+`p_customer_ids` and `app.current_customer_ids()`; `key_ref_for_provider()`
+returns only the caller's own Vault ref. Downgrade requires
+`app.allow_m15_drop=true`.
 """
 
 from __future__ import annotations

@@ -139,8 +139,6 @@ BEGIN;
 SELECT set_config('app.user_id', '00000000-0000-4000-8000-000000109a01', true);
 SELECT set_config('app.customer_ids', '00000000-0000-4000-8000-000000109a00', true);
 
-\echo '== Probe 1: cyberjab_app cannot UPDATE or DELETE multiagent rows =='
-
 DO $$
 DECLARE
   v_ok boolean;
@@ -187,14 +185,11 @@ BEGIN
 END
 $$;
 
-\echo '== Probe 2/3: cross-tenant INSERT rejected; definer with foreign p_customer_ids = 0 rows =='
-
 DO $$
 DECLARE
   v_ok boolean;
   v_n integer;
 BEGIN
-  -- Seeded tenant B row must be invisible to a tenant A caller.
   IF EXISTS (SELECT 1 FROM multiagent.agent_profiles
              WHERE revision_id = '00000000-0000-4000-8000-000000109b11') THEN
     RAISE EXCEPTION '0049 tenant A read a tenant B agent_profiles row';
@@ -280,8 +275,6 @@ BEGIN
 END
 $$;
 
-\echo '== Probe 4: composite FK rejects a worker task on a foreign candidate run =='
-
 DO $$
 DECLARE
   v_ok boolean;
@@ -306,8 +299,6 @@ BEGIN
   PERFORM set_config('app.customer_ids', '00000000-0000-4000-8000-000000109a00', true);
 END
 $$;
-
-\echo '== Probe 5: non-vault:// refs, invalid mask, oversized request and bad digests rejected =='
 
 DO $$
 DECLARE
@@ -396,8 +387,6 @@ BEGIN
   END IF;
 END
 $$;
-
-\echo '== Positive path: append one row per table and read via authorized_* =='
 
 DO $$
 DECLARE
