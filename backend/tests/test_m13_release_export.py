@@ -35,7 +35,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0048"
+HEAD_REVISION = "0049"
 BASE = "/api/analyst/v1"
 
 CUSTOMER_A = uuid.UUID("00000000-0000-4000-8000-00000015a000")

@@ -337,6 +337,9 @@ def _alembic(*arguments: str, pgoptions: str | None = None) -> subprocess.Comple
     environment.pop("PGOPTIONS", None)
     if pgoptions is not None:
         environment["PGOPTIONS"] = pgoptions
+    environment["PGOPTIONS"] = (
+        (environment.get("PGOPTIONS", "") + " -c app.allow_m15_drop=true").strip()
+    )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
@@ -1644,6 +1647,6 @@ def test_probe_downgrade_guards_0046_0045_0044(
                 is not None
             )
     finally:
-        if _version(migrator) != "0048":
+        if _version(migrator) != "0049":
             restored = _alembic("upgrade", "head")
             assert restored.returncode == 0, restored.stdout + restored.stderr

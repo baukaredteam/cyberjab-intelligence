@@ -27,7 +27,7 @@ MIGRATION = (
 )
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0048"
+HEAD_REVISION = "0049"
 GUARD_MESSAGE = "0042 downgrade restores the cross-tenant function"
 LINK_INDEX = "ix_intel_link_report_digest_status"
 
@@ -137,6 +137,9 @@ def _alembic(
         flags.append("-c app.allow_m11_report_drop=true")
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
+    environment["PGOPTIONS"] = (
+        (environment.get("PGOPTIONS", "") + " -c app.allow_m15_drop=true").strip()
+    )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,
