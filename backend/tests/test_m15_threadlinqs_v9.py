@@ -1,4 +1,4 @@
-"""M15-02a: Threadlinqs v9 read-only adapter, tenant cache and egress allowlist.
+"""M15-02a: Threadlinqs v9 read-only adapter, global CTI cache, credits, allowlist.
 
 Pure tests only: no database, no sockets, no live provider calls. Every outbound
 path is driven through an in-memory spy/fake opener and ``socket_guard()``.
@@ -7,23 +7,35 @@ path is driven through an in-memory spy/fake opener and ``socket_guard()``.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
+from app.core.auth import Identity
 from app.integrations.mcp_source.egress_policy import (
+    ACCOUNT_TOOLS,
     QUERY_TERM_ALLOWLIST,
     READ_ONLY_TOOLS,
     THREADLINQS_DESTINATION,
     V9_READ_ONLY_TOOLS,
     WIRE_ARGUMENTS,
+    AccountWire,
     EgressDisabledError,
     EgressPolicy,
     EgressPolicyError,
     EgressQueryArguments,
+    EgressQueryWire,
+    build_account_wire,
     build_query,
     build_wire,
     canonical_query_digest,
@@ -33,9 +45,18 @@ from app.integrations.mcp_source.egress_policy import (
 )
 from app.integrations.mcp_source.live_adapter import LiveMcpSourcePort
 from app.integrations.mcp_source.port import McpSourceConfig
+from app.integrations.threadlinqs_feed_port.credits import (
+    DEFAULT_CREDIT_RESERVE,
+    PURPLE_DAILY_CREDITS,
+    THREAT_CREDIT_COST,
+    CreditBudget,
+    CreditGuard,
+    CreditLedger,
+    parse_account_response,
+)
 from app.integrations.threadlinqs_feed_port.live_adapter import (
     LiveThreadlinqsFeedPort,
-    V9ReportCache,
+    V9GlobalCache,
     build_v9_row_adapter,
 )
 from app.integrations.threadlinqs_feed_port.port import (
@@ -48,8 +69,16 @@ from app.integrations.threadlinqs_feed_port.v9_mapping import (
     payload_digest,
 )
 from app.modules.intel.feed_ingestion import feed_content_digest
+from app.modules.intel.live_fetch import fetch_source_live
+from tests import test_m8b_live_adapter as m8b
 from tests.m8_egress_spy import EgressSpy
 from tests.m8_llm_spy import socket_guard
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+db = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL") or not os.environ.get("TEST_DATABASE_URL_MIGRATOR"),
+    reason="TEST_DATABASE_URL(_MIGRATOR) are not set",
+)
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000015a2a1")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-00000015a2b1")
@@ -219,9 +248,7 @@ def test_normalized_format_is_backward_compatible() -> None:
 def test_feed_port_maps_v9_row_to_feed_item_raw_with_socket_guard() -> None:
     config = _config()
     mcp = _FakeMcp({"threats": [V9_ROW], "page": {"next": None}})
-    feed = LiveThreadlinqsFeedPort(
-        mcp, config, tool="search_threats", cache=V9ReportCache(clock=lambda: 1.0)
-    )
+    feed = LiveThreadlinqsFeedPort(mcp, config, tool="search_threats")
     with socket_guard():
         page = feed.list_since(None, 10)
     assert len(page.items) == 1
@@ -251,9 +278,7 @@ def test_feed_port_maps_v9_row_to_feed_item_raw_with_socket_guard() -> None:
 )
 def test_bad_row_is_skipped_without_failing_the_page(bad: object) -> None:
     mcp = _FakeMcp({"threats": [bad, V9_ROW]})
-    feed = LiveThreadlinqsFeedPort(
-        mcp, _config(), tool="search_threats", cache=V9ReportCache(clock=lambda: 1.0)
-    )
+    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_threats")
     with socket_guard():
         page = feed.list_since(None, 10)
     assert [item.external_id for item in page.items] == ["TL-2026-5315"]
@@ -262,17 +287,15 @@ def test_bad_row_is_skipped_without_failing_the_page(bad: object) -> None:
     assert mcp.calls == [("search_threats", {})]
 
 
-def test_repeat_load_creates_no_duplicates_and_digest_is_stable() -> None:
-    cache = V9ReportCache(clock=lambda: 1.0)
+def test_adapter_never_suppresses_rows_so_ingest_dedup_stays_intact() -> None:
+    """P1-1: cache belongs to transport, never to the feed adapter."""
     mcp = _FakeMcp({"threats": [V9_ROW]})
-    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_threats", cache=cache)
+    feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_threats")
 
     first = feed.list_since(None, 10)
     second = feed.list_since(None, 10)
-    assert len(first.items) == 1
-    assert second.items == ()
-    assert feed.cache_hits == 1
-    assert mcp.calls == [("search_threats", {}), ("search_threats", {})]
+    assert (len(first.items), len(second.items)) == (1, 1)
+    assert not hasattr(feed, "cache_hits")
 
     permuted = dict(reversed(list(V9_ROW.items())))
     original = map_v9_threat_row(V9_ROW)
@@ -298,20 +321,374 @@ def test_repeat_load_creates_no_duplicates_and_digest_is_stable() -> None:
     assert feed_content_digest(base) == feed_content_digest(same)
 
 
-def test_cache_is_isolated_by_customer_id_and_honours_ttl() -> None:
+def test_global_cache_is_shared_across_customers_and_has_no_customer_data() -> None:
     clock = {"now": 100.0}
-    cache = V9ReportCache(ttl_seconds=10.0, clock=lambda: clock["now"])
-    source_id = _config().config_id
-    digest = payload_digest(V9_ROW)
-    cache.put(ORG_A, source_id, "TL-2026-5315", digest, V9_ROW)
-    assert cache.get(ORG_A, source_id, "TL-2026-5315", digest) == V9_ROW
-    assert cache.get(ORG_B, source_id, "TL-2026-5315", digest) is None
-    assert cache.get(ORG_A, uuid.uuid4(), "TL-2026-5315", digest) is None
-    assert cache.get(ORG_A, source_id, "TL-2026-5315", "other-digest") is None
+    cache = V9GlobalCache(ttl_seconds=10.0, clock=lambda: clock["now"])
+    source_key = THREADLINQS_DESTINATION
+    normalized = map_v9_threat_row(V9_ROW)
+    digest = payload_digest(dict(normalized["payload"]))
+    response = {"threats": [normalized]}
+    wire = build_wire("search_threats", ["phishing"])
+    request_digest = cache.request_digest(wire)
+
+    cache.put_response(source_key, request_digest, response)
+    assert cache.get_response(source_key, request_digest) == response
+    assert cache.get(source_key, "TL-2026-5315", digest) == normalized
+    assert cache.get("other-provider", "TL-2026-5315", digest) is None
+    assert cache.get(source_key, "TL-2026-5315", "other-digest") is None
+    assert "customer_id" not in json.dumps(cache.snapshot(), sort_keys=True)
+    assert "customer" not in repr(cache)
+
     clock["now"] = 109.9
-    assert cache.get(ORG_A, source_id, "TL-2026-5315", digest) == V9_ROW
+    assert cache.get_response(source_key, request_digest) == response
     clock["now"] = 110.0
-    assert cache.get(ORG_A, source_id, "TL-2026-5315", digest) is None
+    assert cache.get_response(source_key, request_digest) is None
+    assert cache.get(source_key, "TL-2026-5315", digest) is None
+
+
+def test_twenty_clients_read_one_cached_threat_with_one_charge() -> None:
+    clock = {"now": 100.0}
+    cache = V9GlobalCache(clock=lambda: clock["now"])
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+    budget = CreditBudget(ledger=ledger)
+    wire = build_wire("search_threats", ["phishing"])
+    request_digest = cache.request_digest(wire)
+    normalized = map_v9_threat_row(V9_ROW)
+    response = {"threats": [normalized]}
+    paid_calls = 0
+
+    def fetch(customer_id: uuid.UUID) -> Mapping[str, Any]:
+        nonlocal paid_calls
+        config = _config(customer_id=customer_id)
+        cached = cache.get_response(THREADLINQS_DESTINATION, request_digest)
+        if cached is not None:
+            feed = LiveThreadlinqsFeedPort(_FakeMcp(cached), config, tool="search_threats")
+            return {"rows": [r.external_id for r in feed.list_since(None, 10).items], "hit": True}
+        decision = budget.authorize(
+            parse_account_response(
+                {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450}
+            ),
+            cost=THREAT_CREDIT_COST,
+        )
+        assert decision.status == "ALLOW"
+        paid_calls += 1
+        ledger.record_spend(THREAT_CREDIT_COST, decision)
+        cache.put_response(THREADLINQS_DESTINATION, request_digest, response)
+        feed = LiveThreadlinqsFeedPort(_FakeMcp(response), config, tool="search_threats")
+        return {"rows": [r.external_id for r in feed.list_since(None, 10).items], "hit": False}
+
+    customers = [uuid.uuid4() for _ in range(20)]
+    results = [fetch(cid) for cid in customers]
+    assert len(results) == 20
+    assert all(set(r["rows"]) == {"TL-2026-5315"} for r in results)
+    assert [r["hit"] for r in results] == [False] + [True] * 19
+    assert paid_calls == 1
+    assert ledger.spent_today == THREAT_CREDIT_COST
+    assert budget.remaining_credits == PURPLE_DAILY_CREDITS - THREAT_CREDIT_COST
+    assert len(cache.row_keys()) == 1
+
+
+def test_account_is_read_only_allowlisted_and_never_unlocks() -> None:
+    assert "account" in ACCOUNT_TOOLS
+    assert "account" in READ_ONLY_TOOLS
+    assert WIRE_ARGUMENTS["account"] == ""
+    wire = build_account_wire()
+    assert wire.model_dump() == {"name": "account", "arguments": {}}
+    assert "confirm" not in wire.model_dump_json()
+    assert "unlock" not in wire.model_dump_json()
+    assert _policy().authorize_account() == wire
+    with pytest.raises(EgressDisabledError):
+        _policy(kill_switch=True).authorize_account()
+    with pytest.raises(EgressPolicyError):
+        _policy(destination_url="https://evil.example/mcp").authorize_account()
+
+
+def test_account_parser_fail_closed_on_missing_or_invalid_credit_fields() -> None:
+    account = parse_account_response(
+        {"credits_remaining": 417, "credits_spent": 33, "daily_limit": 450}
+    )
+    assert (account.remaining, account.spent, account.daily_limit) == (417, 33, 450)
+    for bad in ({}, {"credits_remaining": "many"}, {"credits_remaining": -1}, "nope"):
+        with pytest.raises(ValueError):
+            parse_account_response(bad)
+
+
+def test_credit_guard_account_check_reserve_and_daily_budget_stop() -> None:
+    clock = {"now": datetime(2026, 12, 31, 12, 0, tzinfo=UTC)}
+    ledger = CreditLedger(clock=lambda: clock["now"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: clock["now"])
+    calls = {"account": 0}
+    accounts = iter(
+        [
+            {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450},
+            {"credits_remaining": 20, "credits_spent": 430, "daily_limit": 450},
+            {"credits_remaining": 3, "credits_spent": 447, "daily_limit": 450},
+        ]
+    )
+
+    def reader() -> Mapping[str, object]:
+        calls["account"] += 1
+        return next(accounts)
+
+    guard = CreditGuard(budget=budget, account_reader=reader)
+    with socket_guard():
+        first = guard.authorize(cost=THREAT_CREDIT_COST)
+        assert first.status == "ALLOW"
+        guard.record_spend(THREAT_CREDIT_COST, first)
+        second = guard.authorize(cost=THREAT_CREDIT_COST)
+        assert second.status == "BUDGET_STOP"
+        third = guard.authorize(cost=THREAT_CREDIT_COST)
+        assert third.status == "BUDGET_STOP"
+    assert ledger.spent_today == 3
+    assert budget.remaining_credits == PURPLE_DAILY_CREDITS - 3
+    assert budget.remaining_credits - budget.reserve == (
+        PURPLE_DAILY_CREDITS - DEFAULT_CREDIT_RESERVE - 3
+    )
+    assert len(ledger.events) == 3
+    assert all(e.day_window == "2026-12-31" for e in ledger.events)
+    assert calls["account"] == 3
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [
+        ({"credits_required": True}, "CREDITS_REQUIRED"),
+        ({"error": {"code": "TL_CREDITS_REQUIRED"}}, "CREDITS_REQUIRED"),
+        ({"error": {"code": "API_CAP_REACHED"}}, "API_CAP_REACHED"),
+        ({"api_cap_reached": True}, "API_CAP_REACHED"),
+    ],
+)
+def test_credit_guard_stops_without_retries_on_credit_or_cap_errors(
+    marker: Mapping[str, object], expected: str
+) -> None:
+    calls = {"account": 0, "sleep": 0}
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+
+    def reader() -> Mapping[str, object]:
+        calls["account"] += 1
+        return marker
+
+    def sleeper(_: float) -> None:
+        calls["sleep"] += 1
+
+    guard = CreditGuard(
+        budget=CreditBudget(ledger=ledger),
+        account_reader=reader,
+        sleeper=sleeper,
+    )
+    with socket_guard():
+        decision = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert decision.status == expected
+    assert calls == {"account": 1, "sleep": 0}
+    assert ledger.spent_today == 0
+    assert ledger.events[-1].status == expected
+    assert expected.lower() in ledger.events[-1].reason
+
+
+def test_credit_guard_bounded_backoff_on_rate_limited() -> None:
+    calls = {"account": 0, "sleep": 0}
+    delays: list[float] = []
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+
+    def reader() -> Mapping[str, object]:
+        calls["account"] += 1
+        return {"error": {"code": "RATE_LIMITED"}}
+
+    def sleeper(delay: float) -> None:
+        calls["sleep"] += 1
+        delays.append(delay)
+
+    guard = CreditGuard(
+        budget=CreditBudget(ledger=ledger),
+        account_reader=reader,
+        sleeper=sleeper,
+        max_backoff_retries=2,
+        backoff_seconds=0.01,
+    )
+    with socket_guard():
+        decision = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert decision.status == "RATE_LIMITED"
+    assert calls["account"] == 3
+    assert delays == [0.01, 0.02]
+    assert ledger.spent_today == 0
+    assert ledger.events[-1].status == "RATE_LIMITED"
+
+
+def test_smoke_script_refuses_honestly_without_credentials() -> None:
+    clean = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("THREADLINQS_", "VAULT_"))
+    }
+    clean["THREADLINQS_LIVE_ENABLED"] = "0"
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "m15_threadlinqs_smoke.py")],
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 2
+    assert "REFUSED" in proc.stdout
+    assert '"networkCalls": 0' in proc.stdout
+    assert '"simulated": false' in proc.stdout
+
+
+class _AccountAndThreatTransport:
+    """Read-only spy: one account snapshot plus one shared paid threat response."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.connects = 0
+
+    def connect(self, timeout_ms: int) -> None:
+        self.connects += 1
+
+    def call_tool(
+        self, wire: EgressQueryWire | AccountWire, timeout_ms: int
+    ) -> Mapping[str, object]:
+        self.calls.append(wire.name)
+        if wire.name == "account":
+            return {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450}
+        return {"threats": [V9_ROW]}
+
+    def close(self) -> None:
+        return None
+
+
+@db
+def test_fetch_source_live_global_cache_charges_once_across_customers() -> None:
+    runtime_url = os.environ["TEST_DATABASE_URL"]
+    migrator_url = os.environ["TEST_DATABASE_URL_MIGRATOR"]
+    migrator = create_engine(migrator_url)
+    runtime = create_engine(runtime_url)
+    user_id: uuid.UUID | None = None
+    cache = V9GlobalCache(clock=lambda: 1.0)
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+    guard = CreditGuard(
+        budget=CreditBudget(ledger=ledger),
+        account_reader=lambda: {
+            "credits_remaining": 450,
+            "credits_spent": 0,
+            "daily_limit": 450,
+        },
+    )
+    transport = _AccountAndThreatTransport()
+    try:
+        m8b._ensure_head(migrator)
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO customers.organizations "
+                    "(id, name, sector, geo, platforms, siem) VALUES "
+                    "(:a, 'M15-02a tenant A', 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['synthetic'], 'qradar'), "
+                    "(:b, 'M15-02a tenant B', 'aviation', ARRAY['Kazakhstan'], "
+                    "ARRAY['synthetic'], 'qradar')"
+                ),
+                {"a": m8b.ORG_A, "b": m8b.ORG_B},
+            )
+            user_id, email = m8b._create_user(connection, "m15")
+            connection.execute(
+                text(
+                    "INSERT INTO identity.customer_access "
+                    "(user_id, customer_id, access_level) VALUES (:id, :customer, 'read')"
+                ),
+                {"id": user_id, "customer": m8b.ORG_B},
+            )
+        source_a = m8b._seed_source(migrator, tool_allowlist=("search_threats",))
+        with migrator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT url, auth_secret_ref, tool_allowlist, destination_allowlist "
+                    "FROM intel.mcp_sources WHERE id = :id"
+                ),
+                {"id": source_a},
+            ).one()
+            source_b = uuid.uuid4()
+            feed_b = uuid.uuid4()
+            connection.execute(
+                text(
+                    "INSERT INTO intel.mcp_sources ("
+                    "id, customer_id, scope_key, url, auth_mode, auth_secret_ref, "
+                    "tool_allowlist, sync_schedule, enabled, source_reliability, status, "
+                    "egress_enabled, destination_allowlist, query_profile_ref, "
+                    "max_attempts, timeout_ms, rate_per_minute, max_concurrency) VALUES ("
+                    ":id, :customer, :scope, :url, 'token_header', :secret, :tools, "
+                    "'*/15 * * * *', true, 'B', 'ACTIVE', true, :allowlist, "
+                    "'m8b/synthetic/query-profile', 1, 5000, 6, 1)"
+                ),
+                {
+                    "id": source_b,
+                    "customer": m8b.ORG_B,
+                    "scope": f"customer:{m8b.ORG_B}",
+                    "url": row[0],
+                    "secret": row[1],
+                    "tools": list(row[2]),
+                    "allowlist": list(row[3]),
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO intel.feed_sources ("
+                    "id, customer_id, scope_key, mcp_source_id, channel_key, "
+                    "source_reliability, status) VALUES ("
+                    ":id, :customer, :scope, :source, 'primary', 'B', 'ACTIVE')"
+                ),
+                {
+                    "id": feed_b,
+                    "customer": m8b.ORG_B,
+                    "scope": f"customer:{m8b.ORG_B}",
+                    "source": source_b,
+                },
+            )
+
+        def identity_for(customer_id: uuid.UUID) -> Identity:
+            return Identity(
+                user_id=user_id,
+                email=email,
+                display_name=email,
+                roles=("ANALYST",),
+                customer_ids=(customer_id,),
+            )
+
+        def call(customer_id: uuid.UUID, source_id: uuid.UUID) -> Any:
+            with Session(runtime) as session, session.begin():
+                session.execute(
+                    text("SELECT set_config('app.customer_ids', :ids, true)"),
+                    {"ids": str(customer_id)},
+                )
+                return fetch_source_live(
+                    session,
+                    identity_for(customer_id),
+                    customer_id=customer_id,
+                    source_id=source_id,
+                    terms=["phishing"],
+                    transport_factory=lambda _policy: transport,
+                    global_cache=cache,
+                    credit_guard=guard,
+                )
+
+        first = call(m8b.ORG_A, source_a)
+        other_tenant = call(m8b.ORG_B, source_b)
+        repeat = call(m8b.ORG_A, source_a)
+        assert (first.stored, first.duplicates, first.cacheHit) == (1, 0, False)
+        assert (other_tenant.stored, other_tenant.duplicates, other_tenant.cacheHit) == (
+            1,
+            0,
+            True,
+        )
+        assert (repeat.stored, repeat.duplicates, repeat.cacheHit) == (0, 1, True)
+        assert transport.calls.count("account") == 1
+        assert transport.calls.count("search_threats") == 1
+        assert ledger.spent_today == THREAT_CREDIT_COST
+        assert len(cache.row_keys()) == 1
+        assert cache.hits == 2
+    finally:
+        m8b._purge(migrator, [user_id] if user_id is not None else [])
+        migrator.dispose()
+        runtime.dispose()
 
 
 @pytest.mark.parametrize(
@@ -335,9 +712,7 @@ def test_paid_or_unavailable_response_is_fail_closed_without_unlock(
 ) -> None:
     config = _config()
     mcp = _FakeMcp(response)
-    feed = LiveThreadlinqsFeedPort(
-        mcp, config, tool="search_threats", cache=V9ReportCache(clock=lambda: 1.0)
-    )
+    feed = LiveThreadlinqsFeedPort(mcp, config, tool="search_threats")
     with socket_guard():
         page = feed.list_since(None, 10)
     assert [item.external_id for item in page.items] == expected_ids
@@ -361,15 +736,19 @@ def test_wire_arguments_pin_read_only_tools_explicitly() -> None:
         "get_threat": "id",
         "search_detections": "q",
         "get_detection": "id",
+        "account": "",
     }
-    assert frozenset(WIRE_ARGUMENTS) == V9_READ_ONLY_TOOLS
+    assert frozenset(V9_READ_ONLY_TOOLS) == set(WIRE_ARGUMENTS) - {"account"}
     assert V9_READ_ONLY_TOOLS | {
         "search_reports",
         "get_report",
         "list_reports",
+        "account",
     } == READ_ONLY_TOOLS
     for tool, key in WIRE_ARGUMENTS.items():
         assert wire_argument(tool) == key
+        if tool == "account":
+            continue
         wire = build_wire(tool, ["phishing"])
         assert wire.name == tool
         assert set(wire.arguments.model_dump()) == {key}

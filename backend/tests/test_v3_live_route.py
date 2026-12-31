@@ -167,6 +167,7 @@ def test_wire_table_maps_search_threats_to_q() -> None:
         "get_threat": "id",
         "search_detections": "q",
         "get_detection": "id",
+        "account": "",
     }
     assert wire_argument("search_threats") == "q"
     assert wire_argument("search_reports") == "query"

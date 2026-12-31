@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Literal, cast
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -48,15 +48,20 @@ MAX_ID_CHARS = 1024
 V9_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_threats", "get_threat", "search_detections", "get_detection"}
 )
+ACCOUNT_TOOLS: Final[frozenset[str]] = frozenset({"account"})
 LEGACY_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_reports", "get_report", "list_reports"}
 )
-READ_ONLY_TOOLS: Final[frozenset[str]] = V9_READ_ONLY_TOOLS | LEGACY_READ_ONLY_TOOLS
+READ_ONLY_TOOLS: Final[frozenset[str]] = (
+    V9_READ_ONLY_TOOLS | LEGACY_READ_ONLY_TOOLS | ACCOUNT_TOOLS
+)
+# Empty string means the read-only ``account`` tool takes no argument key.
 WIRE_ARGUMENTS: Final[Mapping[str, str]] = {
     "search_threats": "q",
     "get_threat": "id",
     "search_detections": "q",
     "get_detection": "id",
+    "account": "",
 }
 
 _TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
@@ -216,6 +221,21 @@ class EgressQueryWire(BaseModel):
     arguments: EgressQueryArguments
 
 
+class AccountArguments(BaseModel):
+    """Closed empty argument set for the read-only credit ``account`` tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AccountWire(BaseModel):
+    """Zero-argument wire for ``account``; never carries ``confirm`` or an id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["account"] = "account"
+    arguments: AccountArguments = Field(default_factory=AccountArguments)
+
+
 def _pinned_entry(value: str) -> str:
     cleaned = value.strip().lower()
     if not cleaned or len(cleaned) > 300:
@@ -314,6 +334,15 @@ def canonical_query_digest(terms: Sequence[str]) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def build_account_wire() -> EgressQueryWire:
+    """Return the closed zero-argument wire for the read-only ``account`` tool."""
+    require_read_only_tool("account")
+    # ``AccountWire`` shares the two-field transport shape with ``EgressQueryWire``
+    # while keeping its arguments closed and empty; the public preview schema is
+    # untouched, so the frozen OpenAPI snapshot stays byte-identical.
+    return cast(EgressQueryWire, AccountWire())
+
+
 def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
     """Build the exact wire from a read-only tool and allowlisted terms."""
     require_read_only_tool(tool)
@@ -365,6 +394,17 @@ class EgressPolicy:
         self.require_destination()
         return self._preview(query_terms)
 
+    def authorize_account(self) -> EgressQueryWire:
+        """Fail-closed preflight for the read-only credit ``account`` tool."""
+        if self.kill_switch:
+            raise EgressDisabledError("egress kill switch is set")
+        if not self.enabled or not self.egress_enabled:
+            raise EgressDisabledError("egress is not enabled for this source")
+        if not self.destination_allowlist:
+            raise EgressDisabledError("destination allowlist is empty")
+        self.require_destination()
+        return build_account_wire()
+
 
 def select_tool(tool_allowlist: Sequence[str]) -> str:
     """Pick a read-only configured tool, preferring a closed ``search_*`` verb."""
@@ -378,6 +418,7 @@ def select_tool(tool_allowlist: Sequence[str]) -> str:
 
 
 __all__ = [
+    "ACCOUNT_TOOLS",
     "LEGACY_READ_ONLY_TOOLS",
     "MAX_DESTINATION_ALLOWLIST",
     "MAX_ID_CHARS",
@@ -388,11 +429,14 @@ __all__ = [
     "THREADLINQS_DESTINATION",
     "V9_READ_ONLY_TOOLS",
     "WIRE_ARGUMENTS",
+    "AccountArguments",
+    "AccountWire",
     "EgressDisabledError",
     "EgressPolicy",
     "EgressPolicyError",
     "EgressQueryArguments",
     "EgressQueryWire",
+    "build_account_wire",
     "build_query",
     "build_wire",
     "canonical_query_digest",

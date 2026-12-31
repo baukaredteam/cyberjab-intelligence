@@ -2,13 +2,17 @@
 
 Socket-free; asks the live MCP port for one authorized read-only response.
 Lean v9 rows are mapped by ``v9_mapping``, normalized M8-B rows pass through.
-Digest, dedup and the TLP gate stay in ``feed_ingestion.fetch_source``.
+Digest, dedup and the TLP gate stay in ``feed_ingestion.fetch_source``; this
+module only normalizes shape. The shared CTI cache lives at the transport layer
+(``fetch_source_live``) so a hit never costs a paid call yet every item still
+flows through the existing ingest dedup/digest contract.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +21,7 @@ from typing import Any
 from app.integrations.mcp_source.egress_policy import (
     READ_ONLY_TOOLS,
     V9_READ_ONLY_TOOLS,
+    EgressQueryWire,
 )
 from app.integrations.mcp_source.port import McpSourceConfig, McpSourcePort
 from app.integrations.threadlinqs_feed_port.port import (
@@ -54,11 +59,18 @@ _DEFAULT_CACHE_MAX_ENTRIES = 256
 @dataclass(frozen=True)
 class _CacheEntry:
     expires_at: float
-    row: Mapping[str, Any]
+    value: Mapping[str, Any]
 
 
-class V9ReportCache:
-    """Bounded, tenant- and source-scoped TTL cache of received reports."""
+class V9GlobalCache:
+    """Global (customer-free) bounded TTL cache of shared CTI rows and responses.
+
+    Row key is ``(source_key, external_id, payload_digest)``; a response index is
+    keyed by ``(source_key, request_digest)`` and only references cached rows.
+    ``source_key`` is the pinned provider destination (not a per-customer
+    ``mcp_sources.id``), so every customer shares one purchased threat. No
+    ``customer_id`` is accepted, stored or returned.
+    """
 
     def __init__(
         self,
@@ -72,43 +84,112 @@ class V9ReportCache:
         self._ttl = ttl_seconds
         self._max_entries = max_entries
         self._clock = clock
-        self._entries: dict[tuple[uuid.UUID, uuid.UUID, str, str], _CacheEntry] = {}
+        self._rows: dict[tuple[str, str, str], _CacheEntry] = {}
+        self._responses: dict[tuple[str, str], _CacheEntry] = {}
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def request_digest(wire: EgressQueryWire) -> str:
+        material = json.dumps(
+            wire.model_dump(exclude_none=True),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    def _alive(self, entry: _CacheEntry) -> bool:
+        return self._clock() < entry.expires_at
+
+    def _evict(self, store: dict[Any, _CacheEntry]) -> None:
+        if len(store) >= self._max_entries:
+            oldest = min(store, key=lambda item: store[item].expires_at)
+            del store[oldest]
 
     def get(
-        self,
-        customer_id: uuid.UUID,
-        source_id: uuid.UUID,
-        external_id: str,
-        digest: str,
+        self, source_key: str, external_id: str, digest: str
     ) -> Mapping[str, Any] | None:
-        key = (customer_id, source_id, external_id, digest)
-        entry = self._entries.get(key)
+        key = (source_key, external_id, digest)
+        entry = self._rows.get(key)
         if entry is None:
             return None
-        if self._clock() >= entry.expires_at:
-            del self._entries[key]
+        if not self._alive(entry):
+            del self._rows[key]
             return None
-        return entry.row
+        return entry.value
 
     def put(
         self,
-        customer_id: uuid.UUID,
-        source_id: uuid.UUID,
+        source_key: str,
         external_id: str,
         digest: str,
         row: Mapping[str, Any],
     ) -> None:
-        key = (customer_id, source_id, external_id, digest)
-        if key not in self._entries and len(self._entries) >= self._max_entries:
-            oldest = min(self._entries, key=lambda item: self._entries[item].expires_at)
-            del self._entries[oldest]
-        self._entries[key] = _CacheEntry(
-            expires_at=self._clock() + self._ttl,
-            row=dict(row),
+        key = (source_key, external_id, digest)
+        if key not in self._rows:
+            self._evict(self._rows)
+        self._rows[key] = _CacheEntry(
+            expires_at=self._clock() + self._ttl, value=dict(row)
         )
 
+    def get_response(
+        self, source_key: str, request_digest: str
+    ) -> Mapping[str, object] | None:
+        key = (source_key, request_digest)
+        entry = self._responses.get(key)
+        if entry is None:
+            self.misses += 1
+            return None
+        if not self._alive(entry):
+            del self._responses[key]
+            self.misses += 1
+            return None
+        self.hits += 1
+        return entry.value
 
-_DEFAULT_CACHE = V9ReportCache()
+    def put_response(
+        self,
+        source_key: str,
+        request_digest: str,
+        response: Mapping[str, object],
+    ) -> None:
+        try:
+            rows = _item_rows(response, "search_threats")
+        except FeedAdapterUnavailableError:
+            return
+        for raw in rows:
+            try:
+                normalized = map_v9_threat_row(raw)
+            except FeedAdapterUnavailableError:
+                continue
+            digest = payload_digest(dict(normalized["payload"]))
+            self.put(source_key, str(normalized["external_id"]), digest, normalized)
+        if self._responses and (source_key, request_digest) not in self._responses:
+            self._evict(self._responses)
+        self._responses[(source_key, request_digest)] = _CacheEntry(
+            expires_at=self._clock() + self._ttl, value=dict(response)
+        )
+
+    def clear(self) -> None:
+        self._rows.clear()
+        self._responses.clear()
+        self.hits = 0
+        self.misses = 0
+
+    def row_keys(self) -> tuple[tuple[str, str, str], ...]:
+        return tuple(self._rows)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "rows": [
+                {"sourceKey": key, "externalId": ext, "digest": digest}
+                for key, ext, digest in self._rows
+            ],
+            "responses": len(self._responses),
+            "hits": self.hits,
+            "misses": self.misses,
+        }
 
 
 def build_v9_row_adapter(row: object) -> Mapping[str, Any]:
@@ -131,17 +212,9 @@ def _paid_marker_reason(value: object) -> str | None:
     return None
 
 
-class _InvalidItem(ValueError):
-    """One malformed element; the page skips it instead of failing the batch."""
-
-
 @dataclass(frozen=True)
 class LiveFeedItemRef:
-    """Frozen cross-ticket reference, compatible with M7 ``FeedItemRef``.
-
-    Adds the published timestamp without changing the M7 triple used for
-    deduplication; it is a read value, never an insert payload.
-    """
+    """Frozen cross-ticket reference, compatible with M7 ``FeedItemRef``."""
 
     digest: str
     external_id: str
@@ -149,16 +222,17 @@ class LiveFeedItemRef:
     published_at: str
 
 
+class _InvalidItem(ValueError):
+    """One normalized row could not become a ``FeedItemRaw``."""
+
+
 def _as_text(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise _InvalidItem(f"normalized item has no {field_name}")
-    return value
+        raise _InvalidItem(f"{field_name} is not a non-empty string")
+    return value.strip()
 
 
 def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
-    payload = item.get("payload")
-    if not isinstance(payload, Mapping):
-        raise _InvalidItem("normalized item has no payload object")
     external_id = _as_text(item.get("external_id"), "external_id")
     if len(external_id) > MAX_EXTERNAL_ID:
         raise _InvalidItem("external_id exceeds the 300-character column")
@@ -167,6 +241,9 @@ def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
         datetime.fromisoformat(published_at)
     except ValueError as exc:
         raise _InvalidItem("published_at is not ISO-8601") from exc
+    payload = item.get("payload")
+    if not isinstance(payload, Mapping) or not payload:
+        raise _InvalidItem("missing payload")
     tlp = item.get("tlp")
     return FeedItemRaw(
         external_id=external_id,
@@ -189,7 +266,7 @@ def _item_rows(result: Mapping[str, object], tool: str) -> Sequence[object]:
 
 
 class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
-    """``ThreadlinqsFeedPort`` over the live MCP source port."""
+    """One read-only page from the configured MCP source; no caching/suppression."""
 
     def __init__(
         self,
@@ -197,16 +274,16 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         config: McpSourceConfig,
         *,
         tool: str | None = None,
-        cache: V9ReportCache | None = None,
     ) -> None:
         self._mcp = mcp
         self._config = config
         self._tool = tool
-        self._cache = cache if cache is not None else _DEFAULT_CACHE
         self.calls: list[tuple[str | None, int]] = []
         self.skipped = 0
-        self.cache_hits = 0
         self.skip_reasons: list[str] = []
+
+    def get_item(self, external_id: str) -> FeedItemRaw:
+        raise FeedAdapterUnavailableError("the item is not in the live feed")
 
     def _record_skip(self, reason: str) -> None:
         if len(self.skip_reasons) < _MAX_SKIP_REASONS:
@@ -236,8 +313,7 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
             self._record_skip(response_reason)
             return FeedPage()
         rows = _item_rows(result, tool)
-        source_id = self._config.config_id
-        customer_id = self._config.customer_id
+        source_id = str(self._config.config_id)
         items: list[FeedItemRaw] = []
         for row in rows:
             if len(items) >= limit:
@@ -254,33 +330,18 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
                 self._record_skip("unsupported_v9_row")
                 continue
             try:
-                item = _normalize_item(normalized, str(source_id))
+                items.append(_normalize_item(normalized, source_id))
             except _InvalidItem:
                 self.skipped += 1
                 self._record_skip("invalid_item")
                 continue
-            digest = payload_digest(item.payload)
-            if (
-                self._cache.get(customer_id, source_id, item.external_id, digest)
-                is not None
-            ):
-                self.cache_hits += 1
-                continue
-            self._cache.put(customer_id, source_id, item.external_id, digest, normalized)
-            items.append(item)
         next_cursor = result.get("next_cursor")
         return FeedPage(
             items=tuple(items),
-            next_cursor=next_cursor if isinstance(next_cursor, str) else None,
+            next_cursor=str(next_cursor) if next_cursor is not None else None,
         )
 
-    def get_item(self, external_id: str) -> FeedItemRaw:
-        for item in self._page(MAX_PAGE).items:
-            if item.external_id == external_id:
-                return item
-        raise FeedAdapterUnavailableError("the item is not in the live feed")
-
-    def list_since(self, cursor: str | None, limit: int) -> FeedPage:
+    def list_since(self, cursor: str | None, limit: int = MAX_PAGE) -> FeedPage:
         bounded = require_page_limit(limit)
         self.calls.append((cursor, bounded))
         return self._page(bounded)
@@ -289,6 +350,6 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
 __all__ = [
     "LiveFeedItemRef",
     "LiveThreadlinqsFeedPort",
-    "V9ReportCache",
+    "V9GlobalCache",
     "build_v9_row_adapter",
 ]
