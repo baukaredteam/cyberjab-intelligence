@@ -1083,14 +1083,12 @@ def test_concurrent_distinct_keys_reserve_budget_without_exceeding_cap() -> None
 
 
 class _ExceptionPathTransport:
-    """Fails the first paid call with an exception, then succeeds."""
-
     def __init__(self, calls: list[str], fail_paid: list[bool]) -> None:
         self._calls = calls
         self._fail_paid = fail_paid
 
     def connect(self, timeout_ms: int) -> None:
-        return None
+        pass
 
     def call_tool(
         self, wire: EgressQueryWire, timeout_ms: int
@@ -1106,13 +1104,12 @@ class _ExceptionPathTransport:
         return {"threats": [map_v9_threat_row(V9_ROW)]}
 
     def close(self) -> None:
-        return None
+        pass
 
 
 def _install_exception_path_env(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    calls: list[str],
     allowlist: tuple[str, ...] = (THREADLINQS_DESTINATION,),
 ) -> tuple[V9GlobalCache, CreditGuard]:
     config = _config()
@@ -1229,7 +1226,7 @@ def test_leader_exception_releases_reservation_and_unblocks_followers(
 ) -> None:
     """P1: leader crash never hangs followers or leaks the 3-credit reservation."""
     calls: list[str] = []
-    cache, guard = _install_exception_path_env(monkeypatch, calls=calls)
+    cache, guard = _install_exception_path_env(monkeypatch)
     fail_paid = [True]
     barrier = threading.Barrier(20)
 
@@ -1278,9 +1275,7 @@ def test_static_destination_mismatch_does_not_leak_flight(
     """P1: EgressPolicyError after start_flight must settle the flight and reserve."""
     calls: list[str] = []
     bad_allowlist = ("other.example/mcp",)
-    cache, guard = _install_exception_path_env(
-        monkeypatch, calls=calls, allowlist=bad_allowlist
-    )
+    cache, guard = _install_exception_path_env(monkeypatch, allowlist=bad_allowlist)
     with socket_guard(), pytest.raises(EgressPolicyError):
         _call_live(cache, guard, calls, [False])
     assert guard.budget.ledger.spent_today == 0
