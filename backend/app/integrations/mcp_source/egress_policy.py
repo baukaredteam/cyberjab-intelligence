@@ -38,7 +38,26 @@ THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
 MAX_DESTINATION_ALLOWLIST = 16
 MAX_QUERY_TERMS = 32
 MAX_QUERY_CHARS = 512
-WIRE_ARGUMENTS: Final[Mapping[str, str]] = {"search_threats": "q"}
+MAX_ID_CHARS = 1024
+
+# Closed read-only tool set. The v9 wire argument names are explicit constants:
+# ``search_threats.q`` and ``get_threat.id`` come from the published v9.0.2
+# catalog; ``search_detections.q`` / ``get_detection.id`` are pinned here as the
+# explicit configuration until a live catalog confirms them. Paid or mutating
+# verbs (``unlock``, ``hunt``, ``confirm``, ...) are never in this set.
+V9_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_threats", "get_threat", "search_detections", "get_detection"}
+)
+LEGACY_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_reports", "get_report", "list_reports"}
+)
+READ_ONLY_TOOLS: Final[frozenset[str]] = V9_READ_ONLY_TOOLS | LEGACY_READ_ONLY_TOOLS
+WIRE_ARGUMENTS: Final[Mapping[str, str]] = {
+    "search_threats": "q",
+    "get_threat": "id",
+    "search_detections": "q",
+    "get_detection": "id",
+}
 
 _TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _DOTTED_HOST_RE = re.compile(
@@ -141,6 +160,13 @@ def wire_argument(tool: str) -> str:
     return WIRE_ARGUMENTS.get(tool, "query")
 
 
+def require_read_only_tool(tool: str) -> str:
+    """Refuse any tool outside the closed read-only allowlist before egress."""
+    if tool not in READ_ONLY_TOOLS:
+        raise EgressPolicyError(f"tool {tool!r} is outside the read-only allowlist")
+    return tool
+
+
 class _EgressQueryArgumentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -153,10 +179,16 @@ class _EgressQueryArgumentFields(BaseModel):
 class EgressQueryArguments(_EgressQueryArgumentFields):
     """The only outbound argument shape: exactly one ``query`` or ``q`` key."""
 
+    # ``id`` is the v9 read-only wire key for get_threat/get_detection. The
+    # analyst OpenAPI snapshot is frozen in M15-02a, so the public JSON schema
+    # stays derived from ``_EgressQueryArgumentFields`` (query/q only) while the
+    # runtime wire allows the single bounded ``id`` key.
+    id: str | None = Field(default=None, min_length=1, max_length=MAX_ID_CHARS)
+
     @model_validator(mode="after")
     def _exactly_one(self) -> EgressQueryArguments:
-        if (self.query is None) == (self.q is None):
-            raise ValueError("exactly one of query or q is required")
+        if sum(value is not None for value in (self.query, self.q, self.id)) != 1:
+            raise ValueError("exactly one of query, q or id is required")
         return self
 
     @model_serializer(mode="wrap")
@@ -168,6 +200,7 @@ class EgressQueryArguments(_EgressQueryArgumentFields):
     def __get_pydantic_json_schema__(
         cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
+        # Keep the frozen analyst OpenAPI contract byte-identical (M15-02a).
         schema = TypeAdapter(_EgressQueryArgumentFields).json_schema(mode="validation")
         schema["title"] = cls.__name__
         schema["description"] = (cls.__doc__ or "").strip()
@@ -282,10 +315,14 @@ def canonical_query_digest(terms: Sequence[str]) -> str:
 
 
 def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
-    """Build the exact wire from a configured tool and allowlisted terms."""
+    """Build the exact wire from a read-only tool and allowlisted terms."""
+    require_read_only_tool(tool)
     query = build_query(query_terms)
-    if wire_argument(tool) == "q":
+    key = wire_argument(tool)
+    if key == "q":
         arguments = EgressQueryArguments(q=query)
+    elif key == "id":
+        arguments = EgressQueryArguments(id=query)
     else:
         arguments = EgressQueryArguments(query=query)
     return EgressQueryWire(name=tool, arguments=arguments)
@@ -330,21 +367,26 @@ class EgressPolicy:
 
 
 def select_tool(tool_allowlist: Sequence[str]) -> str:
-    """Pick a configured tool, preferring a closed ``search_*`` verb."""
-    for tool in tool_allowlist:
+    """Pick a read-only configured tool, preferring a closed ``search_*`` verb."""
+    allowed = [tool for tool in tool_allowlist if tool in READ_ONLY_TOOLS]
+    for tool in allowed:
         if tool.startswith("search_"):
             return tool
-    for tool in tool_allowlist:
+    for tool in allowed:
         return tool
-    raise EgressPolicyError("source has no configured tool")
+    raise EgressPolicyError("source has no read-only tool")
 
 
 __all__ = [
+    "LEGACY_READ_ONLY_TOOLS",
     "MAX_DESTINATION_ALLOWLIST",
+    "MAX_ID_CHARS",
     "MAX_QUERY_CHARS",
     "MAX_QUERY_TERMS",
     "QUERY_TERM_ALLOWLIST",
+    "READ_ONLY_TOOLS",
     "THREADLINQS_DESTINATION",
+    "V9_READ_ONLY_TOOLS",
     "WIRE_ARGUMENTS",
     "EgressDisabledError",
     "EgressPolicy",
@@ -357,6 +399,7 @@ __all__ = [
     "canonical_terms",
     "destination_host",
     "pinned_destination",
+    "require_read_only_tool",
     "select_tool",
     "validate_destination_allowlist",
     "wire_argument",

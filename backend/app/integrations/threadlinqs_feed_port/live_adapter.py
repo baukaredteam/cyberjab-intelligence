@@ -1,18 +1,27 @@
-"""M8-B live feed port: normalize one MCP tool response into ``FeedPage``.
+"""M8-B / M15-02a live feed port: normalize one MCP tool response into ``FeedPage``.
 
 The feed port stays provider-neutral and socket-free: it asks the live MCP port
-for the single authorized response and turns it into ``FeedItemRaw`` values.
-Digest, dedup and the TLP gate remain in ``feed_ingestion.fetch_source``; this
-module only normalizes shape.
+for the single authorized read-only response and turns it into ``FeedItemRaw``
+values. Real lean v9 ``threats[]`` rows are mapped by ``v9_mapping``; already
+normalized M8-B rows pass through unchanged. Digest, dedup and the TLP gate
+remain in ``feed_ingestion.fetch_source``; this module only normalizes shape,
+skips malformed/paid elements without failing the page, and keeps a bounded,
+tenant-scoped cache of received reports. Paid unlock tools are never called.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 
+from app.integrations.mcp_source.egress_policy import (
+    READ_ONLY_TOOLS,
+    V9_READ_ONLY_TOOLS,
+)
 from app.integrations.mcp_source.port import McpSourceConfig, McpSourcePort
 from app.integrations.threadlinqs_feed_port.port import (
     MAX_PAGE,
@@ -22,25 +31,121 @@ from app.integrations.threadlinqs_feed_port.port import (
     ThreadlinqsFeedPort,
     require_page_limit,
 )
+from app.integrations.threadlinqs_feed_port.v9_mapping import (
+    map_v9_threat_row,
+    payload_digest,
+)
 
 _ITEM_KEYS = ("items", "reports", "results", "data", "threats")
-_V9_REQUIRED_KEYS = frozenset({"external_id", "published_at", "payload"})
-_V9_ROW_KEYS = _V9_REQUIRED_KEYS | {"tlp"}
 MAX_EXTERNAL_ID = 300
+_MAX_SKIP_REASONS = 64
+# Truthy markers on a response or a row that require a paid/confirmed unlock or
+# mean the provider withheld the report. Never trigger an unlock on these.
+_PAID_MARKERS = (
+    "error",
+    "requires_confirm",
+    "tl_creds",
+    "credits_required",
+    "paywall",
+    "paid",
+    "locked",
+    "unavailable",
+)
+_DEFAULT_CACHE_TTL_SECONDS = 900.0
+_DEFAULT_CACHE_MAX_ENTRIES = 256
+
+
+@dataclass(frozen=True)
+class _CacheEntry:
+    customer_id: uuid.UUID
+    expires_at: float
+    row: Mapping[str, Any]
+
+
+class V9ReportCache:
+    """Bounded, tenant- and source-scoped TTL cache of received reports."""
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = _DEFAULT_CACHE_TTL_SECONDS,
+        max_entries: int = _DEFAULT_CACHE_MAX_ENTRIES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if ttl_seconds <= 0 or max_entries < 1:
+            raise ValueError("cache ttl_seconds and max_entries must be positive")
+        self._ttl = ttl_seconds
+        self._max_entries = max_entries
+        self._clock = clock
+        self._entries: dict[tuple[uuid.UUID, uuid.UUID, str, str], _CacheEntry] = {}
+
+    @staticmethod
+    def _key(
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+        external_id: str,
+        digest: str,
+    ) -> tuple[uuid.UUID, uuid.UUID, str, str]:
+        return (customer_id, source_id, external_id, digest)
+
+    def get(
+        self,
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+        external_id: str,
+        digest: str,
+    ) -> Mapping[str, Any] | None:
+        key = self._key(customer_id, source_id, external_id, digest)
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        if entry.customer_id != customer_id:
+            return None
+        if self._clock() >= entry.expires_at:
+            del self._entries[key]
+            return None
+        return entry.row
+
+    def put(
+        self,
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+        external_id: str,
+        digest: str,
+        row: Mapping[str, Any],
+    ) -> None:
+        key = self._key(customer_id, source_id, external_id, digest)
+        if key not in self._entries and len(self._entries) >= self._max_entries:
+            oldest = min(self._entries, key=lambda item: self._entries[item].expires_at)
+            del self._entries[oldest]
+        self._entries[key] = _CacheEntry(
+            customer_id=customer_id,
+            expires_at=self._clock() + self._ttl,
+            row=dict(row),
+        )
+
+
+_DEFAULT_CACHE = V9ReportCache()
 
 
 def build_v9_row_adapter(row: object) -> Mapping[str, Any]:
-    """Accept only normalized rows; the unmapped lean v9 threat shape fails closed."""
-    if not isinstance(row, Mapping):
-        raise FeedAdapterUnavailableError(
-            "the v9 threat row shape is not supported yet"
-        )
-    keys = set(row)
-    if not _V9_REQUIRED_KEYS.issubset(keys) or not keys.issubset(_V9_ROW_KEYS):
-        raise FeedAdapterUnavailableError(
-            "the v9 threat row shape is not supported yet"
-        )
-    return cast(Mapping[str, Any], row)
+    """Map a real v9 row or pass an already-normalized M8-B row through."""
+    return map_v9_threat_row(row)
+
+
+def _paid_marker_reason(value: object) -> str | None:
+    if not isinstance(value, Mapping):
+        return None
+    for marker in _PAID_MARKERS:
+        marker_value = value.get(marker)
+        if not marker_value:
+            continue
+        if isinstance(marker_value, Mapping):
+            code = marker_value.get("code")
+            if isinstance(code, str) and code.strip():
+                return f"paid_or_unavailable:{code.strip()[:80]}"
+        return f"paid_or_unavailable:{marker}"
+    return None
 
 
 class _InvalidItem(ValueError):
@@ -89,8 +194,9 @@ def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
     )
 
 
-def _item_rows(result: Mapping[str, object]) -> tuple[Sequence[object], str]:
-    for key in _ITEM_KEYS:
+def _item_rows(result: Mapping[str, object], tool: str) -> tuple[Sequence[object], str]:
+    keys = ("threats", *_ITEM_KEYS) if tool in V9_READ_ONLY_TOOLS else _ITEM_KEYS
+    for key in keys:
         value = result.get(key)
         if isinstance(value, list):
             return value, key
@@ -108,44 +214,77 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         config: McpSourceConfig,
         *,
         tool: str | None = None,
+        cache: V9ReportCache | None = None,
     ) -> None:
         self._mcp = mcp
         self._config = config
         self._tool = tool
+        self._cache = cache if cache is not None else _DEFAULT_CACHE
         self.calls: list[tuple[str | None, int]] = []
         self.skipped = 0
+        self.cache_hits = 0
+        self.skip_reasons: list[str] = []
+
+    def _record_skip(self, reason: str) -> None:
+        if len(self.skip_reasons) < _MAX_SKIP_REASONS:
+            self.skip_reasons.append(reason)
 
     def _tool_name(self) -> str:
         tools = self._mcp.list_tools(self._config)
         if self._tool is not None:
-            if self._tool not in tools:
-                raise FeedAdapterUnavailableError("the configured tool is unavailable")
+            if self._tool not in tools or self._tool not in READ_ONLY_TOOLS:
+                raise FeedAdapterUnavailableError(
+                    "the configured tool is unavailable or not read-only"
+                )
             return self._tool
         for name in tools:
-            if name.startswith("search_"):
+            if name in V9_READ_ONLY_TOOLS and name.startswith("search_"):
                 return name
         for name in tools:
-            if name.startswith("list_"):
+            if name in READ_ONLY_TOOLS:
                 return name
-        raise FeedAdapterUnavailableError("the allowlist has no query tool")
+        raise FeedAdapterUnavailableError("the allowlist has no read-only query tool")
 
     def _page(self, limit: int) -> FeedPage:
-        result = self._mcp.call_tool(self._config, self._tool_name(), {})
-        rows, row_key = _item_rows(result)
-        source_id = str(self._config.config_id)
+        tool = self._tool_name()
+        result = self._mcp.call_tool(self._config, tool, {})
+        response_reason = _paid_marker_reason(result)
+        if response_reason is not None:
+            self._record_skip(response_reason)
+            return FeedPage()
+        rows, _row_key = _item_rows(result, tool)
+        source_id = self._config.config_id
+        customer_id = self._config.customer_id
         items: list[FeedItemRaw] = []
         for row in rows:
             if len(items) >= limit:
                 break
-            if row_key == "threats":
-                row = build_v9_row_adapter(row)
-            if not isinstance(row, Mapping):
+            row_reason = _paid_marker_reason(row)
+            if row_reason is not None:
                 self.skipped += 1
+                self._record_skip(row_reason)
                 continue
             try:
-                items.append(_normalize_item(row, source_id))
+                normalized = build_v9_row_adapter(row)
+            except FeedAdapterUnavailableError:
+                self.skipped += 1
+                self._record_skip("unsupported_v9_row")
+                continue
+            try:
+                item = _normalize_item(normalized, str(source_id))
             except _InvalidItem:
                 self.skipped += 1
+                self._record_skip("invalid_item")
+                continue
+            digest = payload_digest(item.payload)
+            if (
+                self._cache.get(customer_id, source_id, item.external_id, digest)
+                is not None
+            ):
+                self.cache_hits += 1
+                continue
+            self._cache.put(customer_id, source_id, item.external_id, digest, normalized)
+            items.append(item)
         next_cursor = result.get("next_cursor")
         return FeedPage(
             items=tuple(items),
@@ -164,4 +303,9 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         return self._page(bounded)
 
 
-__all__ = ["LiveFeedItemRef", "LiveThreadlinqsFeedPort", "build_v9_row_adapter"]
+__all__ = [
+    "LiveFeedItemRef",
+    "LiveThreadlinqsFeedPort",
+    "V9ReportCache",
+    "build_v9_row_adapter",
+]
