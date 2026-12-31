@@ -370,6 +370,82 @@ def inventory_field_schema(
     return PinnedFieldSchema(structure=structure, closed=schema)
 
 
+_FIELD_STATUS_CODES = AVAILABLE_STATUS_CODES | frozenset({"sampled"})
+
+
+def source_scoped_inventory_field_schema(
+    content: Mapping[str, Any],
+    *,
+    source: str,
+    aliases: Sequence[str] = (),
+    customer_id: uuid.UUID,
+    inventory_revision_id: uuid.UUID,
+    inventory_digest: str,
+) -> PinnedFieldSchema | None:
+    """Closed AQL field schema for one source and its approved aliases."""
+    allowed = {normalize_token(source)}
+    allowed.update(normalize_token(alias) for alias in aliases)
+    allowed.discard("")
+    fields: dict[str, str] = {}
+    for item in content.get("fields") or ():
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("status_code") not in _FIELD_STATUS_CODES:
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or not _FIELD_NAME.fullmatch(name):
+            continue
+        scope = item.get("scope")
+        item_source = item.get("source")
+        tokens = {
+            normalize_token(value)
+            for value in (scope, item_source)
+            if isinstance(value, str)
+        }
+        if not tokens & allowed:
+            continue
+        folded = name.casefold()
+        if folded in fields and fields[folded] <= name:
+            continue
+        fields[folded] = name
+    if not fields:
+        return None
+    ordered = [
+        HuntFieldOut(
+            name=fields[key],
+            type=_infer_field_type(fields[key]),
+            examples=["***"],
+            pii=False,
+        )
+        for key in sorted(fields)
+    ]
+    structure = HuntLogStructureOut(
+        uploadId=uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"harness-inventory-upload:{customer_id}:{inventory_revision_id}:{source}",
+        ),
+        threadId=uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"harness-inventory-thread:{customer_id}:{inventory_revision_id}:{source}",
+        ),
+        customerId=customer_id,
+        logSourceType=source[:120],
+        sourceCategory="approved_inventory",
+        product=source[:120],
+        detectedFormat="inventory",
+        eventNames=[],
+        fields=ordered,
+        sourceDigest=inventory_digest,
+        redactionConfirmed=True,
+        status="ACCEPTED",
+    )
+    try:
+        schema = closed_schema(structure)
+    except Exception:
+        return None
+    return PinnedFieldSchema(structure=structure, closed=schema)
+
+
 __all__ = [
     "AVAILABLE_STATUS_CODES",
     "DEFAULT_RETENTION_DAYS",
@@ -380,4 +456,5 @@ __all__ = [
     "component_available",
     "inventory_field_schema",
     "inventory_retention_days",
+    "source_scoped_inventory_field_schema",
 ]

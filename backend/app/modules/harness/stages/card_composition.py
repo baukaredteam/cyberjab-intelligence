@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from app.modules.harness.contracts import (
     HarnessSelfReviewDenied,
     HypothesisProposal,
+    HypothesisProposalV2,
     RunContext,
 )
 from app.modules.hunting.contracts import (
@@ -85,7 +86,7 @@ def _card_content_digest(
 
 
 def compose_hunt_card(
-    proposal: HypothesisProposal,
+    proposal: HypothesisProposal | HypothesisProposalV2,
     *,
     context: RunContext,
     aql_draft: HuntAqlDraft | None = None,
