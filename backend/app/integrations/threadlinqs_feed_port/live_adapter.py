@@ -187,16 +187,6 @@ class V9GlobalCache:
                 return None
             return entry.value
 
-    def put(
-        self,
-        source_key: str,
-        external_id: str,
-        digest: str,
-        row: Mapping[str, Any],
-    ) -> None:
-        with self._lock:
-            self._put_unlocked(source_key, external_id, digest, row)
-
     def get_response(
         self, source_key: str, request_digest: str
     ) -> Mapping[str, object] | None:
@@ -238,7 +228,6 @@ class V9GlobalCache:
     def finish_flight(
         self, source_key: str, request_digest: str, result: FlightResult
     ) -> None:
-        """Publish the leader's result or stop reason and wake all followers."""
         with self._lock:
             if result.response is not None:
                 self._put_response_unlocked(source_key, request_digest, result.response)

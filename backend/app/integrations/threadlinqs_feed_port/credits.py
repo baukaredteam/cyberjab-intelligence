@@ -216,14 +216,12 @@ class CreditLedger:
             return event
 
     def commit(self, decision: CreditDecision) -> CreditAuditEvent:
-        """Convert an atomic reservation into a confirmed spend."""
         with self._lock:
             self.roll_day()
             self.reserved_today = max(0, self.reserved_today - decision.cost)
             return self.record(decision)
 
     def rollback(self, decision: CreditDecision) -> CreditAuditEvent:
-        """Release an atomic reservation and audit the stop/failure reason."""
         with self._lock:
             self.roll_day()
             self.reserved_today = max(0, self.reserved_today - decision.cost)
@@ -399,7 +397,6 @@ class CreditGuard:
     def commit(
         self, decision: CreditDecision, cost: int = THREAT_CREDIT_COST
     ) -> CreditAuditEvent:
-        """Confirm the reservation after a successful paid call."""
         with self.budget.ledger._lock:
             confirmed = replace(decision, status="ALLOW", cost=cost)
             return self.budget.ledger.commit(confirmed)
@@ -411,7 +408,6 @@ class CreditGuard:
         reason: str,
         cost: int = THREAT_CREDIT_COST,
     ) -> CreditAuditEvent:
-        """Release the reservation and audit a failed/stopped paid call."""
         with self.budget.ledger._lock:
             stopped = replace(
                 decision,
@@ -426,20 +422,6 @@ class CreditGuard:
         self, cost: int = THREAT_CREDIT_COST, decision: CreditDecision | None = None
     ) -> CreditAuditEvent:
         return self.budget.ledger.record_spend(cost, decision)
-
-    def record_stop(self, marker: CreditStatus) -> CreditAuditEvent:
-        with self.budget.ledger._lock:
-            decision = CreditDecision(
-                status=marker,
-                reason=f"{marker.lower()}:paid_call",
-                cost=0,
-                spent=self.budget.ledger.spent_today,
-                remaining=self.budget.remaining_credits,
-                daily_cap=self.budget.daily_cap,
-                reserve=self.budget.reserve,
-                day_window=self.budget.day_window,
-            )
-            return self.budget.ledger.record(decision)
 
 
 __all__ = [

@@ -872,7 +872,6 @@ def test_smoke_get_threat_id_with_fake_transport_and_no_real_socket(
 def test_twenty_concurrent_clients_one_threat_one_paid_call_one_charge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """P1-1: single-flight around shared cache-miss, account preflight and spend."""
     row = map_v9_threat_row(V9_ROW)
     paid_wire = build_wire("search_threats", ["phishing"])
     config = _config()
@@ -1026,7 +1025,7 @@ def test_concurrent_distinct_keys_reserve_budget_without_exceeding_cap() -> None
         barrier.wait()
         decision = guard.authorize(cost=THREAT_CREDIT_COST)
         if decision.status == "ALLOW":
-            time.sleep(0.01)  # paid MCP round-trip before commit
+            time.sleep(0.01)
             guard.commit(decision)
         return decision
 
