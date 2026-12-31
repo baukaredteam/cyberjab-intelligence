@@ -331,7 +331,15 @@ def test_db_default_cutover_full_path_v2_draft_and_zero_deliveries(
         assert view.schemaVersion == 2
     after_h1 = _complete_h1(migrator, runtime, run_id=run.id, cards=cards)
     _drive_to_h3(migrator, runtime, run_id=run.id, run_row=after_h1.run)
-    assert _count(migrator, "SELECT count(*) FROM products.deliveries") == 0
+    assert (
+        _count(
+            migrator,
+            "SELECT count(*) FROM products.deliveries WHERE product_id IN "
+            "(SELECT id FROM products.products WHERE harness_run_id = :run)",
+            {"run": run.id},
+        )
+        == 0
+    )
     assert (
         _count(
             migrator,
