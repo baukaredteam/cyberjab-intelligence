@@ -305,13 +305,18 @@ def _ledger_row(
     )
 
 
-def test_hypothesis_schema_version_default_and_mapping() -> None:
-    assert hypothesis_schema_version() == 1
-    assert hypothesis_schema_version({}) == 1
-    for value in ("0", "false", "OFF", "no", "unknown", ""):
+def test_hypothesis_schema_version_default_and_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HARNESS_HYPOTHESIS_V2", raising=False)
+    assert hypothesis_schema_version() == 2
+    assert hypothesis_schema_version({}) == 2
+    for value in ("0", "false", "OFF", "no", "unknown", "", "2", "maybe"):
         assert hypothesis_schema_version({"HARNESS_HYPOTHESIS_V2": value}) == 1
-    for value in ("1", "true", "ON", "yes"):
+    for value in ("1", "true", "ON", "yes", " True "):
         assert hypothesis_schema_version({"HARNESS_HYPOTHESIS_V2": value}) == 2
+    monkeypatch.setenv("HARNESS_HYPOTHESIS_V2", "off")
+    assert hypothesis_schema_version() == 1
 
 
 def test_ledger_row_is_frozen() -> None:
@@ -989,7 +994,7 @@ def _advance_service(
         ("on", 2),
     ),
 )
-def test_db_default_env_is_v1_and_opt_in_produces_v2_batch_and_g2_pass(
+def test_db_env_kill_switch_is_v1_and_opt_in_produces_v2_batch_and_g2_pass(
     v2_seeded: tuple[Engine, Engine],
     *,
     flag: str | None,
