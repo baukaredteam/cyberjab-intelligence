@@ -203,10 +203,11 @@ class V9GlobalCache:
             self._put_response_unlocked(source_key, request_digest, response)
 
     def start_flight(
-        self, source_key: str, request_digest: str
+        self, source_key: str, request_digest: str, *, timeout: float | None = None
     ) -> tuple[bool, FlightResult]:
         """Return ``(is_leader, shared_result)`` for one global cache-miss cohort."""
         key = (source_key, request_digest)
+        wait_seconds = self._flight_timeout if timeout is None else max(0.1, timeout)
         with self._lock:
             cached = self._get_response_unlocked(source_key, request_digest)
             if cached is not None:
@@ -215,8 +216,13 @@ class V9GlobalCache:
             if flight is None:
                 self._flights[key] = _Flight(event=threading.Event())
                 return True, FlightResult()
-        if not flight.event.wait(timeout=self._flight_timeout):
-            return False, FlightResult(status="ACCOUNT_UNAVAILABLE", reason="flight_timeout")
+        if not flight.event.wait(timeout=wait_seconds):
+            stale = FlightResult(status="FLIGHT_TIMEOUT", reason="leader_timeout")
+            with self._lock:
+                if self._flights.get(key) is flight:
+                    self._flights[key] = _Flight(event=threading.Event(), result=stale)
+                    flight.event.set()
+            return False, stale
         with self._lock:
             shared = flight.result
         if shared is None or shared.response is None:

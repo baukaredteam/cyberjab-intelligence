@@ -80,8 +80,8 @@ def main(argv: list[str] | None = None) -> int:
             "THREADLINQS_API_KEY; no account or paid call was made"
         )
     try:
-        tool = "get_threat" if args.threat_id else "search_threats"
-        value = args.threat_id if args.threat_id else args.term
+        tool = "get_threat" if args.threat_id is not None else "search_threats"
+        value = args.threat_id if args.threat_id is not None else args.term
         wire = build_wire(tool, [value])
         policy = EgressPolicy(
             enabled=True,

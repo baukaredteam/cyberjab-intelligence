@@ -869,6 +869,49 @@ def test_smoke_get_threat_id_with_fake_transport_and_no_real_socket(
     assert seen[1]["arguments"] == {"id": "TL-2026-5315"}
 
 
+def test_smoke_empty_id_refuses_without_paid_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "m15_threadlinqs_smoke.py"
+    spec = importlib.util.spec_from_file_location("m15_threadlinqs_smoke", path)
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+
+    seen: list[str] = []
+
+    class _FakeTransport:
+        def __init__(self, **_kwargs: Any) -> None:
+            return None
+
+        def connect(self, timeout_ms: int) -> None:
+            return None
+
+        def call_tool(
+            self, wire: EgressQueryWire, timeout_ms: int
+        ) -> Mapping[str, object]:
+            seen.append(wire.name)
+            return {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450}
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(smoke, "LiveMcpTransport", _FakeTransport)
+    monkeypatch.setenv("THREADLINQS_LIVE_ENABLED", "1")
+    monkeypatch.setenv("THREADLINQS_API_KEY", "synthetic-only")
+    with socket_guard():
+        exit_code = smoke.main(["--id", ""])
+    out = capsys.readouterr().out
+    body = json.loads(out)
+    assert exit_code == 2, out
+    assert body["status"] == "REFUSED"
+    assert body["networkCalls"] == 0
+    assert body["creditsSpent"] == 0
+    assert seen == []
+
+
 def test_twenty_concurrent_clients_one_threat_one_paid_call_one_charge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1037,3 +1080,239 @@ def test_concurrent_distinct_keys_reserve_budget_without_exceeding_cap() -> None
     assert ledger.reserved_today == 0
     assert budget.remaining_credits == 0
     assert all(d.status == "BUDGET_STOP" for d in decisions if d.status != "ALLOW")
+
+
+class _ExceptionPathTransport:
+    """Fails the first paid call with an exception, then succeeds."""
+
+    def __init__(self, calls: list[str], fail_paid: list[bool]) -> None:
+        self._calls = calls
+        self._fail_paid = fail_paid
+
+    def connect(self, timeout_ms: int) -> None:
+        return None
+
+    def call_tool(
+        self, wire: EgressQueryWire, timeout_ms: int
+    ) -> Mapping[str, object]:
+        self._calls.append(wire.name)
+        if wire.name == "account":
+            time.sleep(0.01)
+            return {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450}
+        if self._fail_paid and self._fail_paid.pop(0):
+            time.sleep(0.02)
+            raise RuntimeError("synthetic transport crash")
+        time.sleep(0.02)
+        return {"threats": [map_v9_threat_row(V9_ROW)]}
+
+    def close(self) -> None:
+        return None
+
+
+def _install_exception_path_env(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    calls: list[str],
+    allowlist: tuple[str, ...] = (THREADLINQS_DESTINATION,),
+) -> tuple[V9GlobalCache, CreditGuard]:
+    config = _config()
+    policy = _policy(tool="search_threats", allowlist=allowlist)
+    paid_wire = build_wire("search_threats", ["phishing"])
+
+    def fake_egress_status(
+        session: object,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> object:
+        return intel_egress_policy.EgressPolicyOut(
+            id=source_id,
+            customerId=customer_id,
+            sourceId=source_id,
+            enabled=True,
+            egressEnabled=True,
+            destinationAllowlist=allowlist,
+            queryProfileRef="m15-02a/exception-path",
+            tool="search_threats",
+            maxAttempts=1,
+            timeoutMs=5000,
+            ratePerMinute=60,
+            maxConcurrency=1,
+            authMode="token_header",
+            authSecretRef=SECRET_REF,
+            status="ACTIVE",
+        )
+
+    def fake_run_egress(
+        session: object,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+        terms: Sequence[str],
+        transport_factory: object,
+        kill_switch: bool = False,
+        runtime: object = None,
+    ) -> object:
+        transport = transport_factory(policy)  # type: ignore[operator]
+        transport.connect(5000)
+        time.sleep(0.02)
+        transport.call_tool(paid_wire, 5000)
+        transport.close()
+        return SimpleNamespace(
+            status="OK",
+            queryDigest="synthetic",
+            attempts=1,
+            id=uuid.uuid4(),
+            tool="search_threats",
+            bytesOut=10,
+            bytesIn=100,
+            destinationHost=THREADLINQS_DESTINATION.split("/")[0],
+            failureReason=None,
+        )
+
+    def fake_fetch_source(
+        session: object,
+        identity: Identity,
+        *,
+        customer_id: uuid.UUID,
+        source_id: uuid.UUID,
+        feed_port: object,
+    ) -> object:
+        page = feed_port.list_since(None, 10)  # type: ignore[attr-defined]
+        return SimpleNamespace(stored=len(page.items), duplicates=0, tlpRestricted=0)
+
+    monkeypatch.setattr(intel_egress_policy, "egress_status", fake_egress_status)
+    monkeypatch.setattr(intel_egress_policy, "run_egress", fake_run_egress)
+    monkeypatch.setattr(intel_live_fetch, "_source_config", lambda *_a, **_k: config)
+    monkeypatch.setattr(intel_live_fetch.feed_ingestion, "fetch_source", fake_fetch_source)
+
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+    budget = CreditBudget(ledger=ledger, daily_cap=15, reserve=0)
+    guard = CreditGuard(
+        budget=budget,
+        account_reader=lambda: {
+            "credits_remaining": 450,
+            "credits_spent": 0,
+            "daily_limit": 450,
+        },
+    )
+    return V9GlobalCache(), guard
+
+
+def _call_live(
+    cache: V9GlobalCache, guard: CreditGuard, calls: list[str], fail_paid: list[bool]
+) -> object:
+    customer_id = uuid.uuid4()
+    identity = Identity(
+        user_id=uuid.uuid4(),
+        email="analyst@synthetic.invalid",
+        display_name="analyst",
+        roles=("ANALYST",),
+        customer_ids=(customer_id,),
+    )
+    return fetch_source_live(
+        None,  # type: ignore[arg-type]
+        identity,
+        customer_id=customer_id,
+        source_id=uuid.uuid4(),
+        terms=["phishing"],
+        transport_factory=lambda _p: _ExceptionPathTransport(calls, fail_paid),
+        global_cache=cache,
+        credit_guard=guard,
+    )
+
+
+def test_leader_exception_releases_reservation_and_unblocks_followers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1: leader crash never hangs followers or leaks the 3-credit reservation."""
+    calls: list[str] = []
+    cache, guard = _install_exception_path_env(monkeypatch, calls=calls)
+    fail_paid = [True]
+    barrier = threading.Barrier(20)
+
+    def worker(_: int) -> tuple[object, str | None]:
+        barrier.wait()
+        try:
+            return _call_live(cache, guard, calls, fail_paid), None
+        except Exception as exc:
+            return None, f"{type(exc).__name__}:{exc}"
+
+    with socket_guard(), ThreadPoolExecutor(max_workers=20) as pool:
+        futures = [pool.submit(worker, index) for index in range(20)]
+        outcomes = [future.result(timeout=10.0) for future in futures]
+
+    assert sum(error is not None for _, error in outcomes) == 1
+    assert any(
+        error is not None and "synthetic transport crash" in error
+        for _, error in outcomes
+    )
+    assert all(
+        result is not None and result.creditStatus == "ACCOUNT_UNAVAILABLE"
+        and result.creditReason and "leader_exception" in result.creditReason
+        for result, error in outcomes
+        if error is None
+    )
+    assert guard.budget.ledger.spent_today == 0
+    assert guard.budget.ledger.reserved_today == 0
+    assert guard.budget.remaining_credits == 15
+    assert cache.snapshot()["inflight"] == 0
+    assert calls.count("search_threats") == 1
+    assert calls.count("account") == 1
+
+    retry = _call_live(cache, guard, calls, [False])
+    assert retry.stored == 1  # type: ignore[attr-defined]
+    assert guard.budget.ledger.spent_today == THREAT_CREDIT_COST
+    assert guard.budget.ledger.reserved_today == 0
+    assert guard.budget.remaining_credits == 15 - THREAT_CREDIT_COST
+    assert cache.snapshot()["inflight"] == 0
+    assert calls.count("search_threats") == 2
+    assert calls.count("account") == 2
+
+
+def test_static_destination_mismatch_does_not_leak_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1: EgressPolicyError after start_flight must settle the flight and reserve."""
+    calls: list[str] = []
+    bad_allowlist = ("other.example/mcp",)
+    cache, guard = _install_exception_path_env(
+        monkeypatch, calls=calls, allowlist=bad_allowlist
+    )
+    with socket_guard(), pytest.raises(EgressPolicyError):
+        _call_live(cache, guard, calls, [False])
+    assert guard.budget.ledger.spent_today == 0
+    assert guard.budget.ledger.reserved_today == 0
+    assert cache.snapshot()["inflight"] == 0
+    assert calls == []
+
+    # A valid cohort for the same key must not hit the stale flight.
+    monkeypatch.setattr(
+        intel_egress_policy,
+        "egress_status",
+        lambda session, identity, *, customer_id, source_id: SimpleNamespace(
+            id=source_id,
+            customerId=customer_id,
+            sourceId=source_id,
+            enabled=True,
+            egressEnabled=True,
+            destinationAllowlist=(THREADLINQS_DESTINATION,),
+            queryProfileRef="m15-02a/exception-path",
+            tool="search_threats",
+            maxAttempts=1,
+            timeoutMs=5000,
+            ratePerMinute=60,
+            maxConcurrency=1,
+            authMode="token_header",
+            authSecretRef=SECRET_REF,
+            status="ACTIVE",
+        ),
+    )
+    good = _call_live(cache, guard, calls, [False])
+    assert good.stored == 1  # type: ignore[attr-defined]
+    assert guard.budget.ledger.spent_today == THREAT_CREDIT_COST
+    assert guard.budget.ledger.reserved_today == 0
+    assert cache.snapshot()["inflight"] == 0
+    assert calls.count("search_threats") == 1

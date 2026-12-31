@@ -337,22 +337,23 @@ class CreditGuard:
     def _deny(
         self, status: CreditStatus, reason: str, cost: int, retries: int = 0
     ) -> CreditDecision:
-        decision = CreditDecision(
-            status=status,
-            reason=reason,
-            cost=cost,
-            spent=self.budget.ledger.spent_today,
-            remaining=0,
-            daily_cap=self.budget.daily_cap,
-            reserve=self.budget.reserve,
-            day_window=self.budget.day_window,
-            retries=retries,
-        )
-        self.budget.ledger.record(decision)
-        return decision
+        with self.budget.ledger._lock:
+            decision = CreditDecision(
+                status=status,
+                reason=reason,
+                cost=cost,
+                spent=self.budget.ledger.spent_today,
+                remaining=0,
+                daily_cap=self.budget.daily_cap,
+                reserve=self.budget.reserve,
+                day_window=self.budget.day_window,
+                retries=retries,
+            )
+            self.budget.ledger.record(decision)
+            return decision
 
     def authorize(self, *, cost: int = THREAT_CREDIT_COST) -> CreditDecision:
-        """Serialize account preflight + atomic reservation service-wide."""
+        """Double-checked reservation: account I/O runs outside the shared lock."""
         with self.budget.ledger._lock:
             window = self.budget.day_window
             if self.budget.remaining_credits - self.budget.reserve < cost:
@@ -363,36 +364,37 @@ class CreditGuard:
                     cost,
                 )
 
-            retries = 0
-            for attempt in range(self.max_backoff_retries + 1):
-                try:
-                    response = self.account_reader()
-                except Exception:
-                    return self._deny(
-                        "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
-                    )
-                marker = classify_provider_marker(response)
-                if marker == "RATE_LIMITED" and attempt < self.max_backoff_retries:
-                    retries += 1
-                    self.sleeper(self.backoff_seconds * retries)
-                    continue
-                if marker is not None:
-                    return self._deny(marker, f"{marker.lower()}:{window}", cost, retries)
-                try:
-                    account = parse_account_response(
-                        response, daily_cap=self.budget.daily_cap
-                    )
-                except ValueError:
-                    return self._deny(
-                        "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
-                    )
+        retries = 0
+        for attempt in range(self.max_backoff_retries + 1):
+            try:
+                response = self.account_reader()
+            except Exception:
+                return self._deny(
+                    "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
+                )
+            marker = classify_provider_marker(response)
+            if marker == "RATE_LIMITED" and attempt < self.max_backoff_retries:
+                retries += 1
+                self.sleeper(self.backoff_seconds * retries)
+                continue
+            if marker is not None:
+                return self._deny(marker, f"{marker.lower()}:{window}", cost, retries)
+            try:
+                account = parse_account_response(
+                    response, daily_cap=self.budget.daily_cap
+                )
+            except ValueError:
+                return self._deny(
+                    "ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries
+                )
+            with self.budget.ledger._lock:
                 decision = replace(
                     self.budget.authorize(account, cost=cost), retries=retries
                 )
                 if decision.status != "ALLOW":
                     self.budget.ledger.record(decision)
                 return decision
-            return self._deny("RATE_LIMITED", f"rate_limited:{window}", cost, retries)
+        return self._deny("RATE_LIMITED", f"rate_limited:{window}", cost, retries)
 
     def commit(
         self, decision: CreditDecision, cost: int = THREAT_CREDIT_COST
