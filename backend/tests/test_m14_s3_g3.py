@@ -1,7 +1,4 @@
-"""M14-04 S3 + G3 v2: HuntPlanV2, coverage recomputation, UNKNOWN fallback.
-
-All identifiers, quotes, inventory records and ledger rows are synthetic.
-"""
+"""All identifiers, quotes, inventory records and ledger rows are synthetic."""
 
 from __future__ import annotations
 
@@ -61,10 +58,9 @@ from app.modules.identity.scope import apply_identity_scope
 from tests import test_m11_s3_s4_h1 as m11
 from tests import test_m14_s2_g2 as s2
 from tests.m8_llm_spy import socket_guard
-from tests.test_m14_s2_g2 import v2_seeded as _m1404_base_seeded
 
 migrator_engine = pytest.fixture(name="migrator_engine")(s2.migrator_engine.__wrapped__)
-v2_seeded = pytest.fixture(name="v2_seeded")(_m1404_base_seeded.__wrapped__)
+v2_seeded = pytest.fixture(name="v2_seeded")(s2.v2_seeded.__wrapped__)
 m110 = s2.m11
 CUSTOMER_A = s2.CUSTOMER_A
 RUN_ID = s2.m11.RUN_ID
@@ -252,9 +248,6 @@ def _v2_plan_artifact(plan: HuntPlanV2) -> dict[str, Any]:
     }
 
 
-# --- AC1: v1 byte compatibility ------------------------------------------------
-
-
 def test_v1_plan_and_g3_remain_byte_compatible() -> None:
     batch, _batch_artifact, plan, plan_artifact = m11._plan_inputs()
     assert plan.schemaVersion == 1
@@ -272,9 +265,6 @@ def test_v1_plan_and_g3_remain_byte_compatible() -> None:
     assert evaluation.details["typedOutcome"] is None
     assert "schemaVersion" not in evaluation.details
     assert isinstance(batch, HypothesisProposalBatch) and batch.schemaVersion == 1
-
-
-# --- AC2: v2 plan structure, order, fields, stories, GO -------------------------
 
 
 def test_v2_plan_ready_order_fields_stories_and_go() -> None:
@@ -345,14 +335,10 @@ def test_v2_plan_requirements_preserve_proposals_times_requirements_order() -> N
     ]
 
 
-# --- AC3: PARTIAL ---------------------------------------------------------------
-
-
 def test_partial_emits_source_field_gaps_and_conditional_outcome() -> None:
     inventory = _inventory(fields=("Image",))
     proposal = _proposal("T1059.001", inventory_content=inventory)
     batch, _, plan_artifact, plan = _plan_v2([proposal], inventory_content=inventory)
-    expected_gaps = tuple(sorted("windows_sysmon:CommandLine" for _ in range(1)))
     assert proposal.assessment.coverage.status == "PARTIAL"
     assert plan.feasibility == "CONDITIONAL"
     assert plan.telemetryGaps == (
@@ -368,10 +354,7 @@ def test_partial_emits_source_field_gaps_and_conditional_outcome() -> None:
     assert (evaluation.outcome, evaluation.reason_code) == ("CONDITIONAL", "TELEMETRY_GAP")
     assert evaluation.details["visibilityGap"] is False
     assert evaluation.details["coverageStatuses"] == ["PARTIAL"]
-    assert set(expected_gaps) <= set(plan.telemetryGaps)
-
-
-# --- AC4: BLOCKED ---------------------------------------------------------------
+    assert "windows_sysmon:CommandLine" in plan.telemetryGaps
 
 
 def test_blocked_empty_inventory_is_no_go_visibility_gap() -> None:
@@ -387,9 +370,6 @@ def test_blocked_empty_inventory_is_no_go_visibility_gap() -> None:
     assert evaluation.details["visibilityGap"] is True
     assert evaluation.details["typedOutcome"] == "VISIBILITY_GAP"
     assert evaluation.details["coverageStatuses"] == ["BLOCKED"]
-
-
-# --- AC5: UNKNOWN legacy source-only --------------------------------------------
 
 
 def test_unknown_uses_legacy_source_only_and_keeps_unknown_label() -> None:
@@ -458,9 +438,6 @@ def test_unknown_uses_legacy_source_only_and_keeps_unknown_label() -> None:
             assert evaluation.details["typedOutcome"] == "VISIBILITY_GAP"
 
 
-# --- AC6: mixed batches ---------------------------------------------------------
-
-
 def test_mixed_batches_are_order_independent_fail_closed_consistent() -> None:
     full = _inventory()
     partial = _inventory(fields=("Image",))
@@ -488,7 +465,6 @@ def test_mixed_batches_are_order_independent_fail_closed_consistent() -> None:
             }
         ],
     }
-    # READY + UNKNOWN unavailable -> CONDITIONAL with legacy gap only
     ready = _proposal("T1059.001", inventory_content=full)
     unknown_blocked = _proposal("T1105", inventory_content=_inventory(empty=True))
     for ordered in ([ready, unknown_blocked], [unknown_blocked, ready]):
@@ -503,7 +479,6 @@ def test_mixed_batches_are_order_independent_fail_closed_consistent() -> None:
         assert evaluation.details["visibilityGap"] is False
         assert sorted(evaluation.details["coverageStatuses"]) == ["READY", "UNKNOWN"]
 
-    # PARTIAL + UNKNOWN available -> CONDITIONAL with field gaps only
     part = _proposal("T1059.001", inventory_content=partial)
     unknown_ok = _proposal("T1105", inventory_content=unknown_available_inventory)
     for ordered in ([part, unknown_ok], [unknown_ok, part]):
@@ -520,7 +495,6 @@ def test_mixed_batches_are_order_independent_fail_closed_consistent() -> None:
         assert evaluation.outcome == "CONDITIONAL"
         assert sorted(evaluation.details["coverageStatuses"]) == ["PARTIAL", "UNKNOWN"]
 
-    # all BLOCKED -> NO_GO regardless of order
     blocked_a = _proposal("T1059.001", inventory_content=_inventory(empty=True))
     blocked_b = _proposal("T1053.005", inventory_content=_inventory(empty=True))
     for ordered in ([blocked_a, blocked_b], [blocked_b, blocked_a]):
@@ -535,9 +509,6 @@ def test_mixed_batches_are_order_independent_fail_closed_consistent() -> None:
         )
         assert (evaluation.outcome, evaluation.reason_code) == ("NO_GO", "TELEMETRY_GAP")
         assert evaluation.details["visibilityGap"] is True
-
-
-# --- AC7: fail-closed COVERAGE_MISMATCH -----------------------------------------
 
 
 def _assert_coverage_mismatch(evaluation: Any) -> None:
@@ -648,9 +619,6 @@ def test_g3_v2_uses_recomputed_coverage_when_plan_matches_stored_tamper() -> Non
     _assert_coverage_mismatch(evaluation)
 
 
-# --- AC8: pin and base failures for v2 ------------------------------------------
-
-
 def test_g3_v2_preserves_pin_window_scope_story_failures() -> None:
     inventory = _inventory()
     proposal = _proposal("T1059.001", inventory_content=inventory)
@@ -696,9 +664,6 @@ def test_g3_v2_preserves_pin_window_scope_story_failures() -> None:
     assert context.inventoryRevisionId == plan.inventoryRevisionId
 
 
-# --- AC9: union parser ----------------------------------------------------------
-
-
 def test_parse_hunt_plan_union_and_strict_version_fields() -> None:
     _, _, _, v1_artifact = m11._plan_inputs()
     assert isinstance(parse_hunt_plan(v1_artifact), HuntPlan)
@@ -736,13 +701,10 @@ def test_parse_hunt_plan_union_and_strict_version_fields() -> None:
         parse_hunt_plan(bad_digest)
 
 
-# --- AC10/11: dispatch, G5 union, socket/purity ---------------------------------
-
-
 def test_evaluate_gate_branches_g3_and_g5_accepts_union() -> None:
     inventory = _inventory()
     proposal = _proposal("T1059.001", inventory_content=inventory)
-    batch, _, plan_artifact, _plan = _plan_v2([proposal], inventory_content=inventory)
+    batch, _, plan_artifact, _ = _plan_v2([proposal], inventory_content=inventory)
     context = _context()
     evaluation = evaluate_gate(
         "G3",
@@ -774,7 +736,7 @@ def test_v2_planner_and_g3_are_socket_free_and_pure() -> None:
     inventory = _inventory()
     proposal = _proposal("T1059.001", inventory_content=inventory)
     with socket_guard():
-        batch, _, plan_artifact, _plan = _plan_v2([proposal], inventory_content=inventory)
+        batch, _, plan_artifact, _ = _plan_v2([proposal], inventory_content=inventory)
         evaluation = _g3(plan_artifact, inventory_content=inventory, proposal_batch=batch)
     assert evaluation.outcome == "GO"
     root = Path(__file__).resolve().parents[1] / "app" / "modules" / "harness"
@@ -783,15 +745,6 @@ def test_v2_planner_and_g3_are_socket_free_and_pure() -> None:
         assert not re.search(r"\b(httpx|requests|urllib|aiohttp|psycopg|sqlalchemy)\b", source)
         assert "memory." not in source
     assert gates.GATE_ARTIFACT_TYPE["G3"] == "HUNT_PLAN"
-
-
-# --- DB tests ------------------------------------------------------------------
-
-
-@pytest.fixture
-def m1404_seeded(request: pytest.FixtureRequest) -> tuple[Engine, Engine]:
-    seeded: tuple[Engine, Engine] = request.getfixturevalue("v2_seeded")
-    return seeded
 
 
 def _v2_context_body(
@@ -847,7 +800,6 @@ def _start_v2_run(
             "reportDigest": s2.V2_DIGEST,
         },
     )
-    out: Any = None
     with Session(runtime) as session, session.begin():
         out = _advance_service(
             session,
@@ -955,9 +907,9 @@ def _insert_inventory_revision(
 
 @m11.db
 def test_db_v2_s3_g3_go_reaches_s4_and_pinned_inventory_wins(
-    m1404_seeded: tuple[Engine, Engine],
+    v2_seeded: tuple[Engine, Engine],
 ) -> None:
-    migrator, runtime = m1404_seeded
+    migrator, runtime = v2_seeded
     go_inventory = _inventory() | {
         "log_sources": _inventory()["log_sources"]
         + [
@@ -1027,9 +979,9 @@ def test_db_v2_s3_g3_go_reaches_s4_and_pinned_inventory_wins(
 
 @m11.db
 def test_db_v2_mixed_conditional_continues_to_s4(
-    m1404_seeded: tuple[Engine, Engine],
+    v2_seeded: tuple[Engine, Engine],
 ) -> None:
-    _, runtime = m1404_seeded
+    _, runtime = v2_seeded
     run, out = _start_v2_run(runtime, key_prefix="m1404-cond")
     with Session(runtime) as session, session.begin():
         apply_identity_scope(session, m110._analyst_identity())
@@ -1049,14 +1001,14 @@ def test_db_v2_mixed_conditional_continues_to_s4(
 
 @m11.db
 def test_db_v2_blocked_goes_to_s7_without_card(
-    m1404_seeded: tuple[Engine, Engine],
+    v2_seeded: tuple[Engine, Engine],
 ) -> None:
-    _, runtime = m1404_seeded
+    _, runtime = v2_seeded
     declared = uuid.UUID("00000000-0000-4000-8000-00000014a301")
     declared_digest = "5d" * 32
     declared_content = _inventory(declared=True)
     _insert_inventory_revision(
-        m1404_seeded[0],
+        v2_seeded[0],
         revision_id=declared,
         revision_no=3,
         content=declared_content,
