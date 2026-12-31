@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from pydantic import ValidationError as PydanticValidationError
 
@@ -27,6 +27,7 @@ from app.modules.harness.contracts import (
     HuntCardView,
     HuntOutcome,
     HuntPlan,
+    HuntPlanV2,
     HuntReportDraft,
     HypothesisProposal,
     HypothesisProposalBatch,
@@ -41,7 +42,11 @@ from app.modules.harness.contracts import (
     assert_safe_value,
     digest_body,
 )
-from app.modules.harness.hypothesis_evaluation import assess_proposal
+from app.modules.harness.hypothesis_evaluation import (
+    assess_coverage,
+    assess_proposal,
+    plan_v2_requirements,
+)
 from app.modules.harness.hypothesis_ledger import LedgerRow
 from app.modules.harness.stages.outcome import recompute_outcome_validation
 from app.modules.harness.stages.planner import (
@@ -155,12 +160,36 @@ def parse_hypothesis_batch(artifact: Mapping[str, Any]) -> HypothesisProposalBat
         ) from exc
 
 
-def parse_hunt_plan(artifact: Mapping[str, Any]) -> HuntPlan:
+def parse_hunt_plan_v2(artifact: Mapping[str, Any]) -> HuntPlanV2:
+    """Parse an S3 artifact strictly as a v2 HuntPlan."""
     body = _parse_body(artifact)
+    try:
+        return HuntPlanV2.model_validate(body)
+    except PydanticValidationError as exc:
+        raise StageArtifactInvalid("artifact body failed the HuntPlanV2 contract") from exc
+
+
+def _parse_hunt_plan_union(artifact: Mapping[str, Any]) -> HuntPlan | HuntPlanV2:
+    """Parse an S3 artifact by body.schemaVersion (v1 -> HuntPlan, v2 -> HuntPlanV2)."""
+    body = _parse_body(artifact)
+    version = body.get("schemaVersion", 1)
+    if isinstance(version, bool) or version not in (1, 2):
+        raise StageArtifactInvalid("artifact body has an unsupported HuntPlan schemaVersion")
+    if version == 2:
+        return parse_hunt_plan_v2(artifact)
     try:
         return HuntPlan.model_validate(body)
     except PydanticValidationError as exc:
         raise StageArtifactInvalid("artifact body failed the HuntPlan contract") from exc
+
+
+def parse_hunt_plan(artifact: Mapping[str, Any]) -> HuntPlan:
+    """Typed adapter for frozen v1 callers (human_gates, copilot).
+
+    Runtime value is the union: v2 callers use _parse_hunt_plan_union or
+    parse_hunt_plan_v2; widening this annotation would break frozen callers.
+    """
+    return cast(HuntPlan, _parse_hunt_plan_union(artifact))
 
 
 def parse_query_draft_batch(artifact: Mapping[str, Any]) -> QueryDraftBatch:
@@ -689,22 +718,17 @@ def _unique_codes(codes: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(codes))
 
 
-def evaluate_g3(
+def _g3_base_failures(
     run: Mapping[str, Any],
     artifact: Mapping[str, Any],
+    plan: HuntPlan | HuntPlanV2,
     *,
     inventory_content: Mapping[str, Any],
     inventory_revision_id: uuid.UUID,
     customer_scope: Scope,
-) -> GateEvaluation:
-    """G3 Feasibility over the S3 HuntPlan and the pinned approved inventory."""
-    _check_artifact_binding(
-        run, artifact, artifact_type=GATE_ARTIFACT_TYPE["G3"], stage="S3"
-    )
-    plan = parse_hunt_plan(artifact)
+) -> tuple[list[str], int]:
     if plan.customerId != run.get("customer_id") or plan.runId != run.get("id"):
         raise StageArtifactInvalid("HuntPlan tenant/run does not match the run")
-
     failures: list[str] = []
     retention_days = inventory_retention_days(inventory_content)
     if plan.inventoryRevisionId != inventory_revision_id:
@@ -730,6 +754,155 @@ def evaluate_g3(
             failures.append("MISSING_EXPECTED_BENIGN")
         if not story.expectedMalicious.strip():
             failures.append("MISSING_EXPECTED_MALICIOUS")
+    return failures, retention_days
+
+
+def _evaluate_g3_v2(
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    plan: HuntPlanV2,
+    *,
+    failures: list[str],
+    retention_days: int,
+    inventory_content: Mapping[str, Any],
+    proposal_batch: HypothesisProposalBatch | None,
+) -> GateEvaluation:
+    """v2 G3: recompute coverage and plan fields from the pinned inventory."""
+    proposals: list[HypothesisProposalV2] = []
+    recomputed_coverages: list[Any] = []
+    if (
+        proposal_batch is None
+        or proposal_batch.schemaVersion != 2
+        or proposal_batch.customerId != run.get("customer_id")
+        or proposal_batch.runId != run.get("id")
+        or proposal_batch.customerId != plan.customerId
+        or proposal_batch.runId != plan.runId
+    ):
+        failures.append("COVERAGE_MISMATCH")
+    else:
+        for proposal in proposal_batch.proposals:
+            if not isinstance(proposal, HypothesisProposalV2):
+                failures.append("COVERAGE_MISMATCH")
+                continue
+            stored = proposal.assessment.coverage
+            if stored.inventoryRevisionId != plan.inventoryRevisionId:
+                failures.append("COVERAGE_MISMATCH")
+            try:
+                recomputed = assess_coverage(
+                    proposal.assessment.dataRequired,
+                    inventory_content,
+                    inventory_revision_id=plan.inventoryRevisionId,
+                    inventory_digest=stored.inventoryDigest,
+                )
+            except Exception:
+                failures.append("COVERAGE_MISMATCH")
+                continue
+            if (
+                stored.status != recomputed.status
+                or stored.requirements != recomputed.requirements
+                or stored.requiredFieldCount != recomputed.requiredFieldCount
+                or stored.matchedFieldCount != recomputed.matchedFieldCount
+                or stored.gapCodes != recomputed.gapCodes
+            ):
+                failures.append("COVERAGE_MISMATCH")
+            proposals.append(proposal)
+            recomputed_coverages.append(recomputed)
+
+    if (
+        proposal_batch is not None
+        and len(recomputed_coverages) == len(proposal_batch.proposals)
+    ):
+        recomputed_assessments = tuple(
+            proposal.assessment.model_copy(update={"coverage": coverage})
+            for proposal, coverage in zip(proposals, recomputed_coverages, strict=True)
+        )
+        expected = plan_v2_requirements(
+            proposals, recomputed_assessments, inventory_content
+        )
+    else:
+        expected = plan_v2_requirements((), (), inventory_content)
+
+    stories_complete = bool(plan.stories) and all(
+        story.expectedMalicious.strip() and story.expectedBenign.strip()
+        for story in plan.stories
+    )
+    expected_feasibility = expected.feasibility if stories_complete else "NO-GO"
+    expected_conditions = expected.conditions if stories_complete else ()
+    if (
+        plan.requirements != expected.requirements
+        or plan.telemetryGaps != expected.telemetryGaps
+        or (stories_complete and plan.feasibility != expected_feasibility)
+        or (stories_complete and plan.conditions != expected_conditions)
+    ):
+        failures.append("COVERAGE_MISMATCH")
+
+    codes = _unique_codes(failures)
+    visibility_gap = False
+    typed_outcome: str | None = None
+    if codes:
+        outcome, reason_code = "NO_GO", codes[0]
+        visibility_gap = True
+        typed_outcome = "VISIBILITY_GAP"
+    elif expected_feasibility == "NO-GO":
+        outcome, reason_code = "NO_GO", "TELEMETRY_GAP"
+        visibility_gap = True
+        typed_outcome = "VISIBILITY_GAP"
+    elif expected_feasibility == "CONDITIONAL":
+        outcome, reason_code = "CONDITIONAL", "TELEMETRY_GAP"
+    else:
+        outcome, reason_code = "GO", "FEASIBILITY_OK"
+    details: dict[str, Any] = {
+        "artifactId": str(artifact.get("id")),
+        "artifactDigest": str(artifact.get("digest")),
+        "feasibility": expected_feasibility,
+        "telemetryGaps": list(expected.telemetryGaps),
+        "conditions": list(expected_conditions),
+        "retentionDays": retention_days,
+        "visibilityGap": visibility_gap,
+        "typedOutcome": typed_outcome,
+        "failures": list(codes),
+        "schemaVersion": plan.schemaVersion,
+        "coverageStatuses": [
+            proposal.assessment.coverage.status for proposal in proposals
+        ],
+    }
+    return GateEvaluation(
+        gate="G3", outcome=outcome, reason_code=reason_code, details=details
+    )
+
+
+def evaluate_g3(
+    run: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+    *,
+    inventory_content: Mapping[str, Any],
+    inventory_revision_id: uuid.UUID,
+    customer_scope: Scope,
+    proposal_batch: HypothesisProposalBatch | None = None,
+) -> GateEvaluation:
+    """G3 Feasibility over the S3 HuntPlan and the pinned approved inventory."""
+    _check_artifact_binding(
+        run, artifact, artifact_type=GATE_ARTIFACT_TYPE["G3"], stage="S3"
+    )
+    plan = _parse_hunt_plan_union(artifact)
+    failures, retention_days = _g3_base_failures(
+        run,
+        artifact,
+        plan,
+        inventory_content=inventory_content,
+        inventory_revision_id=inventory_revision_id,
+        customer_scope=customer_scope,
+    )
+    if isinstance(plan, HuntPlanV2):
+        return _evaluate_g3_v2(
+            run,
+            artifact,
+            plan,
+            failures=failures,
+            retention_days=retention_days,
+            inventory_content=inventory_content,
+            proposal_batch=proposal_batch,
+        )
 
     expected_gaps: list[str] = []
     available_count = 0
@@ -894,7 +1067,7 @@ def evaluate_g5(
     run: Mapping[str, Any],
     artifact: Mapping[str, Any],
     *,
-    plan: HuntPlan,
+    plan: HuntPlan | HuntPlanV2,
     query_batch: QueryDraftBatch,
     accepted_card_digests: Sequence[str],
 ) -> GateEvaluation:
@@ -914,7 +1087,7 @@ def evaluate_g5(
         raise StageArtifactInvalid("HuntOutcome cardDigest is not an accepted harness card")
     try:
         computed = recompute_outcome_validation(
-            outcome, plan=plan, query_batch=query_batch
+            outcome, plan=cast(HuntPlan, plan), query_batch=query_batch
         )
     except ValidationError as exc:
         raise StageArtifactInvalid(
@@ -977,13 +1150,14 @@ def evaluate_gate(
     customer_scope: Scope | None = None,
     field_schema: ClosedFieldSchema | None = None,
     expected_story_ids: Sequence[str] | None = None,
-    plan: HuntPlan | None = None,
+    plan: HuntPlan | HuntPlanV2 | None = None,
     query_batch: QueryDraftBatch | None = None,
     accepted_card_digests: Sequence[str] | None = None,
     context: RunContext | None = None,
     ledger_rows: Sequence[LedgerRow] = (),
     now: datetime | None = None,
     model_score_audit: int | None = None,
+    proposal_batch: HypothesisProposalBatch | None = None,
 ) -> GateEvaluation:
     """Dispatch a quality gate; G0-G5 are implemented."""
     if gate == "G0":
@@ -1055,6 +1229,7 @@ def evaluate_gate(
             inventory_content=inventory_content,
             inventory_revision_id=inventory_revision_id,
             customer_scope=customer_scope,
+            proposal_batch=proposal_batch,
         )
     if gate == "G4":
         if inventory_revision_id is None:
@@ -1099,6 +1274,7 @@ __all__ = [
     "parse_card_view",
     "parse_hunt_outcome",
     "parse_hunt_plan",
+    "parse_hunt_plan_v2",
     "parse_hunt_report_draft",
     "parse_hypothesis_batch",
     "parse_intel_brief",

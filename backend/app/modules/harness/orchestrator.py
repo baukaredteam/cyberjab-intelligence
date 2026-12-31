@@ -49,6 +49,7 @@ from app.modules.harness.contracts import (
     HarnessTenantDenied,
     HuntCardView,
     HuntPlan,
+    HuntPlanV2,
     HypothesisProposalBatch,
     QueryDraftBatch,
     RunContext,
@@ -121,6 +122,7 @@ from app.modules.harness.stages.intel import (
 )
 from app.modules.harness.stages.planner import (
     build_hunt_plan,
+    build_hunt_plan_v2,
     inventory_field_schema,
 )
 from app.modules.harness.stages.query import build_query_draft_batch
@@ -1704,15 +1706,27 @@ class Orchestrator:
                 "techniqueIds": [p.techniqueId for p in batch.proposals],
             },
         )
-        plan = build_hunt_plan(
-            context,
-            batch_row,
-            batch,
-            inventory,
-            intel_question=brief.intelQuestion,
-            rework_round=rework_round,
-            review_note=review_note,
-        )
+        plan: HuntPlan | HuntPlanV2
+        if batch.schemaVersion == 2:
+            plan = build_hunt_plan_v2(
+                context,
+                batch_row,
+                batch,
+                inventory,
+                intel_question=brief.intelQuestion,
+                rework_round=rework_round,
+                review_note=review_note,
+            )
+        else:
+            plan = build_hunt_plan(
+                context,
+                batch_row,
+                batch,
+                inventory,
+                intel_question=brief.intelQuestion,
+                rework_round=rework_round,
+                review_note=review_note,
+            )
         authorize_planner(
             "propose_hunt_plan",
             {
@@ -1762,13 +1776,23 @@ class Orchestrator:
             raise HarnessAdvanceBlocked(
                 "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
             )
-        gate_eval = evaluate_g3(
-            run_row,
-            artifact_row,
-            inventory_content=inventory,
-            inventory_revision_id=context.inventoryRevisionId,
-            customer_scope=context.scope,
-        )
+        if batch.schemaVersion == 2:
+            gate_eval = evaluate_g3(
+                run_row,
+                artifact_row,
+                inventory_content=inventory,
+                inventory_revision_id=context.inventoryRevisionId,
+                customer_scope=context.scope,
+                proposal_batch=batch,
+            )
+        else:
+            gate_eval = evaluate_g3(
+                run_row,
+                artifact_row,
+                inventory_content=inventory,
+                inventory_revision_id=context.inventoryRevisionId,
+                customer_scope=context.scope,
+            )
         return self._record_stage_gate(
             customer_id=customer_id,
             run_id=run_id,
