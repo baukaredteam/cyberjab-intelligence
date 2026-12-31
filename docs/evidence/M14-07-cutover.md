@@ -1,7 +1,8 @@
 # M14-07 — Cutover: v2 default для новых Run, env kill-switch, v1 replay и rework-совместимость
 
 - **Ticket:** `M14-tickets.md` §M14-07 (строки 352–373; AC1–AC9), спека `M14-hypothesis-from-report-grill-spec.md` §0 п.12, OQ-18A.
-- **Branch / worktree:** `m14-07-cutover`, `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-m14-07`, база `c774e589c243c5997af52635f5869a5407475584` (`m14-05-s4-h1`, содержит main `13be405` + M14-05/06). `main = origin/main = 13be405` не тронут; push/merge не выполнялись.
+- **Branch / worktree:** `m14-07-cutover`, `C:\Users\b.tole\AppData\Local\Temp\2\opencode\wt-m14-07`, база `c774e589c243c5997af52635f5869a5407475584` (`m14-05-s4-h1`, содержит main `13be405` + M14-05/06). `main = origin/main = 07eed2d` (merge M14-05) не тронут; push/merge не выполнялись.
+- **CLEAN:** отдельный коммит поверх кандидата `99565d7e803a2bff0a92f78a8f55402a60cd55fe` — удалены неиспользуемые `ENV_V2`, `Identity`, `run_row`/возврат `_drive_to_h3`, сквозной wrapper `_decide` и однострочный `_env`, вынесены локальные импорты в `test_m14_cutover_v1.py`; ассерты, env-логика, изоляция фикстур, pinned version и evidence-цифры без изменений. Post-CLEAN: `1 passed, 12 skipped` (pure), `13 passed` (seeded), `ruff check .` / `mypy app` / `lint-imports` / `git diff --check` / frozen diff → exit 0.
 - **Date:** 2026-12-31 (America/Los_Angeles).
 - **DDL / контракты / роуты / frontend:** без изменений; head миграций `0048`; `socket_guard()` = 0; новые env-переменные не добавлены (только чтение `os.environ["HARNESS_HYPOTHESIS_V2"]`).
 

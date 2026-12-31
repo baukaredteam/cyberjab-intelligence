@@ -19,8 +19,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.core.auth import Identity
 from app.modules.harness.contracts import (
+    AdvanceArtifact,
+    AdvanceRequest,
     H2DecisionRequest,
     H3DecisionRequest,
     HuntOutcomeIntake,
@@ -29,6 +30,7 @@ from app.modules.harness.contracts import (
 )
 from app.modules.harness.human_gates import decide_h2, decide_h3, record_outcome
 from app.modules.harness.hypothesis_v2 import hypothesis_schema_version
+from app.modules.harness.orchestrator import Orchestrator
 from app.modules.harness.run_service import fetch_artifacts
 from app.modules.identity.scope import apply_identity_scope
 from tests import test_m11_s0_s2 as m110
@@ -40,6 +42,8 @@ from tests.m8_llm_spy import socket_guard
 migrator_engine = pytest.fixture(name="migrator_engine")(
     s2.migrator_engine.__wrapped__
 )
+
+
 def _cleanup_products(engine: Engine) -> None:
     params = {"c": CUSTOMER_A}
     guarded = ("products.deliveries", "products.product_revisions")
@@ -81,7 +85,6 @@ CUSTOMER_A = m1405.CUSTOMER_A
 INVENTORY_REV = m1405.INVENTORY_REV
 INVENTORY_DIGEST = m1405.INVENTORY_DIGEST
 SIGMA_OK = m1405.SIGMA_OK
-ENV_V2 = {"HARNESS_HYPOTHESIS_V2": "1"}
 ENV_V1 = {"HARNESS_HYPOTHESIS_V2": "0"}
 
 # Normalized timeline SHA from the same fixed-seed S0->H1 v1 flow on f896be9:
@@ -131,10 +134,6 @@ def _norm_sha(artifacts: list[dict[str, Any]], gates: list[dict[str, Any]]) -> s
     ).hexdigest()
 
 
-def _env(flag: str | None) -> dict[str, str] | None:
-    return None if flag is None else {"HARNESS_HYPOTHESIS_V2": flag}
-
-
 def _advance(
     runtime: Engine,
     run_id: uuid.UUID,
@@ -145,23 +144,17 @@ def _advance(
     body: Mapping[str, Any] | None = None,
 ) -> Any:
     identity = m110._analyst_identity()
-    artifact = None
-    if body is not None:
-        from app.modules.harness.contracts import AdvanceArtifact, AdvanceRequest
-
-        artifact = AdvanceArtifact.model_validate(
+    artifact = (
+        AdvanceArtifact.model_validate(
             {"stage": "S0", "artifactType": "RUN_CONTEXT", "body": dict(body)}
         )
-        request = AdvanceRequest(
-            expectedRevisionId=expected, idempotencyKey=key, artifact=artifact
-        )
-    else:
-        from app.modules.harness.contracts import AdvanceRequest
-
-        request = AdvanceRequest(expectedRevisionId=expected, idempotencyKey=key)
+        if body is not None
+        else None
+    )
+    request = AdvanceRequest(
+        expectedRevisionId=expected, idempotencyKey=key, artifact=artifact
+    )
     with Session(runtime) as session, session.begin():
-        from app.modules.harness.orchestrator import Orchestrator
-
         return Orchestrator(session, env=env).advance(
             identity, customer_id=CUSTOMER_A, run_id=run_id, request=request
         )
@@ -238,27 +231,6 @@ def _to_h1(
     return out_s4
 
 
-def _decide(
-    migrator: Engine,
-    runtime: Engine,
-    *,
-    run_id: uuid.UUID,
-    card: Mapping[str, Any],
-    decision: str,
-    identity: Identity | None = None,
-    note: str | None = None,
-) -> Any:
-    return m1405._decide_h1(
-        migrator,
-        runtime,
-        run_id=run_id,
-        card=card,
-        decision=decision,
-        identity=identity,
-        note=note,
-    )
-
-
 def _complete_h1(
     migrator: Engine,
     runtime: Engine,
@@ -270,7 +242,7 @@ def _complete_h1(
     from app.modules.harness.contracts import HarnessRoleDenied
 
     with pytest.raises(HarnessRoleDenied):
-        _decide(
+        m1405._decide_h1(
             migrator,
             runtime,
             run_id=run_id,
@@ -280,7 +252,7 @@ def _complete_h1(
         )
     last: Any = None
     for card in cards:
-        last = _decide(
+        last = m1405._decide_h1(
             migrator, runtime, run_id=run_id, card=card, decision="ACCEPT"
         )
     assert (last.run.status, last.run.currentStage) == ("RUNNING", "S6")
@@ -329,8 +301,8 @@ def test_db_default_cutover_full_path_v2_draft_and_zero_deliveries(
         view = m1405.parse_card_view(card)
         assert type(view) is m1405.HuntCardViewV2
         assert view.schemaVersion == 2
-    after_h1 = _complete_h1(migrator, runtime, run_id=run.id, cards=cards)
-    _drive_to_h3(migrator, runtime, run_id=run.id, run_row=after_h1.run)
+    _complete_h1(migrator, runtime, run_id=run.id, cards=cards)
+    _drive_to_h3(migrator, runtime, run_id=run.id)
     assert (
         _count(
             migrator,
@@ -359,9 +331,7 @@ def test_db_default_cutover_full_path_v2_draft_and_zero_deliveries(
     assert "Status: DRAFT" in str(revision_body)
 
 
-def _drive_to_h3(
-    migrator: Engine, runtime: Engine, *, run_id: uuid.UUID, run_row: Any
-) -> Any:
+def _drive_to_h3(migrator: Engine, runtime: Engine, *, run_id: uuid.UUID) -> None:
     from app.modules.harness.gates import parse_hunt_plan, parse_query_draft_batch
 
     artifacts = _artifacts(runtime, run_id)
@@ -429,7 +399,6 @@ def _drive_to_h3(
     assert (h3_out.run.status, h3_out.run.currentStage) == ("COMPLETED", "DONE")
     assert h3_out.gateResult.gate == "H3"
     assert h3_out.productId is not None
-    return h3_out
 
 
 def _count(
@@ -447,7 +416,7 @@ def test_db_kill_switch_v1_parity_with_f896be9(
     migrator, runtime = cutover_seeded
     m1405._insert_inventory(migrator)
     m1405._set_v2_sigma(migrator, SIGMA_OK)
-    env = _env(flag)
+    env = None if flag is None else {"HARNESS_HYPOTHESIS_V2": flag}
     with _fixed_uuids():
         run, out_s2 = _start_s2(
             runtime, key_prefix=f"m1407-kill-{flag or 'empty'}", env=env
@@ -498,15 +467,15 @@ def test_db_v1_replay_at_default_v2_h1_decisions_and_digest_unchanged(
     s2_after = _by_type(runtime, run.id, "HYPOTHESIS_PROPOSAL")[-1]
     assert str(s2_after["digest"]) == before_digest
     assert json.dumps(s2_after["body"], sort_keys=True) == before_body
-    accepted = _decide(
+    accepted = m1405._decide_h1(
         migrator, runtime, run_id=run.id, card=cards[0], decision="ACCEPT"
     )
     assert accepted.hypothesisStatus == "ACCEPTED"
-    rejected = _decide(
+    rejected = m1405._decide_h1(
         migrator, runtime, run_id=run.id, card=cards[1], decision="REJECT"
     )
     assert rejected.decision == "REJECT"
-    changes = _decide(
+    changes = m1405._decide_h1(
         migrator,
         runtime,
         run_id=run.id,
@@ -569,7 +538,7 @@ def test_db_rework_pins_version_across_env_flip(
     )
     _to_h1(runtime, run.id, out_s2.run.revisionId, prefix, env=initial_env)
     card = _cards(runtime, run.id)[0]
-    changes = _decide(
+    changes = m1405._decide_h1(
         migrator,
         runtime,
         run_id=run.id,
