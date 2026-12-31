@@ -145,4 +145,12 @@ describe("HuntReviewDetail", () => {
     expect(html).not.toContain('data-testid="m14-score-value"');
     expect(html).toContain('data-testid="hunt-review-accept"');
   });
+
+  it("shows a distinct note for an invalid v2 card instead of the v1 label", () => {
+    const html = render({ assessmentFallbackNote: "Оценка v2 недоступна: артефакт не прошёл проверку" });
+    expect(html).toContain('data-testid="m14-v1-note"');
+    expect(html).toContain("Оценка v2 недоступна");
+    expect(html).not.toContain("Карточка v1");
+    expect(html).not.toContain('data-testid="m14-score-value"');
+  });
 });

@@ -11,6 +11,7 @@ import {
   sortHuntReviewRows,
   type HypothesisAssessment,
   type StarterHunt,
+  type WorkflowScore,
 } from "./hypothesis-assessment";
 import { buildCardBindings } from "./mappers";
 
@@ -114,6 +115,22 @@ const STARTER_HUNT: StarterHunt = {
   summary: "Correlate WINWORD.EXE parent with encoded powershell.exe command lines on Windows endpoints.",
 };
 
+function scoreFor(value: number): WorkflowScore {
+  const relevance = Math.min(20, value);
+  const coverage = Math.min(55, value - relevance);
+  const novelty = value - relevance - coverage;
+  return {
+    ...assessment().score,
+    value,
+    band: value >= 75 ? "HIGH" : value >= 45 ? "MEDIUM" : "LOW",
+    components: { relevance, coverage, novelty },
+  };
+}
+
+function withoutAudit(a: HypothesisAssessment): HypothesisAssessment {
+  return Object.fromEntries(Object.entries(a).filter(([key]) => key !== "modelScoreAudit")) as HypothesisAssessment;
+}
+
 function cardBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     schemaVersion: 2,
@@ -201,6 +218,78 @@ describe("parseHypothesisAssessment", () => {
     expect(parseHypothesisAssessment(candidate)).toBeNull();
   });
 
+  it.each<[string, HypothesisAssessment]>([
+    ["modelScoreAudit null", { ...assessment(), modelScoreAudit: null }],
+    ["modelScoreAudit absent", withoutAudit(assessment())],
+  ])("accepts valid backend form with %s (P1)", (_label, a) => {
+    const body = cardBody({ assessment: a });
+    const parsed = parseHypothesisAssessment(artifact("art-null-audit", body, "2026-12-30T10:00:00Z"));
+    expect(parsed).not.toBeNull();
+    expect(parsed?.modelScoreAudit).toBeNull();
+    expect(typeof parsed?.score.value).toBe("number");
+    expect(parsed?.score.value).toBe(78);
+    expect(parseStarterHunt(body)).toEqual(STARTER_HUNT);
+    const html = renderToStaticMarkup(<HarnessHypothesisAssessment assessment={parsed!} starterHunt={STARTER_HUNT} />);
+    expect(html).toContain('data-testid="m14-score-value"');
+    expect(html).not.toContain('data-testid="m14-model-score-audit"');
+    const sorted = sortHuntReviewRows(
+      [{ id: "null-audit" }, { id: "v1" }],
+      new Map([["null-audit", { createdAt: "2026-12-30T10:00:00Z", assessment: parsed }]]),
+    );
+    expect(sorted.map((r) => r.id)).toEqual(["null-audit", "v1"]);
+  });
+
+  it.each<[string, HypothesisAssessment]>([
+    ["score -1", { ...assessment(), score: { ...scoreFor(0), value: -1 } }],
+    ["score 101", { ...assessment(), score: { ...scoreFor(100), value: 101 } }],
+    ["score 1e308", { ...assessment(), score: { ...scoreFor(100), value: 1e308 } }],
+    ["fractional score 78.5", { ...assessment(), score: { ...scoreFor(78), value: 78.5 } }],
+    ["negative relevance", { ...assessment(), score: { ...scoreFor(78), components: { relevance: -5, coverage: 55, novelty: 28 } } }],
+    ["relevance over 20", { ...assessment(), score: { ...scoreFor(78), components: { relevance: 21, coverage: 55, novelty: 2 } } }],
+    ["coverage over 55", { ...assessment(), score: { ...scoreFor(78), components: { relevance: 20, coverage: 56, novelty: 2 } } }],
+    ["novelty over 25", { ...assessment(), score: { ...scoreFor(78), components: { relevance: 20, coverage: 32, novelty: 26 } } }],
+    ["fractional component", { ...assessment(), score: { ...scoreFor(78), components: { relevance: 20.5, coverage: 49, novelty: 8.5 } } }],
+    ["audit -1", { ...assessment(), modelScoreAudit: -1 }],
+    ["audit 101", { ...assessment(), modelScoreAudit: 101 }],
+    ["audit 1e308", { ...assessment(), modelScoreAudit: 1e308 }],
+    ["fractional audit", { ...assessment(), modelScoreAudit: 77.5 }],
+    ["negative quoteIndex", { ...assessment(), evidenceAtoms: [{ ...assessment().evidenceAtoms[0]!, quoteIndex: -1 }, assessment().evidenceAtoms[1]!] }],
+    ["fractional quoteIndex", { ...assessment(), evidenceAtoms: [{ ...assessment().evidenceAtoms[0]!, quoteIndex: 1.5 }, assessment().evidenceAtoms[1]!] }],
+    ["quoteIndex over 1e6", { ...assessment(), evidenceAtoms: [{ ...assessment().evidenceAtoms[0]!, quoteIndex: 1_000_001 }, assessment().evidenceAtoms[1]!] }],
+    ["negative quoteIndexes", { ...assessment(), able: { ...assessment().able, behavior: { ...assessment().able.behavior, quoteIndexes: [-1] } } }],
+    ["fractional quoteIndexes", { ...assessment(), able: { ...assessment().able, behavior: { ...assessment().able.behavior, quoteIndexes: [0.5] } } }],
+    ["fractional atomIndexes", { ...assessment(), discriminators: [{ ...assessment().discriminators[0]!, atomIndexes: [0.5] }] }],
+    ["negative requiredFieldCount", { ...assessment(), coverage: { ...assessment().coverage, requiredFieldCount: -1 } }],
+    ["fractional matchedFieldCount", { ...assessment(), coverage: { ...assessment().coverage, matchedFieldCount: 3.5 } }],
+    ["negative maxSimilarity", { ...assessment(), novelty: { ...assessment().novelty, maxSimilarity: -0.5, lowNovelty: false } }],
+    ["maxSimilarity over 1", { ...assessment(), novelty: { ...assessment().novelty, maxSimilarity: 1.01, lowNovelty: true } }],
+    ["threshold not 0.8", { ...assessment(), novelty: { ...assessment().novelty, threshold: 0.7 } }],
+    ["lowNovelty mismatch", { ...assessment(), novelty: { ...assessment().novelty, maxSimilarity: 0.3, lowNovelty: true } }],
+    ["band mismatch", { ...assessment(), score: { ...scoreFor(78), band: "LOW" } }],
+    ["quality PASS with failures", { ...assessment(), quality: { status: "PASS", ruleVersion: "m14-quality-v1", failures: [{ code: "X", field: "y" }] } }],
+    ["quality FAIL without failures", { ...assessment(), quality: { status: "FAIL", ruleVersion: "m14-quality-v1", failures: [] } }],
+    ["coverage count sum mismatch", { ...assessment(), coverage: { ...assessment().coverage, requiredFieldCount: 99 } }],
+    ["able behavior not QUOTE", { ...assessment(), able: { ...assessment().able, behavior: { ...assessment().able.behavior, basis: "TEMPLATE", quoteIndexes: [] } } }],
+  ])("fails closed on %s (P2/P3)", (_label, a) => {
+    const candidate = artifact("art-bounds", cardBody({ assessment: a }), "2026-12-30T10:00:00Z");
+    expect(() => parseHypothesisAssessment(candidate)).not.toThrow();
+    expect(parseHypothesisAssessment(candidate)).toBeNull();
+  });
+
+  it.each<[number, "HIGH" | "MEDIUM" | "LOW"]>([
+    [0, "LOW"],
+    [45, "MEDIUM"],
+    [75, "HIGH"],
+    [100, "HIGH"],
+  ])("accepts boundary score %i / band %s (P2)", (value, band) => {
+    const parsed = parseHypothesisAssessment(
+      artifact("art-bound", cardBody({ assessment: { ...assessment(), score: scoreFor(value), modelScoreAudit: value } }), "2026-12-30T10:00:00Z"),
+    );
+    expect(parsed?.score.value).toBe(value);
+    expect(parsed?.score.band).toBe(band);
+    expect(parsed?.modelScoreAudit).toBe(value);
+  });
+
   it("returns null for v1/M10 bodies", () => {
     const v1 = artifact("art-v1", { schemaVersion: 1, card: { id: "h1" } }, "2026-12-30T10:00:00Z");
     expect(parseHypothesisAssessment(v1)).toBeNull();
@@ -236,7 +325,7 @@ describe("buildCardBindings", () => {
   it("parses v2 bindings, keeps v1/M10 null and picks the latest artifact", () => {
     const early = artifact(
       "art-early",
-      cardBody({ assessment: { ...assessment(), score: { ...assessment().score, value: 45 } } }),
+      cardBody({ assessment: { ...assessment(), score: scoreFor(45) } }),
       "2026-12-30T09:00:00Z",
     );
     const late = artifact("art-late", cardBody(), "2026-12-30T10:00:00Z");
@@ -279,7 +368,29 @@ describe("buildCardBindings", () => {
     expect(v1Binding?.schemaVersion).toBe(1);
     expect(v1Binding?.assessment ?? null).toBeNull();
     expect(v1Binding?.starterHunt ?? null).toBeNull();
+    expect(v1Binding?.v2Invalid ?? false).toBe(false);
     expect(bindings.get("h-invalid")?.assessment ?? null).toBeNull();
+    expect(bindings.get("h-invalid")?.v2Invalid).toBe(true);
+  });
+
+  it("binds real backend v2 form with modelScoreAudit null and sorts it above v1 (P1)", () => {
+    const body = cardBody({ assessment: { ...assessment(), modelScoreAudit: null } });
+    const art = artifact("art-backend", body, "2026-12-30T10:00:00Z");
+    const timelines = new Map<string, RunTimelineView>([
+      ["run-1", { artifacts: [art] } as unknown as RunTimelineView],
+    ]);
+    const bindings = buildCardBindings([RUN], timelines);
+    const binding = bindings.get("00000000-0000-4000-8000-000000000201");
+    expect(binding?.schemaVersion).toBe(2);
+    expect(binding?.assessment?.score.value).toBe(78);
+    expect(binding?.assessment?.modelScoreAudit).toBeNull();
+    expect(binding?.starterHunt).toEqual(STARTER_HUNT);
+    expect(
+      sortHuntReviewRows(
+        [{ id: "v1-row" }, { id: "00000000-0000-4000-8000-000000000201" }],
+        bindings,
+      ).map((r) => r.id),
+    ).toEqual(["00000000-0000-4000-8000-000000000201", "v1-row"]);
   });
 });
 
@@ -289,7 +400,7 @@ describe("sortHuntReviewRows", () => {
     createdAt,
     assessment: scoreValue === null
       ? null
-      : { ...assessment(), score: { ...assessment().score, value: scoreValue } },
+      : { ...assessment(), score: scoreFor(scoreValue) },
   });
 
   it.each<{
@@ -440,5 +551,113 @@ describe("HarnessHypothesisAssessment panel", () => {
     expect(html).not.toContain("<img ");
     expect(html).not.toContain("dangerouslySetInnerHTML");
     expect(html).not.toContain("innerHTML");
+  });
+});
+
+describe("backend model_dump(mode='json') compatibility", () => {
+  const backendBody = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schemaVersion: 2,
+    customerId: "00000000-0000-4000-8000-000000000001",
+    runId: "00000000-0000-4000-8000-000000000002",
+    card: {
+      id: "00000000-0000-4000-8000-000000000201",
+      customerId: "00000000-0000-4000-8000-000000000001",
+      reportId: "00000000-0000-4000-8000-000000000022",
+      reportDigest: DIGEST,
+      statement: "WINWORD.EXE spawns encoded PowerShell on Windows endpoints.",
+      techniqueId: "T1059.001",
+      logSourceType: "windows_sysmon",
+      status: "PROPOSED",
+      createdAt: "2026-12-30T10:00:00Z",
+    },
+    assessment: {
+      ...assessment(),
+      score: {
+        value: 78,
+        band: "HIGH",
+        components: { relevance: 20.0, coverage: 49.0, novelty: 9.0 },
+        ruleVersion: "m14-score-v1",
+        calculatedBy: "CODE",
+        reasons: ["RELEVANCE_G0_MATCH=20", "COVERAGE=PARTIAL"],
+      },
+      modelScoreAudit: null,
+      precedentDigests: [DIGEST],
+    },
+    starterHunt: { summary: "Correlate WINWORD.EXE parent with encoded powershell.exe." },
+    planRef: { artifactId: "00000000-0000-4000-8000-000000000022", digest: DIGEST },
+    queryRef: { artifactId: "00000000-0000-4000-8000-000000000022", digest: DIGEST },
+    reworkRound: 0,
+    reviewNote: null,
+    ...overrides,
+  });
+
+  const parseBody = (body: Record<string, unknown>) =>
+    parseHypothesisAssessment(artifact("art-backend", body, "2026-12-30T10:00:00Z"));
+
+  it("accepts genuine PASS payload with modelScoreAudit null and drives panel + sort (P1)", () => {
+    const parsed = parseBody(backendBody());
+    expect(parsed).not.toBeNull();
+    expect(parsed?.modelScoreAudit).toBeNull();
+    expect(parsed?.score.value).toBe(78);
+    const html = renderToStaticMarkup(
+      <HarnessHypothesisAssessment assessment={parsed!} starterHunt={STARTER_HUNT} />,
+    );
+    expect(html).toContain('data-testid="m14-score-value"');
+    expect(html).toContain("78 / 100");
+    expect(html).not.toContain('data-testid="m14-model-score-audit"');
+    expect(html).toContain('data-testid="m14-assessment"');
+  });
+
+  it("accepts genuine FAIL payload with quality.failures[].detail null (P2 Verifier)", () => {
+    const body = backendBody();
+    body["assessment"] = {
+      ...(body["assessment"] as object),
+      quality: {
+        status: "FAIL",
+        ruleVersion: "m14-quality-v1",
+        failures: [{ code: "WEAK_WHY", field: "why", detail: null }],
+      },
+    };
+    const parsed = parseBody(body);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.quality.status).toBe("FAIL");
+    expect(parsed?.quality.failures[0]?.detail ?? null).toBeNull();
+    expect(parsed?.score.value).toBe(78);
+  });
+
+  it("accepts omitted optional/default fields from backend payload", () => {
+    const body = backendBody();
+    const a = { ...(body["assessment"] as Record<string, unknown>) };
+    const ability = a["able"] as Record<string, Record<string, unknown>>;
+    ability["actor"] = { text: "An unattributed mail sender", basis: "TEMPLATE" };
+    ability["location"] = { text: "Windows endpoint process creation events", basis: "TENANT_CONTEXT" };
+    const coverage = a["coverage"] as Record<string, unknown>;
+    delete coverage["gapCodes"];
+    (coverage["requirements"] as Record<string, unknown>[])[0]!["matchedSource"] = null;
+    delete a["modelScoreAudit"];
+    delete a["precedentDigests"];
+    delete (a["score"] as Record<string, unknown>)["reasons"];
+    delete a["attackCatalogVersion"];
+    delete a["telemetryCatalogVersion"];
+    body["assessment"] = a;
+    const parsed = parseBody(body);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.modelScoreAudit).toBeNull();
+    expect(parsed?.coverage.requirements[0]?.matchedSource).toBeNull();
+    expect(parsed?.coverage.gapCodes).toEqual([]);
+    expect(parsed?.score.reasons).toEqual([]);
+  });
+
+  it.each<[string, (a: Record<string, unknown>) => void]>([
+    ["string detail", (a) => { (a["quality"] as Record<string, unknown>)["failures"] = [{ code: "WEAK_WHY", field: "why", detail: 123 }]; }],
+    ["string instead of null audit", (a) => { a["modelScoreAudit"] = "null"; }],
+    ["non-string matchedSource", (a) => { ((a["coverage"] as Record<string, unknown>)["requirements"] as Record<string, unknown>[])[0]!["matchedSource"] = 42; }],
+    ["non-string reasons", (a) => { (a["score"] as Record<string, unknown>)["reasons"] = [7]; }],
+  ])("fails closed on invalid type for %s", (_label, mutate) => {
+    const body = backendBody();
+    const a = { ...(body["assessment"] as Record<string, unknown>) };
+    mutate(a);
+    body["assessment"] = a;
+    expect(parseBody(body)).toBeNull();
   });
 });

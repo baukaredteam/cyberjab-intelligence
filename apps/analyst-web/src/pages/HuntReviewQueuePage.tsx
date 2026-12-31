@@ -452,7 +452,13 @@ export function HuntReviewQueuePage() {
                     )
                   : undefined
               }
-              v1AssessmentNote={binding !== null && binding.assessment == null}
+              assessmentFallbackNote={
+                binding && !binding.assessment
+                  ? binding.v2Invalid
+                    ? "Оценка v2 недоступна: артефакт не прошёл проверку"
+                    : "Карточка v1 · оценка недоступна"
+                  : undefined
+              }
             />
           </>
         ) : (

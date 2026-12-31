@@ -136,10 +136,10 @@ export function HarnessHypothesisAssessment({
 
         <section className="m14-section" aria-label="Почему и легитимный контраст">
           <h4>Почему и легитимный контраст</h4>
-          <TechnicalDetails summary="Why" testId="m14-why">
+          <TechnicalDetails summary="Почему" testId="m14-why">
             <p className="m14-text">{assessment.why}</p>
           </TechnicalDetails>
-          <TechnicalDetails summary="Legitimate contrast" testId="m14-contrast">
+          <TechnicalDetails summary="Легитимный контраст" testId="m14-contrast">
             <p className="m14-text">{assessment.legitimateContrast}</p>
           </TechnicalDetails>
         </section>

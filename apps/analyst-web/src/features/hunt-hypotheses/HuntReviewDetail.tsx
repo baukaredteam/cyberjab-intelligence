@@ -32,6 +32,7 @@ export type HuntReviewDetailProps = {
   readonly decisionStatus?: ApprovalStatus | undefined;
   readonly assessmentSlot?: ReactNode | undefined;
   readonly v1AssessmentNote?: boolean | undefined;
+  readonly assessmentFallbackNote?: string | undefined;
 };
 
 const fieldClass =
@@ -61,6 +62,7 @@ export function HuntReviewDetail({
   decisionStatus,
   assessmentSlot,
   v1AssessmentNote = false,
+  assessmentFallbackNote,
 }: HuntReviewDetailProps) {
   const disabled = !canDecide || busy;
   const statusSpec = huntStatus(card.status);
@@ -106,9 +108,9 @@ export function HuntReviewDetail({
             {assessmentSlot}
           </div>
         ) : null}
-        {v1AssessmentNote ? (
+        {v1AssessmentNote || assessmentFallbackNote ? (
           <p className="m14-v1-note" data-testid="m14-v1-note">
-            Карточка v1 · оценка недоступна
+            {assessmentFallbackNote ?? "Карточка v1 · оценка недоступна"}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">

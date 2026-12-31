@@ -33,6 +33,7 @@ export type HarnessCardBinding = {
   readonly schemaVersion?: 1 | 2 | undefined;
   readonly assessment?: HypothesisAssessment | null | undefined;
   readonly starterHunt?: StarterHunt | null | undefined;
+  readonly v2Invalid?: boolean | undefined;
 };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,6 +138,7 @@ export function buildCardBindings(
         schemaVersion: v2 ? 2 : 1,
         assessment: v2?.assessment ?? null,
         starterHunt: v2?.starterHunt ?? null,
+        v2Invalid: isV2 && !v2,
       });
     }
   }
