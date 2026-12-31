@@ -18,15 +18,24 @@ from typing import Any, Literal
 from app.modules.harness.contracts import (
     ArtifactRef,
     HuntPlan,
+    HuntPlanV2,
     HypothesisProposalBatch,
+    HypothesisProposalV2,
     PlanRequirement,
+    PlanRequirementV2,
     PlanStory,
     PlanWindow,
     RunContext,
     Scope,
+    StageArtifactInvalid,
+)
+from app.modules.harness.hypothesis_evaluation import (
+    V2PlanSpec,
+    plan_v2_requirements,
 )
 from app.modules.harness.stages.common import normalize_token
 from app.modules.hunting.aql_static_check import ClosedFieldSchema, closed_schema
+from app.modules.hunting.hypothesis_assessment import HypothesisAssessment
 from app.modules.hunting.log_onboarding import HuntFieldOut, HuntLogStructureOut
 
 DEFAULT_RETENTION_DAYS = 90
@@ -97,6 +106,52 @@ def component_available(
     return True, source[:200]
 
 
+def _plan_window(now: datetime, inventory_content: Mapping[str, Any]) -> PlanWindow:
+    retention_days = inventory_retention_days(inventory_content)
+    retention_bound = now - timedelta(days=retention_days)
+    start = max(now - timedelta(days=PLAN_WINDOW_DAYS), retention_bound)
+    return PlanWindow(start=start, end=now, retentionBound=retention_bound)
+
+
+def _plan_stories(batch: HypothesisProposalBatch) -> tuple[PlanStory, ...]:
+    return tuple(
+        PlanStory(
+            id=f"story-{index + 1}",
+            techniqueId=proposal.techniqueId,
+            proposalContentDigest=proposal.contentDigest,
+            methodology=(
+                "Review matching AQL results in the planned window for "
+                f"{proposal.techniqueId} on {proposal.logSourceType}, then confirm "
+                "or refute the expected malicious behavior against the expected "
+                "benign activity."
+            )[:2000],
+            expectedMalicious=proposal.expectedMalicious,
+            expectedBenign=proposal.expectedBenign,
+        )
+        for index, proposal in enumerate(batch.proposals)
+    )
+
+
+def _plan_validation_plan(
+    requirements: Sequence[PlanRequirement | PlanRequirementV2],
+) -> str:
+    covered = ", ".join(req.dataComponent for req in requirements if req.available)
+    return (
+        f"Confirm telemetry coverage for: {covered or 'none'}. "
+        "For each story confirm whether the expected malicious behavior was "
+        "observed and whether matching events are explained by the expected "
+        "benign activity. A hypothesis is refuted only when planned coverage is "
+        "confirmed and no true-positive or undetermined hits remain."
+    )[:2000]
+
+
+def _plan_question(intel_question: str) -> str:
+    return " ".join(intel_question.split())[:2000] or (
+        "What behavior described in the pinned report should be hunted in the "
+        "customer telemetry?"
+    )
+
+
 def build_hunt_plan(
     context: RunContext,
     batch_artifact: Mapping[str, Any],
@@ -112,9 +167,7 @@ def build_hunt_plan(
     now = (clock or (lambda: datetime.now(UTC)))()
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
-    retention_days = inventory_retention_days(inventory_content)
-    retention_bound = now - timedelta(days=retention_days)
-    start = max(now - timedelta(days=PLAN_WINDOW_DAYS), retention_bound)
+    window = _plan_window(now, inventory_content)
 
     components = sorted({proposal.logSourceType for proposal in batch.proposals})
     requirements: list[PlanRequirement] = []
@@ -131,22 +184,7 @@ def build_hunt_plan(
         sorted(req.dataComponent for req in requirements if not req.available)
     )
     available_count = sum(1 for req in requirements if req.available)
-    stories = tuple(
-        PlanStory(
-            id=f"story-{index + 1}",
-            techniqueId=proposal.techniqueId,
-            proposalContentDigest=proposal.contentDigest,
-            methodology=(
-                "Review matching AQL results in the planned window for "
-                f"{proposal.techniqueId} on {proposal.logSourceType}, then confirm "
-                "or refute the expected malicious behavior against the expected "
-                "benign activity."
-            )[:2000],
-            expectedMalicious=proposal.expectedMalicious,
-            expectedBenign=proposal.expectedBenign,
-        )
-        for index, proposal in enumerate(batch.proposals)
-    )
+    stories = _plan_stories(batch)
     stories_complete = all(
         story.expectedMalicious.strip() and story.expectedBenign.strip()
         for story in stories
@@ -162,18 +200,8 @@ def build_hunt_plan(
     else:
         feasibility = "GO"
         conditions = ()
-    covered = ", ".join(req.dataComponent for req in requirements if req.available)
-    validation_plan = (
-        f"Confirm telemetry coverage for: {covered or 'none'}. "
-        "For each story confirm whether the expected malicious behavior was "
-        "observed and whether matching events are explained by the expected "
-        "benign activity. A hypothesis is refuted only when planned coverage is "
-        "confirmed and no true-positive or undetermined hits remain."
-    )[:2000]
-    question = " ".join(intel_question.split())[:2000] or (
-        "What behavior described in the pinned report should be hunted in the "
-        "customer telemetry?"
-    )
+    validation_plan = _plan_validation_plan(requirements)
+    question = _plan_question(intel_question)
     return HuntPlan(
         schemaVersion=1,
         customerId=context.customerId,
@@ -188,7 +216,7 @@ def build_hunt_plan(
             segments=context.scope.segments,
             exclusions=context.scope.exclusions,
         ),
-        window=PlanWindow(start=start, end=now, retentionBound=retention_bound),
+        window=window,
         requirements=tuple(requirements),
         telemetryGaps=gaps,
         feasibility=feasibility,
@@ -196,6 +224,69 @@ def build_hunt_plan(
         stories=stories,
         validationPlan=validation_plan,
         intelQuestion=question,
+        reworkRound=rework_round,
+        reviewNote=review_note,
+    )
+
+
+def build_hunt_plan_v2(
+    context: RunContext,
+    batch_artifact: Mapping[str, Any],
+    batch: HypothesisProposalBatch,
+    inventory_content: Mapping[str, Any],
+    *,
+    intel_question: str,
+    clock: Callable[[], datetime] | None = None,
+    rework_round: int = 0,
+    review_note: str | None = None,
+) -> HuntPlanV2:
+    """Build a v2 S3 plan with source-scoped fields from v2 assessments."""
+    if batch.schemaVersion != 2:
+        raise StageArtifactInvalid("HuntPlanV2 requires a v2 hypothesis batch")
+    assessments: list[HypothesisAssessment] = []
+    for proposal in batch.proposals:
+        if not isinstance(proposal, HypothesisProposalV2):
+            raise StageArtifactInvalid("HuntPlanV2 requires v2 proposals")
+        assessments.append(proposal.assessment)
+    spec: V2PlanSpec = plan_v2_requirements(
+        batch.proposals, assessments, inventory_content
+    )
+    now = (clock or (lambda: datetime.now(UTC)))()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    window = _plan_window(now, inventory_content)
+    stories = _plan_stories(batch)
+    stories_complete = all(
+        story.expectedMalicious.strip() and story.expectedBenign.strip()
+        for story in stories
+    )
+    feasibility = spec.feasibility
+    conditions = spec.conditions
+    if not stories_complete:
+        feasibility = "NO-GO"
+        conditions = ()
+    return HuntPlanV2(
+        schemaVersion=2,
+        customerId=context.customerId,
+        runId=context.runId,
+        hypothesisRef=ArtifactRef(
+            artifactId=uuid.UUID(str(batch_artifact["id"])),
+            digest=str(batch_artifact["digest"]),
+        ),
+        inventoryRevisionId=context.inventoryRevisionId,
+        scope=Scope(
+            assets=context.scope.assets,
+            segments=context.scope.segments,
+            exclusions=context.scope.exclusions,
+        ),
+        window=window,
+        requirements=spec.requirements,
+        telemetryGaps=spec.telemetryGaps,
+        feasibility=feasibility,
+        conditions=conditions,
+        stories=stories,
+        validationPlan=_plan_validation_plan(spec.requirements),
+        intelQuestion=_plan_question(intel_question),
         reworkRound=rework_round,
         reviewNote=review_note,
     )
@@ -285,6 +376,7 @@ __all__ = [
     "PLAN_WINDOW_DAYS",
     "PinnedFieldSchema",
     "build_hunt_plan",
+    "build_hunt_plan_v2",
     "component_available",
     "inventory_field_schema",
     "inventory_retention_days",
