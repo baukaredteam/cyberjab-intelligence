@@ -48,9 +48,11 @@ from app.modules.harness.contracts import (
     HarnessRunNotFound,
     HarnessTenantDenied,
     HuntCardView,
+    HuntCardViewV2,
     HuntPlan,
     HuntPlanV2,
     HypothesisProposalBatch,
+    HypothesisProposalV2,
     QueryDraftBatch,
     RunContext,
     StageArtifactInvalid,
@@ -68,11 +70,13 @@ from app.modules.harness.gates import (
     parse_card_view,
     parse_hunt_outcome,
     parse_hunt_plan,
+    parse_hunt_plan_v2,
     parse_hypothesis_batch,
     parse_query_draft_batch,
     parse_run_context,
 )
 from app.modules.harness.human_gates import record_harness_card_published
+from app.modules.harness.hypothesis_evaluation import compose_starter_hunt
 from app.modules.harness.hypothesis_ledger import LedgerRow, read_novelty_ledger
 from app.modules.harness.hypothesis_v2 import (
     build_hypothesis_batch_v2,
@@ -121,9 +125,11 @@ from app.modules.harness.stages.intel import (
     build_intel_brief,
 )
 from app.modules.harness.stages.planner import (
+    PinnedFieldSchema,
     build_hunt_plan,
     build_hunt_plan_v2,
     inventory_field_schema,
+    source_scoped_inventory_field_schema,
 )
 from app.modules.harness.stages.query import build_query_draft_batch
 from app.modules.harness.stages.report import (
@@ -134,6 +140,7 @@ from app.modules.harness.stages.report import (
     validate_candidate_refs,
     validate_report_refs,
 )
+from app.modules.hunting.attack_telemetry import ATTACK_TELEMETRY, normalize_source_token
 from app.modules.hunting.contracts import HuntAqlDraft
 from app.modules.hunting.few_shot import SqlFewShotFeedback
 from app.modules.hunting.hunt_card_generator import MetadataSource
@@ -164,6 +171,63 @@ def _factor_codes(gate_out: RelevanceGateOut) -> tuple[str, ...]:
     return tuple(
         sorted({f"{factor.factor}:{factor.state}" for factor in gate_out.factors})
     )
+
+
+def _telemetry_aliases(source: str) -> tuple[str, ...]:
+    target = normalize_source_token(source)
+    aliases: list[str] = []
+    for spec in ATTACK_TELEMETRY.values():
+        for requirement in spec.requirements:
+            if target == requirement.source or target in requirement.aliases:
+                for token in (requirement.source, *requirement.aliases):
+                    if token not in aliases:
+                        aliases.append(token)
+    return tuple(aliases)
+
+
+def _v2_story_source(proposal: HypothesisProposalV2) -> str:
+    coverage = proposal.assessment.coverage
+    if coverage.status == "UNKNOWN":
+        return proposal.logSourceType
+    for requirement in coverage.requirements:
+        if requirement.matchedSource is not None and requirement.status in (
+            "READY",
+            "PARTIAL",
+        ):
+            return requirement.matchedSource
+    if coverage.requirements:
+        return coverage.requirements[0].source
+    return proposal.logSourceType
+
+
+def _v2_story_schemas(
+    *,
+    plan: HuntPlanV2,
+    batch: HypothesisProposalBatch,
+    inventory: Mapping[str, Any],
+    context: RunContext,
+) -> dict[str, PinnedFieldSchema | None]:
+    proposals = {
+        (item.techniqueId, item.contentDigest): item
+        for item in batch.proposals
+        if isinstance(item, HypothesisProposalV2)
+    }
+    schemas: dict[str, PinnedFieldSchema | None] = {}
+    for story in plan.stories:
+        proposal = proposals.get((story.techniqueId, story.proposalContentDigest))
+        if proposal is None:
+            schemas[story.id] = None
+            continue
+        source = _v2_story_source(proposal)
+        schemas[story.id] = source_scoped_inventory_field_schema(
+            inventory,
+            source=source,
+            aliases=_telemetry_aliases(source),
+            customer_id=context.customerId,
+            inventory_revision_id=context.inventoryRevisionId,
+            inventory_digest=context.inventoryDigest,
+        )
+    return schemas
 
 
 def _json(payload: Mapping[str, Any]) -> str:
@@ -1844,8 +1908,12 @@ class Orchestrator:
             )
             if plan_row is None or batch_row is None:
                 raise StageArtifactInvalid("HUNT_PLAN or HYPOTHESIS_PROPOSAL is missing")
-            plan = parse_hunt_plan(plan_row)
             batch = parse_hypothesis_batch(batch_row)
+            plan: HuntPlan | HuntPlanV2
+            if batch.schemaVersion == 2:
+                plan = parse_hunt_plan_v2(plan_row)
+            else:
+                plan = parse_hunt_plan(plan_row)
         except StageArtifactInvalid as exc:
             raise HarnessAdvanceBlocked(
                 "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
@@ -1878,12 +1946,21 @@ class Orchestrator:
             run_id=run_id,
             context=context,
         )
-        field_schema = inventory_field_schema(
-            inventory,
-            customer_id=customer_id,
-            inventory_revision_id=context.inventoryRevisionId,
-            inventory_digest=context.inventoryDigest,
-        )
+        field_schema: PinnedFieldSchema | None
+        schemas_by_story: dict[str, PinnedFieldSchema | None] | None = None
+        if batch.schemaVersion == 2 and isinstance(plan, HuntPlanV2):
+            field_schema = None
+            schemas_by_story = _v2_story_schemas(
+                plan=plan, batch=batch, inventory=inventory, context=context
+            )
+        else:
+            field_schema = inventory_field_schema(
+                inventory,
+                customer_id=customer_id,
+                inventory_revision_id=context.inventoryRevisionId,
+                inventory_digest=context.inventoryDigest,
+            )
+
         def authorize_query_builder(tool: str, arguments: Mapping[str, Any]) -> None:
             self._authorize(
                 identity=identity,
@@ -1901,7 +1978,15 @@ class Orchestrator:
             {
                 "runId": str(run_id),
                 "inventoryRevisionId": str(context.inventoryRevisionId),
-                "fieldCount": len(field_schema.closed.names) if field_schema else 0,
+                "fieldCount": (
+                    len(field_schema.closed.names)
+                    if field_schema
+                    else sum(
+                        len(schema.closed.names)
+                        for schema in (schemas_by_story or {}).values()
+                        if schema is not None
+                    )
+                ),
             },
         )
         authorize_query_builder(
@@ -1928,6 +2013,7 @@ class Orchestrator:
             plan_artifact=dict(plan_row),
             attachments=attachments,
             field_schema=field_schema,
+            field_schemas=schemas_by_story,
             rework_round=rework_round,
             review_note=review_note,
         )
@@ -1986,6 +2072,14 @@ class Orchestrator:
             field_schema=field_schema.closed if field_schema is not None else None,
             inventory_revision_id=context.inventoryRevisionId,
             expected_story_ids=tuple(story.id for story in plan.stories),
+            field_schemas_by_story=(
+                None
+                if schemas_by_story is None
+                else {
+                    story_id: schema.closed if schema is not None else None
+                    for story_id, schema in schemas_by_story.items()
+                }
+            ),
         )
         if gate_eval.outcome == "PASS":
             self._persist_card_views(
@@ -2318,7 +2412,7 @@ class Orchestrator:
         customer_id: uuid.UUID,
         run_id: uuid.UUID,
         context: RunContext,
-        plan: HuntPlan,
+        plan: HuntPlan | HuntPlanV2,
         plan_row: Mapping[str, Any],
         batch: HypothesisProposalBatch,
         query_batch: QueryDraftBatch,
@@ -2396,16 +2490,40 @@ class Orchestrator:
                 if previous is not None
                 else uuid.UUID(str(query_row["id"]))
             )
-            view = HuntCardView(
-                schemaVersion=1,
-                customerId=context.customerId,
-                runId=context.runId,
-                card=saved,
-                planRef=plan_ref,
-                queryRef=query_ref,
-                reworkRound=query_batch.reworkRound,
-                reviewNote=review_note,
-            )
+            view: HuntCardView | HuntCardViewV2
+            if batch.schemaVersion == 2:
+                if not isinstance(proposal, HypothesisProposalV2):
+                    raise HarnessAdvanceBlocked(
+                        "INVALID_STAGE_ARTIFACT", customer_id=customer_id, run_id=run_id
+                    )
+                starter_hunt = compose_starter_hunt(
+                    story.techniqueId,
+                    story.methodology,
+                    proposal.assessment.evidenceAtoms,
+                )
+                view = HuntCardViewV2(
+                    schemaVersion=2,
+                    customerId=context.customerId,
+                    runId=context.runId,
+                    card=saved,
+                    assessment=proposal.assessment,
+                    starterHunt=starter_hunt,
+                    planRef=plan_ref,
+                    queryRef=query_ref,
+                    reworkRound=query_batch.reworkRound,
+                    reviewNote=review_note,
+                )
+            else:
+                view = HuntCardView(
+                    schemaVersion=1,
+                    customerId=context.customerId,
+                    runId=context.runId,
+                    card=saved,
+                    planRef=plan_ref,
+                    queryRef=query_ref,
+                    reworkRound=query_batch.reworkRound,
+                    reviewNote=review_note,
+                )
             validated = seal_stage_artifact(
                 "HUNT_HYPOTHESIS_CARD_VIEW",
                 "S4_VIEW",

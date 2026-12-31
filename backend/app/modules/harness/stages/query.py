@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from app.modules.harness.contracts import (
     ArtifactRef,
     HuntPlan,
+    HuntPlanV2,
     QueryDraft,
     QueryDraftBatch,
     RunContext,
@@ -47,7 +49,7 @@ def _check_details(details: tuple[str, ...]) -> tuple[str, ...]:
 def _failed_draft(
     *,
     context: RunContext,
-    plan: HuntPlan,
+    plan: HuntPlan | HuntPlanV2,
     story_id: str,
     detail: str,
 ) -> QueryDraft:
@@ -69,7 +71,7 @@ def _failed_draft(
 def _draft_from_hunt_draft(
     *,
     context: RunContext,
-    plan: HuntPlan,
+    plan: HuntPlan | HuntPlanV2,
     story_id: str,
     draft: HuntAqlDraft,
     field_schema: PinnedFieldSchema,
@@ -105,7 +107,7 @@ def _draft_from_hunt_draft(
 def _drafts_for_story(
     *,
     context: RunContext,
-    plan: HuntPlan,
+    plan: HuntPlan | HuntPlanV2,
     story_id: str,
     attachments: ReportQueryAttachment,
     field_schema: PinnedFieldSchema | None,
@@ -162,11 +164,12 @@ def _drafts_for_story(
 
 def build_query_draft_batch(
     context: RunContext,
-    plan: HuntPlan,
+    plan: HuntPlan | HuntPlanV2,
     *,
     plan_artifact: dict[str, Any],
     attachments: ReportQueryAttachment,
     field_schema: PinnedFieldSchema | None,
+    field_schemas: Mapping[str, PinnedFieldSchema | None] | None = None,
     rework_round: int = 0,
     review_note: str | None = None,
 ) -> QueryDraftBatch:
@@ -179,7 +182,9 @@ def build_query_draft_batch(
             plan=plan,
             story_id=story.id,
             attachments=attachments,
-            field_schema=field_schema,
+            field_schema=(
+                field_schema if field_schemas is None else field_schemas.get(story.id)
+            ),
         )
         for story in plan.stories
     )

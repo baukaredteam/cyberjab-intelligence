@@ -25,6 +25,7 @@ from app.modules.harness.contracts import (
     STAGE_SET_VERSION,
     BudgetSpec,
     HuntCardView,
+    HuntCardViewV2,
     HuntOutcome,
     HuntPlan,
     HuntPlanV2,
@@ -202,8 +203,28 @@ def parse_query_draft_batch(artifact: Mapping[str, Any]) -> QueryDraftBatch:
         ) from exc
 
 
-def parse_card_view(artifact: Mapping[str, Any]) -> HuntCardView:
+def _card_view_v2_from_body(body: Mapping[str, Any]) -> HuntCardViewV2:
+    try:
+        return HuntCardViewV2.model_validate(body)
+    except PydanticValidationError as exc:
+        raise StageArtifactInvalid(
+            "artifact body failed the HuntCardViewV2 contract"
+        ) from exc
+
+
+def parse_card_view_v2(artifact: Mapping[str, Any]) -> HuntCardViewV2:
+    """Parse an S4_VIEW artifact strictly as a v2 card view."""
+    return _card_view_v2_from_body(_parse_body(artifact))
+
+
+def parse_card_view(artifact: Mapping[str, Any]) -> HuntCardView | HuntCardViewV2:
+    """Parse an S4_VIEW artifact by body.schemaVersion (v1 -> v1, v2 -> v2)."""
     body = _parse_body(artifact)
+    version = body.get("schemaVersion", 1)
+    if isinstance(version, bool) or version not in (1, 2):
+        raise StageArtifactInvalid("artifact body has an unsupported HuntCardView schemaVersion")
+    if version == 2:
+        return _card_view_v2_from_body(body)
     try:
         return HuntCardView.model_validate(body)
     except PydanticValidationError as exc:
@@ -981,6 +1002,7 @@ def evaluate_g4(
     field_schema: ClosedFieldSchema | None,
     inventory_revision_id: uuid.UUID,
     expected_story_ids: Sequence[str] | None = None,
+    field_schemas_by_story: Mapping[str, ClosedFieldSchema | None] | None = None,
 ) -> GateEvaluation:
     """G4 Query safety over QueryDraft[] against the pinned closed schema."""
     _check_artifact_binding(
@@ -990,9 +1012,6 @@ def evaluate_g4(
     if batch.customerId != run.get("customer_id") or batch.runId != run.get("id"):
         raise StageArtifactInvalid("QueryDraft batch tenant/run does not match the run")
 
-    schema_names = (
-        frozenset(field_schema.names) if field_schema is not None else frozenset()
-    )
     expected_ids = (
         frozenset(expected_story_ids) if expected_story_ids is not None else None
     )
@@ -1002,6 +1021,14 @@ def evaluate_g4(
     if not batch.drafts:
         failures.append("NO_QUERY_DRAFT")
     for draft in batch.drafts:
+        story_schema = (
+            field_schema
+            if field_schemas_by_story is None
+            else field_schemas_by_story.get(draft.storyId)
+        )
+        schema_names = (
+            frozenset(story_schema.names) if story_schema is not None else frozenset()
+        )
         draft_failures: list[str] = []
         if draft.inventoryRevisionId != inventory_revision_id:
             draft_failures.append("INVENTORY_PIN_MISMATCH")
@@ -1014,10 +1041,10 @@ def evaluate_g4(
                 draft_failures.append("DUPLICATE_STORY")
         seen_story_ids.add(draft.storyId)
         query_fields: tuple[str, ...] = ()
-        if field_schema is None:
+        if story_schema is None:
             draft_failures.append("STATIC_CHECK_FAILED")
         else:
-            check = static_check_aql(draft.query, field_schema)
+            check = static_check_aql(draft.query, story_schema)
             query_fields = check.fields
             if check.status != "PASS":
                 draft_failures.append("STATIC_CHECK_FAILED")
@@ -1149,6 +1176,7 @@ def evaluate_gate(
     inventory_revision_id: uuid.UUID | None = None,
     customer_scope: Scope | None = None,
     field_schema: ClosedFieldSchema | None = None,
+    field_schemas_by_story: Mapping[str, ClosedFieldSchema | None] | None = None,
     expected_story_ids: Sequence[str] | None = None,
     plan: HuntPlan | HuntPlanV2 | None = None,
     query_batch: QueryDraftBatch | None = None,
@@ -1240,6 +1268,7 @@ def evaluate_gate(
             field_schema=field_schema,
             inventory_revision_id=inventory_revision_id,
             expected_story_ids=expected_story_ids,
+            field_schemas_by_story=field_schemas_by_story,
         )
     if gate == "G5":
         if plan is None or query_batch is None or accepted_card_digests is None:
@@ -1272,6 +1301,7 @@ __all__ = [
     "evaluate_g5",
     "evaluate_gate",
     "parse_card_view",
+    "parse_card_view_v2",
     "parse_hunt_outcome",
     "parse_hunt_plan",
     "parse_hunt_plan_v2",
