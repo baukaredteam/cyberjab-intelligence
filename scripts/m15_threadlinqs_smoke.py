@@ -65,7 +65,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--term", default=DEFAULT_TERM, help="allowlisted query term")
     parser.add_argument("--id", dest="threat_id", help="get_threat external id")
     parser.add_argument(
-        "--url", default="https://intel.threadlinqs.com/mcp", help="pinned MCP endpoint"
+        "--url", default=f"https://{THREADLINQS_DESTINATION}", help="pinned MCP endpoint"
     )
     return parser.parse_args(argv)
 

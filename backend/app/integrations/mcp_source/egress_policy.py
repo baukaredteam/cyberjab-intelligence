@@ -33,7 +33,6 @@ from pydantic_core import CoreSchema
 
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 
-# The first (and, until G-3, only) production destination. Pinned host + path.
 THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
 MAX_DESTINATION_ALLOWLIST = 16
 MAX_QUERY_TERMS = 32
@@ -383,8 +382,7 @@ class EgressPolicy:
         """Build the wire without the live flags; never use it as the send path."""
         return build_wire(self.tool, query_terms)
 
-    def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
-        """Fail closed, then return the exact wire; nothing else may leave."""
+    def _require_egress(self) -> None:
         if self.kill_switch:
             raise EgressDisabledError("egress kill switch is set")
         if not self.enabled or not self.egress_enabled:
@@ -392,17 +390,15 @@ class EgressPolicy:
         if not self.destination_allowlist:
             raise EgressDisabledError("destination allowlist is empty")
         self.require_destination()
+
+    def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
+        """Fail closed, then return the exact wire; nothing else may leave."""
+        self._require_egress()
         return self._preview(query_terms)
 
     def authorize_account(self) -> EgressQueryWire:
         """Fail-closed preflight for the read-only credit ``account`` tool."""
-        if self.kill_switch:
-            raise EgressDisabledError("egress kill switch is set")
-        if not self.enabled or not self.egress_enabled:
-            raise EgressDisabledError("egress is not enabled for this source")
-        if not self.destination_allowlist:
-            raise EgressDisabledError("destination allowlist is empty")
-        self.require_destination()
+        self._require_egress()
         return build_account_wire()
 
 

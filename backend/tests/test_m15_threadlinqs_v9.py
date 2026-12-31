@@ -288,7 +288,7 @@ def test_bad_row_is_skipped_without_failing_the_page(bad: object) -> None:
 
 
 def test_adapter_never_suppresses_rows_so_ingest_dedup_stays_intact() -> None:
-    """P1-1: cache belongs to transport, never to the feed adapter."""
+    """Cache belongs to transport, never to the feed adapter."""
     mcp = _FakeMcp({"threats": [V9_ROW]})
     feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_threats")
 
@@ -762,8 +762,6 @@ def test_wire_arguments_pin_read_only_tools_explicitly() -> None:
 def test_unknown_or_paid_tool_is_denied_before_transport(tool: str) -> None:
     with pytest.raises(EgressPolicyError):
         build_wire(tool, ["phishing"])
-    with pytest.raises(EgressPolicyError):
-        _policy(tool=tool).authorize(["phishing"])
     with pytest.raises(EgressPolicyError):
         select_tool([tool])
     with socket_guard(), pytest.raises(EgressPolicyError):

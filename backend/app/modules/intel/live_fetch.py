@@ -209,12 +209,12 @@ def fetch_source_live(
 
     response: Mapping[str, object] | None = None
     outcome: EgressAuditOut | None = None
-    wire = None
     request_digest = ""
     source_key = destination_host(source.url)
     if global_cache is not None or credit_guard is not None:
-        wire = build_wire(policy.tool, canonical_terms(terms))
-        request_digest = V9GlobalCache.request_digest(wire)
+        request_digest = V9GlobalCache.request_digest(
+            build_wire(policy.tool, canonical_terms(terms))
+        )
 
     cached: Mapping[str, object] | None = None
     cache_hit = False
@@ -223,7 +223,6 @@ def fetch_source_live(
     if cached is not None:
         response = cached
         cache_hit = True
-        outcome = None
     else:
         credit_decision = None
         if credit_guard is not None:
@@ -299,7 +298,6 @@ def fetch_source_live(
             effective_guard.record_spend(THREAT_CREDIT_COST, credit_decision)
         if global_cache is not None and response is not None:
             global_cache.put_response(source_key, request_digest, response)
-
 
     def replay() -> Mapping[str, object] | None:
         return response

@@ -171,12 +171,6 @@ class V9GlobalCache:
             expires_at=self._clock() + self._ttl, value=dict(response)
         )
 
-    def clear(self) -> None:
-        self._rows.clear()
-        self._responses.clear()
-        self.hits = 0
-        self.misses = 0
-
     def row_keys(self) -> tuple[tuple[str, str, str], ...]:
         return tuple(self._rows)
 

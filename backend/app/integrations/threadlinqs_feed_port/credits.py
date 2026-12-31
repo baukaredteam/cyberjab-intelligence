@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
@@ -343,18 +343,7 @@ class CreditGuard:
                 )
             except ValueError:
                 return self._deny("ACCOUNT_UNAVAILABLE", "account_unavailable", cost, retries)
-            decision = self.budget.authorize(account, cost=cost)
-            decision = CreditDecision(
-                status=decision.status,
-                reason=decision.reason,
-                cost=decision.cost,
-                spent=decision.spent,
-                remaining=decision.remaining,
-                daily_cap=decision.daily_cap,
-                reserve=decision.reserve,
-                day_window=decision.day_window,
-                retries=retries,
-            )
+            decision = replace(self.budget.authorize(account, cost=cost), retries=retries)
             if decision.status != "ALLOW":
                 self.budget.ledger.record(decision)
             return decision
@@ -377,26 +366,6 @@ class CreditGuard:
             day_window=self.budget.day_window,
         )
         return self.budget.ledger.record(decision)
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "dayWindow": self.budget.day_window,
-            "dailyCap": self.budget.daily_cap,
-            "reserve": self.budget.reserve,
-            "spent": self.budget.ledger.spent_today,
-            "remaining": self.budget.remaining_credits,
-            "events": [
-                {
-                    "status": event.status,
-                    "reason": event.reason,
-                    "cost": event.cost,
-                    "spent": event.spent,
-                    "remaining": event.remaining,
-                    "dayWindow": event.day_window,
-                }
-                for event in self.budget.ledger.events
-            ],
-        }
 
 
 __all__ = [
