@@ -44,6 +44,7 @@ export type PlanRequirement = {
   readonly dataComponent: string;
   readonly available: boolean;
   readonly source: string;
+  readonly fields?: readonly string[] | undefined;
 };
 
 export type PlanStory = {
@@ -56,7 +57,7 @@ export type PlanStory = {
 };
 
 export type HuntPlan = {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: 1 | 2;
   readonly customerId: string;
   readonly runId: string;
   readonly hypothesisRef: ArtifactRef;

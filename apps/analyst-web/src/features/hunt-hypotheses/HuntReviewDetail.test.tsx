@@ -113,4 +113,36 @@ describe("HuntReviewDetail", () => {
     expect(harness).toContain('data-testid="hunt-review-request-changes"');
     expect(harness).toContain("На доработку");
   });
+
+  it("renders an optional assessment slot without changing H1 controls", () => {
+    const withoutSlot = render({ showRequestChanges: true, onRequestChanges: () => undefined });
+    expect(withoutSlot).not.toContain('data-testid="m14-assessment-slot"');
+    expect(withoutSlot).toContain('data-testid="hunt-review-accept"');
+    expect(withoutSlot).toContain('data-testid="hunt-review-reject"');
+    expect(withoutSlot).toContain('data-testid="hunt-review-request-changes"');
+    expect(withoutSlot).toContain('data-testid="hunt-review-note"');
+
+    const withSlot = render({
+      showRequestChanges: true,
+      onRequestChanges: () => undefined,
+      assessmentSlot: (
+        <div data-testid="m14-assessment-slot">Приоритет очереди, не вероятность</div>
+      ),
+    });
+    expect(withSlot).toContain('data-testid="m14-assessment-slot"');
+    expect(withSlot).toContain("Приоритет очереди, не вероятность");
+    expect(withSlot).toContain('data-testid="hunt-review-accept"');
+    expect(withSlot).toContain('data-testid="hunt-review-reject"');
+    expect(withSlot).toContain('data-testid="hunt-review-request-changes"');
+    expect(withSlot).toContain('data-testid="hunt-review-note"');
+  });
+
+  it("shows the v1 fallback note only when requested", () => {
+    expect(render()).not.toContain('data-testid="m14-v1-note"');
+    const html = render({ v1AssessmentNote: true });
+    expect(html).toContain('data-testid="m14-v1-note"');
+    expect(html).toContain("Карточка v1 · оценка недоступна");
+    expect(html).not.toContain('data-testid="m14-score-value"');
+    expect(html).toContain('data-testid="hunt-review-accept"');
+  });
 });

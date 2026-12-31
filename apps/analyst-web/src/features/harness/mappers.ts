@@ -10,6 +10,12 @@ import type {
   RunTimelineView,
   RunView,
 } from "./api";
+import {
+  parseHypothesisAssessment,
+  parseStarterHunt,
+  type HypothesisAssessmentView,
+  type StarterHunt,
+} from "./hypothesis-assessment";
 import { HUNT_STATUS_LABELS } from "./labels";
 
 export type HarnessCardBinding = {
@@ -24,6 +30,9 @@ export type HarnessCardBinding = {
   readonly statement: string;
   readonly techniqueId: string;
   readonly createdAt: string;
+  readonly schemaVersion?: 1 | 2 | undefined;
+  readonly assessment?: HypothesisAssessmentView | null | undefined;
+  readonly starterHunt?: StarterHunt | null | undefined;
 };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,6 +118,9 @@ export function buildCardBindings(
       if (!hypothesisId || !statement || !techniqueId) {
         continue;
       }
+      const assessment = parseHypothesisAssessment(artifact);
+      const starterHunt = parseStarterHunt(artifact);
+      const isV2 = isRecord(artifact.body) && artifact.body["schemaVersion"] === 2;
       bindings.set(hypothesisId, {
         runId: run.id,
         runStatus: run.status,
@@ -121,6 +133,9 @@ export function buildCardBindings(
         statement,
         techniqueId,
         createdAt: artifact.createdAt,
+        schemaVersion: isV2 && assessment && starterHunt ? 2 : 1,
+        assessment: isV2 && assessment && starterHunt ? assessment : null,
+        starterHunt: isV2 && assessment && starterHunt ? starterHunt : null,
       });
     }
   }

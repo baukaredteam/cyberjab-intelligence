@@ -23,6 +23,8 @@ import {
   HarnessReviewPanels,
   HarnessTimelineError,
 } from "../features/harness/HarnessReviewPanels";
+import { HarnessHypothesisAssessment } from "../features/harness/HarnessHypothesisAssessment";
+import { SCORE_BAND_LABELS, sortHuntReviewRows } from "../features/harness/hypothesis-assessment";
 import { buildCardBindings, shortId } from "../features/harness/mappers";
 import type { HuntDecisionRequest } from "../features/hunt-hypotheses/api";
 import { HuntReviewDetail } from "../features/hunt-hypotheses/HuntReviewDetail";
@@ -96,6 +98,7 @@ export function HuntReviewQueuePage() {
   const [decisionStatus, setDecisionStatus] = useState<ApprovalStatus>("pending");
 
   const rows = queue.data ?? [];
+  const sortedRows = useMemo(() => sortHuntReviewRows(rows, bindings), [rows, bindings]);
   const selected = rows.find((row) => row.id === selectedId) ?? null;
   const binding = selected ? (bindings.get(selected.id) ?? null) : null;
   const canDecide = roles.includes("REVIEWER");
@@ -329,8 +332,9 @@ export function HuntReviewQueuePage() {
             data-testid="hunt-review-queue"
           >
             <ul className="flex flex-col gap-1">
-              {rows.map((row) => {
+              {sortedRows.map((row) => {
                 const cardBinding = bindings.get(row.id);
+                const queueAssessment = cardBinding?.assessment ?? null;
                 const active = row.id === selectedId;
                 return (
                   <li key={row.id}>
@@ -367,7 +371,17 @@ export function HuntReviewQueuePage() {
                               уверенность {CONFIDENCE_LABELS[row.admiralty.confidence]}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>{cardBinding ? "harness H1" : "M10"}</span>
+                            {queueAssessment ? (
+                              <span
+                                className="m14-queue-score"
+                                data-testid="m14-queue-score"
+                              >
+                                {queueAssessment.score.value} / 100 ·{" "}
+                                {SCORE_BAND_LABELS[queueAssessment.score.band]}
+                              </span>
+                            ) : (
+                              <span>{cardBinding ? "harness H1" : "M10"}</span>
+                            )}
                           </span>
                         </span>
                       </span>
@@ -429,6 +443,17 @@ export function HuntReviewQueuePage() {
               showRequestChanges={Boolean(binding)}
               onRequestChanges={binding ? () => submit("REQUEST_CHANGES") : undefined}
               decisionStatus={decisionStatus}
+              assessmentSlot={
+                binding?.assessment
+                  ? (
+                      <HarnessHypothesisAssessment
+                        assessment={binding.assessment}
+                        starterHunt={binding.starterHunt ?? null}
+                      />
+                    )
+                  : undefined
+              }
+              v1AssessmentNote={binding !== null && binding.assessment == null}
             />
           </>
         ) : (
