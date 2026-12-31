@@ -1,6 +1,4 @@
-"""M14-03: deterministic v2 hypothesis generation (S2).
-
-Code computes every v2 field from the pinned report, brief, telemetry catalog,
+"""Code computes every v2 field from the pinned report, brief, telemetry catalog,
 pinned inventory and tenant ledger. The existing four-field metadata-only cloud
 adapter is called once per contract-valid candidate for usage/budget accounting;
 its text never enters any v2 field.

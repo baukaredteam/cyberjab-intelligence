@@ -1,6 +1,4 @@
-"""Tenant-scoped hunting ledger read for M14 novelty.
-
-The only SQL in this module is a SELECT over the definer projection
+"""The only SQL here is a SELECT over the definer projection
 ``hunting.authorized_hunt_hypotheses``; direct tables and memory lookups are
 never referenced. Callers must already have applied the identity scope.
 """
@@ -10,12 +8,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
-_NOVELTY_WINDOW_DAYS: Final = 180
 
 _LEDGER_SQL = text(
     "SELECT id, customer_id, report_id, technique_id, statement, created_at "
@@ -27,8 +22,6 @@ _LEDGER_SQL = text(
 
 @dataclass(frozen=True)
 class LedgerRow:
-    """One tenant hunting-hypothesis row used as novelty corpus."""
-
     id: uuid.UUID
     customer_id: uuid.UUID
     report_id: uuid.UUID
@@ -44,7 +37,6 @@ def read_novelty_ledger(
     now: datetime,
     window_days: int = 180,
 ) -> tuple[LedgerRow, ...]:
-    """Read this tenant's hypotheses inside ``[now - window_days, now]``."""
     cutoff = now - timedelta(days=window_days)
     rows = session.execute(
         _LEDGER_SQL,

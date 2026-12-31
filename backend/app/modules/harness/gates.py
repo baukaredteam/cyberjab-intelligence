@@ -660,7 +660,7 @@ def evaluate_g2_v2(
         for quality_failure in recomputed.quality.failures:
             failures.append(quality_failure.code)
 
-    codes = tuple(dict.fromkeys(failures))
+    codes = _unique_codes(failures)
     details: dict[str, Any] = {
         "artifactId": str(artifact.get("id")),
         "artifactDigest": str(artifact.get("digest")),

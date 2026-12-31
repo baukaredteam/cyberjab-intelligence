@@ -1,7 +1,4 @@
-﻿"""M14-03: S2 + G2 v2 â€” deterministic assessment, tenant ledger, egress, opt-in.
-
-All identifiers, quotes, inventory records and ledger rows are synthetic.
-"""
+﻿"""All identifiers, quotes, inventory records and ledger rows are synthetic."""
 
 from __future__ import annotations
 
@@ -24,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
     CloudHypothesisRequest,
+    CloudModelResponseRef,
     HypothesisModelPort,
     canonical_body,
 )
@@ -164,12 +162,17 @@ def _run_row(
     return {"id": run_id, "customer_id": customer_id, "status": "RUNNING"}
 
 
-def _artifact(batch: HypothesisProposalBatch, *, run_id: uuid.UUID = m11.RUN_ID) -> dict[str, Any]:
+def _artifact(
+    batch: HypothesisProposalBatch,
+    *,
+    customer_id: uuid.UUID = CUSTOMER_A,
+    run_id: uuid.UUID = m11.RUN_ID,
+) -> dict[str, Any]:
     body = batch.model_dump(mode="json")
     return {
         "id": uuid.uuid4(),
         "revision_id": uuid.uuid4(),
-        "customer_id": CUSTOMER_A,
+        "customer_id": customer_id,
         "run_id": run_id,
         "stage": "S2",
         "artifact_type": "HYPOTHESIS_PROPOSAL",
@@ -254,8 +257,6 @@ class _FakeModel(HypothesisModelPort):
         customer_id: uuid.UUID,
         budget: BudgetLimits,
     ) -> Any:
-        from app.integrations.model_port.cloud_model_adapter import CloudModelResponseRef
-
         del customer_id, budget
         self.requests.append(canonical_body(request))
         return CloudModelResponseRef(
@@ -302,9 +303,6 @@ def _ledger_row(
         statement=statement,
         created_at=created_at,
     )
-
-
-# --- Pure tests: AC1..AC5, AC7..AC11, AC13 ------------------------------------
 
 
 def test_hypothesis_schema_version_default_and_mapping() -> None:
@@ -384,13 +382,14 @@ def test_composers_are_deterministic_and_grounded() -> None:
 
 def test_build_batch_v2_skips_unqualified_candidate_and_egress_is_four_fields() -> None:
     ctx = _context(full_inventory=True)
-    report = _report()
-    body = (
-        "SYNTHETIC_M14_REPORT No behavioral atoms appear in this sentence T1566.001. "
-        "WINWORD.EXE spawned powershell.exe with -enc from "
-        "C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+    report = replace(
+        _report(),
+        body=(
+            "SYNTHETIC_M14_REPORT No behavioral atoms appear in this sentence T1566.001. "
+            "WINWORD.EXE spawned powershell.exe with -enc from "
+            "C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ),
     )
-    report = replace(report, body=body)
     brief = build_intel_brief(ctx, report)
     fake = _FakeModel()
     usages: list[Any] = []
@@ -439,7 +438,6 @@ def test_unknown_telemetry_coverage_does_not_fail_g2() -> None:
 
 
 def test_g2_v2_negative_quality_failures() -> None:
-
     good = _composed("T1059.001")
     base = good.model_dump(mode="json")
     drafts: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -580,25 +578,10 @@ def test_g2_v2_assessment_mismatch_and_fail_closed_inputs() -> None:
         result = evaluate_g2_v2(_run_row(), artifact, **partial)
         assert result.outcome == "FAIL" and result.reason_code == "ASSESSMENT_MISMATCH", missing
 
-    v1_body = m11._proposal().model_dump(mode="json")
-    v1_artifact = {
-        "id": uuid.uuid4(),
-        "revision_id": uuid.uuid4(),
-        "customer_id": CUSTOMER_A,
-        "run_id": m11.RUN_ID,
-        "stage": "S2",
-        "artifact_type": "HYPOTHESIS_PROPOSAL",
-        "body": HypothesisProposalBatch(
-            schemaVersion=1, customerId=CUSTOMER_A, runId=m11.RUN_ID, proposals=[]
-        ).model_dump(mode="json"),
-        "digest": digest_body(
-            HypothesisProposalBatch(
-                schemaVersion=1, customerId=CUSTOMER_A, runId=m11.RUN_ID, proposals=[]
-            ).model_dump(mode="json")
-        ),
-    }
-    del v1_body
-    result = evaluate_g2_v2(_run_row(), v1_artifact, **kwargs)
+    v1_batch = HypothesisProposalBatch(
+        schemaVersion=1, customerId=CUSTOMER_A, runId=m11.RUN_ID, proposals=[]
+    )
+    result = evaluate_g2_v2(_run_row(), _artifact(v1_batch), **kwargs)
     assert result.outcome == "FAIL" and result.reason_code == "ASSESSMENT_MISMATCH"
 
 
@@ -634,17 +617,7 @@ def test_evaluate_gate_branches_by_schema_version_and_no_v1_only_pass(
         runId=m11.RUN_ID,
         proposals=(m11._proposal(),),
     )
-    v1_body = v1_batch.model_dump(mode="json")
-    v1_artifact = {
-        "id": uuid.uuid4(),
-        "revision_id": uuid.uuid4(),
-        "customer_id": CUSTOMER_A,
-        "run_id": m11.RUN_ID,
-        "stage": "S2",
-        "artifact_type": "HYPOTHESIS_PROPOSAL",
-        "body": v1_body,
-        "digest": digest_body(v1_body),
-    }
+    v1_artifact = _artifact(v1_batch)
     v2_proposal = _composed("T1059.001")
     v2_artifact = _artifact(_batch_with((v2_proposal,)))
     calls: list[str] = []
@@ -794,16 +767,7 @@ def test_v2_body_budget_three_proposals_and_new_module_purity() -> None:
     )
     assert evaluate_g2_v2(
         _run_row(customer_id=proposal.customerId, run_id=proposal.runId),
-        {
-            "id": uuid.uuid4(),
-            "revision_id": uuid.uuid4(),
-            "customer_id": proposal.customerId,
-            "run_id": proposal.runId,
-            "stage": "S2",
-            "artifact_type": "HYPOTHESIS_PROPOSAL",
-            "body": four.model_dump(mode="json"),
-            "digest": digest_body(four),
-        },
+        _artifact(four, customer_id=proposal.customerId, run_id=proposal.runId),
         **_g2_kwargs(),
     ).reason_code == "TOO_MANY_HYPOTHESES"
     ten = _batch_with(
@@ -817,9 +781,6 @@ def test_v2_body_budget_three_proposals_and_new_module_purity() -> None:
         assert "memory." not in source
         assert "FROM hunting.hunt_hypotheses" not in source
         assert not re.search(r"\b(httpx|requests|urllib|aiohttp|socket)\b", source)
-
-
-# --- DB tests: AC1, AC2, AC6, AC8, AC9, AC12 ---------------------------------
 
 
 @pytest.fixture(scope="module")
