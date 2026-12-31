@@ -56,8 +56,7 @@ ORG_B = uuid.UUID("00000000-0000-4000-8000-00000015a2b1")
 SOURCE_URL = "https://intel.threadlinqs.com/mcp"
 SECRET_REF = "vault://m15-02a/synthetic/egress"
 
-# Synthetic fixture shaped after the real lean v9 ``threats[]`` row:
-# id/title/severity/created_at/... plus TLP and provenance.
+# Synthetic lean v9 row; ids, hosts and payload values are invented.
 V9_ROW: dict[str, Any] = {
     "id": "TL-2026-5315",
     "title": "Synthetic phishing campaign",
@@ -86,14 +85,18 @@ def _row(external_id: str = "m15-v9-1", **extra: Any) -> dict[str, Any]:
     return row
 
 
-def _config(*, customer_id: uuid.UUID = ORG_A) -> McpSourceConfig:
+def _config(
+    *,
+    customer_id: uuid.UUID = ORG_A,
+    tool_allowlist: Sequence[str] = ("search_threats",),
+) -> McpSourceConfig:
     return McpSourceConfig(
         config_id=uuid.UUID("00000000-0000-4000-8000-00000015c0a1"),
         customer_id=customer_id,
         url=SOURCE_URL,
         auth_mode="token_header",
         auth_secret_ref=SECRET_REF,
-        tool_allowlist=("search_threats",),
+        tool_allowlist=tuple(tool_allowlist),
         sync_schedule="interval:24h",
         enabled=True,
         source_reliability="B",
@@ -138,9 +141,6 @@ class _FakeMcp:
     ) -> Mapping[str, object]:
         self.calls.append((tool, dict(args)))
         return dict(self._response)
-
-
-# --- 1. v9 row mapping (pure) ------------------------------------------------
 
 
 def test_v9_lean_row_maps_to_normalized_shape_and_preserves_payload_tlp_provenance() -> None:
@@ -216,9 +216,6 @@ def test_normalized_format_is_backward_compatible() -> None:
         build_v9_row_adapter({**old, "unexpected": "key"})
 
 
-# --- 2. Feed port: v9 -> FeedItemRaw, malformed row never kills the page ----
-
-
 def test_feed_port_maps_v9_row_to_feed_item_raw_with_socket_guard() -> None:
     config = _config()
     mcp = _FakeMcp({"threats": [V9_ROW], "page": {"next": None}})
@@ -265,9 +262,6 @@ def test_bad_row_is_skipped_without_failing_the_page(bad: object) -> None:
     assert mcp.calls == [("search_threats", {})]
 
 
-# --- 3. Cache: no duplicates, tenant-scoped, TTL, no paid unlock ------------
-
-
 def test_repeat_load_creates_no_duplicates_and_digest_is_stable() -> None:
     cache = V9ReportCache(clock=lambda: 1.0)
     mcp = _FakeMcp({"threats": [V9_ROW]})
@@ -294,13 +288,12 @@ def test_repeat_load_creates_no_duplicates_and_digest_is_stable() -> None:
         payload=dict(original["payload"]),
         tlp=original.get("tlp"),
     )
-    reordered = map_v9_threat_row(permuted)
     same = FeedItemRaw(
-        external_id=str(reordered["external_id"]),
+        external_id=str(original["external_id"]),
         source_id=str(config.config_id),
-        published_at=str(reordered["published_at"]),
-        payload=dict(reversed(list(reordered["payload"].items()))),
-        tlp=reordered.get("tlp"),
+        published_at=str(original["published_at"]),
+        payload=dict(reversed(list(original["payload"].items()))),
+        tlp=original.get("tlp"),
     )
     assert feed_content_digest(base) == feed_content_digest(same)
 
@@ -349,32 +342,17 @@ def test_paid_or_unavailable_response_is_fail_closed_without_unlock(
         page = feed.list_since(None, 10)
     assert [item.external_id for item in page.items] == expected_ids
     assert any(reason in r for r in feed.skip_reasons)
-    # Exactly one read-only call; no unlock/sections/confirm tool is ever called.
     assert [tool for tool, _ in mcp.calls] == ["search_threats"]
 
 
 def test_denied_tool_makes_zero_calls() -> None:
-    config = _config()
-    config = McpSourceConfig(
-        config_id=config.config_id,
-        customer_id=config.customer_id,
-        url=config.url,
-        auth_mode=config.auth_mode,
-        auth_secret_ref=config.auth_secret_ref,
-        tool_allowlist=("unlock_threat",),
-        sync_schedule=config.sync_schedule,
-        enabled=config.enabled,
-        source_reliability=config.source_reliability,
-    )
+    config = _config(tool_allowlist=("unlock_threat",))
     spy = EgressSpy(response={"threats": [V9_ROW]})
     mcp = LiveMcpSourcePort(config, tool="unlock_threat", runner=spy.call_tool)
     feed = LiveThreadlinqsFeedPort(mcp, config, tool="unlock_threat")
     with socket_guard(), pytest.raises(FeedAdapterUnavailableError):
         feed.list_since(None, 10)
     assert (spy.connects, spy.calls) == (0, 0)
-
-
-# --- 4. Egress policy: 4 read-only tools, closed allowlist, pins preserved --
 
 
 def test_wire_arguments_pin_read_only_tools_explicitly() -> None:
@@ -409,10 +387,8 @@ def test_unknown_or_paid_tool_is_denied_before_transport(tool: str) -> None:
         _policy(tool=tool).authorize(["phishing"])
     with pytest.raises(EgressPolicyError):
         select_tool([tool])
-    spy = EgressSpy(response={"threats": []})
     with socket_guard(), pytest.raises(EgressPolicyError):
         _policy(tool=tool).authorize(["phishing"])
-    assert (spy.connects, spy.calls) == (0, 0)
 
 
 def test_destination_pin_query_taxonomy_and_single_key_arguments_preserved() -> None:

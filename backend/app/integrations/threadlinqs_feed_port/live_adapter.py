@@ -1,12 +1,8 @@
 """M8-B / M15-02a live feed port: normalize one MCP tool response into ``FeedPage``.
 
-The feed port stays provider-neutral and socket-free: it asks the live MCP port
-for the single authorized read-only response and turns it into ``FeedItemRaw``
-values. Real lean v9 ``threats[]`` rows are mapped by ``v9_mapping``; already
-normalized M8-B rows pass through unchanged. Digest, dedup and the TLP gate
-remain in ``feed_ingestion.fetch_source``; this module only normalizes shape,
-skips malformed/paid elements without failing the page, and keeps a bounded,
-tenant-scoped cache of received reports. Paid unlock tools are never called.
+Socket-free; asks the live MCP port for one authorized read-only response.
+Lean v9 rows are mapped by ``v9_mapping``, normalized M8-B rows pass through.
+Digest, dedup and the TLP gate stay in ``feed_ingestion.fetch_source``.
 """
 
 from __future__ import annotations
@@ -57,7 +53,6 @@ _DEFAULT_CACHE_MAX_ENTRIES = 256
 
 @dataclass(frozen=True)
 class _CacheEntry:
-    customer_id: uuid.UUID
     expires_at: float
     row: Mapping[str, Any]
 
@@ -79,15 +74,6 @@ class V9ReportCache:
         self._clock = clock
         self._entries: dict[tuple[uuid.UUID, uuid.UUID, str, str], _CacheEntry] = {}
 
-    @staticmethod
-    def _key(
-        customer_id: uuid.UUID,
-        source_id: uuid.UUID,
-        external_id: str,
-        digest: str,
-    ) -> tuple[uuid.UUID, uuid.UUID, str, str]:
-        return (customer_id, source_id, external_id, digest)
-
     def get(
         self,
         customer_id: uuid.UUID,
@@ -95,11 +81,9 @@ class V9ReportCache:
         external_id: str,
         digest: str,
     ) -> Mapping[str, Any] | None:
-        key = self._key(customer_id, source_id, external_id, digest)
+        key = (customer_id, source_id, external_id, digest)
         entry = self._entries.get(key)
         if entry is None:
-            return None
-        if entry.customer_id != customer_id:
             return None
         if self._clock() >= entry.expires_at:
             del self._entries[key]
@@ -114,12 +98,11 @@ class V9ReportCache:
         digest: str,
         row: Mapping[str, Any],
     ) -> None:
-        key = self._key(customer_id, source_id, external_id, digest)
+        key = (customer_id, source_id, external_id, digest)
         if key not in self._entries and len(self._entries) >= self._max_entries:
             oldest = min(self._entries, key=lambda item: self._entries[item].expires_at)
             del self._entries[oldest]
         self._entries[key] = _CacheEntry(
-            customer_id=customer_id,
             expires_at=self._clock() + self._ttl,
             row=dict(row),
         )
@@ -194,14 +177,14 @@ def _normalize_item(item: Mapping[str, Any], source_id: str) -> FeedItemRaw:
     )
 
 
-def _item_rows(result: Mapping[str, object], tool: str) -> tuple[Sequence[object], str]:
+def _item_rows(result: Mapping[str, object], tool: str) -> Sequence[object]:
     keys = ("threats", *_ITEM_KEYS) if tool in V9_READ_ONLY_TOOLS else _ITEM_KEYS
     for key in keys:
         value = result.get(key)
         if isinstance(value, list):
-            return value, key
+            return value
     if "external_id" in result:
-        return [result], "item"
+        return [result]
     raise FeedAdapterUnavailableError("the tool result has no report array")
 
 
@@ -252,7 +235,7 @@ class LiveThreadlinqsFeedPort(ThreadlinqsFeedPort):
         if response_reason is not None:
             self._record_skip(response_reason)
             return FeedPage()
-        rows, _row_key = _item_rows(result, tool)
+        rows = _item_rows(result, tool)
         source_id = self._config.config_id
         customer_id = self._config.customer_id
         items: list[FeedItemRaw] = []
