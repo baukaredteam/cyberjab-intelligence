@@ -5,8 +5,7 @@ process-global (the CTI feed is shared by all customers) and never stores a
 customer id, token or report body. The daily budget is the provider's own daily
 norm from ``account`` (Purple: 150 credits/day, 3 credits/threat); 450 is the
 configurable ceiling for the API + MCP plan and never raises the budget by
-itself. Extra credits beyond the norm are a deliberate operator decision, not a
-default. A missing norm fails closed. The window resets at midnight in
+itself. A missing norm fails closed. The window resets at midnight in
 America/Toronto and a reservation is always settled in the window it was
 created. No network, no secrets, no paid ``unlock``.
 """
@@ -60,7 +59,6 @@ def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 def configured_daily_cap() -> int:
-    """Configured ceiling for the daily budget (never raises the account norm)."""
     return _env_int(
         "THREADLINQS_DAILY_CREDIT_CAP", PURPLE_DAILY_CREDITS, 1, PURPLE_DAILY_CREDITS
     )
@@ -131,12 +129,7 @@ class AccountSnapshot:
 def parse_account_response(
     payload: object, *, daily_cap: int = PURPLE_DAILY_CREDITS
 ) -> AccountSnapshot:
-    """Parse the read-only ``account`` result; a missing norm fails closed.
-
-    ``daily_cap`` is the ceiling the reported norm is clamped to; the reported
-    norm is required, so an ``account`` response without it raises ``ValueError``
-    instead of silently assuming the plan maximum.
-    """
+    """Parse the read-only ``account`` result; a missing norm fails closed."""
     if not isinstance(payload, Mapping):
         raise ValueError("account response is not an object")
 
@@ -300,7 +293,7 @@ class CreditBudget:
 
     @property
     def planned_threats(self) -> int:
-        """Automatic per-day plan for the budget in force, e.g. (150-30)/3 = 40."""
+        """Automatic per-day plan for the budget in force."""
         return max(0, (self.effective_cap - self.reserve) // THREAT_CREDIT_COST)
 
     def authorize(self, account: AccountSnapshot, *, cost: int) -> CreditDecision:

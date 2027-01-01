@@ -1,10 +1,6 @@
 """M15-02c: the Threadlinqs daily budget is the account's own daily norm.
 
-Pure tests only: no database, no sockets, no live provider calls. The daily
-budget equals the provider's ``account`` daily norm, clamped from above by a
-configurable ceiling (450 by default); a missing norm fails closed; the
-accounting window resets at midnight in America/Toronto and a reservation is
-always settled in the window where it was created.
+Pure tests only: no database, no sockets, no live provider calls.
 """
 
 from __future__ import annotations
