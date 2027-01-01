@@ -84,13 +84,22 @@ Result matches the pre-registration in `M14-tickets.md` § M14-08 exactly, inclu
 
 **DB-env skips:** 0 for the final run — both `TEST_DATABASE_URL` and `TEST_DATABASE_URL_MIGRATOR` were set, so no test was skipped.
 
-## Playwright E2E — FAIL, pre-existing, NOT caused by M14-08
+## Playwright E2E — FAIL, INHERITED (proved on a clean base run)
 
-The full gate stops at the E2E stage. This is a **pre-existing defect on the base** (`6dcd897` = `main` `bbf618e`), independent of M14-08:
+The full gate stops at the E2E stage. This is an **inherited defect on `main` (`bbf618e`)** — proved by running the E2E stage on a clean worktree with **no M14-08 change**.
 
-- M14-08 adds only untracked, non-production files: two `.json` fixtures, one backend test, this document. The E2E reads only tracked code, the migrated DB and `fixtures/**/*.yaml` (`backend/scripts/import_fixtures.py` globs `*.yaml`), so none of the new files is on any E2E path.
-- Root cause of `m11-demo`, `m11-runtime.probe`, `m12-copilot`: the M14-07 cutover made **v2 the default** (merged in `bbf618e`). The E2E demo reports are sparse (no `.exe`, command flags or event fields), so under v2 the S2 stage produces **0 contract-valid proposals**. Querying the E2E database after the run: `harness.gate_results` = **5 × (`G2`, `FAIL`, `EMPTY_HYPOTHESES`)**, runs stuck at `RUNNING`/`S2`. The demo expects S2→S3 and gets a permanent S2, and `seedH1Run` gets `409 CONFLICT` when advancing past S2.
-- M14-07's own evidence records E2E/Playwright as **not run** ("вне scope"), so the v2-default cutover was merged without an E2E check.
-- `ui-pass` / `ui-pass-v2` fail on UI copy/state expectations (e.g. `/run` renders the "select a run" empty state `Выберите run или запустите новый` while the spec expects `Запусков пока нет`), a spec-vs-UI mismatch independent of M14.
+**Base-run proof (Step 1).** Clean worktree `…\m14-08-base\wt` at `bbf618e` (detached, no M14-08 files); DB `cyberjab_m1408_full` rebuilt:
 
-Per AC-11 this is recorded as **FAIL**, not masked. Fixing it is outside the M14-08 file scope (it needs either v2-compatible E2E demo data or a change to the demo/UI specs, owned by M14-07 / the UI-pass ticket). M14-08 itself is green on the backend, SQL probes, frontend unit/lint/build, static checks, frozen diff and denylist.
+| Command | Exit | Result |
+|---|---|---|
+| `node scripts/m3-e2e-prepare.mjs` | **0** | DB rebuilt to head `0048` |
+| `pnpm playwright test` (from `apps/analyst-web`) | **1** | `5 failed, 2 did not run, 17 passed` |
+
+- **Same 5 specs:** `m11-demo`, `m11-runtime.probe`, `m12-copilot`, `ui-pass-v2`, `ui-pass`.
+- **Same first failure:** `m11-demo.spec.ts:691` expects `S3`, receives `S2 · Гипотезы`.
+- **Same DB evidence:** `harness.gate_results` = **5 × (`G2`, `FAIL`, `EMPTY_HYPOTHESES`)**, runs stuck at `RUNNING`/`S2`.
+- **Identical tracked trees:** `bbf618e^{tree}` = `6dcd897^{tree}` = `b34c23bde9c5dd711ee859fc9e7856d408414ffd` (`git diff --quiet bbf618e 6dcd897` → 0).
+
+**Verdict: INHERITED** (not introduced by M14-08). Root cause: the M14-07 cutover made **v2 the default** (merged in `bbf618e`); the E2E demo reports are sparse (no `.exe` / command flags / event fields), so under v2 the S2 stage produces **0 contract-valid proposals** (`EMPTY_HYPOTHESES`). The demo expects S2→S3 and gets a permanent S2, and `seedH1Run` gets `409 CONFLICT` advancing past S2. M14-07's own evidence records E2E/Playwright as **not run** ("вне scope"), so the cutover was merged without an E2E check. `ui-pass` / `ui-pass-v2` fail on UI copy/state expectations (e.g. `/run` renders `Выберите run или запустите новый` while `ui-pass.spec.ts:261` expects `Запусков пока нет`).
+
+Per AC-11 this is recorded as **FAIL** (inherited, not masked). It is a **follow-up ticket**, not an M14-08 gate. M14-08 itself is green on the backend, SQL probes, frontend unit/lint/build, static checks, frozen diff and denylist.
