@@ -1,7 +1,7 @@
 # M14-08 — Pilot evidence: 3 reports × 3 inventory profiles, novelty, H1 flow
 
 - **Branch:** `m14-08-pilot-evidence`
-- **HEAD:** `6dcd897196cb93ee5bc30bfc0eddeccf3734edc8` (base `c774e589`; tree-equal to `main` = `origin/main` = `bbf618e`)
+- **HEAD (verified code):** `27c102de22b04f231f033ee1e98e9a07173f1a16` — branch `m14-08-pilot-evidence` after CLEAN (base `6dcd897`; tree-equal to `main` = `origin/main` = `bbf618e`). This evidence file is committed docs-only on top of that code SHA.
 - **CLEAN:** separate commit on top of `6fdd3c1` — removed the unused `_gate_triples` helper and the never-consumed second return value (`draft`) of `_start_run` in `test_m14_pilot_matrix.py` (all four call sites unpacked only `run`). Assertions, matrix values, fixtures and the inherited E2E-FAIL evidence are unchanged. Post-CLEAN: `uv run --directory backend pytest -q tests/test_m14_pilot_matrix.py` → `4 passed` (exit 0), `ruff check tests/test_m14_pilot_matrix.py` → exit 0, printed 9-Run matrix identical.
 - **Date:** 2027-01-01 (America/Los_Angeles)
 - **Migration head:** `0048` — 0 new migrations
@@ -17,7 +17,7 @@ All reports, quotes, inventory revisions, tenant ids and ledger rows are synthet
 | `fixtures/reports/m14_synthetic_process_lineage.json` (new) | `1573c31343e22f0315b0955ec07ef92d2bbbb07a83d28fa0fc467f98abfe203d` |
 | `fixtures/reports/m14_synthetic_scheduled_task.json` (new) | `e675a42fc137953897fbd2770093d7e765be731cc1edfa2568397ed0ea2d646c` |
 | `fixtures/reports/v2_canonical_import_report.json` (read-only, byte-unchanged) | `3958f2884fec9f3d4fdca9e6756ba7b036bbbbde123bacafb884e7ed43068302` |
-| `backend/tests/test_m14_pilot_matrix.py` (new) | `5405e7eed8e3288679c4b89701cbebc571f99afb93f584df2603fabb44175f96` |
+| `backend/tests/test_m14_pilot_matrix.py` (new, post-CLEAN) | `02b6b216cc34f42f8721b0cafc2e28fec36a5f345a09b5122a91557c5e9dbe0d` |
 
 ## Matrix — 9 Runs (3 reports × FULL / PARTIAL / EMPTY)
 
