@@ -2,7 +2,7 @@
 
 - **База:** `main @ bbf618e` (merge M14-07) **+ merge M15** (`m15-multiagent`, миграции `0049…0051`, `M15-06a`, `M15-AUTH-01`). Пока M15 не влит, все пути/head в этом документе — целевые; реализация M16 начинается только после merge M15.
 - **Спецификация:** этот документ; grill выполнен по `/grill-with-docs` против реального кода (`cyberjab-intelligence @ bbf618e`) и справочника ролей `docs/reference/agent-department.md` (ветка `m15-multiagent`, коммит `b73f145`). Отдельный grill-spec не создавался: все развилки и конфликты инвариантов закрыты в §5–§6 этого файла.
-- **Статус:** PROPOSED, **ревизия 2027-01-01** по 11 пунктам владельца (GO на реализацию **не дан**). Код, `main`, ветки, worktree и БД этим документом **не меняются**. Реализация — только после письменного GO владельца и ★ GO на перечисленные в §6 границы (DDL 0052+, OIDC, STIX-схема, amendment INV-M5-14, межклиентские виды).
+- **Статус:** PROPOSED, **ревизия 2027-01-01** (11 пунктов владельца + закрытие OQ-16-01/03/04/05 владельцем 2027-01-01). **GO на реализацию M16 не дан; порядок: M14-08 evidence → M15-02a receipt → merge M15 в `main` → затем отдельный GO на реализацию M16.** Код, `main`, ветки, worktree и БД этим документом **не меняются**; реализацию M16 не начинать.
 - **Количество тикетов:** 14 (`M16-01…M16-13` + `M16-14` CROSS_TENANT_ANALYST) + раздел **M17 (Later)** в §7. Severity — из плана M16.
 - **Роли (agent-department.md §4):** спека и тикеты — **Architect** (этот документ); реализация — **Engineer**; schema/RLS/миграции — **Engineer (db-delegation)**; runtime/E2E — **Verifier**; двухосевой ревью — **Reviewer**; deslop — **Comment Cleaner**; PR — **Refactor Specialist**. Пайплайн каждого тикета: `Engineer → CLEAN → VERIFY → REVIEW → PR` со своим `docs/evidence/M16-XX.md`.
 - **Формат каждого тикета:** **Severity · Owner (role)** · Scope · Depends on · Files touched · Type contracts · AC · TDD RED→GREEN · Verification command · Rollback condition · Collision owner.
@@ -39,7 +39,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
   │
   ├─ M16-05 (HIGH, db-delegation)  граф CTI STIX 2.1 (actor/campaign/malware/technique/IOC)       [DDL 0054]
   │     ├─ M16-06 (HIGH, db-deleg.) sightings во времени под RLS + корреляция «уже видели»          [DDL 0055]
-  │     │     ├─ M16-12 (MED, db-deleg.) k-anon межклиентская сводка (порог N = OQ-16-05) ★          [DDL 0060]
+  │     │     ├─ M16-12 (MED, db-deleg.) k-anon межклиентская сводка (N = 5 pinned) ★               [DDL 0060]
   │     │     ├─ M16-14 (MED, db-deleg.) именной вид CROSS_TENANT_ANALYST (без k-anon, аудит) ★     [DDL 0062]
   │     │     └─ M16-13 (MED)            Ashlar: circularity, gaps, blind H1, blast radius, SHA   [DDL 0061*] ← + M16-05
   │     ├─ M16-08 (HIGH, db-deleg.) IOC store: нормализация, TLP, IOC↔IOC, pivot, кэш обогащения    [DDL 0057]
@@ -250,7 +250,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 ### M16-05 — Граф CTI STIX 2.1 (actor/campaign/malware/technique/IOC) ★
 
 - **Severity:** HIGH · **Owner (role):** Engineer (db-delegation)
-- **Scope:** новый **изолированный** граф CTI в НОВОЙ схеме `cti` (DDL `0054`): объекты STIX 2.1 (`threat-actor`, `campaign`, `malware`, `attack-pattern`, `indicator`) и типизированные связи. STIX **не выводится** в analyst-контракт/search и не добавляется в существующие таблицы — сохраняются все инварианты «no STIX/TAXII surface». Общий CTI — `customer_id IS NULL`, клиентский — `customer_id NOT NULL`.
+- **Scope:** новый **изолированный** граф CTI в НОВОЙ схеме `cti` (DDL `0054`): объекты STIX 2.1 (`threat-actor`, `campaign`, `malware`, `attack-pattern`, `indicator`) и типизированные связи. STIX **не выводится** в analyst-контракт/search и не добавляется в существующие таблицы — сохраняются все инварианты «no STIX/TAXII surface». Общий CTI — `customer_id IS NULL`, клиентский — `customer_id NOT NULL`. **Решение OQ-16-03 (закрыт 2027-01-01):** схема `cti`, STIX 2.1 хранится **реляционно в Postgres** (без отдельной graph DB); глобальная CTI без `customer_id`, sightings — под RLS.
 - **Depends on:** merge M15.
 - **Files touched:** `backend/app/modules/cti/**` (new: `contracts.py`, `graph.py`, `store.py`), `backend/alembic/versions/0054_cti_graph.py` (new), `backend/tests/sql/0054_cti_probe.sql` (new), `backend/tests/test_m16_cti_graph.py` (new), `docs/evidence/M16-05.md` (new).
 - **Type contracts:**
@@ -270,6 +270,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
   3. 0 кросс-tenant рёбер; обход графа ограничен глубиной; циклы не ломают обход.
   4. 0 сокетов; STIX-импорт — из локального/подписанного источника, не из сети на критическом пути.
   5. `0001–0053` diff 0.
+  6. **OQ-16-03 (2027-01-01):** STIX 2.1 хранится **реляционно в Postgres** (без отдельной graph DB); глобальная CTI без `customer_id`, sightings — под RLS.
 - **TDD RED→GREEN:** RED: SQL-проба на отсутствие `cti.*`; существующие no-STIX тесты зелёные до и после → GREEN: схема `cti` + definer, без касания analyst-контракта.
 - **Verification command:**
   ```powershell
@@ -434,8 +435,8 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 ### M16-10 — pgvector + tsvector + RRF (amendment к 0032) ★
 
 - **Severity:** MED · **Owner (role):** Engineer (db-delegation)
-- **Scope:** расширение `search` (0032, **не редактировать**): аддитивная миграция `0059` добавляет vector-колонку (pgvector) и гибридный ранк RRF (vector + tsvector); definer-поиск расширяется. **Прямо отменяет INV-M5-14** («no vector/embedding storage», `0032_fts_probe.sql:5`, docstring 0032) → требуется ★ amendment и правка **только** пробы INV-M5-14. Векторный режим зависит от **in-contour embedding-модели (`M15-OPS-01`)**; без неё — fail-closed на FTS.
-- **Depends on:** ★ GO на amendment INV-M5-14; extension `vector` доступен; **in-contour embedding-модель (`M15-OPS-01`)** — без неё vector-режим fail-closed, поиск остаётся на FTS.
+- **Scope:** расширение `search` (0032, **не редактировать**): аддитивная миграция `0059` добавляет vector-колонку (pgvector) и гибридный ранк RRF (vector + tsvector); definer-поиск расширяется. **Решение OQ-16-01 (закрыт 2027-01-01): pgvector — да.** Миграция **НЕ выполняет `CREATE EXTENSION`** (у приложения нет superuser): расширение `vector` ставит **DBA**, миграция только **проверяет наличие**; нет расширения → fail-closed на FTS. **Прямо отменяет INV-M5-14** («no vector/embedding storage», `0032_fts_probe.sql:5`, docstring 0032) → ★ amendment (одобрен владельцем 2027-01-01) и правка **только** пробы INV-M5-14. Векторный режим зависит от **in-contour embedding-модели (`M15-OPS-01`)**; без неё — fail-closed на FTS.
+- **Depends on:** ★ amendment INV-M5-14 (одобрен владельцем 2027-01-01); расширение `vector` устанавливает **DBA** (миграция не создаёт); **in-contour embedding-модель (`M15-OPS-01`)** — без неё vector-режим fail-closed, поиск остаётся на FTS.
 - **Files touched:** `backend/app/modules/search/{service.py,models.py}`, `backend/alembic/versions/0059_search_hybrid.py` (new), `backend/tests/sql/0032_fts_probe.sql` (обновление INV-M5-14 — только тест, со ссылкой на amendment), `backend/tests/test_m16_search_hybrid.py` (new), `docs/evidence/M16-10.md` (new). **0032 не редактировать.**
 - **Type contracts:**
   ```python
@@ -446,7 +447,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
       query: str; mode: HybridRank; limit: int  # tenant — из сессии
   ```
 - **AC:**
-  1. `CREATE EXTENSION vector` при наличии прав; при отсутствии — fail-closed, обычный 0032-FTS не ломается.
+  1. миграция `0059` **не выполняет `CREATE EXTENSION`**; наличие расширения `vector` проверяется детерминированно (`pg_extension`/`to_regtype('vector')`); при отсутствии расширения — fail-closed на FTS (обычный 0032-FTS не ломается).
   2. при отключённом vector результаты FTS byte-stable; RRF детерминирован.
   3. RLS/definer/revocation сохраняются; 0 кросс-tenant.
   4. `git diff --exit-code <base> -- backend/alembic/versions/0032_scoped_fts.py` = 0; изменена только проба INV-M5-14.
@@ -467,7 +468,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 ### M16-11 — Сходство ATT&CK по technique ID (weighted Jaccard по редкости) — для корреляции и novelty
 
 - **Severity:** MED · **Owner (role):** Engineer
-- **Scope:** сходство по **наборам ATT&CK technique ID** отчётов/sightings, взвешенное по редкости (weighted Jaccard), используется для **корреляции** (какие отчёты/sightings связаны), а не только для novelty. Дополнительно заменяет/дополняет токен-Jaccard novelty (`hypothesis_evaluation.py:702`, `_tenant_tokens` в `shape_lexicon.py:304`). **Сигнатуры frozen `hypothesis_evaluation.py` не менять:** новый модуль весов + отдельный путь под флагом (default off). Если правка frozen неизбежна — только ★ amendment в §6.
+- **Scope:** сходство по **наборам ATT&CK technique ID** отчётов/sightings, взвешенное по редкости (weighted Jaccard), используется для **корреляции** (какие отчёты/sightings связаны), а не только для novelty. Дополнительно заменяет/дополняет токен-Jaccard novelty (`hypothesis_evaluation.py:702`, `_tenant_tokens` в `shape_lexicon.py:304`). **Сигнатуры frozen `hypothesis_evaluation.py` не менять.** **Решение OQ-16-04 (закрыт 2027-01-01):** rarity — новый модуль, frozen diff 0, флаг default off; **включение — только по данным пилота M14-08**; amendment frozen не требуется.
 - **Depends on:** M16-05.
 - **Files touched:** `backend/app/modules/harness/attack_similarity.py` (new, предпочтительно) или `backend/app/modules/hunting/attack_similarity.py`, `backend/tests/test_m16_attack_similarity.py` (new), `docs/evidence/M16-11.md` (new). `hypothesis_evaluation.py`/`shape_lexicon.py` — 0 diff.
 - **Type contracts:**
@@ -489,6 +490,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
   3. default-поведение (Jaccard) не меняется; rarity — за флагом (default off).
   4. `git diff --exit-code <base> -- backend/app/modules/harness/hypothesis_evaluation.py backend/app/modules/harness/shape_lexicon.py` = 0.
   5. существующий `test_m14_assessment_core.py::test_novelty_exact_jaccard_and_half_up` остаётся зелёным.
+  6. **OQ-16-04 (2027-01-01):** rarity — новый модуль (frozen diff 0), флаг default off; включение rarity-пути — только по данным пилота M14-08; ★ amendment frozen не требуется.
 - **TDD RED→GREEN:** RED: корреляция по technique ID отсутствует / флаг меняет default → GREEN: новый модуль, default неизменен.
 - **Verification command:**
   ```powershell
@@ -500,19 +502,19 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 
 ---
 
-### M16-12 — Обезличенная межклиентская сводка (k-anonymity, порог N = OQ-16-05, одобрение CTI) ★
+### M16-12 — Обезличенная межклиентская сводка (k-anonymity, N = 5, одобрение CTI) ★
 
 - **Severity:** MED · **Owner (role):** Engineer (db-delegation)
-- **Scope:** k-anonymity сводка по клиентам поверх sightings (M16-06): порог **N различных `customer_id` — открытый вопрос OQ-16-05** (предложение Chief: N=5 различных `customer_id` + guard доминирования >50%; **статус: ждёт решения владельца**); guard доминирования (>50% от одного клиента → подавление); публикация **только** после одобрения CTI-роли; отдельная definer-проекция. **Прямо отменяет M15-инвариант «0 межклиентских агрегатов»** → ★ amendment (§6), действует только для этой проекции.
-- **Depends on:** M16-06; ★ GO; **N — OQ-16-05**.
+- **Scope:** k-anonymity сводка по клиентам поверх sightings (M16-06): **N = 5 различных `customer_id` (pinned; решение владельца OQ-16-05, закрыт 2027-01-01)** + guard доминирования (>50% от одного клиента → подавление); **агрегат не разбивается по секторам/категориям, если в конкретном секторе число различных клиентов < N**; публикация **только** после одобрения CTI-роли; отдельная definer-проекция. **Прямо отменяет M15-инвариант «0 межклиентских агрегатов»** → ★ amendment (§6), действует только для этой проекции.
+- **Depends on:** M16-06; ★ GO.
 - **Files touched:** `backend/app/modules/cti/cross_client_summary.py` (new), `backend/alembic/versions/0060_cross_client_summary.py` (new), `backend/tests/test_m16_cross_client_summary.py` (new), `docs/evidence/M16-12.md` (new).
 - **Type contracts:**
   ```python
-  # Порог N НЕ зафиксирован: значение приходит из OQ-16-05 (предложение Chief: 5 различных customer_id).
+  K_ANON_MIN_CLIENTS: Final[int] = 5            # pinned (OQ-16-05 закрыт 2027-01-01); меняется только ★ amendment
   K_ANON_MAX_DOMINANCE: Final[float] = 0.5      # один клиент > 50% агрегата → запись подавляется
   class KAnonThreshold(BaseModel):
       model_config = ConfigDict(extra="forbid", frozen=True)
-      minClients: int                              # порог из OQ-16-05 (ждёт решения владельца)
+      minClients: int = K_ANON_MIN_CLIENTS
       maxDominanceShare: float = K_ANON_MAX_DOMINANCE
   class CrossClientSummary(BaseModel):
       model_config = ConfigDict(extra="forbid", frozen=True)
@@ -520,13 +522,14 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
       clientCount: int  # ≥ N различных customer_id; без tenant-идентификаторов и сырых значений
   ```
 - **AC:**
-  1. наблюдение включается в сводку только при числе различных клиентов ≥ **N (значение N — OQ-16-05)**; счётчик — именно различных клиентов, **не событий**; иначе запись не публикуется (fail-closed/пусто).
+  1. **N = 5 различных `customer_id` (pinned):** наблюдение включается в сводку только при ≥ 5 различных клиентах; счётчик — именно различных клиентов, **не событий**; иначе запись не публикуется (fail-closed/пусто).
   2. **Guard доминирования:** если один клиент даёт > 50% агрегата — запись подавляется целиком.
   3. **Обезличивание:** в сводке нет tenant-идентификаторов и сырых значений — только обезличенные счётчики и таксономия (`techniqueId`/`IocType`); деанонимизация отдельного клиента невозможна.
   4. `TLP=RED` не участвует.
   5. публикация агрегата — только после одобрения CTI-роли (human gate).
   6. отдельная definer-проекция; RLS не ослабляется для обычных ролей; существующие «0 cross-tenant» тесты прежних путей зелёные.
-- **TDD RED→TARGET:** RED: сводка с `clientCount < N` **или** с долей одного клиента > 50% отдаётся (баг) → GREEN: k-anon-гейт + dominance-guard + CTI-одобрение.
+  7. **Правило по секторам (OQ-16-05):** агрегат **не разбивается по секторам/категориям**, если в конкретном секторе число различных клиентов < N (сектор с < 5 клиентами не выделяется).
+- **TDD RED→TARGET:** RED: сводка с `clientCount < N` **или** с долей одного клиента > 50% отдаётся (баг) → GREEN: k-anon-гейт (N=5) + dominance-guard + правило секторов + CTI-одобрение.
 - **Verification command:**
   ```powershell
   uv run --directory backend pytest -q tests/test_m16_cross_client_summary.py
@@ -622,14 +625,14 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 | M16-02 | HIGH | Inventory/AQL | 01 | — | Engineer | `get_tenant_inventory(technique)` без tenant; `payload_only` отклоняется | — |
 | M16-03 | MED | Парсеры/DDL | 01 (+M15-03) | `0053` | Engineer | Windows XML/JSON (**без EVTX**); AI-профиль за флагом→REVIEWER; scope org\|global | DDL 0053 |
 | M16-04 | HIGH | Auth/OIDC | M15-AUTH-01 | — | Engineer | `X-Dev-User`→403 вне dev; группы→роли; customer_access; роль CROSS_TENANT_ANALYST | OIDC (пилот) |
-| M16-05 | HIGH | CTI/DDL | merge M15 | `0054` | Engineer (db-delegation) | STIX только в схеме `cti`; no-STIX инварианты зелёные | схема `cti` |
+| M16-05 | HIGH | CTI/DDL | merge M15 | `0054` | Engineer (db-delegation) | STIX 2.1 **реляционно** в схеме `cti` (без graph DB); no-STIX инварианты зелёные | схема `cti` (OQ-16-03 закрыт) |
 | M16-06 | HIGH | CTI/DDL | 05 | `0055` | Engineer (db-delegation) | sightings tenant-scoped + корреляция «уже видели»; RLS+definer | DDL 0055 |
 | M16-07 | HIGH | Memory/DDL | 0033, M15-05b | `0056` | Engineer (db-delegation) | shared только из глобального CTI+approval; эпизоды запусков; retrieval-tools; 0033 diff 0 | DDL 0056 |
 | M16-08 | HIGH | CTI/DDL | 05 | `0057` | Engineer (db-delegation) | нормализация, first/last seen, TLP, IOC↔IOC (resolves_to/asn/c2/cert), pivot 1–2 hop, глобальный кэш | DDL 0057 |
 | M16-09 | HIGH | Hunting/DDL | 01, M15-06a | `0058` | Engineer | правило QRadar только через человека; gaps; TH-метрики | DDL 0058 |
-| M16-10 | MED | Search/DDL | ★ amendment, M15-OPS-01 | `0059` | Engineer (db-delegation) | pgvector+RRF; embedding из M15-OPS-01, иначе fail-closed на FTS; 0032 diff 0 | amendment INV-M5-14 |
-| M16-11 | MED | Similarity | 05 | — | Engineer | weighted Jaccard по technique ID (корреляция+novelty) за флагом; frozen 0 diff | — (иначе amendment) |
-| M16-12 | MED | CTI/DDL | 06 | `0060` | Engineer (db-delegation) | k-anon (**N = OQ-16-05**) + guard >50% + CTI-одобрение; 0 tenant-id/сырых значений | cross-tenant aggregate |
+| M16-10 | MED | Search/DDL | ★ amendment, M15-OPS-01 | `0059` | Engineer (db-delegation) | pgvector+RRF; миграция без `CREATE EXTENSION` (ставит DBA), presence-check, иначе fail-closed на FTS; 0032 diff 0 | amendment INV-M5-14 (одобрен) |
+| M16-11 | MED | Similarity | 05 | — | Engineer | weighted Jaccard по technique ID (корреляция+novelty) за флагом; frozen 0 diff; вкл. по данным M14-08 | — (amendment не требуется) |
+| M16-12 | MED | CTI/DDL | 06 | `0060` | Engineer (db-delegation) | k-anon **N = 5 pinned** + guard >50% + правило секторов < N + CTI-одобрение; 0 tenant-id/сырых значений | cross-tenant aggregate (OQ-16-05 закрыт) |
 | M16-13 | MED | Analysis/DDL | 05, 06 | `0061*` | Engineer | независимые источники (circularity), gaps, blind H1 до оценки ИИ, blast radius, SHA, SAT | DDL 0061* |
 | M16-14 | MED | CTI/DDL | 04, 06 | `0062` | Engineer (db-delegation) | именной вид `CROSS_TENANT_ANALYST` (персональный grant, без k-anon, полный аудит с хэшем выдачи, read-only, tenant из сессии) | cross-tenant named view |
 
@@ -676,10 +679,10 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 | # | Конфликт (факт из кода) | Решение в тикетах |
 |---|---|---|
 | G1 | **STIX 2.1 (M16-05) против существующих «no STIX/TAXII surface».** `0033_memory_probe.sql:399`, пробы `0028/0030/0031/0034/0036/0037`, `test_analyst_contract_has_no_operator_surface.py:124`, `test_m4c_hypothesis_validation.py:523`, `test_m5c_search.py:391`, `test_m7d_contract.py:181`. | STIX живёт **только** в новой схеме `cti`; существующие таблицы/analyst-контракт не получают STIX-полей; пробы и тесты остаются зелёными (AC M16-05.2). |
-| G2 | **pgvector (M16-10) против INV-M5-14.** `0032_fts_probe.sql:5` и docstring 0032: «no vector/embedding storage». | ★ amendment (§6); аддитивная `0059`; 0032 не редактируется; обновляется **только** проба INV-M5-14. |
-| G3 | **Межклиентские виды (M16-12, M16-14) против «0 межклиентских агрегатов»** (M15 §0.5). | ★ amendment (§6): M16-12 — k-anon definer (порог N = OQ-16-05, TLP-гейт, одобрение CTI); M16-14 — именной вид за ролью `CROSS_TENANT_ANALYST` с полным аудитом; обычные роли RLS не ослабляют. |
+| G2 | **pgvector (M16-10) против INV-M5-14.** `0032_fts_probe.sql:5` и docstring 0032: «no vector/embedding storage». | ★ amendment (одобрен, OQ-16-01 закрыт 2027-01-01); аддитивная `0059` **без `CREATE EXTENSION`** (ставит DBA, presence-check); 0032 не редактируется; обновляется **только** проба INV-M5-14. |
+| G3 | **Межклиентские виды (M16-12, M16-14) против «0 межклиентских агрегатов»** (M15 §0.5). | ★ amendment (§6): M16-12 — k-anon definer (**N = 5** pinned, guard >50%, правило секторов < N, TLP-гейт, одобрение CTI; OQ-16-05 закрыт); M16-14 — именной вид за ролью `CROSS_TENANT_ANALYST` с полным аудитом; обычные роли RLS не ослабляют. |
 | G11 | **Windows-логи: бинарный EVTX (M16-03, п.8).** | Решение: EVTX **не** парсится, только XML/JSON-экспорт (без новой зависимости и без ★-исключения); нативный EVTX — отдельный ★-тикет при желании. |
-| G4 | **Rarity-сходство (M16-11) против frozen `hypothesis_evaluation.py`.** Jaccard считается в frozen-файле (`:702`; `shape_lexicon.py:304`; тест `test_m14_assessment_core.py:833`). | Новый модуль весов + rarity-путь за флагом, default off; frozen signatures 0 diff; иначе ★ amendment. |
+| G4 | **Rarity-сходство (M16-11) против frozen `hypothesis_evaluation.py`.** Jaccard считается в frozen-файле (`:702`; `shape_lexicon.py:304`; тест `test_m14_assessment_core.py:833`). | Новый модуль весов + rarity-путь за флагом, default off; frozen signatures 0 diff (OQ-16-04 закрыт: amendment не требуется). |
 | G5 | **Память shared CLAIM (M16-07) против 0033.** 0033 уже допускает `customer_id IS NULL` как «shared», но только для claim by design. | Новая аддитивная `0056` через `CREATE OR REPLACE` `assert_record()`/`authorized_history()`; shared только `entity_type='CLAIM'`; 0033 diff 0. |
 | G6 | **`get_tenant_inventory` без tenant (M16-02) против привычных сигнатур с `customer_id`.** | Новый публичный вход без tenant-параметра; tenant — из сессии/definer; инъекция чужого tenant конструктивно невозможна. |
 | G7 | **Правило QRadar (M16-09) против `EXTERNAL_EXECUTE = DENY`.** | Правило — deliverable, создаётся человеком (H-gate), 0 вызовов QRadar; AQL только static-check. |
@@ -687,16 +690,16 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 | G9 | **OIDC (M16-04) против dev-only `auth.py`** («Dev-only identity adapter; OIDC arrives later»), `config.py:50` запрещает `AUTH_MODE=mock` в prod. | M16-04 делает OIDC production, реюзая M15-AUTH-01; запрет `X-Dev-User` вне `development` — AC1. |
 | G10 | **«Один Engineer на файл».** `cti/**` нужен 5 тикетам; `log_parsers/__init__.py` — 2. | M16-05 задаёт контракты `cti/**`; далее по одному файлу на тикет; `log_parsers/__init__.py` — очередь 01 → 03 (карта §1). |
 
-**Открытые вопросы (OQ) — требуют решения владельца / ★ GO до реализации:**
+**Решения владельца по OQ (2027-01-01) — все OQ закрыты:**
 
-- **OQ-16-01:** ★ amendment INV-M5-14 (M16-10, pgvector) и доступность extension `vector` в целевой БД.
-- **OQ-16-02:** ★ amendment «0 межклиентских агрегатов» для k-anon сводки M16-12 (граница §6) — на этапе реализации.
-- **OQ-16-03:** ★ GO на схему `cti` (STIX) и на то, что STIX остаётся вне analyst-контракта.
-- **OQ-16-04:** правка frozen `hypothesis_evaluation.py` для rarity/корреляции (M16-11) — предпочтителен путь «без amendment» (флаг + новый модуль); подтвердить.
-- **OQ-16-05 (открыт, ждёт решения владельца):** порог **N** (число различных клиентов) для k-anonymity M16-12. **Предложение Chief:** N = 5 различных `customer_id` + guard доминирования >50% (при ~20 клиентах ≈ 25% базы). Никакого pinned/decided; значение фиксируется только ★ amendment.
-- **OQ-16-06 (закрыт):** роль **`CROSS_TENANT_ANALYST`** и именной межклиентский вид — прямое поручение владельца; оформлено тикетом **M16-14** (без k-anon, полный аудит, read-only). ★ amendment на сам доступ (граница §6) — на этапе реализации.
+- **OQ-16-01 (ЗАКРЫТ 2027-01-01):** pgvector — да. Миграция `0059` **не выполняет `CREATE EXTENSION`** (у приложения нет superuser): расширение `vector` ставит DBA, миграция только проверяет наличие; нет расширения → fail-closed на FTS.
+- **OQ-16-02 (ЗАКРЫТ 2027-01-01):** ★ amendment «0 межклиентских агрегатов» для k-anon сводки M16-12 одобрен вместе с OQ-16-05 (порог N и guard-и).
+- **OQ-16-03 (ЗАКРЫТ 2027-01-01):** схема `cti`, STIX 2.1 **реляционно в Postgres**, без отдельной graph DB; глобальная CTI без `customer_id`, sightings — под RLS.
+- **OQ-16-04 (ЗАКРЫТ 2027-01-01):** rarity — новый модуль, frozen diff 0, флаг default off; включение — только по данным пилота M14-08; amendment frozen не требуется.
+- **OQ-16-05 (ЗАКРЫТ 2027-01-01):** N = 5 различных `customer_id` + guard доминирования >50%; **без разбивки по сектору, если в секторе < N**. Зафиксировано как pinned в AC M16-12.
+- **OQ-16-06 (ЗАКРЫТ 2027-01-01):** роль `CROSS_TENANT_ANALYST` и именной межклиентский вид — оформлено тикетом M16-14 (без k-anon, полный аудит, read-only).
 
-`NEEDS INPUT:` порог k-anonymity **N** для M16-12 (OQ-16-05, ждёт решения владельца). `Default:` N = 5 различных `customer_id` + guard >50% (предложение Chief). M16-14 оформлен по прямому поручению владельца (роль `CROSS_TENANT_ANALYST`).
+**Порядок реализации:** GO на реализацию M16 — **после merge M15 в `main`**. Текущий приоритет: M14-08 evidence → M15-02a receipt → merge M15. Реализацию M16 не начинать. Открытых `NEEDS INPUT` нет.
 
 ---
 
@@ -704,15 +707,15 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 
 Точечные исключения из frozen-списка §0/§1. Каждое действует **только** в объёме своего тикета.
 
-| Тикет | Исключение | Граница |
-|---|---|---|
-| `M16-05` | новая схема `cti` (STIX 2.1) | STIX только в `cti`; 0 STIX-полей в существующих таблицах и в `contracts/analyst/openapi.json`; no-STIX пробы/тесты зелёные |
-| `M16-10` | INV-M5-14 («no vector/embedding storage», 0032) | только проба `0032_fts_probe.sql`; `0032_scoped_fts.py` diff 0; pgvector при наличии прав, иначе fail-closed; зависит от `M15-OPS-01` |
-| `M16-12` | M15 §0.5 «0 межклиентских агрегатов» | только k-anon definer-проекция M16-12 (**N = OQ-16-05**, guard доминирования >50%, TLP-гейт, одобрение CTI); RLS обычных ролей не ослабляется |
-| `M16-14` | M15 §0.5 «0 межклиентских агрегатов» + роли `identity` | только именной вид для персональной роли `CROSS_TENANT_ANALYST` (явный grant, без k-anon, полный аудит с хэшем выдачи, read-only); новая роль в `identity`; RLS обычных ролей не ослабляется |
-| `M16-07` | `memory/**` (0033) | только `CREATE OR REPLACE` `assert_record()`/`authorized_history()` в новой `0056`; shared только из глобального CTI + approval; 0033 diff 0 |
-| `M16-11` | `harness/hypothesis_evaluation.py` (frozen v2) | только если правка неизбежна (★); предпочтительно новый модуль весов, frozen diff 0 |
-| `M16-03` | — (не требуется) | EVTX-зависимость **отклонена** (п.8): Windows только XML/JSON; новых runtime-зависимостей нет |
+| Тикет | Исключение | Граница | Статус ★ |
+|---|---|---|---|
+| `M16-05` | новая схема `cti` (STIX 2.1) | STIX 2.1 **реляционно в Postgres** (без graph DB) в `cti`; 0 STIX-полей в существующих таблицах и в `contracts/analyst/openapi.json`; no-STIX пробы/тесты зелёные | **одобрено** (OQ-16-03, 2027-01-01) |
+| `M16-10` | INV-M5-14 («no vector/embedding storage», 0032) | только проба `0032_fts_probe.sql`; `0032_scoped_fts.py` diff 0; миграция **без `CREATE EXTENSION`** (ставит DBA), presence-check, иначе fail-closed на FTS; зависит от `M15-OPS-01` | **одобрено** (OQ-16-01, 2027-01-01) |
+| `M16-12` | M15 §0.5 «0 межклиентских агрегатов» | только k-anon definer-проекция M16-12 (**N = 5** pinned, guard >50%, правило секторов < N, TLP-гейт, одобрение CTI); RLS обычных ролей не ослабляется | **одобрено** (OQ-16-05, 2027-01-01) |
+| `M16-14` | M15 §0.5 «0 межклиентских агрегатов» + роли `identity` | только именной вид для персональной роли `CROSS_TENANT_ANALYST` (явный grant, без k-anon, полный аудит с хэшем выдачи, read-only); новая роль в `identity`; RLS обычных ролей не ослабляется | на этапе реализации |
+| `M16-07` | `memory/**` (0033) | только `CREATE OR REPLACE` `assert_record()`/`authorized_history()` в новой `0056`; shared только из глобального CTI + approval; 0033 diff 0 | на этапе реализации |
+| `M16-11` | — (не требуется) | OQ-16-04 закрыт 2027-01-01: rarity — новый модуль, frozen diff 0, флаг default off; amendment не требуется | — |
+| `M16-03` | — (не требуется) | EVTX-зависимость **отклонена** (п.8): Windows только XML/JSON; новых runtime-зависимостей нет | — |
 
 **Безусловные ограничения (поверх всех amendments):**
 1. **Frozen v2:** `harness/contracts.py`, сигнатуры `hypothesis_evaluation.py`, правило `contentDigest`, `hypothesis_v2.py`, `gates.py`, `human_gates.py`, `cloud_model_adapter.py`, `vault_writer.py` — `git diff --exit-code <base>` = 0 (кроме явного ★ из таблицы).
