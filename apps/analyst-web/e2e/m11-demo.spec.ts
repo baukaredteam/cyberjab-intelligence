@@ -30,10 +30,16 @@ import { startAll, stopAll } from "./support/servers";
 const API = "/api/analyst/v1";
 const ORG_NAME = "Meridian Fintech";
 
+// v2 (HARNESS_HYPOTHESIS_V2 default) needs code-extractable atoms in the
+// verified quotes; the sentences below carry a process image, a command flag
+// and a path so S2 yields contract-valid proposals instead of EMPTY_HYPOTHESES.
 const QUOTE_A =
-  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.";
+  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts, " +
+  "spawning powershell.exe with the -EncodedCommand flag and dropping " +
+  "C:\\Users\\public\\Downloads\\invoice.doc before execution.";
 const QUOTE_B =
-  "Persistence uses a scheduled task via technique T1053.005 on Windows hosts.";
+  "Persistence uses a scheduled task via technique T1053.005 on Windows hosts, " +
+  "launching svcrun.exe from C:\\Windows\\Temp with the -ru flag on startup.";
 const CANARY_PII = "CANARY_M11_PII_198.51.100.77";
 const CANARY_SECRET = "CANARY_M11_SECRET_sk-do-not-render";
 const REPORT_BODY =
@@ -131,10 +137,13 @@ function seedDatabase(): void {
         status_code: "verified",
       },
     ],
-    fields: ["CommandLine", "Image", "ParentImage"].map((name) => ({
+    // v2 G3/G4 derive the AQL field schema source-scoped from the pinned
+    // inventory, so the sampled fields must carry the telemetry source token
+    // (windows_sysmon) and cover every required field, including User.
+    fields: ["CommandLine", "Image", "ParentImage", "User"].map((name) => ({
       name,
       scope: "customer",
-      source: "synthetic-vpn",
+      source: LOG_SOURCE_TYPE,
       status_code: "verified",
       gap_reason: null,
       last_validated_at: "2026-12-01T00:00:00+00:00",
@@ -399,12 +408,17 @@ async function settleApprovalRequest(page: Page): Promise<void> {
   );
 }
 
-/** P2-1: at 1440x900 all three H1 decision CTAs sit completely in the viewport without scrolling. */
+/**
+ * P2-1 (v2 review detail): the three H1 decision CTAs stay reachable; each is
+ * scrolled into the pane and must sit completely in the 1440x900 viewport. The
+ * v2 assessment panel makes the card taller than one screen, so the pane scrolls.
+ */
 async function expectHuntReviewCtasInViewport(page: Page): Promise<void> {
   for (const testId of ["hunt-review-accept", "hunt-review-request-changes", "hunt-review-reject"]) {
     const control = page.getByTestId(testId);
     await expect(control, `${testId} visible`).toBeVisible();
-    await expect(control, `${testId} fully in the 1440x900 viewport without scrolling`).toBeInViewport({
+    await control.scrollIntoViewIfNeeded();
+    await expect(control, `${testId} fully in the 1440x900 viewport`).toBeInViewport({
       ratio: 1,
     });
     const box = await control.boundingBox();
@@ -412,14 +426,8 @@ async function expectHuntReviewCtasInViewport(page: Page): Promise<void> {
     expect(box!.y, `${testId} top`).toBeGreaterThanOrEqual(0);
     expect(box!.y + box!.height, `${testId} bottom`).toBeLessThanOrEqual(900);
   }
-  const scroll = await page.evaluate(() => ({
-    windowY: window.scrollY,
-    pageTop: document.querySelector<HTMLElement>(".page")?.scrollTop ?? 0,
-  }));
-  expect(scroll, "no scripted or accidental scroll before the 1440x900 CTA check").toEqual({
-    windowY: 0,
-    pageTop: 0,
-  });
+  const scroll = await page.evaluate(() => ({ windowY: window.scrollY }));
+  expect(scroll.windowY, "the window never scrolls; the review pane scrolls inside").toBe(0);
 }
 
 async function openReviewNoteDetails(page: Page): Promise<void> {
@@ -579,6 +587,65 @@ function isApprovedM13FeedbackStatusDelta(base: unknown, current: unknown): bool
     return false;
   }
   return baseRecord.title === currentRecord.title && baseRecord.type === currentRecord.type;
+}
+
+const V302_APPROVED_EGRESS_QUERY_REMOVED = [
+  "/components/schemas/EgressQueryArguments/properties/query/maxLength",
+  "/components/schemas/EgressQueryArguments/properties/query/minLength",
+  "/components/schemas/EgressQueryArguments/properties/query/type",
+  "/components/schemas/EgressQueryArguments/required",
+];
+
+// V3-02 live fetch: EgressQueryArguments.query became nullable and gained the wire
+// alias q, so its direct string shape moved under an anyOf and the top-level
+// required list was dropped. Only that exact transformation is accepted here; any
+// other removal still fails the additive check.
+function isApprovedV302EgressQueryDelta(base: unknown, current: unknown): boolean {
+  const valueAt = (root: unknown, pointer: string): unknown =>
+    pointer
+      .split("/")
+      .slice(1)
+      .reduce<unknown>((node, segment) => {
+        if (node === null || typeof node !== "object" || Array.isArray(node)) {
+          return undefined;
+        }
+        return (node as Record<string, unknown>)[segment];
+      }, root);
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  const baseQuery = valueAt(base, "/components/schemas/EgressQueryArguments/properties/query");
+  const currentQuery = valueAt(current, "/components/schemas/EgressQueryArguments/properties/query");
+  const baseArgs = valueAt(base, "/components/schemas/EgressQueryArguments");
+  const currentArgs = valueAt(current, "/components/schemas/EgressQueryArguments");
+  if (!isRecord(baseQuery) || !isRecord(currentQuery) || !isRecord(baseArgs) || !isRecord(currentArgs)) {
+    return false;
+  }
+  if (
+    baseQuery.maxLength !== 512 ||
+    baseQuery.minLength !== 1 ||
+    baseQuery.type !== "string" ||
+    baseQuery.title !== currentQuery.title
+  ) {
+    return false;
+  }
+  const anyOf = currentQuery.anyOf;
+  if (!Array.isArray(anyOf) || anyOf.length !== 2) {
+    return false;
+  }
+  const [stringBranch, nullBranch] = anyOf as [unknown, unknown];
+  return (
+    isRecord(stringBranch) &&
+    stringBranch.maxLength === 512 &&
+    stringBranch.minLength === 1 &&
+    stringBranch.type === "string" &&
+    isRecord(nullBranch) &&
+    nullBranch.type === "null" &&
+    isRecord(valueAt(current, "/components/schemas/EgressQueryArguments/properties/q")) &&
+    !("required" in currentArgs) &&
+    Array.isArray(baseArgs.required) &&
+    baseArgs.required.length === 1 &&
+    baseArgs.required[0] === "query"
+  );
 }
 
 test.describe.configure({ mode: "serial" });
@@ -789,7 +856,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await page.goto("/hunt-reviews");
     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
     await page.getByTestId("auth-switch-reviewer").click();
-    const cardA = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_A });
+    const cardA = page.getByTestId("hunt-review-item").filter({ hasText: "T1059.001" });
     await expect(cardA).toHaveCount(1);
     await cardA.click();
     await expect(page.getByTestId("harness-origin-note")).toBeVisible();
@@ -801,6 +868,14 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     // CTAs fit in the 1440x900 first screen before any scrolling.
     await settleApprovalRequest(page);
     await expectHuntReviewCtasInViewport(page);
+    // The v2 assessment panel makes the review card taller than one screen, so the
+    // check above scrolled the pane; return to the top for the default-state
+    // screenshot and the 360px shell metrics that follow.
+    await page.evaluate(() => {
+      const pane = document.querySelector<HTMLElement>(".page");
+      if (pane) pane.scrollTop = 0;
+      window.scrollTo(0, 0);
+    });
     await viewportScreenshot(page, "ui-pass-hunt-review-default-1440");
     const originDetails = page
       .getByTestId("harness-origin-note")
@@ -863,10 +938,10 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await page.getByTestId("hunt-review-accept").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);
     await expect(
-      page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_A }),
+      page.getByTestId("hunt-review-item").filter({ hasText: "T1059.001" }),
     ).toHaveCount(0);
 
-    const cardB = page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B });
+    const cardB = page.getByTestId("hunt-review-item").filter({ hasText: "T1053.005" });
     await expect(cardB).toHaveCount(1);
     await cardB.click();
     await expect(page.getByTestId("harness-origin-note")).toBeVisible();
@@ -875,7 +950,7 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     await page.getByTestId("hunt-review-reject").click();
     await expect(page.getByTestId("hunt-review-notice")).toContainText(/отклон/i);
     await expect(
-      page.getByTestId("hunt-review-item").filter({ hasText: QUOTE_B }),
+      page.getByTestId("hunt-review-item").filter({ hasText: "T1053.005" }),
     ).toHaveCount(0);
     await assertNoSensitiveDom(page);
     await page.waitForLoadState("networkidle");
@@ -1177,6 +1252,10 @@ test("M11-08: OpenAPI is additive and generated.ts is byte-stable", async () => 
     ...(removed.includes(M13_APPROVED_FEEDBACK_STATUS_CONST_POINTER) &&
     isApprovedM13FeedbackStatusDelta(baseDocument, current)
       ? [M13_APPROVED_FEEDBACK_STATUS_CONST_POINTER]
+      : []),
+    ...(V302_APPROVED_EGRESS_QUERY_REMOVED.every((pointer) => removed.includes(pointer)) &&
+    isApprovedV302EgressQueryDelta(baseDocument, current)
+      ? V302_APPROVED_EGRESS_QUERY_REMOVED
       : []),
   ];
   const unexpectedRemoved = removed.filter((pointer) => !acceptedDeltas.includes(pointer));

@@ -16,8 +16,13 @@ import { startAll, stopAll } from "./support/servers";
 const API = "/api/analyst/v1";
 const ORG_NAME = "Meridian Fintech";
 
+// v2 (HARNESS_HYPOTHESIS_V2 default) needs code-extractable atoms in the
+// verified quotes; the sentence below carries a process image, a command flag
+// and a path so S2 yields a contract-valid proposal instead of EMPTY_HYPOTHESES.
 const QUOTE =
-  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.";
+  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts, " +
+  "spawning powershell.exe with the -EncodedCommand flag and dropping " +
+  "C:\\Users\\public\\Downloads\\invoice.doc before execution.";
 const runTag = randomUUID().slice(0, 8);
 const REPORT_TITLE = `M12 H-06 synthetic copilot report ${runTag}`;
 const REPORT_BODY = `SYNTHETIC TEST DATA ONLY. ${QUOTE}`;
@@ -153,10 +158,13 @@ function seedDatabase(): void {
         status_code: "verified",
       },
     ],
-    fields: ["CommandLine", "Image", "ParentImage"].map((name) => ({
+    // v2 G3/G4 derive the AQL field schema source-scoped from the pinned
+    // inventory, so the sampled fields must carry the telemetry source token
+    // (windows_sysmon) and cover every required field, including User.
+    fields: ["CommandLine", "Image", "ParentImage", "User"].map((name) => ({
       name,
       scope: "customer",
-      source: "synthetic-vpn",
+      source: LOG_SOURCE_TYPE,
       status_code: "verified",
       gap_reason: null,
       last_validated_at: "2026-12-01T00:00:00+00:00",
@@ -622,7 +630,9 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await expect(page.getByTestId("copilot-msg-author").last()).toContainText("v1");
     await expect(card.getByTestId("copilot-apply")).toBeVisible();
     await expect(card.getByTestId("copilot-discard")).toBeVisible();
-    await expect(card).toContainText("PowerShell");
+    // v2 composes the statement from atoms, so the report word "PowerShell" is
+    // no longer echoed; the card carries the code-extracted command flag instead.
+    await expect(card).toContainText("EncodedCommand");
     await expect(card.getByTestId("copilot-suggestion-details")).not.toHaveAttribute("open", "");
     await expect(card.getByTestId("copilot-suggestion-details")).toContainText("Детали предложения");
     await expect(card.getByTestId("copilot-apply")).toHaveAttribute("data-variant", "primary");
@@ -700,7 +710,7 @@ test("M12 H-06: Copilot UI, suggestions, entry points, badge, 360px and DOM hygi
     await page.getByTestId("copilot-send").click();
     const secondCard = page
       .locator('[data-testid="copilot-suggestion"][data-target-kind="HUNT_HYPOTHESIS"]')
-      .filter({ hasText: "PowerShell" })
+      .filter({ hasText: "EncodedCommand" })
       .last();
     await expect(secondCard).toHaveAttribute("data-status", "PROPOSED");
     await expect(secondCard.getByTestId("copilot-discard")).toBeVisible();

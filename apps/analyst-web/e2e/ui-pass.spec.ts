@@ -255,15 +255,15 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  await test.step("Run, Copilot, Hunt review and Reports empty states are short with chips", async () => {
+  await test.step("Run and Copilot empty states are short with chips; Hunt review and Reports render their lists", async () => {
     await page.goto("/run");
-    const runEmpty = page.getByTestId("hunt-run-page").getByTestId("empty-state").first();
-    await expect(runEmpty).toContainText("Запусков пока нет");
-    await expect(runEmpty.locator(".state__chips li")).toHaveText([
-      "выберите отчёт",
-      "запустите run",
-      "ревью H1",
-    ]);
+    // The selected organization already has runs from earlier specs, so the page
+    // renders the "no run selected" empty state, not the runs-list one.
+    const runEmpty = page
+      .getByTestId("hunt-run-page")
+      .getByTestId("empty-state")
+      .filter({ hasText: "Выберите run или запустите новый" });
+    await expect(runEmpty).toContainText("выберите run · запустите run");
     await expect(page.locator(".state__chips button, .state__chips [role=button]")).toHaveCount(0);
     await waitSettled(page);
     await page.screenshot({ path: path.join(SHOTS, "after-run-empty-1440.png") });
@@ -312,48 +312,48 @@ test("UI-pass: sidebar, compact empty states, hidden identifiers and copy-on-cli
 
     await page.goto("/hunt-reviews");
     await expect(page.getByRole("heading", { name: "Ревью охоты", level: 1 })).toBeVisible();
-    const huntEmpty = page.getByTestId("hunt-review-empty").getByTestId("empty-state");
-    await expect(huntEmpty).toContainText("Очередь пуста");
-    await expect(page.getByTestId("hunt-review-empty").getByTestId("loading-state")).toHaveCount(0);
-    await expect(huntEmpty.locator(".state__chips li")).toHaveText([
-      "проверка цитат",
-      "ревью H1",
-    ]);
+    // Earlier harness specs leave PROPOSED cards in this tenant, so the queue
+    // renders its list rather than the empty state.
+    await expect(page.getByTestId("hunt-review-queue")).toBeVisible();
+    await expect(page.getByTestId("hunt-review-item").first()).toBeVisible();
+    await expect(page.getByTestId("loading-state")).toHaveCount(0);
     await waitSettled(page);
-    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-1440.png") });
+    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-queue-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
-    await expect(huntEmpty).toContainText("Очередь пуста");
-    await expect(huntEmpty).toBeVisible();
+    await expect(page.getByTestId("hunt-review-item").first()).toBeVisible();
     await expect(page.getByTestId("loading-state")).toHaveCount(0);
-    await assertWindowLocked(page, "hunt review empty 360");
-    await assertNoHorizontalOverflow(page, "hunt review empty 360");
-    await assertLocatorInViewport(huntEmpty, "hunt review empty state 360");
+    await assertWindowLocked(page, "hunt review queue 360");
+    await assertNoHorizontalOverflow(page, "hunt review queue 360");
+    await assertLocatorInViewport(
+      page.getByTestId("hunt-review-item").first(),
+      "hunt review item 360",
+    );
     const huntH1 = await page
       .getByRole("heading", { name: "Ревью охоты", level: 1 })
       .boundingBox();
     expect(huntH1!.y, "hunt review h1 top <= 200").toBeLessThanOrEqual(200);
-    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-empty-360.png") });
+    await page.screenshot({ path: path.join(SHOTS, "after-hunt-review-queue-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.goto("/reports");
-    const reportsEmpty = page.getByTestId("empty-state");
-    await expect(reportsEmpty).toContainText("Отчётов пока нет");
-    await expect(reportsEmpty.locator(".state__chips li")).toHaveText([
-      "гипотеза",
-      "уведомление",
-      "HUNT_REPORT",
-    ]);
+    // Deliverables from earlier specs are in tenant scope, so the page renders
+    // the product list rather than the empty state.
+    await expect(page.getByTestId("product-list")).toBeVisible();
+    await expect(page.getByTestId("product-card").first()).toBeVisible();
     await waitSettled(page);
-    await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-1440.png") });
+    await page.screenshot({ path: path.join(SHOTS, "after-reports-list-1440.png") });
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
-    await expect(reportsEmpty).toContainText("Отчётов пока нет");
+    await expect(page.getByTestId("product-card").first()).toBeVisible();
     await waitSettled(page);
-    await assertWindowLocked(page, "reports empty 360");
-    await assertNoHorizontalOverflow(page, "reports empty 360");
-    await assertLocatorInViewport(reportsEmpty, "reports empty state 360");
-    await page.screenshot({ path: path.join(SHOTS, "after-reports-empty-360.png") });
+    await assertWindowLocked(page, "reports list 360");
+    await assertNoHorizontalOverflow(page, "reports list 360");
+    const reportsCardBox = await page.getByTestId("product-card").first().boundingBox();
+    expect(reportsCardBox, "reports first card").not.toBeNull();
+    expect(reportsCardBox!.y, "reports first card top").toBeGreaterThanOrEqual(-0.5);
+    expect(reportsCardBox!.y, "reports first card top in view").toBeLessThanOrEqual(800);
+    await page.screenshot({ path: path.join(SHOTS, "after-reports-list-360.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 

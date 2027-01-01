@@ -204,7 +204,14 @@ test("UI-pass v2: Разведка single search, filter chips, table and lazy w
   });
 
   await test.step("lazy why-relevant: one detail request per click, 2–3 factors, toggle closes", async () => {
-    const first = page.getByTestId("intel-list").getByTestId("intel-card").first();
+    // Demo runs earlier in the suite add MATCH rows without computed factors and
+    // the feed is ordered by title, so the first row can be factor-less; target
+    // the seeded fixture report whose match carries relevance factors.
+    const first = page
+      .getByTestId("intel-list")
+      .getByTestId("intel-card")
+      .filter({ hasText: "macOS credential stealer campaign" })
+      .first();
     const before = detailRequests.length;
     await Promise.all([
       page.waitForResponse((response) => {
@@ -230,7 +237,11 @@ test("UI-pass v2: Разведка single search, filter chips, table and lazy w
   });
 
   await test.step("Разобрaть / row opens the existing detail drawer and keeps all four tabs", async () => {
-    const first = page.getByTestId("intel-list").getByTestId("intel-card").first();
+    const first = page
+      .getByTestId("intel-list")
+      .getByTestId("intel-card")
+      .filter({ hasText: "macOS credential stealer campaign" })
+      .first();
     await first.getByRole("button", { name: "Разобрать" }).click();
     const drawer = page.getByTestId("detail-drawer");
     await expect(drawer).toBeVisible();
