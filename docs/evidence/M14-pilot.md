@@ -2,6 +2,7 @@
 
 - **Branch:** `m14-08-pilot-evidence`
 - **HEAD:** `6dcd897196cb93ee5bc30bfc0eddeccf3734edc8` (base `c774e589`; tree-equal to `main` = `origin/main` = `bbf618e`)
+- **CLEAN:** separate commit on top of `6fdd3c1` — removed the unused `_gate_triples` helper and the never-consumed second return value (`draft`) of `_start_run` in `test_m14_pilot_matrix.py` (all four call sites unpacked only `run`). Assertions, matrix values, fixtures and the inherited E2E-FAIL evidence are unchanged. Post-CLEAN: `uv run --directory backend pytest -q tests/test_m14_pilot_matrix.py` → `4 passed` (exit 0), `ruff check tests/test_m14_pilot_matrix.py` → exit 0, printed 9-Run matrix identical.
 - **Date:** 2027-01-01 (America/Los_Angeles)
 - **Migration head:** `0048` — 0 new migrations
 - **Disposable DBs:** `cyberjab_m1408_seed` (targeted suite) and `cyberjab_m1408_full` (full gate), rebuilt from migrations (`m3-e2e-prepare.mjs`, `EXPECTED_HEAD=0048`).

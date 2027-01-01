@@ -656,7 +656,7 @@ def _start_run(
     imported: Mapping[str, Any],
     *,
     step_prefix: str,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> dict[str, Any]:
     headers = _analyst_headers(key)
     report_id = uuid.UUID(str(imported["reportId"]))
     with Session(engine) as session, session.begin():
@@ -733,7 +733,7 @@ def _start_run(
     for judgment in brief.judgments:
         for quote in judgment.quotes:
             assert quote in _load_fixture(key[0])["report"]["summary"]
-    return s1.json()["run"], draft
+    return s1.json()["run"]
 
 
 def _score_dict(assessment: Any) -> dict[str, Any]:
@@ -787,13 +787,6 @@ def _card_views(timeline: Mapping[str, Any]) -> list[HuntCardViewV2]:
             assert isinstance(view, HuntCardViewV2)
             views.append(view)
     return views
-
-
-def _gate_triples(timeline: Mapping[str, Any]) -> list[list[str]]:
-    return [
-        [str(gate["gate"]), str(gate["outcome"]), str(gate["reasonCode"])]
-        for gate in timeline["gateResults"]
-    ]
 
 
 def _h1_decision(
@@ -898,7 +891,7 @@ def test_db_pilot_matrix_nine_runs(seeded: Engine) -> None:
             imported = _import_fixture(
                 client, key, fixture, external_id=f"m1408-{report_key}-{profile}"
             )
-            run, _draft = _start_run(
+            run = _start_run(
                 client, seeded, key, imported, step_prefix=f"{report_key}-{profile}"
             )
             s2_response = _advance(client, key, run, step="s2")
@@ -1118,7 +1111,7 @@ def test_novelty_warn_only_and_negative_filters(seeded: Engine) -> None:
         first = _import_fixture(
             client, key, fixture, external_id="m1408-novelty-first"
         )
-        run, _draft = _start_run(
+        run = _start_run(
             client, seeded, key, first, step_prefix="novelty-first"
         )
         s2 = _advance(client, key, run, step="novelty-s2")
@@ -1155,7 +1148,7 @@ def test_novelty_warn_only_and_negative_filters(seeded: Engine) -> None:
             client, key, fixture, external_id="m1408-novelty-second"
         )
         assert second["reportId"] != first["reportId"]
-        second_run, _ = _start_run(
+        second_run = _start_run(
             client, seeded, key, second, step_prefix="novelty-second"
         )
         s2_second = _advance(client, key, second_run, step="novelty2-s2")
@@ -1255,7 +1248,7 @@ def test_h1_human_flow_rework_and_score_audit_only(seeded: Engine) -> None:
     fixture = _load_fixture(key[0])
     with _client() as client, socket_guard():
         imported = _import_fixture(client, key, fixture, external_id="m1408-h1-flow")
-        run, _ = _start_run(
+        run = _start_run(
             client, seeded, key, imported, step_prefix="h1-flow"
         )
         s2 = _advance(client, key, run, step="h1-s2")
