@@ -864,8 +864,6 @@ test("M11-08: Run timeline, H1/H2/H3 gates, manual outcome, report draft and no 
     expect(originVisible).not.toContain(analystId);
     expect(originVisible).not.toContain(reviewerId);
     expect(originVisible).not.toMatch(/[0-9a-f]{32,}/);
-    // UI-pass v2 rework P2-1: let the card entrance settle and check all three decision
-    // CTAs fit in the 1440x900 first screen before any scrolling.
     await settleApprovalRequest(page);
     await expectHuntReviewCtasInViewport(page);
     // The v2 assessment panel makes the review card taller than one screen, so the
