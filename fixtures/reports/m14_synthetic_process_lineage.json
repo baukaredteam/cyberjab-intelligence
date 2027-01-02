@@ -1,0 +1,18 @@
+{
+  "publishedAt": "2026-12-28T09:00:00Z",
+  "tlp": "AMBER",
+  "report": {
+    "title": "Synthetic process lineage note for office-initiated command execution",
+    "summary": "Synthetic telemetry note: WINWORD.EXE spawned powershell.exe with -EncodedCommand from C:\\ProgramData\\marksol\\loader.ps1 during T1059.001 execution on a finance workstation.",
+    "affectedPlatforms": ["windows_sysmon"],
+    "applicability": "exhaustive",
+    "sectors": ["finance"],
+    "geography": ["Singapore"],
+    "sigma": [
+      "title: Synthetic office parent command lineage\ndetection:\n  selection:\n    Image|endswith: '\\powershell.exe'\n    CommandLine|contains: '-EncodedCommand'\n    ParentImage|endswith: '\\WINWORD.EXE'\n  condition: selection\n"
+    ],
+    "splunk": [
+      "index=main Image=\"*powershell.exe\" CommandLine=\"*-EncodedCommand*\" ParentImage=\"*WINWORD.EXE\""
+    ]
+  }
+}

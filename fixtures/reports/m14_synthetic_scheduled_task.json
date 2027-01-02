@@ -1,0 +1,18 @@
+{
+  "publishedAt": "2026-12-28T10:30:00Z",
+  "tlp": "AMBER",
+  "report": {
+    "title": "Synthetic scheduled task registration note",
+    "summary": "Synthetic telemetry note: /Create with C:\\Windows\\System32\\tasks\\marksol_sync.xml appeared when schtasks.exe was launched by svchost.exe with EventID=4698 during T1053.005 execution.",
+    "affectedPlatforms": ["windows_sysmon"],
+    "applicability": "exhaustive",
+    "sectors": ["finance"],
+    "geography": ["Singapore"],
+    "sigma": [
+      "title: Synthetic scheduled task registration lineage\ndetection:\n  selection:\n    Image|endswith: '\\schtasks.exe'\n    CommandLine|contains: '/Create'\n    ParentImage|endswith: '\\svchost.exe'\n  condition: selection\n"
+    ],
+    "splunk": [
+      "index=main Image=\"*schtasks.exe\" CommandLine=\"*/Create*\" ParentImage=\"*svchost.exe\""
+    ]
+  }
+}
