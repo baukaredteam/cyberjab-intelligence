@@ -100,7 +100,6 @@ def test_feed_json_fixture_is_a_valid_json_feed_1_1() -> None:
     raw = feed_items(payload)
     assert len(raw) == 3
     assert [entry["id"] for entry in raw] == list(REAL_IDS)
-    # The real item fields survive into the fixture unchanged.
     first = raw[0]
     assert first["id"] == first["url"] == REAL_IDS[0]
     assert first["title"].startswith("Fake NVIDIA Broadcast")

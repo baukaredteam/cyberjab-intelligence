@@ -178,7 +178,6 @@ def _published_at(raw: Mapping[str, object]) -> datetime:
 
 
 def feed_items(payload: object) -> Sequence[object]:
-    """Validate the JSON Feed 1.x envelope and return its raw ``items`` array."""
     if not isinstance(payload, Mapping):
         raise FeedAdapterUnavailableError("the feed response is not an object")
     version = payload.get("version")
@@ -244,7 +243,6 @@ class FeedDiscovery:
         return THREADLINQS_FEED_DESTINATION
 
     def discover(self) -> DiscoveryResult:
-        """Read the bounded feed, deduplicate by ``external_id`` and classify."""
         payload = self._fetch_json()
         bounded_response_size(payload, self._max_bytes)
         seen: set[str] = set()
