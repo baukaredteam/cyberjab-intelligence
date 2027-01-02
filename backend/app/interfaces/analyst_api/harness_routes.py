@@ -17,7 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
-from app.core.errors import ErrorEnvelope
+from app.core.errors import ErrorEnvelope, ValidationError
 from app.core.logging import get_correlation_id
 from app.interfaces.analyst_api.deps import IdentityDep, SessionDep
 from app.modules.harness.contracts import (
@@ -254,9 +254,20 @@ def advance_run_route(
     identity: IdentityDep,
     session: SessionDep,
 ) -> AdvanceOut:
+    # M15-09 opt-in: read the raw query parameter so the frozen OpenAPI path is
+    # unchanged (declaring a Query parameter would change the snapshot).
+    raw_candidate = request.query_params.get("candidateRunId")
+    try:
+        candidate_run_id = uuid.UUID(raw_candidate) if raw_candidate else None
+    except ValueError as exc:
+        raise ValidationError("candidateRunId must be a UUID") from exc
     try:
         out = Orchestrator(session).advance(
-            identity, customer_id=customer_id, run_id=run_id, request=body
+            identity,
+            customer_id=customer_id,
+            run_id=run_id,
+            request=body,
+            candidate_run_id=candidate_run_id,
         )
     except _DENIED as exc:
         _record_denial(request, identity, exc)

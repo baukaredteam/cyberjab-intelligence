@@ -10,9 +10,12 @@ configured the in-contour metadata stub is used.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, Final
 
 from app.integrations.model_port.cloud_model_adapter import (
     CLOUD_REQUEST_KEYS,
@@ -48,6 +51,32 @@ from app.modules.hunting.hunt_card_generator import (
 
 MAX_PROPOSALS = 3
 MAX_DURATION_SECONDS = 60
+
+_MULTIAGENT_ENABLED: Final = frozenset({"1", "true", "on", "yes"})
+
+
+def multiagent_enabled(
+    env: Mapping[str, object] | None, candidate_run_id: uuid.UUID | None
+) -> bool:
+    """Fail-safe S2 source switch: true only for an explicit truthy flag + a run id.
+
+    Unset / ``0`` / an unknown value / a missing ``candidateRunId`` all resolve to
+    ``False`` so the deterministic ``build_hypothesis_batch_v2`` path is kept.
+    """
+    if candidate_run_id is None:
+        return False
+    source: Mapping[str, object] = os.environ if env is None else env
+    missing = object()
+    value = source.get("HARNESS_HYPOTHESIS_MULTIAGENT", missing)
+    if value is missing:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().casefold() in _MULTIAGENT_ENABLED
+    return False
 
 
 @dataclass(frozen=True)
@@ -221,9 +250,49 @@ def build_hypothesis_batch(
     return batch, tuple(usages)
 
 
+def build_promoted_hypothesis_batch(
+    context: RunContext,
+    report: HuntReportRevision,
+    brief: IntelBrief,
+    *,
+    candidate_run_id: uuid.UUID,
+    candidates: Sequence[Mapping[str, Any]],
+    inventory_content: Mapping[str, Any],
+    ledger_rows: Sequence[Any],
+    now: datetime,
+) -> tuple[HypothesisProposalBatch, tuple[ModelUsage, ...]]:
+    """Rebuild the M15-06 promoted v2 batch for one candidate run at S2.
+
+    Pure: reuses ``multiagent.candidate_promotion.promote_candidates`` as-is. The
+    harness ``RunContext`` (pinned report/profile/inventory) binds every proposal
+    to this harness run, so the promoted batch goes through the ordinary S2 -> G2
+    v2 path. No network, no DB and no fresh model call: the candidates were
+    generated and audited by M15 earlier.
+    """
+    from app.modules.multiagent.candidate_promotion import (  # local import: no cycle
+        PromotionContext,
+        promote_candidates,
+    )
+
+    promotion_context = PromotionContext(
+        run_context=context,
+        candidate_run_id=candidate_run_id,
+        report=report,
+        allowed_techniques=tuple(technique.id for technique in brief.techniques),
+        inventory_content=inventory_content,
+        now=now,
+        ledger_rows=tuple(ledger_rows),
+        admiralty_proposal=admiralty_from_codes(None),
+    )
+    result = promote_candidates(promotion_context, candidates)
+    return result.batch, ()
+
+
 __all__ = [
     "MAX_PROPOSALS",
     "ModelUsage",
     "StageBudgetStopped",
     "build_hypothesis_batch",
+    "build_promoted_hypothesis_batch",
+    "multiagent_enabled",
 ]

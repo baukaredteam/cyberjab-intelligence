@@ -111,7 +111,12 @@ from app.modules.harness.run_service import (
 )
 from app.modules.harness.stages.card_composition import compose_hunt_card
 from app.modules.harness.stages.common import StageBudgetStopped
-from app.modules.harness.stages.hypothesis import ModelUsage, build_hypothesis_batch
+from app.modules.harness.stages.hypothesis import (
+    ModelUsage,
+    build_hypothesis_batch,
+    build_promoted_hypothesis_batch,
+    multiagent_enabled,
+)
 from app.modules.harness.stages.intake import (
     latest_artifact,
     load_intel_brief_artifact,
@@ -374,6 +379,7 @@ class Orchestrator:
         customer_id: uuid.UUID,
         run_id: uuid.UUID,
         request: AdvanceRequest,
+        candidate_run_id: uuid.UUID | None = None,
     ) -> AdvanceOut:
         apply_identity_scope(self.session, identity)
         require_tenant(identity, customer_id)
@@ -539,6 +545,7 @@ class Orchestrator:
                     run_row=run_row,
                     events=events,
                     advance_key=advance_key,
+                    candidate_run_id=candidate_run_id,
                 )
             if current_stage == "S3":
                 return self._advance_s3(
@@ -972,6 +979,7 @@ class Orchestrator:
         validated: ValidatedArtifact,
         stage: str,
         advance_key: str,
+        extra_payload: Mapping[str, Any] | None = None,
     ) -> None:
         already_logged = any(
             event.get("event_type") == "ARTIFACT_APPENDED"
@@ -981,6 +989,15 @@ class Orchestrator:
         )
         if already_logged:
             return
+        payload: dict[str, Any] = {
+            "artifactId": str(artifact_id),
+            "digest": validated.digest,
+            "artifactType": validated.artifact_type,
+            "stage": validated.stage,
+            "advanceKey": advance_key,
+        }
+        if extra_payload is not None:
+            payload.update(extra_payload)
         _append_event(
             self.session,
             customer_id=customer_id,
@@ -988,13 +1005,7 @@ class Orchestrator:
             stage=stage,
             event_type="ARTIFACT_APPENDED",
             artifact_id=artifact_id,
-            payload={
-                "artifactId": str(artifact_id),
-                "digest": validated.digest,
-                "artifactType": validated.artifact_type,
-                "stage": validated.stage,
-                "advanceKey": advance_key,
-            },
+            payload=payload,
         )
 
     def _append_usage(
@@ -1375,8 +1386,8 @@ class Orchestrator:
         run_row: Mapping[str, Any],
         events: list[dict[str, Any]],
         advance_key: str,
+        candidate_run_id: uuid.UUID | None = None,
     ) -> AdvanceOut:
-        del events
         store = ArtifactStore(self.session)
         artifacts = fetch_artifacts(self.session, customer_id, run_id)
         gates = fetch_gate_results(self.session, customer_id, run_id)
@@ -1395,6 +1406,21 @@ class Orchestrator:
             if prior_version in (1, 2)
             else hypothesis_schema_version(self.env)
         )
+        # M15-09: the S2 source is pinned by the earliest multiagent S2 event;
+        # otherwise it is the request's opt-in (flag on + candidateRunId).
+        pinned_candidate = self._pinned_multiagent_candidate(events)
+        if pinned_candidate is not None:
+            if candidate_run_id is not None and candidate_run_id != pinned_candidate:
+                raise HarnessAdvanceBlocked(
+                    "HYPOTHESIS_SOURCE_IMMUTABLE",
+                    customer_id=customer_id,
+                    run_id=run_id,
+                )
+            effective_candidate: uuid.UUID | None = pinned_candidate
+            multiagent_source = True
+        else:
+            effective_candidate = candidate_run_id
+            multiagent_source = multiagent_enabled(self.env, candidate_run_id)
         try:
             _context_row, context = load_run_context_artifact(artifacts)
             brief_row, brief = load_intel_brief_artifact(artifacts)
@@ -1479,7 +1505,55 @@ class Orchestrator:
         now: datetime | None = None
         inventory_content: Mapping[str, Any] | None = None
         ledger_rows: tuple[LedgerRow, ...] = ()
-        if schema_version == 2:
+        if multiagent_source:
+            chosen = cast(uuid.UUID, effective_candidate)
+            candidate_row = self._multiagent_candidate_run(
+                customer_id=customer_id,
+                run_id=run_id,
+                candidate_run_id=chosen,
+            )
+            if (
+                str(candidate_row["report_revision_id"])
+                != str(context.reportRevisionId)
+                or str(candidate_row["inventory_revision_id"])
+                != str(context.inventoryRevisionId)
+            ):
+                raise HarnessAdvanceBlocked(
+                    "CANDIDATE_RUN_PIN_MISMATCH",
+                    customer_id=customer_id,
+                    run_id=run_id,
+                )
+            candidates = self._multiagent_candidates(
+                customer_id=customer_id,
+                candidate_run_id=chosen,
+            )
+            now = datetime.now(UTC)
+            inventory_content = self._pinned_inventory_content(
+                identity=identity,
+                customer_id=customer_id,
+                run_id=run_id,
+                context=context,
+            )
+            ledger_rows = read_novelty_ledger(self.session, customer_id, now=now)
+            batch, _usages = build_promoted_hypothesis_batch(
+                context,
+                report,
+                brief,
+                candidate_run_id=chosen,
+                candidates=candidates,
+                inventory_content=inventory_content,
+                ledger_rows=ledger_rows,
+                now=now,
+            )
+            authorize_hypothesis(
+                "propose_hypothesis",
+                {
+                    "runId": str(run_id),
+                    "candidateRunId": str(chosen),
+                    "proposalCount": len(batch.proposals),
+                },
+            )
+        elif schema_version == 2:
             now = datetime.now(UTC)
             inventory_content = self._pinned_inventory_content(
                 identity=identity,
@@ -1578,6 +1652,14 @@ class Orchestrator:
             validated=validated,
             stage="S2",
             advance_key=advance_key,
+            extra_payload=(
+                {
+                    "candidateRunId": str(effective_candidate),
+                    "hypothesisSource": "MULTIAGENT",
+                }
+                if multiagent_source
+                else None
+            ),
         )
         fresh_artifacts = fetch_artifacts(self.session, customer_id, run_id)
         artifact_row = _find_artifact(fresh_artifacts, artifact_id)
@@ -1690,6 +1772,74 @@ class Orchestrator:
             )
         raw_content = getattr(state.revision, "content", {})
         return raw_content if isinstance(raw_content, Mapping) else {}
+
+    def _multiagent_candidate_run(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        run_id: uuid.UUID,
+        candidate_run_id: uuid.UUID,
+    ) -> Mapping[str, Any]:
+        """Read one candidate run through the tenant definer, or fail closed."""
+        row = (
+            self.session.execute(
+                text(
+                    "SELECT id, report_revision_id, inventory_revision_id, "
+                    "yaml_snapshot_digest "
+                    "FROM multiagent.authorized_candidate_runs(CAST(:ids AS uuid[])) "
+                    "WHERE id = CAST(:run AS uuid)"
+                ),
+                {"ids": [customer_id], "run": candidate_run_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise HarnessAdvanceBlocked(
+                "CANDIDATE_RUN_NOT_FOUND", customer_id=customer_id, run_id=run_id
+            )
+        return cast(Mapping[str, Any], row)
+
+    def _multiagent_candidates(
+        self,
+        *,
+        customer_id: uuid.UUID,
+        candidate_run_id: uuid.UUID,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Read a candidate run's drafts through the tenant definer, in order."""
+        rows = (
+            self.session.execute(
+                text(
+                    "SELECT candidate_body "
+                    "FROM multiagent.authorized_candidates(CAST(:ids AS uuid[])) "
+                    "WHERE candidate_run_id = CAST(:run AS uuid) "
+                    "ORDER BY created_at, id"
+                ),
+                {"ids": [customer_id], "run": candidate_run_id},
+            )
+            .mappings()
+            .all()
+        )
+        return tuple(cast(Mapping[str, Any], row["candidate_body"]) for row in rows)
+
+    def _pinned_multiagent_candidate(
+        self, events: list[dict[str, Any]]
+    ) -> uuid.UUID | None:
+        """The multiagent candidate run pinned by the earliest S2 artifact event."""
+        for event in events:
+            if event.get("event_type") != "ARTIFACT_APPENDED":
+                continue
+            payload = event.get("payload")
+            if not isinstance(payload, Mapping):
+                continue
+            if payload.get("artifactType") != "HYPOTHESIS_PROPOSAL":
+                continue
+            if payload.get("hypothesisSource") != "MULTIAGENT":
+                continue
+            raw = payload.get("candidateRunId")
+            if raw:
+                return uuid.UUID(str(raw))
+        return None
 
     def _advance_s3(
         self,
