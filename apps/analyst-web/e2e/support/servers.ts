@@ -158,11 +158,12 @@ export async function startAll(): Promise<void> {
   await startFrontend();
 }
 
-// A foreign server may listen on the loopback address or on the wildcard address,
-// and on Windows neither bind blocks the other without SO_EXCLUSIVEADDRUSE. Probe
-// both with exclusive binds (Node maps `exclusive` to SO_EXCLUSIVEADDRUSE) so a
-// listener on either address is detected.
-const PROBE_HOSTS = ["127.0.0.1", "0.0.0.0"] as const;
+// A foreign server may listen on the loopback address, on the IPv4 wildcard, or
+// on the dual-stack IPv6 wildcard, and on Windows none of these blocks another
+// bind without SO_EXCLUSIVEADDRUSE. Probe all three with exclusive binds (Node
+// maps `exclusive` to SO_EXCLUSIVEADDRUSE) so a listener on any of them is
+// detected — a dual-stack `::` listener also answers on 127.0.0.1.
+const PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 
 async function assertPortFree(url: string, name: string): Promise<void> {
   const port = Number(new URL(url).port);
