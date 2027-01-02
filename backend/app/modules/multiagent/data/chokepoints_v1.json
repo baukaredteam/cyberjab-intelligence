@@ -1,0 +1,176 @@
+{
+  "catalogVersion": "chokepoints-v1",
+  "source": "M15-04 pinned hunt chokepoints (synthetic, in-repository, no network)",
+  "chokepoints": [
+    {
+      "id": "CP-01",
+      "objective": "Establish initial access through an externally reachable service",
+      "variations": [
+        "Exploit a public-facing application or VPN appliance",
+        "Valid accounts used from an untrusted network range",
+        "Phishing attachment or link that lands an execution primitive"
+      ],
+      "invariantPoint": "A first execution or authentication that originates outside the trusted network boundary"
+    },
+    {
+      "id": "CP-02",
+      "objective": "Execute code under a non-interactive or service account",
+      "variations": [
+        "Child process spawned by a service binary",
+        "Scheduled task or cron entry created by a service",
+        "WMI or remote service execution into a host process"
+      ],
+      "invariantPoint": "A process whose parent is a service or scheduler, not an interactive shell"
+    },
+    {
+      "id": "CP-03",
+      "objective": "Persist across reboot without a user logon",
+      "variations": [
+        "New service or systemd unit registered",
+        "Registry Run key or startup folder written",
+        "Boot or logon script modified"
+      ],
+      "invariantPoint": "A durable configuration change that survives restart and is not tied to an interactive session"
+    },
+    {
+      "id": "CP-04",
+      "objective": "Escalate privileges to a higher integrity level",
+      "variations": [
+        "Token duplication or impersonation of a privileged process",
+        "Exploitation of a local privilege-escalation vulnerability",
+        "Abuse of a misconfigured service binary or scheduled task"
+      ],
+      "invariantPoint": "A subject changing integrity level or acquiring a token it did not previously hold"
+    },
+    {
+      "id": "CP-05",
+      "objective": "Discover hosts, accounts and shares inside the environment",
+      "variations": [
+        "Directory or LDAP enumeration from a workstation",
+        "Network share or SMB enumeration sweep",
+        "Account and group discovery through native tooling"
+      ],
+      "invariantPoint": "A burst of discovery calls from one principal across many objects or hosts"
+    },
+    {
+      "id": "CP-06",
+      "objective": "Move laterally to another host",
+      "variations": [
+        "Remote service creation or remote scheduled task",
+        "Pass-the-hash or pass-the-ticket authentication",
+        "Remote management protocol used with new administrative credentials"
+      ],
+      "invariantPoint": "Authentication to a new host with an administrative protocol not used by that principal before"
+    },
+    {
+      "id": "CP-07",
+      "objective": "Harvest credentials from memory or local stores",
+      "variations": [
+        "Process memory access to a security subsystem",
+        "Local credential store or browser store read",
+        "Key material or token file copied"
+      ],
+      "invariantPoint": "A read of credential material by a process outside the expected security stack"
+    },
+    {
+      "id": "CP-08",
+      "objective": "Establish command and control",
+      "variations": [
+        "Periodic beacon to a newly observed destination",
+        "Encrypted tunnel over an unusual port",
+        "Domain generated algorithm or fast-flux resolution"
+      ],
+      "invariantPoint": "A repeating outbound session with a regular interval to a destination new to the estate"
+    },
+    {
+      "id": "CP-09",
+      "objective": "Exfiltrate data to an external destination",
+      "variations": [
+        "Large or staged upload to a file-sharing service",
+        "Chunked transfer over a web protocol",
+        "Archive creation followed by an outbound transfer"
+      ],
+      "invariantPoint": "A volume of outbound data from one principal far above its baseline"
+    },
+    {
+      "id": "CP-10",
+      "objective": "Impact availability through destructive action",
+      "variations": [
+        "Mass file encryption or rename",
+        "Shadow copy or backup deletion",
+        "Service or database shutdown"
+      ],
+      "invariantPoint": "A destructive operation applied across many objects in a short window"
+    },
+    {
+      "id": "CP-11",
+      "objective": "Disable or tamper with security controls",
+      "variations": [
+        "Endpoint protection service stopped",
+        "Audit or logging policy weakened",
+        "Firewall rule added to permit the operator"
+      ],
+      "invariantPoint": "A security control change performed by a non-administrative principal"
+    },
+    {
+      "id": "CP-12",
+      "objective": "Abuse cloud or identity control plane",
+      "variations": [
+        "New federation or service principal created",
+        "Role assignment granted to an unusual principal",
+        "API key or token issued outside the change window"
+      ],
+      "invariantPoint": "A control-plane write that grants new standing access"
+    },
+    {
+      "id": "CP-13",
+      "objective": "Stage tooling or payloads on a host",
+      "variations": [
+        "Archive or dropper written to a temporary path",
+        "Unsigned binary executed from a user-writable directory",
+        "Payload fetched from an external location then run"
+      ],
+      "invariantPoint": "An executable appearing in a writable location and then running"
+    },
+    {
+      "id": "CP-14",
+      "objective": "Evade detection through living-off-the-land binaries",
+      "variations": [
+        "Script host or shell used to download and run",
+        "Signed utility abused to copy or execute",
+        "Obfuscated command line with encoded payload"
+      ],
+      "invariantPoint": "A trusted binary used with arguments that fetch or execute untrusted content"
+    },
+    {
+      "id": "CP-15",
+      "objective": "Collect and archive data before exfiltration",
+      "variations": [
+        "Directory traversal collecting documents",
+        "Database export or dump created",
+        "Mailbox or repository export"
+      ],
+      "invariantPoint": "A read burst followed by creation of a single archive"
+    },
+    {
+      "id": "CP-16",
+      "objective": "Maintain access through a redundant channel",
+      "variations": [
+        "Second account created or credentials reset",
+        "Additional web shell or implant deployed",
+        "Backup remote access path enabled"
+      ],
+      "invariantPoint": "A new access path created while an existing one is still active"
+    },
+    {
+      "id": "CP-17",
+      "objective": "Clean up traces after the intrusion",
+      "variations": [
+        "Event log or audit record cleared",
+        "Tooling and staging files deleted",
+        "Timestomping of dropped artifacts"
+      ],
+      "invariantPoint": "A deletion or log-clearing action by a principal with no routine reason for it"
+    }
+  ]
+}
