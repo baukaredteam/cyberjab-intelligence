@@ -694,7 +694,10 @@ def test_internal_usecase_is_not_mounted_as_an_http_route() -> None:
     for path in sorted(interface_dir.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         assert "generate_hunt_card_for_report" not in source
-        assert "hunt_card_generator" not in source
+        # The M15-07 routes import the read-only ``HuntReportRevision`` type,
+        # never the generator's usecase entrypoints; no handler may mount one.
+        assert "generate_hunt_card(" not in source
+        assert "hunt_card_generator.generate" not in source
     generator_source = (
         BACKEND_DIR / "app" / "modules" / "hunting" / "hunt_card_generator.py"
     ).read_text(encoding="utf-8")
