@@ -16,6 +16,8 @@ import inspect
 import json
 import os
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -553,39 +555,83 @@ def test_llm_payload_with_a_tenant_field_is_schema_refused(field: str) -> None:
 # --- database: the SQL store round-trips inside the caller's scope ----------
 
 
+# The two append-only tables this ticket writes to reject DELETE through an
+# immutable trigger, so the synthetic rows come out only with the guard off for
+# one transaction -- the pattern ``tests/sql/0049_multiagent_cleanup.sql`` uses.
+_GUARDED_TABLES: tuple[tuple[str, str], ...] = (
+    ("multiagent.provider_keys", "trg_multiagent_provider_keys_immutable"),
+    ("governance.audit_events", "trg_governance_audit_events_immutable"),
+)
+
+
+@contextmanager
+def _guards_disabled(engine: Any) -> Iterator[Any]:
+    """Run one transaction with the append-only guards off, then restore them.
+
+    ``ENABLE TRIGGER`` is refused while FK trigger events from the deletes are
+    still pending, so the restore runs in a fresh transaction.
+    """
+    from sqlalchemy import text
+
+    try:
+        with engine.begin() as connection:
+            for table, trigger in _GUARDED_TABLES:
+                connection.execute(
+                    text(f"ALTER TABLE {table} DISABLE TRIGGER {trigger}")
+                )
+            yield connection
+    finally:
+        with engine.begin() as connection:
+            for table, trigger in _GUARDED_TABLES:
+                connection.execute(
+                    text(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}")
+                )
+
+
+def _delete_scoped_rows(connection: Any) -> None:
+    """Remove only the fixed M15-02 UUID family, children before parents."""
+    from sqlalchemy import text
+
+    connection.execute(
+        text("DELETE FROM governance.audit_events WHERE customer_id IN (:a, :b)"),
+        {"a": ORG_A, "b": ORG_B},
+    )
+    connection.execute(
+        text("DELETE FROM multiagent.provider_keys WHERE customer_id IN (:a, :b)"),
+        {"a": ORG_A, "b": ORG_B},
+    )
+    connection.execute(
+        text("DELETE FROM identity.customer_access WHERE customer_id IN (:a, :b)"),
+        {"a": ORG_A, "b": ORG_B},
+    )
+    connection.execute(
+        text("DELETE FROM identity.user_roles WHERE user_id IN (:a, :b)"),
+        {"a": ANALYST_A, "b": ANALYST_B},
+    )
+    connection.execute(
+        text("DELETE FROM identity.users WHERE id IN (:a, :b)"),
+        {"a": ANALYST_A, "b": ANALYST_B},
+    )
+    connection.execute(
+        text("DELETE FROM customers.organizations WHERE id IN (:a, :b)"),
+        {"a": ORG_A, "b": ORG_B},
+    )
+
+
 def _sql_store_harness() -> tuple[Any, Any]:
     from sqlalchemy import create_engine, text
 
     assert MIGRATOR_URL and RUNTIME_URL
     migrator = create_engine(MIGRATOR_URL)
     runtime = create_engine(RUNTIME_URL)
-    with migrator.begin() as connection:
+    with _guards_disabled(migrator) as connection:
         version = str(
             connection.execute(
                 text("SELECT version_num FROM public.alembic_version")
             ).scalar_one()
         )
         assert version == HEAD_REVISION, "0049 must be the head"
-        connection.execute(
-            text("DELETE FROM multiagent.provider_keys WHERE customer_id IN (:a, :b)"),
-            {"a": ORG_A, "b": ORG_B},
-        )
-        connection.execute(
-            text("DELETE FROM identity.customer_access WHERE customer_id IN (:a, :b)"),
-            {"a": ORG_A, "b": ORG_B},
-        )
-        connection.execute(
-            text("DELETE FROM identity.user_roles WHERE user_id IN (:a, :b)"),
-            {"a": ANALYST_A, "b": ANALYST_B},
-        )
-        connection.execute(
-            text("DELETE FROM identity.users WHERE id IN (:a, :b)"),
-            {"a": ANALYST_A, "b": ANALYST_B},
-        )
-        connection.execute(
-            text("DELETE FROM customers.organizations WHERE id IN (:a, :b)"),
-            {"a": ORG_A, "b": ORG_B},
-        )
+        _delete_scoped_rows(connection)
         connection.execute(
             text(
                 "INSERT INTO customers.organizations "
@@ -621,6 +667,11 @@ def _sql_store_harness() -> tuple[Any, Any]:
             {"a": ANALYST_A, "b": ANALYST_B, "org": ORG_A},
         )
     return migrator, runtime
+
+
+def _teardown_scoped_rows(migrator: Any) -> None:
+    with _guards_disabled(migrator) as connection:
+        _delete_scoped_rows(connection)
 
 
 def _scoped_session(runtime: Any, *, customer: uuid.UUID, user: uuid.UUID) -> Any:
@@ -683,28 +734,63 @@ def test_sql_store_round_trips_inside_the_callers_scope() -> None:
         finally:
             foreign.session.close()
     finally:
-        with migrator.begin() as connection:
-            from sqlalchemy import text
+        _teardown_scoped_rows(migrator)
+        runtime.dispose()
+        migrator.dispose()
 
-            connection.execute(
-                text("DELETE FROM multiagent.provider_keys WHERE customer_id IN (:a, :b)"),
-                {"a": ORG_A, "b": ORG_B},
+
+@db
+def test_sql_provider_key_write_audits_ref_and_mask_only() -> None:
+    migrator, runtime = _sql_store_harness()
+    try:
+        session = _scoped_session(runtime, customer=ORG_A, user=ANALYST_A)
+        vault = InMemoryVaultWriter()
+        try:
+            result = write_provider_key(
+                store=keys.SqlProviderKeyStore(session),
+                audit=keys.SqlProviderKeyAuditSink(session, actor_id=ANALYST_A),
+                vault=vault,
+                customer_id=ORG_A,
+                user_id=ANALYST_A,
+                body=ProviderKeyIn(providerAlias="in_contour", apiKey=RAW_KEY),
             )
-            connection.execute(
-                text("DELETE FROM identity.customer_access WHERE customer_id IN (:a, :b)"),
-                {"a": ORG_A, "b": ORG_B},
+            session.commit()
+        finally:
+            session.close()
+
+        ref = provider_key_ref(ORG_A, ANALYST_A, "in_contour")
+        assert result.apiKeyRef == ref
+        assert result.keyMask == KEY_MASK
+        # The raw value reached the Vault port, never the database.
+        assert vault.writes == [ref]
+
+        from sqlalchemy import text
+
+        with migrator.begin() as connection:
+            stored = connection.execute(
+                text(
+                    "SELECT api_key_ref, key_mask FROM multiagent.provider_keys "
+                    "WHERE customer_id = :c AND user_id = :u AND provider_alias = :p"
+                ),
+                {"c": ORG_A, "u": ANALYST_A, "p": "in_contour"},
+            ).one()
+            payloads = (
+                connection.execute(
+                    text(
+                        "SELECT payload FROM governance.audit_events "
+                        "WHERE customer_id = :c AND action = :a"
+                    ),
+                    {"c": ORG_A, "a": keys.KEY_WRITTEN_ACTION},
+                )
+                .scalars()
+                .all()
             )
-            connection.execute(
-                text("DELETE FROM identity.user_roles WHERE user_id IN (:a, :b)"),
-                {"a": ANALYST_A, "b": ANALYST_B},
-            )
-            connection.execute(
-                text("DELETE FROM identity.users WHERE id IN (:a, :b)"),
-                {"a": ANALYST_A, "b": ANALYST_B},
-            )
-            connection.execute(
-                text("DELETE FROM customers.organizations WHERE id IN (:a, :b)"),
-                {"a": ORG_A, "b": ORG_B},
-            )
+        assert stored == (ref, KEY_MASK)
+        # The audit row is exactly {apiKeyRef, keyMask}: no derivative of the value.
+        assert len(payloads) == 1
+        assert payloads[0] == {"apiKeyRef": ref, "keyMask": KEY_MASK}
+        assert RAW_KEY not in json.dumps(payloads[0])
+    finally:
+        _teardown_scoped_rows(migrator)
         runtime.dispose()
         migrator.dispose()
