@@ -52,7 +52,6 @@ ANALYST_A = uuid.UUID("00000000-0000-4000-8000-00000015a1a1")
 REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-00000015a2a1")
 SELF_A = uuid.UUID("00000000-0000-4000-8000-00000015a3a1")
 DEF_A = uuid.UUID("00000000-0000-4000-8000-00000015ada1")
-DIGEST = "a" * 64
 
 db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
@@ -139,9 +138,6 @@ def _response_property_names(snapshot: dict[str, Any]) -> set[str]:
     for name in seen:
         names |= _property_names(schemas[name])
     return names
-
-
-# --- contract cases (no database) -------------------------------------------
 
 
 def test_openapi_additive_golden_subset() -> None:
@@ -271,9 +267,6 @@ def test_promote_is_not_an_h1_decision() -> None:
     assert not any(":execute" in path for path in paths)
     assert not any("h1" in path.lower() for path in paths)
     assert "promote_candidates" in inspect.getsource(routes)
-
-
-# --- database cases ----------------------------------------------------------
 
 
 def _version(engine: Engine) -> str:

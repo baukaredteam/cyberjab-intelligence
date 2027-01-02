@@ -159,9 +159,6 @@ _TOOL_DESCRIPTIONS: Mapping[ToolName, str] = {
 }
 
 
-# --- closed DTOs (new in M15-07; every model is extra="forbid") --------------
-
-
 class AgentProfileOut(BaseModel):
     """A profile read model: the row plus its definition name and decision."""
 
@@ -319,9 +316,6 @@ class ProviderKeysOut(BaseModel):
     entries: tuple[ProviderKeyEntry, ...]
 
 
-# --- shared helpers ----------------------------------------------------------
-
-
 def _ids(identity: Identity, customer_id: uuid.UUID) -> list[uuid.UUID]:
     require_customer_access(identity, customer_id)
     return [customer_id]
@@ -367,9 +361,6 @@ def _record_self_review_denial(
                 "payload": '{"reason": "author_self_review_denied"}',
             },
         )
-
-
-# --- agent profiles ----------------------------------------------------------
 
 
 def _profile_rows(
@@ -592,9 +583,6 @@ def decide_profile(
     return _profile_out(row, updated)
 
 
-# --- provider keys -----------------------------------------------------------
-
-
 def get_vault_writer(request: Request) -> VaultWriter | None:
     """The deployment writer, or ``None``: never a database fallback."""
     return cast(
@@ -669,9 +657,6 @@ def list_keys(
     )
 
 
-# --- tool catalog ------------------------------------------------------------
-
-
 @router.get(
     "/customers/{customer_id}/multiagent/tools",
     response_model=list[ToolDescriptor],
@@ -699,9 +684,6 @@ def list_tools(
         )
         for name in TOOL_NAMES
     ]
-
-
-# --- pinned revisions and runs ----------------------------------------------
 
 
 def _pinned_report(
@@ -1327,9 +1309,6 @@ def _promotion_context(
         inventory_content=inventory_content,
         now=datetime.now(UTC),
     )
-
-
-# --- small pure helpers ------------------------------------------------------
 
 
 def _json(value: Mapping[str, Any]) -> str:

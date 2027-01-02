@@ -23,7 +23,6 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const currentPath = path.join(repoRoot, "contracts", "analyst", "openapi.json");
 
-const IGNORED_TOP_LEVEL = new Set(["info", "openapi", "tags", "servers", "security"]);
 const COMPONENT_BUCKETS = [
   "schemas",
   "securitySchemes",
