@@ -15,14 +15,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator, Mapping
-from typing import Any, Literal, cast, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pydantic import ValidationError as PydanticValidationError
 
 from app.core.errors import ForbiddenError, ValidationError
 from app.modules.multiagent.contracts import (
     DIGEST_PATTERN,
+    TECHNIQUE_ID_PATTERN,
     LlmAbleDraft,
     LlmCandidateDraft,
     LlmDiscriminatorDraft,
@@ -119,11 +120,20 @@ Purpose = Literal[
 MAX_TOOL_TEXT = 20000
 MAX_TOOL_QUERY = 4000
 MAX_TOOL_TECHNIQUES = 32
+MAX_TOOL_TECHNIQUE_ID = 16
 MAX_TOOL_REQUIREMENTS = 5
 MAX_TOOL_FIELDS = 10
 MAX_TOOL_SCHEMA_DEPTH = 8
 
 _SOURCE_TOKEN_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
+
+# A technique id is bounded per element, not just per tuple: an unbounded single
+# id would otherwise be echoed into the result digest (amplification), so each
+# element is pinned to the M15-02 technique-id shape.
+TechniqueId = Annotated[
+    str,
+    StringConstraints(pattern=TECHNIQUE_ID_PATTERN, max_length=MAX_TOOL_TECHNIQUE_ID),
+]
 
 
 class ExtractTtpsArgs(BaseModel):
@@ -139,7 +149,9 @@ class MapToAttckArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    techniqueIds: tuple[str, ...] = Field(min_length=1, max_length=MAX_TOOL_TECHNIQUES)
+    techniqueIds: tuple[TechniqueId, ...] = Field(
+        min_length=1, max_length=MAX_TOOL_TECHNIQUES
+    )
 
 
 class TelemetryRequirementArg(BaseModel):

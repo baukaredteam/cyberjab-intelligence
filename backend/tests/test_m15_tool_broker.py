@@ -362,6 +362,19 @@ def test_extra_argument_is_refused_against_the_closed_schema() -> None:
         )
 
 
+def test_map_to_attck_refuses_an_unbounded_technique_id() -> None:
+    # A single oversized element must fail closed at the broker boundary: the
+    # tuple bound alone would let it through and echo it into the result digest.
+    oversized = "T" + "1" * 1_000_000
+    with pytest.raises(ValidationError):
+        validate_tool_arguments("map_to_attck", {"techniqueIds": [oversized]})
+    with pytest.raises(ValidationError):
+        ToolBroker().execute(
+            _request("map_to_attck", {"techniqueIds": [oversized]}),
+            role_specialty="cti_analyst",
+        )
+
+
 def test_seed_skills_are_six_and_all_approved_by_the_reviewer() -> None:
     assert len(SEED_SKILLS) == 6
     for skill in SEED_SKILLS:
