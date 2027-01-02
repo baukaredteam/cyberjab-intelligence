@@ -158,23 +158,34 @@ export async function startAll(): Promise<void> {
   await startFrontend();
 }
 
+// A foreign server may listen on the loopback address or on the wildcard address,
+// and on Windows neither bind blocks the other without SO_EXCLUSIVEADDRUSE. Probe
+// both with exclusive binds (Node maps `exclusive` to SO_EXCLUSIVEADDRUSE) so a
+// listener on either address is detected.
+const PROBE_HOSTS = ["127.0.0.1", "0.0.0.0"] as const;
+
 async function assertPortFree(url: string, name: string): Promise<void> {
   const port = Number(new URL(url).port);
   if (!port) {
     return;
   }
-  const inUse = await new Promise<boolean>((resolve) => {
+  for (const host of PROBE_HOSTS) {
+    if (await isPortBound(port, host)) {
+      throw new Error(
+        `${name} port ${port} is already in use; another server is still running. ` +
+          "Stop it, or set M1_BACKEND_URL / M1_FRONTEND_URL to free ports, then rerun.",
+      );
+    }
+  }
+}
+
+function isPortBound(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
     const probe = net.createServer();
     probe.once("error", (error: NodeJS.ErrnoException) => resolve(error.code === "EADDRINUSE"));
     probe.once("listening", () => probe.close(() => resolve(false)));
-    probe.listen(port, "127.0.0.1");
+    probe.listen({ port, host, exclusive: true });
   });
-  if (inUse) {
-    throw new Error(
-      `${name} port ${port} is already in use; another server is still running. ` +
-        "Stop it, or set M1_BACKEND_URL / M1_FRONTEND_URL to free ports, then rerun.",
-    );
-  }
 }
 
 export async function stopAll(): Promise<void> {
