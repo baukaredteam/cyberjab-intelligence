@@ -43,7 +43,7 @@ CreditStatus = Literal[
 
 _REMAINING_KEYS = ("credits_remaining", "remaining_credits", "remaining")
 _SPENT_KEYS = ("credits_spent", "spent_credits", "spent")
-_LIMIT_KEYS = ("daily_limit", "daily_credits", "credits_limit", "cap")
+_NORM_KEYS = ("daily_limit",)
 _RESET_KEYS = ("reset_at", "resets_at", "window_end")
 
 
@@ -70,10 +70,29 @@ def configured_reserve() -> int:
     )
 
 
-def _non_negative_int(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError("account credit value must be a non-negative int")
-    return value
+def _credit_int(value: object) -> int:
+    """Coerce a provider number to a non-negative int; anything else fails closed."""
+    if isinstance(value, bool):
+        raise ValueError("account credit value must be a non-negative integer")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("account credit value must be a whole number")
+        number = int(value)
+    elif isinstance(value, str):
+        try:
+            parsed = float(value.strip())
+        except ValueError:
+            raise ValueError("account credit value must be a non-negative integer") from None
+        if not parsed.is_integer():
+            raise ValueError("account credit value must be a whole number")
+        number = int(parsed)
+    else:
+        raise ValueError("account credit value must be a non-negative integer")
+    if number < 0:
+        raise ValueError("account credit value must be a non-negative integer")
+    return number
 
 
 _STOP_KEYS: Final = frozenset(
@@ -139,13 +158,13 @@ def parse_account_response(
                 return payload[key]
         return None
 
-    remaining = _non_negative_int(pick(_REMAINING_KEYS))
+    remaining = _credit_int(pick(_REMAINING_KEYS))
     spent_value = pick(_SPENT_KEYS)
-    spent = 0 if spent_value is None else _non_negative_int(spent_value)
-    norm_value = pick(_LIMIT_KEYS)
+    spent = 0 if spent_value is None else _credit_int(spent_value)
+    norm_value = pick(_NORM_KEYS)
     if norm_value is None:
         raise ValueError("account response has no daily credit norm")
-    norm = min(_non_negative_int(norm_value), daily_cap)
+    norm = min(_credit_int(norm_value), daily_cap)
     reset_value = pick(_RESET_KEYS)
     reset_at: str | None = None
     if reset_value is not None:
@@ -245,7 +264,7 @@ class CreditLedger:
     ) -> CreditAuditEvent:
         with self._lock:
             if decision is not None:
-                self.reserved_today = max(0, self.reserved_today - decision.cost)
+                self._settle(decision)
                 return self.record(decision)
             return self.record(
                 CreditDecision(
@@ -268,6 +287,7 @@ class CreditBudget:
     reserve: int = field(default_factory=configured_reserve)
     clock: Callable[[], datetime] | None = None
     effective_cap: int = field(init=False, default=0)
+    _cap_window: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.daily_cap < 1 or self.daily_cap > PURPLE_DAILY_CREDITS:
@@ -306,7 +326,12 @@ class CreditBudget:
             committed = spent + self.ledger.reserved_today
             norm = account.daily_limit
             if norm is not None:
-                self.effective_cap = min(self.daily_cap, norm)
+                cap = min(self.daily_cap, norm)
+                if self._cap_window != window:
+                    self._cap_window = window
+                    self.effective_cap = cap
+                else:
+                    self.effective_cap = min(self.effective_cap, cap)
             common: dict[str, Any] = {
                 "cost": cost,
                 "spent": spent,

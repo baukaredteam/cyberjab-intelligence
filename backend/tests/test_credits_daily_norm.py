@@ -151,3 +151,91 @@ def test_guard_budgets_by_account_norm_and_never_exceeds_the_plan() -> None:
         guard.commit(decision)
     assert budget.remaining_credits == 150 - THREAT_CREDIT_COST
     assert budget.planned_threats == 40
+
+
+def test_norm_growth_mid_window_does_not_expand_the_budget() -> None:
+    now = {"t": datetime(2027, 1, 1, 12, 0, tzinfo=UTC)}
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    with socket_guard():
+        first = budget.authorize(parse_account_response(_account(150)), cost=THREAT_CREDIT_COST)
+        assert first.status == "ALLOW"
+        assert budget.effective_cap == 150
+        assert budget.planned_threats == 40
+        ledger.commit(first)
+        # same Toronto window, the provider now reports a larger norm
+        second = budget.authorize(
+            parse_account_response(_account(450, remaining=447)), cost=THREAT_CREDIT_COST
+        )
+        assert second.status == "ALLOW"
+        assert budget.effective_cap == 150
+        assert budget.planned_threats == 40
+        ledger.commit(second)
+    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)  # next window
+    with socket_guard():
+        third = budget.authorize(parse_account_response(_account(450)), cost=THREAT_CREDIT_COST)
+    assert third.status == "ALLOW"
+    assert budget.effective_cap == 450
+    assert budget.planned_threats == 140
+
+
+def test_norm_shrink_mid_window_lowers_the_budget_to_the_new_norm() -> None:
+    now = {"t": datetime(2027, 1, 1, 12, 0, tzinfo=UTC)}
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    with socket_guard():
+        budget.authorize(parse_account_response(_account(150)), cost=THREAT_CREDIT_COST)
+        assert budget.effective_cap == 150
+        budget.authorize(
+            parse_account_response(_account(90, remaining=90)), cost=THREAT_CREDIT_COST
+        )
+    assert budget.effective_cap == 90
+    assert budget.planned_threats == 20
+
+
+def test_record_spend_does_not_release_a_foreign_window_reservation() -> None:
+    now = {"t": datetime(2027, 1, 1, 4, 30, tzinfo=UTC)}  # 2026-12-31 23:30 Toronto
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    with socket_guard():
+        stale = budget.authorize(parse_account_response(_account(150)), cost=THREAT_CREDIT_COST)
+        assert stale.status == "ALLOW"
+        assert ledger.reserved_today == THREAT_CREDIT_COST
+        now["t"] = datetime(2027, 1, 1, 5, 0, tzinfo=UTC)  # midnight passed in Toronto
+        fresh = budget.authorize(parse_account_response(_account(150)), cost=THREAT_CREDIT_COST)
+        assert fresh.status == "ALLOW"
+        assert fresh.day_window == "2027-01-01"
+        assert ledger.reserved_today == THREAT_CREDIT_COST
+        ledger.record_spend(THREAT_CREDIT_COST, stale)
+    assert ledger.reserved_today == THREAT_CREDIT_COST  # the fresh reservation survives
+
+
+def test_generic_cap_key_is_not_accepted_as_the_daily_norm() -> None:
+    with pytest.raises(ValueError):
+        parse_account_response({"credits_remaining": 450, "credits_spent": 0, "cap": 450})
+    ledger = CreditLedger(clock=lambda: datetime(2027, 1, 1, 12, 0, tzinfo=UTC))
+    budget = CreditBudget(ledger=ledger)
+    guard = CreditGuard(
+        budget=budget,
+        account_reader=lambda: {"credits_remaining": 450, "credits_spent": 0, "cap": 450},
+    )
+    with socket_guard():
+        decision = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert decision.status == "ACCOUNT_UNAVAILABLE"
+    assert ledger.spent_today == 0
+
+
+@pytest.mark.parametrize("raw", [150.0, "150", " 150 "])
+def test_numeric_norm_types_are_coerced(raw: object) -> None:
+    account = parse_account_response(
+        {"credits_remaining": 150, "credits_spent": 0, "daily_limit": raw}
+    )
+    assert account.daily_limit == 150
+
+
+@pytest.mark.parametrize("raw", [150.5, "150.5", "many", True, None, -1])
+def test_bad_norm_types_fail_closed(raw: object) -> None:
+    with pytest.raises(ValueError):
+        parse_account_response(
+            {"credits_remaining": 150, "credits_spent": 0, "daily_limit": raw}
+        )
