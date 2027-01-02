@@ -64,7 +64,7 @@ merge M15 в main (0049…0051, M15-06a, M15-AUTH-01, M15-SVC-01*)
 | `docs/evidence/M17-*.md`, `backend/tests/test_m17_*.py`, `fixtures/m17/*` | каждый тикет — свои новые файлы |
 
 **Переиспользование реализованного M15 (не дублировать код):**
-- **M15-06a** `backend/app/modules/multiagent/qradar_csv_import.py`, `closure_mapping.py` → M17-HUNT-03, UI-15, UI-26, BE-UI-06, SRC-P04.
+- **M15-06a** `backend/app/modules/multiagent/qradar_csv_import.py`, `closure_mapping.py` → M17-HUNT-03, UI-M17-15, UI-M17-26, BE-UI-06, SRC-P04.
 - **M15-05** `backend/app/modules/multiagent/memory.py` → память QC Shield и KB/LEARN, с сохранением разделения личной памяти (ASST-07) и общего профиля клиента (LEARN-01).
 - **M15-03** `backend/app/modules/multiagent/model_gateway.py`, `skills_context.py` → M17-HUNT-07, M17-HUNT-09, QC Shield. Облачные модели — по-прежнему только после явного включения для клиента.
 - **M15-SVC-01** `backend/app/modules/feed_sync/**` и миграция `0050` → M17-REL-05, M17-HUNT-08.
@@ -161,7 +161,7 @@ merge M15 в main (0049…0051, M15-06a, M15-AUTH-01, M15-SVC-01*)
 - **Scope:** матрица покрытия по утверждённому инвентарю; `payload_only` не считается покрытием; разделение «наличие телеметрии / написанное правило / проверенное правило» (SRC-P06, SRC-P10). **DDL `0069`.**
 - **Depends on:** M16-02/05/09.
 - **Files touched:** `backend/app/modules/hunting/attack_heatmap.py` (new), `0069_*`, тесты, evidence.
-- **AC:** `payload_only` ≠ покрытие; состояние не только цветом (см. UI-14); детерминировано.
+- **AC:** `payload_only` ≠ покрытие; состояние не только цветом (см. UI-M17-14); детерминировано.
 - **Verification command:** `uv run --directory backend pytest -q tests/test_m17_attack_heatmap.py`.
 - **Rollback condition:** `payload_only` засчитан как покрытие → revert R2.
 
@@ -222,7 +222,7 @@ merge M15 в main (0049…0051, M15-06a, M15-AUTH-01, M15-SVC-01*)
 
 ### M17-HUNT-06 — Граф атаки из отчёта (MITRE Attack Flow)
 - **Severity:** MED · **Owner (role):** Engineer
-- **Scope:** построение attack-flow из этапов отчёта; хранение в формате MITRE Attack Flow; проверка кодом; отрисовка — UI-31 (React Flow/xyflow, MIT).
+- **Scope:** построение attack-flow из этапов отчёта; хранение в формате MITRE Attack Flow; проверка кодом; отрисовка — UI-M17-31 (React Flow/xyflow, MIT).
 - **Depends on:** HUNT-01, M16-05.
 - **Files touched:** `backend/app/modules/hunting/attack_flow.py` (new), тесты, evidence.
 - **AC:** без внешних LLM; каждая техника с цитатой; узлы подписаны ATT&CK ID.
