@@ -28,6 +28,7 @@ from app.modules.hunting.aql_parser import (
     AqlSyntaxError,
     FieldPredicate,
     NotPredicate,
+    OrPredicate,
     Predicate,
     format_window,
     parse_aql,
@@ -66,10 +67,12 @@ def _collect_field_predicates(predicate: Predicate | None) -> list[FieldPredicat
         return [predicate]
     if isinstance(predicate, NotPredicate):
         return _collect_field_predicates(predicate.operand)
-    collected: list[FieldPredicate] = []
-    for operand in predicate.operands:
-        collected.extend(_collect_field_predicates(operand))
-    return collected
+    if isinstance(predicate, (AndPredicate, OrPredicate)):
+        collected: list[FieldPredicate] = []
+        for operand in predicate.operands:
+            collected.extend(_collect_field_predicates(operand))
+        return collected
+    return []
 
 
 def _source_of(query: AqlQuery) -> str:

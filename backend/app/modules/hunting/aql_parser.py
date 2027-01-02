@@ -10,15 +10,19 @@ The grammar is exactly one read-only statement::
     SELECT <select_list> FROM events
     [WHERE <predicate>]
     [LAST <n> <unit> | START '<ts>' STOP '<ts>']
-    [GROUP BY <field> (, <field>)*]
+    [GROUP BY <field-or-function> (, ...)*]
     [ORDER BY <field> [ASC|DESC] (, ...)*]
-    LIMIT <n>
+    [LIMIT <n>]
 
-The time window and the bounded ``LIMIT`` are mandatory. ``QIDNAME(qid)`` and
-``LOGSOURCETYPENAME(logsourceid)`` are the only function calls allowed to name
-the two QRadar system fields; ``COUNT(*)`` / ``COUNT(<field>)`` count rows.
-Anything else (``UNION``, subqueries, unknown functions, extra statements,
-comments) fails with a bounded error.
+The time window is always mandatory. ``LIMIT`` is mandatory too, except for an
+aggregate query (``GROUP BY`` together with ``COUNT``), whose row count is
+bounded by the number of groups instead. ``QIDNAME(qid)``,
+``LOGSOURCETYPENAME(devicetype)``, ``LOGSOURCENAME(logsourceid)`` and
+``UTF8(payload)`` are the only function calls allowed to name a QRadar system
+field, and each takes exactly its own field; ``COUNT(*)`` / ``COUNT(<field>)``
+count rows. Those same calls may also stand on the left of a predicate or in
+``GROUP BY``. Anything else (``UNION``, subqueries, unknown functions, extra
+statements, comments) fails with a bounded error.
 """
 
 from __future__ import annotations
@@ -120,6 +124,15 @@ class FieldPredicate:
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionPredicate:
+    """A predicate whose left side is a QRadar system function call."""
+
+    call: FunctionCall
+    operator: str
+    values: tuple[object, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NotPredicate:
     operand: Predicate
 
@@ -134,7 +147,9 @@ class OrPredicate:
     operands: tuple[Predicate, ...]
 
 
-Predicate: TypeAlias = FieldPredicate | NotPredicate | AndPredicate | OrPredicate
+Predicate: TypeAlias = (
+    FieldPredicate | FunctionPredicate | NotPredicate | AndPredicate | OrPredicate
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,9 +178,9 @@ class AqlQuery:
     select: tuple[SelectItem, ...]
     predicate: Predicate | None
     window: Window
-    group_by: tuple[Field, ...]
+    group_by: tuple[Field | FunctionCall, ...]
     order_by: tuple[OrderTerm, ...]
-    limit: int
+    limit: int | None
 
 
 def format_window(window: Window) -> str:
@@ -307,7 +322,7 @@ class _Parser:
 
         predicate: Predicate | None = None
         window: Window | None = None
-        group_by: tuple[Field, ...] = ()
+        group_by: tuple[Field | FunctionCall, ...] = ()
         order_by: tuple[OrderTerm, ...] = ()
         limit: int | None = None
         while True:
@@ -317,7 +332,7 @@ class _Parser:
                 window = self._parse_window()
             elif not group_by and self._match_kw("GROUP"):
                 self._expect_kw("BY")
-                group_by = self._parse_field_list()
+                group_by = self._parse_group_list()
             elif not order_by and self._match_kw("ORDER"):
                 self._expect_kw("BY")
                 order_by = self._parse_order_list()
@@ -330,7 +345,13 @@ class _Parser:
 
         if window is None:
             raise AqlSyntaxError("a time window (LAST ... or START ... STOP ...) is required")
-        if limit is None:
+        # An aggregate query (GROUP BY + COUNT) is bounded by its groups, so its
+        # LIMIT is optional; every other query still requires one.
+        aggregate = bool(group_by) and any(
+            isinstance(item.expr, FunctionCall) and item.expr.name.upper() == "COUNT"
+            for item in select
+        )
+        if limit is None and not aggregate:
             raise AqlSyntaxError("a bounded LIMIT is required")
         remaining = self._peek()
         if remaining is not None:
@@ -401,11 +422,19 @@ class _Parser:
             self._leave()
         return FunctionCall(name=name, arguments=tuple(arguments))
 
-    def _parse_field_list(self) -> tuple[Field, ...]:
-        fields = [self._parse_field()]
+    def _parse_group_list(self) -> tuple[Field | FunctionCall, ...]:
+        items: list[Field | FunctionCall] = [self._parse_group_expr()]
         while self._match_op(","):
-            fields.append(self._parse_field())
-        return tuple(fields)
+            items.append(self._parse_group_expr())
+        return tuple(items)
+
+    def _parse_group_expr(self) -> Field | FunctionCall:
+        token = self._peek()
+        if token is None:
+            raise AqlSyntaxError("a field or function is required")
+        if token.kind == "ident" and self._peek_op_at(1, "("):
+            return self._parse_function_call()
+        return self._parse_field()
 
     def _parse_order_list(self) -> tuple[OrderTerm, ...]:
         terms = [self._parse_order_term()]
@@ -473,27 +502,29 @@ class _Parser:
             finally:
                 self._leave()
             return predicate
-        return self._parse_field_predicate()
-
-    def _parse_field_predicate(self) -> FieldPredicate:
-        field = self._parse_field()
         token = self._peek()
         if token is None:
-            raise AqlSyntaxError(f"field {field.name!r} has no predicate operator")
+            raise AqlSyntaxError("a predicate is required")
+        if token.kind == "ident" and self._peek_op_at(1, "("):
+            return self._parse_predicate_tail(self._parse_function_call())
+        return self._parse_predicate_tail(self._parse_field())
+
+    def _parse_predicate_tail(self, lhs: Field | FunctionCall) -> Predicate:
+        token = self._peek()
+        if token is None:
+            raise AqlSyntaxError(f"field {lhs.name!r} has no predicate operator")
         if token.kind == "op" and token.value in _COMPARISONS:
             self._index += 1
-            return FieldPredicate(
-                field=field, operator=token.value, values=(self._parse_literal(),)
-            )
+            return self._make_predicate(lhs, token.value, (self._parse_literal(),))
         if token.kind != "ident":
-            raise AqlSyntaxError(f"unsupported operator after field {field.name!r}")
+            raise AqlSyntaxError(f"unsupported operator after field {lhs.name!r}")
         keyword = token.value.upper()
         if keyword in _STRING_OPERATORS:
             self._index += 1
-            return FieldPredicate(field=field, operator=keyword, values=(self._parse_string(),))
+            return self._make_predicate(lhs, keyword, (self._parse_string(),))
         if keyword == "IN":
             self._index += 1
-            return FieldPredicate(field=field, operator="IN", values=self._parse_in_list())
+            return self._make_predicate(lhs, "IN", self._parse_in_list())
         if keyword == "NOT":
             self._index += 1
             operator = self._peek()
@@ -502,29 +533,33 @@ class _Parser:
             operator_keyword = operator.value.upper()
             if operator_keyword == "IN":
                 self._index += 1
-                return FieldPredicate(
-                    field=field, operator="NOT IN", values=self._parse_in_list()
-                )
+                return self._make_predicate(lhs, "NOT IN", self._parse_in_list())
             if operator_keyword in _STRING_OPERATORS:
                 self._index += 1
-                return FieldPredicate(
-                    field=field, operator=f"NOT {operator_keyword}", values=(self._parse_string(),)
+                return self._make_predicate(
+                    lhs, f"NOT {operator_keyword}", (self._parse_string(),)
                 )
             raise AqlSyntaxError("NOT must be followed by IN or LIKE")
         if keyword == "IS":
             self._index += 1
             negated = self._match_kw("NOT")
             self._expect_kw("NULL")
-            return FieldPredicate(
-                field=field, operator="IS NOT NULL" if negated else "IS NULL", values=()
-            )
+            return self._make_predicate(lhs, "IS NOT NULL" if negated else "IS NULL", ())
         if keyword == "BETWEEN":
             self._index += 1
             low = self._parse_literal()
             self._expect_kw("AND")
             high = self._parse_literal()
-            return FieldPredicate(field=field, operator="BETWEEN", values=(low, high))
-        raise AqlSyntaxError(f"unsupported operator after field {field.name!r}")
+            return self._make_predicate(lhs, "BETWEEN", (low, high))
+        raise AqlSyntaxError(f"unsupported operator after field {lhs.name!r}")
+
+    @staticmethod
+    def _make_predicate(
+        lhs: Field | FunctionCall, operator: str, values: tuple[object, ...]
+    ) -> Predicate:
+        if isinstance(lhs, Field):
+            return FieldPredicate(field=lhs, operator=operator, values=values)
+        return FunctionPredicate(call=lhs, operator=operator, values=values)
 
     def _parse_in_list(self) -> tuple[object, ...]:
         self._expect_op("(")
@@ -550,6 +585,7 @@ __all__ = [
     "Field",
     "FieldPredicate",
     "FunctionCall",
+    "FunctionPredicate",
     "LastWindow",
     "NotPredicate",
     "OrPredicate",
