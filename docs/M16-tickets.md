@@ -85,25 +85,18 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
 
 - **Severity:** HIGH · **Owner (role):** Engineer (db-delegation)
 - **Scope:** новый `customers/log_parsers/qradar_csv.py` с тремя режимами, каждый — по одной канонической AQL-выборке (см. ниже): `sources` (источники: `GROUP BY devicetype, logsourceid`), `event_catalog` (`GROUP BY devicetype, qid` + counts), `field_sample` (`SELECT *, UTF8(payload) … LIMIT 100`). Тип источника берётся **только** из `LOGSOURCETYPENAME`. Нормализация в существующий контракт `ParsedLog`/`LogParseError` (`log_parsers/__init__.py`). Персистентность: новые tenant-scoped таблицы `tenant_log_sources`, `event_catalog`, `field_qradar_mapping`, `sigma_field_map` (`ENABLE+FORCE RLS`, definer-проекции, append-only, `forbid_mutation`). Онбординг — через существующий PROPOSED→REVIEWER (`approval_service._decide` требует роль `REVIEWER`; `field_onboarding` пишет `PROPOSED`). `sigma_field_map` засевается из pinned `KNOWN_SIGMA_TO_QRADAR_MAPPINGS` (`integrations/mcp_source/config.py`) с tenant-переопределением. **Удаление сырых образцов** (`field_sample`) после успешного разбора (структура/digest/аудит сохраняются).
-- **Канонические AQL (дословно; static-check only, в QRadar не исполняются):**
+- **Канонические AQL — версия L1 (исправление M16-01, 2027-01-02; дословно; static-check only, в QRadar не исполняются):** аналитик L1 копирует один понятный запрос и запускает его в QRadar вручную; две разные версии приводили к ошибкам при выгрузке. Тип источника выводится функцией `LOGSOURCETYPENAME(devicetype)` (по документации IBM QRadar аргумент — **`devicetype`**, не `logsourceid`), имя источника — `LOGSOURCENAME(logsourceid)`.
   ```sql
   -- режим sources: какие источники вообще пишут в QRadar
-  SELECT devicetype, logsourceid, COUNT(*) AS events
-  FROM events
-  GROUP BY devicetype, logsourceid
-  ORDER BY events DESC
+  SELECT LOGSOURCETYPENAME(devicetype), LOGSOURCENAME(logsourceid), COUNT(*) FROM events GROUP BY devicetype, logsourceid LAST 24 HOURS
 
   -- режим event_catalog: какие события (qid) и сколько раз
-  SELECT devicetype, qid, QIDNAME(qid) AS event_name, COUNT(*) AS count
-  FROM events
-  GROUP BY devicetype, qid
-  ORDER BY count DESC
+  SELECT LOGSOURCETYPENAME(devicetype), QIDNAME(qid), qid, COUNT(*) FROM events GROUP BY devicetype, qid LAST 24 HOURS
 
   -- режим field_sample: сырой образец payload (до 100 строк) для онбординга полей
-  SELECT *, UTF8(payload) AS payload_text
-  FROM events
-  LIMIT 100
+  SELECT *, UTF8(payload) AS raw FROM events WHERE LOGSOURCETYPENAME(devicetype)='…' LAST 1 HOURS LIMIT 100
   ```
+- **Обе формы выгрузки (критерий + план fixtures).** Парсер `qradar_csv.py` принимает и **выгрузки прежней записи M16-01** (`devicetype`, `logsourceid`, без `LAST`) — старые выгрузки продолжают загружаться. Критерий: режим определяется по заголовкам/типу колонок (наличие `qid`/`event_name` → `event_catalog`; `logsourceid`/`logsourcename` → `sources`; свободный набор полей + `payload`/`raw` → `field_sample`), при неоднозначности — fail-closed. План fixtures (обе формы: L1 и прежняя) с тестом определения режима — при реализации M16-01. **★ Конфликт (закрыт).** Расширенный static-check M15-04a (`hunting/aql_static_check.py::static_check_aql_extended`) отклонял все три канонических L1-запроса (требовал `LOGSOURCETYPENAME(logsourceid)`, не знал `LOGSOURCENAME`/`UTF8`/функции в `WHERE`, требовал `LIMIT` даже для агрегатных). **★ amendment AQL** (§6, строка `AQL-M15-04a`; §6A) **реализован и влит** (`M15-04a-fix` @ `49da806`, merge `d30d753` в `m15-multiagent` → `main @ b84ef3c`): static-check принимает канонические L1-запросы (PASS-таблица `backend/tests/test_m15_aql_checker.py`). Сами канонические запросы и прочие frozen-файлы не менялись.
 - **Depends on:** merge M15 (`0049…0051`, `M15-06a`); ★ GO на DDL `0052`/`EXPECTED_HEAD`.
 - **Files touched:** `backend/app/modules/customers/log_parsers/qradar_csv.py` (new), `backend/app/modules/customers/log_parsers/__init__.py` (dispatch), `backend/alembic/versions/0052_qradar_log_sources.py` (new), `backend/tests/sql/0052_*.sql` (new), `backend/tests/test_m16_qradar_csv.py` (new), `fixtures/m16/qradar/*.csv` (new), `docs/evidence/M16-01.md` (new). **`0001–0051` не трогать.**
 - **Type contracts:**
@@ -716,6 +709,14 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 | `M16-07` | `memory/**` (0033) | только `CREATE OR REPLACE` `assert_record()`/`authorized_history()` в новой `0056`; shared только из глобального CTI + approval; 0033 diff 0 | на этапе реализации |
 | `M16-11` | — (не требуется) | OQ-16-04 закрыт 2027-01-01: rarity — новый модуль, frozen diff 0, флаг default off; amendment не требуется | — |
 | `M16-03` | — (не требуется) | EVTX-зависимость **отклонена** (п.8): Windows только XML/JSON; новых runtime-зависимостей нет | — |
+| `M16-01` | — (не требуется) | docs-only исправление канонических AQL до версии L1 (§2 M16-01); парсер `qradar_csv.py` принимает **обе** формы выгрузки (L1 и прежнюю), режим определяется детерминированно, при неоднозначности — fail-closed | — |
+| `M16-02` | — (не требуется) | **SRC-P03**: детерминированная оценка готовности телеметрии (Ready / Ready with limitations / Partially ready / Not ready / Unknown); `payload_only` ≠ доступное поле; 0 LLM | на этапе реализации |
+| `M16-09` | — (не требуется) | **SRC-P04** (находки → существующие черновики правил/`telemetry_gaps`), **SRC-P05** (чек-лист ADE, `aql_static_check.py` diff 0), **SRC-P06** (уровень V0–V2), **SRC-P10** (словарь метрик) | на этапе реализации |
+| `M16-01/02/03` | — (не требуется) | **SRC-P13**: инвентарь по клиенту/источнику/группе хостов + декларативная карта эквивалентности телеметрии; канонические AQL решения 9 не меняются | на этапе реализации |
+| `M16-13` | — (не требуется) | **SRC-P08**: надёжность источника по факту (независимые источники; `admiralty.py` без изменений) | на этапе реализации |
+| `M16-07/10` | — (не требуется) | **KB-01** (поиск заметок через M16-10), **LEARN-01** (клиентская область памяти — тот же MemoryBackend) | на этапе реализации |
+| `M16-05/06/12` | — (не требуется) | **LEARN-02**: обучение на атаках → sightings M16-06; межклиентский сигнал — только через M16-12 (N ≥ 5) | на этапе реализации |
+| `AQL-M15-04a` | `backend/app/modules/hunting/aql_parser.py`, `backend/app/modules/hunting/aql_static_check.py` (M15-04a), `backend/tests/test_m15_aql_checker.py` | **★ amendment AQL** (см. §6A): расширить static-check под канонические L1-запросы, сохранив ограничения безопасности; канонические запросы и frozen-файлы не меняются | **реализовано и влито** (`M15-04a-fix` @ `49da806`, merge `d30d753` → `main @ b84ef3c`) |
 
 **Безусловные ограничения (поверх всех amendments):**
 1. **Frozen v2:** `harness/contracts.py`, сигнатуры `hypothesis_evaluation.py`, правило `contentDigest`, `hypothesis_v2.py`, `gates.py`, `human_gates.py`, `cloud_model_adapter.py`, `vault_writer.py` — `git diff --exit-code <base>` = 0 (кроме явного ★ из таблицы).
@@ -726,9 +727,45 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 
 ---
 
+## 6A. ★ amendment AQL — поддержка канонических L1-запросов в static-check M15-04a (реализовано и влито: `M15-04a-fix` @ `49da806`, merge `d30d753`)
+
+> Отдельный ★ amendment к frozen-границе M15-04a. **Реализован и влит** (`M15-04a-fix` @ `49da806`, merge `d30d753` в `m15-multiagent` → `main @ b84ef3c`); статус — в §6 (строка `AQL-M15-04a`). Канонические запросы M16-01 этим amendment не менялись.
+
+**Проблема (факт из кода @ `65363af`).** `static_check_aql_extended` (`backend/app/modules/hunting/aql_static_check.py`) и парсер `aql_parser.py` отклоняют все три канонических L1-запроса M16-01:
+
+1. `LOGSOURCETYPENAME(devicetype)` → `LOGSOURCETYPENAME requires the logsourceid system field` (`_SYSTEM_FIELD_FOR = {"QIDNAME": "qid", "LOGSOURCETYPENAME": "logsourceid"}`, `aql_static_check.py:410-413,445-450`). По документации IBM QRadar функция `LOGSOURCETYPENAME` принимает **`devicetype`**; текущий checker требует неверный `logsourceid`.
+2. `LOGSOURCENAME(logsourceid)` и `UTF8(payload)` → `function not allowed` (`_ALLOWED_FUNCTIONS = {QIDNAME, LOGSOURCETYPENAME, COUNT}`, `aql_static_check.py:404-406`).
+3. Функция в `WHERE` (`LOGSOURCETYPENAME(devicetype)='…'`) → парсер не поддерживает функцию слева от предиката (`aql_parser.py::_parse_field_predicate` → `unsupported operator after field 'LOGSOURCETYPENAME'`).
+4. Запросы 1–2 (агрегатные, без `LIMIT`) → `a bounded LIMIT is required` (`aql_parser.py:333-334`).
+
+Тесты M15-04a: `test_allowed_grammar_passes` считает допустимым **неверный** вариант `LOGSOURCETYPENAME(logsourceid)` (`backend/tests/test_m15_aql_checker.py:70-77`); `test_unsafe_constructs_fail` отклоняет `LOGSOURCETYPENAME(qid)` и `QIDNAME(Image)`. Проверка используется в M15-05a (`check_hunt_control_pair`, `backend/app/modules/multiagent/hunt_control.py:185-186`) и в `backend/tests/golden/m15_promotion/grader.py:115`.
+
+**Что было изменено (реализовано в `M15-04a-fix` @ `49da806`):**
+
+1. **Аргументы системных функций.** `LOGSOURCETYPENAME` принимает `devicetype` (документация IBM QRadar), `LOGSOURCENAME` — `logsourceid`, `QIDNAME` — `qid`, `UTF8` — `payload`. Добавить `LOGSOURCENAME` и `UTF8` в allowlist. Аргументы — фиксированные системные поля QRadar, не tenant-поля, поэтому кросс-tenant поверхность **не расширяется**.
+2. **Функции в `WHERE`/`GROUP BY`.** Разрешить вызовы тех же системных функций слева от предиката и в `GROUP BY` — та же закрытая форма (аргумент строго из `{devicetype, logsourceid, qid, payload}`); значение сравнения — только строковый/числовой литерал. Любая другая функция или поле инвентаря в позиции аргумента → FAIL.
+3. **`LIMIT` для агрегатных запросов.** Для агрегатных (`GROUP BY` + `COUNT`) сделать `LIMIT` **необязательным** (результат ограничен числом групп, а не строками); для не-агрегатных (`SELECT *` или список полей) `LIMIT` **остаётся обязательным**. `MAX_AQL_LIMIT = 10000` и требование окна (`LAST`/`START-STOP`) сохраняются.
+4. **Тесты.** Убрать неверный `LOGSOURCETYPENAME(logsourceid)` из «разрешённых»; добавить три канонических L1-запроса в таблицу PASS; добавить негативные кейсы (произвольная функция в `WHERE`, `UTF8` не от `payload`, не-агрегатный без `LIMIT`) → FAIL.
+
+**Что НЕ меняется:** канонические запросы M16-01; frozen-файлы; `hunting/contracts.py`; закрытая грамматика (UNION / subquery / несколько операторов / комментарии → FAIL); лимиты токенов/глубины; проверка всех полей по approved inventory; `check_hunt_control_pair` продолжает использовать тот же checker.
+
+**Граница безопасности:** допускаются ровно `devicetype`/`logsourceid`/`qid`/`payload` как аргументы системных функций — не поля инвентаря; снимается `LIMIT` только для агрегатов; обязательное окно сохраняется.
+
+**Затронутые тикеты:** M15-04a (checker + тесты — правка), M16-01 (канонические L1-запросы — источник требования), M15-05a (использует checker), M17-HUNT-02 / SRC-P05 (AQL шагов). Сами канонические запросы и frozen-файлы не меняются.
+
+**Verification command:** `uv run --directory backend pytest -q tests/test_m15_aql_checker.py tests/test_m15_positive_control.py tests/test_m17_*.py`; `git diff --exit-code <base> -- backend/app/modules/hunting/contracts.py backend/app/modules/harness`.
+
+**Rollback condition:** расширение допускает поле инвентаря как аргумент функции, не-агрегатный запрос без `LIMIT` или снятие обязательного окна → revert amendment.
+
+**Открытый вопрос (OQ-AQL-01):** подтвердить по документации IBM QRadar точную сигнатуру `LOGSOURCETYPENAME`/`LOGSOURCENAME`/`UTF8` перед реализацией (внешняя проверка при подготовке не выполнялась — web-поиск недоступен). **Закрыт реализацией** `M15-04a-fix`: приняты `LOGSOURCETYPENAME(devicetype)`, `LOGSOURCENAME(logsourceid)`, `UTF8(payload)` (`aql_static_check.py::_SYSTEM_FIELD_FOR`).
+
+---
+
 ## 7. M17 (Later) — вне объёма M16
 
 Раздел фиксирует последующие вехи: **без DDL и без реализации**, только scope и роли (agent-department.md). Все зависят от готовности M16 и требуют отдельного GO.
+
+> **Полный пакет M17/UI/ASST/SRC/KB (APPROVED-BY-OWNER 01.01.2027):** `docs/M17-tickets.md` (19 M17: REL-01…07, R1/R2/R4, HUNT-01…09), `docs/UI-tickets.md` (33 UI + 7 BE-UI), `docs/ASST-tickets.md` (17 ASST, QC Shield), `docs/SRC-amendments.md` (SRC-P01…P14), `docs/KB-LEARN-tickets.md` (KB/LEARN фаза 1). База — `origin/m15-multiagent @ 65363af`. Раздел ниже (`M17-R1/R2/R4`) сохранён как краткая исходная запись; канонические тикеты — в `docs/M17-tickets.md`.
 
 ### M17-R1 — Утренняя сводка релевантности (Later)
 - **Severity:** MED · **Owner (role):** Engineer (+ Verifier для расписания)
