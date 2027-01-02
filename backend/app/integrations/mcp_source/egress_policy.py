@@ -34,6 +34,10 @@ from pydantic_core import CoreSchema
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 
 THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
+# M15-02e: the keyless JSON Feed 1.1 discovery surface, pinned the same way as
+# the paid MCP endpoint. A separate allowlist entry, so adding it never widens
+# the paid ``/mcp`` destination.
+THREADLINQS_FEED_DESTINATION = "intel.threadlinqs.com/feed.json"
 MAX_DESTINATION_ALLOWLIST = 16
 MAX_QUERY_TERMS = 32
 MAX_QUERY_CHARS = 512
@@ -448,6 +452,7 @@ __all__ = [
     "QUERY_TERM_ALLOWLIST",
     "READ_ONLY_TOOLS",
     "THREADLINQS_DESTINATION",
+    "THREADLINQS_FEED_DESTINATION",
     "V9_READ_ONLY_TOOLS",
     "WIRE_ARGUMENTS",
     "AccountArguments",

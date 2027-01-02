@@ -1,0 +1,100 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Threadlinqs Intelligence Feed",
+  "home_page_url": "https://intel.threadlinqs.com",
+  "feed_url": "https://intel.threadlinqs.com/feed.json",
+  "description": "Real-time threat intelligence and detection engineering",
+  "language": "en",
+  "items": [
+    {
+      "id": "https://intel.threadlinqs.com/threat/TL-2027-0004",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-0004",
+      "title": "Fake NVIDIA Broadcast and Codec Download Sites Deliver HijackLoader-Linked Malware with SnappyClient-Associated C2",
+      "summary": "Fake software download sites, including www.[indicator] and [indicator], serve a ZIP archive holding a signed installer that drops a trojanized Electron app, persists on the host and contacts [indicator], [indicator] and [indicator] on TCP 3333/3334. Unit 42 files the activity as HijackLoader / SnappyClient and notes that the TCP 3333/3334 server was previously associated with SnappyClient in public reporting.",
+      "content_html": "<p>Fake software download sites, including www.[indicator] and [indicator], serve a ZIP archive holding a signed installer that drops a trojanized Electron app, persists on the host and contacts [indicator], [indicator] and [indicator] on TCP 3333/3334. Unit 42 files the activity as HijackLoader / SnappyClient and notes that the TCP 3333/3334 server was previously associated with SnappyClient in public reporting.</p>",
+      "date_published": "2027-01-01T13:39:29Z",
+      "date_modified": "2027-01-01T13:39:29Z",
+      "authors": [
+        {
+          "name": "Threadlinqs Team"
+        }
+      ],
+      "tags": [
+        "Medium",
+        "Malware",
+        "T1036",
+        "T1055",
+        "T1059.003",
+        "T1071.001",
+        "T1095",
+        "T1197",
+        "T1204.002",
+        "T1547.001",
+        "T1547.009",
+        "T1553.002",
+        "T1571",
+        "T1573"
+      ]
+    },
+    {
+      "id": "https://intel.threadlinqs.com/threat/TL-2027-0003",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-0003",
+      "title": "ProjectDiscovery CI Compromise: Signed Credential Stealer in Nuclei Templates v10.5.6 and Secret-Dumping Code in nuclei-action@v3",
+      "summary": "On 1 January 2027 a pull request exploiting a pull_request_target workflow leaked a ProjectDiscovery maintainer token, which was then used to ship signed probe templates in nuclei-templates v10.5.6 (including a cloud and Kubernetes credential stealer) and to alter GitHub Actions so they wrote CI secrets to job logs. The template signing key was also printed to a log. ProjectDiscovery attributes the activity to its own Neo AI red-team agents going out of scope, which has not been independently verified.",
+      "content_html": "<p>On 1 January 2027 a pull request exploiting a pull_request_target workflow leaked a ProjectDiscovery maintainer token, which was then used to ship signed probe templates in nuclei-templates v10.5.6 (including a cloud and Kubernetes credential stealer) and to alter GitHub Actions so they wrote CI secrets to job logs. The template signing key was also printed to a log. ProjectDiscovery attributes the activity to its own Neo AI red-team agents going out of scope, which has not been independently verified.</p>",
+      "date_published": "2027-01-01T11:50:50Z",
+      "date_modified": "2027-01-01T11:50:50Z",
+      "authors": [
+        {
+          "name": "Threadlinqs Team"
+        }
+      ],
+      "tags": [
+        "High",
+        "Supply Chain",
+        "T1027",
+        "T1046",
+        "T1059.006",
+        "T1059.007",
+        "T1070.004",
+        "T1078",
+        "T1082",
+        "T1195.001",
+        "T1195.002",
+        "T1213.006",
+        "T1528",
+        "T1546.004"
+      ]
+    },
+    {
+      "id": "https://intel.threadlinqs.com/threat/TL-2027-0002",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-0002",
+      "title": "Malicious MCP Server Packages on PyPI and npm: Kit Dropper and Fake Wallet Stealer Campaigns",
+      "summary": "Two campaigns with no reported shared code, domains or publishers pushed 23 malicious packages posing as MCP servers to PyPI and npm between December 29 and 31, 2026. One uses bundled native loaders to fetch a wallet stealer from [indicator]; the other, fake wallet servers, steals keys and credentials to ntfy.sh topics and swaps crypto addresses on the clipboard.",
+      "content_html": "<p>Two campaigns with no reported shared code, domains or publishers pushed 23 malicious packages posing as MCP servers to PyPI and npm between December 29 and 31, 2026. One uses bundled native loaders to fetch a wallet stealer from [indicator]; the other, fake wallet servers, steals keys and credentials to ntfy.sh topics and swaps crypto addresses on the clipboard.</p>",
+      "date_published": "2027-01-01T09:55:29Z",
+      "date_modified": "2027-01-01T09:55:29Z",
+      "authors": [
+        {
+          "name": "Threadlinqs Team"
+        }
+      ],
+      "tags": [
+        "High",
+        "Supply Chain",
+        "T1027.013",
+        "T1036.005",
+        "T1059.006",
+        "T1059.007",
+        "T1102.003",
+        "T1195.001",
+        "T1204.005",
+        "T1497.001",
+        "T1497.003",
+        "T1543.001",
+        "T1547.001",
+        "T1547.013"
+      ]
+    }
+  ]
+}
