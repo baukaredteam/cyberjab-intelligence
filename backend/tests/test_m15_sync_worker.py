@@ -531,6 +531,68 @@ def test_kill_switch_stops_before_discovery_and_transport() -> None:
     assert store.runs[-1].reasonCode == "kill_switch"
 
 
+# --- P2-3: an unexpected failure is audited as a FAILED run ------------------
+
+
+class _BoomFanout:
+    def generate(self, target: ClientTarget, threat: CachedThreat) -> Any:
+        raise RuntimeError("fan-out boom")
+
+
+def test_unexpected_discovery_error_is_recorded_as_a_failed_run() -> None:
+    store = InMemorySyncStore()
+    worker = SyncWorker(
+        discovery=_BoomDiscovery(),
+        paid_fetcher=_Fetch(),
+        cache=GlobalThreatCache(),
+        credit_guard=_guard(),
+        fanout=DeterministicHypothesisFanout(),
+        store=store,
+        source_key=SOURCE_KEY,
+        clock=lambda: FIXED_CLOCK,
+    )
+    with socket_guard():
+        result = worker.run(_job(_target(ORG_A)))
+
+    assert result.run.status == "FAILED"
+    assert result.run.reasonCode == "denied"
+    assert result.run.threatsFetched == 0
+    assert result.run.creditsSpent == 0
+    assert result.run.cursorAfter == result.run.cursorBefore
+    assert result.fanouts == ()
+    assert store.runs[-1].status == "FAILED"
+    assert store.runs[-1].id == result.run.id
+    assert dict(store.load_cursor()) == {}
+
+
+def test_unexpected_fanout_error_records_the_credit_audit() -> None:
+    # The threat is bought (a credit event) before the fan-out fails, so the
+    # FAILED run must carry that credit audit instead of dropping it.
+    payload = _feed([_item("TL-2027-5501")])
+    fetch = _Fetch()
+    store = InMemorySyncStore()
+    worker = SyncWorker(
+        discovery=FeedDiscovery(lambda: payload),
+        paid_fetcher=fetch,
+        cache=GlobalThreatCache(),
+        credit_guard=_guard(),
+        fanout=_BoomFanout(),
+        store=store,
+        source_key=SOURCE_KEY,
+        clock=lambda: FIXED_CLOCK,
+    )
+    with socket_guard():
+        result = worker.run(_job(_target(ORG_A)))
+
+    assert fetch.calls == ["TL-2027-5501"]
+    assert result.run.status == "FAILED"
+    assert result.run.threatsFetched == 1
+    assert result.run.creditsSpent == THREAT_CREDIT_COST
+    assert result.fanouts == ()
+    assert store.runs[-1].status == "FAILED"
+    assert [event.status for _, event in store.ledger] == ["ALLOW"]
+
+
 # --- contracts and the customer-free global cache ---------------------------
 
 
@@ -709,6 +771,59 @@ def test_sql_sync_store_round_trips_against_0050() -> None:
         runtime.dispose()
 
 
+@db
+def test_sql_cursor_tolerates_a_reverted_digest() -> None:
+    # A feed can flip an entry's digest back to an earlier value; the append-only
+    # cursor must accept the repeat and keep the newest digest (P2-1).
+    assert MIGRATOR_URL and RUNTIME_URL
+    migrator = create_engine(MIGRATOR_URL)
+    runtime = create_engine(RUNTIME_URL)
+    external_id = "TL-2027-9101"
+    try:
+        with migrator.begin() as connection:
+            if not connection.execute(
+                text("SELECT to_regclass('multiagent.sync_cursor') IS NOT NULL")
+            ).scalar_one():
+                pytest.skip("0050 tables are absent (head below 0050)")
+
+        for digest in (DIGEST_A, DIGEST_B, DIGEST_A):
+            with Session(runtime) as session, session.begin():
+                store = SqlSyncStore(session)
+                store.save_cursor({external_id: digest})
+                assert dict(store.load_cursor())[external_id] == digest
+
+        with migrator.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM multiagent.sync_cursor "
+                    "WHERE external_id = :external_id"
+                ),
+                {"external_id": external_id},
+            ).scalar_one() == 3
+    finally:
+        with migrator.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE multiagent.sync_cursor "
+                    "DISABLE TRIGGER trg_multiagent_sync_cursor_immutable"
+                )
+            )
+            connection.execute(
+                text(
+                    "DELETE FROM multiagent.sync_cursor WHERE external_id = :external_id"
+                ),
+                {"external_id": external_id},
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE multiagent.sync_cursor "
+                    "ENABLE TRIGGER trg_multiagent_sync_cursor_immutable"
+                )
+            )
+        migrator.dispose()
+        runtime.dispose()
+
+
 # --- entrypoint: refuse and kill-switch, no sockets -------------------------
 
 
@@ -791,3 +906,27 @@ def test_entrypoint_live_flag_without_key_refuses(
     assert code == 2
     assert body["status"] == "REFUSED"
     assert body["networkCalls"] == 0
+
+
+def test_entrypoint_mints_a_fresh_run_id_per_invocation(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # The documented cron reuses one static job.json; the run id must be minted
+    # per invocation so a second tick cannot collide on the sync_runs key (P2-2).
+    module = _load_entrypoint()
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("THREADLINQS_SYNC_KILL_SWITCH", "1")
+    job_path = _write_job(tmp_path)
+    static_run_id = json.loads(job_path.read_text(encoding="utf-8"))["runId"]
+
+    with socket_guard():
+        first = module.main(["--job", str(job_path)])
+    first_body = json.loads(capsys.readouterr().out)
+    with socket_guard():
+        second = module.main(["--job", str(job_path)])
+    second_body = json.loads(capsys.readouterr().out)
+
+    assert first == 0
+    assert second == 0
+    assert first_body["runId"] != second_body["runId"]
+    assert first_body["runId"] != static_run_id

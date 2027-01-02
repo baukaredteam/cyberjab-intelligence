@@ -12,6 +12,8 @@ Usage (only after an explicit live GO; the flag is off by default):
 {"customerId": ..., "reportRevisionId": ..., "inventoryRevisionId": ...,
 "inventoryDigest": "<64 hex>", "approvedTechniques": ["T1059.001"]}]}``. The
 client list lives only here; the worker never reads a tenant from feed data.
+The ``runId`` in the file is ignored: a fresh run id is minted on every
+invocation, so the schedule above can reuse one static ``job.json``.
 
 Schedule (documented, reproducible without the M15-07/08 UI/API):
 
@@ -28,7 +30,10 @@ Schedule (documented, reproducible without the M15-07/08 UI/API):
         /TR "uv run --directory backend python ..\\scripts\\m15_sync_worker.py --job C:\\cyberjab\\jobs\\sync.json"
 
 Without the live flag and without the kill-switch the run refuses honestly
-(exit 2): no socket, no spend, no simulation.
+(exit 2): no socket, no spend, no simulation. Exit codes: ``0`` completed or
+kill-switch, ``1`` the run failed unexpectedly (a ``FAILED`` run and its audit
+are persisted), ``2`` refused, ``3`` stopped fail-closed at a provider/budget
+boundary.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ import argparse
 import json
 import os
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -148,6 +154,11 @@ def _summary(result: SyncResult) -> dict[str, Any]:
 def _load_job(path: str) -> JobContext:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     return JobContext.model_validate(payload)
+
+
+def _mint_run_id(job: JobContext) -> JobContext:
+    """Return the job with a fresh run id so a static cron job file is safe."""
+    return job.model_copy(update={"runId": uuid.uuid4()})
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -274,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - refuse honestly on a bad job file
         return _refuse(f"the job context is unreadable ({type(exc).__name__})")
 
+    job = _mint_run_id(job)
+
     if kill_switch:
         worker = SyncWorker(
             discovery=_RefusingDiscovery(),
@@ -321,7 +334,11 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         engine.dispose()
     print(json.dumps(summary, ensure_ascii=True))
-    return 0 if result.run.status == "COMPLETED" else 3
+    if result.run.status == "COMPLETED":
+        return 0
+    if result.run.status == "FAILED":
+        return 1
+    return 3
 
 
 if __name__ == "__main__":

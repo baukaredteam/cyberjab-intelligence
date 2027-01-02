@@ -87,6 +87,8 @@ class SqlSyncStore:
         return {str(row[0]): str(row[1]) for row in rows}
 
     def save_cursor(self, state: Mapping[str, str]) -> None:
+        # Append-only: a changed or reverted digest appends a fresh row, and the
+        # newest row by ``seen_at`` is the cursor, so a revert never collides.
         known = self.load_cursor()
         for external_id in sorted(state):
             digest = state[external_id]

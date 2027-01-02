@@ -130,10 +130,10 @@ BEGIN
         'ck_multiagent_sync_runs_status', 'ck_multiagent_sync_cursor_digest',
         'ck_multiagent_sync_ledger_status', 'ck_multiagent_sync_fanouts_status',
         'ck_multiagent_sync_fanouts_reasons', 'ck_multiagent_sync_fanouts_score',
-        'uq_multiagent_sync_cursor_entry', 'fk_multiagent_sync_ledger_run',
+        'fk_multiagent_sync_ledger_run',
         'fk_multiagent_sync_fanouts_run', 'fk_multiagent_sync_fanouts_customer'
-      ) AND convalidated) <> 10 THEN
-    RAISE EXCEPTION '0050 CHECK / FK / UNIQUE constraints are missing';
+      ) AND convalidated) <> 9 THEN
+    RAISE EXCEPTION '0050 CHECK / FK constraints are missing';
   END IF;
 END
 $$;
@@ -286,6 +286,40 @@ BEGIN
   IF (SELECT count(*) FROM information_schema.columns
       WHERE table_schema = 'multiagent' AND table_name = 'authorized_sync_runs') <> 0 THEN
     RAISE EXCEPTION '0050 authorized_sync_runs leaked a table';
+  END IF;
+END
+$$;
+
+\echo '== 0050 cursor: a reverted digest is re-insertable, latest seen_at wins =='
+
+DO $$
+DECLARE
+  v_rows integer;
+  v_digest varchar(64);
+BEGIN
+  -- Append-only: the same external_id may be re-inserted with a digest it had
+  -- before (a feed flip), and the newest row by seen_at is the cursor.
+  INSERT INTO multiagent.sync_cursor (external_id, payload_digest)
+  VALUES ('TL-2027-1502', repeat('a', 64));
+  INSERT INTO multiagent.sync_cursor (external_id, payload_digest)
+  VALUES ('TL-2027-1502', repeat('b', 64));
+  INSERT INTO multiagent.sync_cursor (external_id, payload_digest)
+  VALUES ('TL-2027-1502', repeat('a', 64));
+
+  SELECT count(*) INTO v_rows
+  FROM multiagent.authorized_sync_cursor() c
+  WHERE c.external_id = 'TL-2027-1502';
+  IF v_rows <> 3 THEN
+    RAISE EXCEPTION '0050 rejected a reverted cursor digest (% rows, expected 3)', v_rows;
+  END IF;
+
+  SELECT c.payload_digest INTO v_digest
+  FROM multiagent.authorized_sync_cursor() c
+  WHERE c.external_id = 'TL-2027-1502'
+  ORDER BY c.seen_at DESC, c.id DESC
+  LIMIT 1;
+  IF v_digest <> repeat('a', 64) THEN
+    RAISE EXCEPTION '0050 cursor kept a stale digest (%)', v_digest;
   END IF;
 END
 $$;

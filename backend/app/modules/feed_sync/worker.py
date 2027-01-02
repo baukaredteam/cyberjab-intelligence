@@ -17,6 +17,10 @@ One run does exactly this, in order:
 6. the run, the cursor, the credit ledger and the per-client fan-out are
    persisted and audited.
 
+An unexpected exception (discovery/feed, fan-out or persistence) is caught and
+recorded as a ``FAILED`` run with its credit audit, so a failure is never
+persisted without an audit row.
+
 The worker opens no socket itself: the discovery reader and the paid fetcher are
 injected, so every path is testable under ``socket_guard()``.
 """
@@ -160,69 +164,107 @@ class SyncWorker:
                 ledger_before=(),
             )
 
-        discovery = self._discovery.discover()
-        items = tuple(sync_feed_item(item) for item in discovery.items)
-        delta, _ = compute_delta(before_state, items)
-
         ledger_before = tuple(self._guard.budget.ledger.events)
         threats: list[CachedThreat] = []
         processed: list[SyncFeedItem] = []
         credits_spent = 0
-        status: SyncStatus = "COMPLETED"
-        reason: SyncReasonCode = "ok" if delta else "no_new_data"
+        try:
+            discovery = self._discovery.discover()
+            items = tuple(sync_feed_item(item) for item in discovery.items)
+            delta, _ = compute_delta(before_state, items)
 
-        for item in delta[: self._max_threats_per_run]:
-            cached = self._cache.get(self._source_key, item.externalId, item.digest)
-            if cached is not None:
-                threats.append(cached)
-                processed.append(item)
-                continue
-            decision = self._guard.authorize(cost=THREAT_CREDIT_COST)
-            if decision.status != "ALLOW":
-                status = "STOPPED"
-                reason = _STOP_REASONS[decision.status]
-                break
-            try:
-                threat = self._paid_fetcher(item.externalId)
-            except Exception:
-                self._guard.rollback(
-                    decision, "FAILED", f"fetch_failed:{item.externalId}"
+            status: SyncStatus = "COMPLETED"
+            reason: SyncReasonCode = "ok" if delta else "no_new_data"
+
+            for item in delta[: self._max_threats_per_run]:
+                cached = self._cache.get(self._source_key, item.externalId, item.digest)
+                if cached is not None:
+                    threats.append(cached)
+                    processed.append(item)
+                    continue
+                decision = self._guard.authorize(cost=THREAT_CREDIT_COST)
+                if decision.status != "ALLOW":
+                    status = "STOPPED"
+                    reason = _STOP_REASONS[decision.status]
+                    break
+                try:
+                    threat = self._paid_fetcher(item.externalId)
+                except Exception:
+                    self._guard.rollback(
+                        decision, "FAILED", f"fetch_failed:{item.externalId}"
+                    )
+                    status = "STOPPED"
+                    reason = "denied"
+                    break
+                self._guard.commit(decision)
+                credits_spent += THREAT_CREDIT_COST
+                threat = threat.model_copy(
+                    update={
+                        "externalId": item.externalId,
+                        "payloadDigest": item.digest,
+                        "locked": False,
+                    }
                 )
-                status = "STOPPED"
-                reason = "denied"
-                break
-            self._guard.commit(decision)
-            credits_spent += THREAT_CREDIT_COST
-            threat = threat.model_copy(
-                update={
-                    "externalId": item.externalId,
-                    "payloadDigest": item.digest,
-                    "locked": False,
-                }
-            )
-            self._cache.put(self._source_key, threat)
-            threats.append(threat)
-            processed.append(item)
+                self._cache.put(self._source_key, threat)
+                threats.append(threat)
+                processed.append(item)
 
-        fanouts = self._fan_out(job.customers, threats)
-        next_state = dict(before_state)
-        for item in processed:
-            next_state[item.externalId] = item.digest
-        ledger_after = tuple(self._guard.budget.ledger.events)
-        return self._finish(
-            job,
-            started,
-            cursor_before,
-            cursor_token(next_state),
-            status=status,
-            reason=reason,
-            threats=tuple(threats),
-            fanouts=fanouts,
-            next_state=next_state,
-            ledger_before=ledger_before,
-            ledger_after=ledger_after,
-            credits_spent=credits_spent,
+            fanouts = self._fan_out(job.customers, threats)
+            next_state = dict(before_state)
+            for item in processed:
+                next_state[item.externalId] = item.digest
+            ledger_after = tuple(self._guard.budget.ledger.events)
+            return self._finish(
+                job,
+                started,
+                cursor_before,
+                cursor_token(next_state),
+                status=status,
+                reason=reason,
+                threats=tuple(threats),
+                fanouts=fanouts,
+                next_state=next_state,
+                ledger_before=ledger_before,
+                ledger_after=ledger_after,
+                credits_spent=credits_spent,
+            )
+        except Exception:
+            return self._failed(
+                job, started, cursor_before, threats, credits_spent, ledger_before
+            )
+
+    def _failed(
+        self,
+        job: JobContext,
+        started: datetime,
+        cursor_before: str,
+        threats: Sequence[CachedThreat],
+        credits_spent: int,
+        ledger_before: Sequence[CreditAuditEvent],
+    ) -> SyncResult:
+        """Record an unexpected failure as a ``FAILED`` run plus its audit.
+
+        The contract promises a ``FAILED`` run when a run fails unexpectedly; the
+        cursor is left where it was, so the unprocessed delta is retried.
+        """
+        run = SyncRun(
+            id=job.runId,
+            startedAt=started,
+            cursorBefore=cursor_before,
+            cursorAfter=cursor_before,
+            threatsFetched=len(threats),
+            creditsSpent=credits_spent,
+            status="FAILED",
+            reasonCode="denied",
         )
+        self._store.record_run(run)
+        self._store.record_ledger(
+            run.id,
+            _new_ledger_events(
+                ledger_before, tuple(self._guard.budget.ledger.events)
+            ),
+        )
+        return SyncResult(run=run, fanouts=())
 
     def _fan_out(
         self, customers: Sequence[ClientTarget], threats: Sequence[CachedThreat]

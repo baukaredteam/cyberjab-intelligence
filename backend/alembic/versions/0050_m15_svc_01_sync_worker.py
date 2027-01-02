@@ -7,7 +7,8 @@ Create Date: 2026-01-01
 Four append-only tables in the existing ``multiagent`` schema:
 
 * ``sync_runs`` -- one global, customer-free row per sync run;
-* ``sync_cursor`` -- the global ``external_id -> payload_digest`` cursor;
+* ``sync_cursor`` -- the append-only ``external_id -> payload_digest`` cursor
+  (the newest row by ``seen_at`` wins, so a reverted digest is re-insertable);
 * ``sync_credit_ledger`` -- the global credit audit trail;
 * ``sync_client_fanouts`` -- the tenant-scoped per-client H1 queue rows.
 
@@ -89,13 +90,11 @@ def _tables() -> None:
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
           external_id varchar(300) NOT NULL,
           payload_digest varchar(64) NOT NULL,
-          seen_at timestamptz NOT NULL DEFAULT now(),
+          seen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
           CONSTRAINT ck_multiagent_sync_cursor_external_id
             CHECK (char_length(external_id) BETWEEN 1 AND 300),
           CONSTRAINT ck_multiagent_sync_cursor_digest
-            CHECK (payload_digest {DIGEST_CHECK}),
-          CONSTRAINT uq_multiagent_sync_cursor_entry
-            UNIQUE (external_id, payload_digest)
+            CHECK (payload_digest {DIGEST_CHECK})
         )
         """
     )
