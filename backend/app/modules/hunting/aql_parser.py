@@ -99,8 +99,6 @@ class Star:
 
 @dataclass(frozen=True, slots=True)
 class FunctionCall:
-    """An allowed aggregate/normalizer call such as ``COUNT(*)``."""
-
     name: str
     arguments: tuple[Field | Star, ...]
 
@@ -110,16 +108,12 @@ Expr: TypeAlias = Field | Star | FunctionCall
 
 @dataclass(frozen=True, slots=True)
 class SelectItem:
-    """One select-list entry with its optional alias."""
-
     expr: Expr
     alias: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class FieldPredicate:
-    """One ``field <op> literal(s)`` leaf."""
-
     field: Field
     operator: str
     values: tuple[object, ...]
@@ -145,16 +139,12 @@ Predicate: TypeAlias = FieldPredicate | NotPredicate | AndPredicate | OrPredicat
 
 @dataclass(frozen=True, slots=True)
 class LastWindow:
-    """A ``LAST <n> <unit>`` relative time window."""
-
     amount: int
     unit: str
 
 
 @dataclass(frozen=True, slots=True)
 class RangeWindow:
-    """A ``START '<ts>' STOP '<ts>'`` absolute time window."""
-
     start: str
     stop: str
 
@@ -170,8 +160,6 @@ class OrderTerm:
 
 @dataclass(frozen=True, slots=True)
 class AqlQuery:
-    """The parsed single read-only query."""
-
     select: tuple[SelectItem, ...]
     predicate: Predicate | None
     window: Window
@@ -181,7 +169,6 @@ class AqlQuery:
 
 
 def format_window(window: Window) -> str:
-    """Render a window back to its canonical text form."""
     if isinstance(window, LastWindow):
         return f"LAST {window.amount} {window.unit}"
     return f"START '{window.start}' STOP '{window.stop}'"
@@ -220,7 +207,6 @@ class _Parser:
         self._index = 0
         self._depth = 0
 
-    # -- token helpers ----------------------------------------------------- #
     def _peek(self) -> _Token | None:
         if self._index >= len(self._tokens):
             return None
@@ -267,7 +253,6 @@ class _Parser:
     def _leave(self) -> None:
         self._depth -= 1
 
-    # -- field helpers ----------------------------------------------------- #
     def _parse_field(self) -> Field:
         token = self._peek()
         if token is None:
@@ -312,7 +297,6 @@ class _Parser:
             return token.value.upper() == "TRUE"
         raise AqlSyntaxError("a literal is required")
 
-    # -- top level --------------------------------------------------------- #
     def parse(self) -> AqlQuery:
         self._expect_kw("SELECT")
         select = self._parse_select_list()
@@ -454,7 +438,6 @@ class _Parser:
             return RangeWindow(start=start, stop=stop)
         raise AqlSyntaxError("a time window (LAST ... or START ... STOP ...) is required")
 
-    # -- predicate --------------------------------------------------------- #
     def _parse_or(self) -> Predicate:
         operands = [self._parse_and()]
         while self._match_kw("OR"):
@@ -553,7 +536,6 @@ class _Parser:
 
 
 def parse_aql(query: str) -> AqlQuery:
-    """Parse one extended read-only query or raise :class:`AqlSyntaxError`."""
     return _Parser(_tokenize(query)).parse()
 
 

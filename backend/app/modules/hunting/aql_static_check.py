@@ -47,9 +47,7 @@ from app.modules.hunting.aql_parser import (
     format_window,
     parse_aql,
 )
-from app.modules.hunting.aql_parser import (
-    Field as AqlField,
-)
+from app.modules.hunting.aql_parser import Field as AqlField
 from app.modules.hunting.contracts import AqlStaticCheck
 from app.modules.hunting.log_onboarding import HuntLogStructureOut
 
