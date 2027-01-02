@@ -80,6 +80,7 @@ FORBIDDEN_LLM_FIELDS = frozenset(
         "admiraltyProposal",
         "rubric",
         "contentDigest",
+        "discriminatorIsQuoteGrounded",
         "reportDigest",
         "customerId",
         "runId",
@@ -131,8 +132,8 @@ class LlmCandidateDraft(BaseModel):
     """The closed model answer: candidate text and quote selectors only.
 
     There is no ``evidence``/``coverage``/``novelty``/``score``/``quality``/
-    ``contentDigest`` and no tenant field; ``extra="forbid"`` refuses any answer
-    that carries one.
+    ``contentDigest``/``discriminatorIsQuoteGrounded`` and no tenant field;
+    ``extra="forbid"`` refuses any answer that carries one.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -147,7 +148,6 @@ class LlmCandidateDraft(BaseModel):
     why: str = Field(min_length=80, max_length=420)
     discriminator: LlmDiscriminatorDraft
     legitimateContrast: str = Field(min_length=20, max_length=420)
-    discriminatorIsQuoteGrounded: bool = False
 
 
 class TenantYamlSnapshot(BaseModel):

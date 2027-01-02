@@ -276,6 +276,18 @@ def test_forbidden_llm_fields_are_schema_refused(field: str) -> None:
     assert error.value.status_code == 422
 
 
+def test_candidate_draft_has_no_groundedness_flag() -> None:
+    """OQ-11: groundedness is computed by code, never asserted by the model (P2)."""
+    assert "discriminatorIsQuoteGrounded" not in LlmCandidateDraft.model_fields
+    payload = _candidate(discriminatorIsQuoteGrounded=True)
+    with pytest.raises(PydanticValidationError):
+        LlmCandidateDraft.model_validate(payload)
+    with pytest.raises(LlmSchemaRefused) as error:
+        parse_llm_candidate(payload)
+    assert error.value.reason_code == SCHEMA_REFUSED
+    assert error.value.status_code == 422
+
+
 def test_candidate_draft_is_frozen() -> None:
     draft = parse_llm_candidate(_candidate())
     with pytest.raises(PydanticValidationError):
