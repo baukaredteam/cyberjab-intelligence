@@ -154,7 +154,6 @@ class HarnessHypothesisFanout:
         self._on_usage = on_usage
 
     def _client_context(self, target: ClientTarget) -> RunContext:
-        """Bind the tenant and the inventory pins to this client's job entry."""
         return self._context.model_copy(
             update={
                 "customerId": target.customerId,

@@ -438,9 +438,6 @@ def test_feed_sync_has_no_llm_or_network_imports() -> None:
             assert forbidden not in source, f"{module.__name__}: {forbidden}"
 
 
-# --- M15-SVC-01c: the real adapter runs the existing v2 generator -> H1 ----
-
-
 def _harness_report() -> HuntReportRevision:
     return HuntReportRevision(
         report_id=HARNESS_REPORT_ID,
@@ -573,9 +570,6 @@ class _HarnessModel(HypothesisModelPort):
 
 
 def test_harness_fanout_delivers_the_existing_v2_batch_to_h1_per_tenant() -> None:
-    # AC4: the real HypothesisFanoutPort adapter runs the existing deterministic
-    # generator and publishes its sealed S2 batch to the H1 queue, per client,
-    # with the tenant taken only from the job context.
     published: list[Any] = []
 
     def enqueue(artifact: Any) -> str:
@@ -616,7 +610,6 @@ def test_harness_fanout_delivers_the_existing_v2_batch_to_h1_per_tenant() -> Non
             )
         )
 
-    # One sealed S2 HYPOTHESIS_PROPOSAL artifact reached the H1 queue per client.
     assert len(published) == 2
     assert {artifact.artifact_type for artifact in published} == {"HYPOTHESIS_PROPOSAL"}
     assert {artifact.stage for artifact in published} == {"S2"}
