@@ -312,4 +312,4 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 ## 6. Открытые вопросы (OQ)
 
 - **OQ-M17-01:** точная последовательность миграций `0063+` (HUNT/BE-UI/ASST/SRC/KB) фиксируется Architect по фактической последовательности реализации; развилок не создавать.
-- **OQ-M17-02:** `LOGSOURCENAME`/`UTF8`/функции в `WHERE` и обязательный `LIMIT` для агрегатных запросов — см. **★ amendment AQL** (`docs/M16-tickets.md` §6 / `docs/SRC-amendments.md`); до GO канонические L1-запросы static-check не проходят.
+- **OQ-M17-02 (закрыт):** `LOGSOURCENAME`/`UTF8`/функции в `WHERE` и обязательный `LIMIT` для агрегатных запросов — **★ amendment AQL** (`docs/M16-tickets.md` §6/§6A) **реализован и влит** (`M15-04a-fix` @ `49da806`, merge `d30d753` в `m15-multiagent` → `main @ b84ef3c`); канонические L1-запросы учтены как PASS в `backend/tests/test_m15_aql_checker.py`.

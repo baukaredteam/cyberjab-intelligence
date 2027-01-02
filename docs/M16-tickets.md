@@ -96,7 +96,7 @@ Merge M15 в main (0049…0051, M15-06a, M15-AUTH-01)
   -- режим field_sample: сырой образец payload (до 100 строк) для онбординга полей
   SELECT *, UTF8(payload) AS raw FROM events WHERE LOGSOURCETYPENAME(devicetype)='…' LAST 1 HOURS LIMIT 100
   ```
-- **Обе формы выгрузки (критерий + план fixtures).** Парсер `qradar_csv.py` принимает и **выгрузки прежней записи M16-01** (`devicetype`, `logsourceid`, без `LAST`) — старые выгрузки продолжают загружаться. Критерий: режим определяется по заголовкам/типу колонок (наличие `qid`/`event_name` → `event_catalog`; `logsourceid`/`logsourcename` → `sources`; свободный набор полей + `payload`/`raw` → `field_sample`), при неоднозначности — fail-closed. План fixtures (обе формы: L1 и прежняя) с тестом определения режима — при реализации M16-01. **★ Конфликт:** расширенный static-check M15-04a (`hunting/aql_static_check.py::static_check_aql_extended`) отклоняет все три канонических L1-запроса (требует `LOGSOURCETYPENAME(logsourceid)`, не знает `LOGSOURCENAME`/`UTF8`/функции в `WHERE`, требует `LIMIT` даже для агрегатных). Подготовлен отдельный **★ amendment AQL** (§6, строка `AQL-M15-04a`); канонические запросы и frozen-файлы не меняются. До GO amendment канонические L1-запросы static-check не проходят.
+- **Обе формы выгрузки (критерий + план fixtures).** Парсер `qradar_csv.py` принимает и **выгрузки прежней записи M16-01** (`devicetype`, `logsourceid`, без `LAST`) — старые выгрузки продолжают загружаться. Критерий: режим определяется по заголовкам/типу колонок (наличие `qid`/`event_name` → `event_catalog`; `logsourceid`/`logsourcename` → `sources`; свободный набор полей + `payload`/`raw` → `field_sample`), при неоднозначности — fail-closed. План fixtures (обе формы: L1 и прежняя) с тестом определения режима — при реализации M16-01. **★ Конфликт (закрыт).** Расширенный static-check M15-04a (`hunting/aql_static_check.py::static_check_aql_extended`) отклонял все три канонических L1-запроса (требовал `LOGSOURCETYPENAME(logsourceid)`, не знал `LOGSOURCENAME`/`UTF8`/функции в `WHERE`, требовал `LIMIT` даже для агрегатных). **★ amendment AQL** (§6, строка `AQL-M15-04a`; §6A) **реализован и влит** (`M15-04a-fix` @ `49da806`, merge `d30d753` в `m15-multiagent` → `main @ b84ef3c`): static-check принимает канонические L1-запросы (PASS-таблица `backend/tests/test_m15_aql_checker.py`). Сами канонические запросы и прочие frozen-файлы не менялись.
 - **Depends on:** merge M15 (`0049…0051`, `M15-06a`); ★ GO на DDL `0052`/`EXPECTED_HEAD`.
 - **Files touched:** `backend/app/modules/customers/log_parsers/qradar_csv.py` (new), `backend/app/modules/customers/log_parsers/__init__.py` (dispatch), `backend/alembic/versions/0052_qradar_log_sources.py` (new), `backend/tests/sql/0052_*.sql` (new), `backend/tests/test_m16_qradar_csv.py` (new), `fixtures/m16/qradar/*.csv` (new), `docs/evidence/M16-01.md` (new). **`0001–0051` не трогать.**
 - **Type contracts:**
@@ -716,7 +716,7 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 | `M16-13` | — (не требуется) | **SRC-P08**: надёжность источника по факту (независимые источники; `admiralty.py` без изменений) | на этапе реализации |
 | `M16-07/10` | — (не требуется) | **KB-01** (поиск заметок через M16-10), **LEARN-01** (клиентская область памяти — тот же MemoryBackend) | на этапе реализации |
 | `M16-05/06/12` | — (не требуется) | **LEARN-02**: обучение на атаках → sightings M16-06; межклиентский сигнал — только через M16-12 (N ≥ 5) | на этапе реализации |
-| `AQL-M15-04a` | `backend/app/modules/hunting/aql_parser.py`, `backend/app/modules/hunting/aql_static_check.py` (M15-04a), `backend/tests/test_m15_aql_checker.py` | **★ amendment AQL** (см. §6A): расширить static-check под канонические L1-запросы, сохранив ограничения безопасности; канонические запросы и frozen-файлы не меняются | **ждёт GO владельца** |
+| `AQL-M15-04a` | `backend/app/modules/hunting/aql_parser.py`, `backend/app/modules/hunting/aql_static_check.py` (M15-04a), `backend/tests/test_m15_aql_checker.py` | **★ amendment AQL** (см. §6A): расширить static-check под канонические L1-запросы, сохранив ограничения безопасности; канонические запросы и frozen-файлы не меняются | **реализовано и влито** (`M15-04a-fix` @ `49da806`, merge `d30d753` → `main @ b84ef3c`) |
 
 **Безусловные ограничения (поверх всех amendments):**
 1. **Frozen v2:** `harness/contracts.py`, сигнатуры `hypothesis_evaluation.py`, правило `contentDigest`, `hypothesis_v2.py`, `gates.py`, `human_gates.py`, `cloud_model_adapter.py`, `vault_writer.py` — `git diff --exit-code <base>` = 0 (кроме явного ★ из таблицы).
@@ -727,9 +727,9 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 
 ---
 
-## 6A. ★ amendment AQL — поддержка канонических L1-запросов в static-check M15-04a (ждёт GO владельца)
+## 6A. ★ amendment AQL — поддержка канонических L1-запросов в static-check M15-04a (реализовано и влито: `M15-04a-fix` @ `49da806`, merge `d30d753`)
 
-> Отдельный ★ amendment к frozen-границе M15-04a. **Код не менять до GO владельца.** Канонические запросы M16-01 и frozen-файлы этим amendment **не меняются**.
+> Отдельный ★ amendment к frozen-границе M15-04a. **Реализован и влит** (`M15-04a-fix` @ `49da806`, merge `d30d753` в `m15-multiagent` → `main @ b84ef3c`); статус — в §6 (строка `AQL-M15-04a`). Канонические запросы M16-01 этим amendment не менялись.
 
 **Проблема (факт из кода @ `65363af`).** `static_check_aql_extended` (`backend/app/modules/hunting/aql_static_check.py`) и парсер `aql_parser.py` отклоняют все три канонических L1-запроса M16-01:
 
@@ -740,7 +740,7 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 
 Тесты M15-04a: `test_allowed_grammar_passes` считает допустимым **неверный** вариант `LOGSOURCETYPENAME(logsourceid)` (`backend/tests/test_m15_aql_checker.py:70-77`); `test_unsafe_constructs_fail` отклоняет `LOGSOURCETYPENAME(qid)` и `QIDNAME(Image)`. Проверка используется в M15-05a (`check_hunt_control_pair`, `backend/app/modules/multiagent/hunt_control.py:185-186`) и в `backend/tests/golden/m15_promotion/grader.py:115`.
 
-**Что предлагается изменить (после отдельного GO владельца):**
+**Что было изменено (реализовано в `M15-04a-fix` @ `49da806`):**
 
 1. **Аргументы системных функций.** `LOGSOURCETYPENAME` принимает `devicetype` (документация IBM QRadar), `LOGSOURCENAME` — `logsourceid`, `QIDNAME` — `qid`, `UTF8` — `payload`. Добавить `LOGSOURCENAME` и `UTF8` в allowlist. Аргументы — фиксированные системные поля QRadar, не tenant-поля, поэтому кросс-tenant поверхность **не расширяется**.
 2. **Функции в `WHERE`/`GROUP BY`.** Разрешить вызовы тех же системных функций слева от предиката и в `GROUP BY` — та же закрытая форма (аргумент строго из `{devicetype, logsourceid, qid, payload}`); значение сравнения — только строковый/числовой литерал. Любая другая функция или поле инвентаря в позиции аргумента → FAIL.
@@ -753,11 +753,11 @@ git diff --exit-code <base> -- backend/app/modules/harness/contracts.py backend/
 
 **Затронутые тикеты:** M15-04a (checker + тесты — правка), M16-01 (канонические L1-запросы — источник требования), M15-05a (использует checker), M17-HUNT-02 / SRC-P05 (AQL шагов). Сами канонические запросы и frozen-файлы не меняются.
 
-**Verification command (после реализации):** `uv run --directory backend pytest -q tests/test_m15_aql_checker.py tests/test_m15_positive_control.py tests/test_m17_*.py`; `git diff --exit-code <base> -- backend/app/modules/hunting/contracts.py backend/app/modules/harness`.
+**Verification command:** `uv run --directory backend pytest -q tests/test_m15_aql_checker.py tests/test_m15_positive_control.py tests/test_m17_*.py`; `git diff --exit-code <base> -- backend/app/modules/hunting/contracts.py backend/app/modules/harness`.
 
 **Rollback condition:** расширение допускает поле инвентаря как аргумент функции, не-агрегатный запрос без `LIMIT` или снятие обязательного окна → revert amendment.
 
-**Открытый вопрос (OQ-AQL-01):** подтвердить по документации IBM QRadar точную сигнатуру `LOGSOURCETYPENAME`/`LOGSOURCENAME`/`UTF8` перед реализацией (внешняя проверка при подготовке не выполнялась — web-поиск недоступен).
+**Открытый вопрос (OQ-AQL-01):** подтвердить по документации IBM QRadar точную сигнатуру `LOGSOURCETYPENAME`/`LOGSOURCENAME`/`UTF8` перед реализацией (внешняя проверка при подготовке не выполнялась — web-поиск недоступен). **Закрыт реализацией** `M15-04a-fix`: приняты `LOGSOURCETYPENAME(devicetype)`, `LOGSOURCENAME(logsourceid)`, `UTF8(payload)` (`aql_static_check.py::_SYSTEM_FIELD_FOR`).
 
 ---
 
