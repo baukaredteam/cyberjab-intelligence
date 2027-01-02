@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 import re
 import threading
@@ -702,22 +703,34 @@ def _guarded(engine: Any) -> Any:
 
 @contextmanager
 def _guard_context(engine: Any) -> Any:
-    triggers = (
-        ("multiagent.agent_memory", "trg_multiagent_agent_memory_immutable"),
-        ("multiagent.worker_tasks", "trg_multiagent_worker_tasks_immutable"),
-        ("multiagent.candidate_runs", "trg_multiagent_candidate_runs_immutable"),
-        ("multiagent.agent_profiles", "trg_multiagent_agent_profiles_immutable"),
-        ("governance.audit_events", "trg_governance_audit_events_immutable"),
+    # The seed and the scoped cleanup touch append-only tables whose immutable
+    # triggers reject every DELETE, so all user triggers must be off while the
+    # fixture rows are written and removed.
+    tables = (
+        "multiagent.agent_memory",
+        "multiagent.worker_tasks",
+        "multiagent.candidate_runs",
+        "multiagent.agent_profiles",
+        "governance.audit_events",
+        "customers.pir_revisions",
+        "customers.inventory_revisions",
+        "intelligence.report_revisions",
+        "intelligence.reports",
+        "agents.agent_definitions",
+        "identity.customer_access",
+        "identity.user_roles",
+        "identity.users",
+        "customers.organizations",
     )
     try:
         with engine.begin() as connection:
-            for table, trigger in triggers:
-                connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER {trigger}"))
+            for table in tables:
+                connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
             yield connection
     finally:
         with engine.begin() as connection:
-            for table, trigger in triggers:
-                connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}"))
+            for table in tables:
+                connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER USER"))
 
 
 def _delete_scoped(connection: Any) -> None:
@@ -849,8 +862,7 @@ def _seed(connection: Any) -> None:
             "report_revision_id, report_digest, inventory_revision_id, inventory_digest, "
             "pir_revision_id, pir_digest, yaml_snapshot_digest, status, budget) VALUES "
             "(:run, :a, :analyst, :report, :rd, :inv, :idig, :pir, :pdig, :yd, 'QUEUED', "
-            "'{\"maxTokens\":1000,\"maxCost\":5,\"maxToolCalls\":10,"
-            "\"maxDurationSeconds\":600}'::jsonb) ON CONFLICT DO NOTHING"
+            "CAST(:budget AS jsonb)) ON CONFLICT DO NOTHING"
         ),
         {
             "run": RUN_ID,
@@ -863,6 +875,14 @@ def _seed(connection: Any) -> None:
             "pir": PIR_REV,
             "pdig": DIGEST_C,
             "yd": "0" * 64,
+            "budget": json.dumps(
+                {
+                    "maxTokens": 1000,
+                    "maxCost": 5,
+                    "maxToolCalls": 10,
+                    "maxDurationSeconds": 600,
+                }
+            ),
         },
     )
 
