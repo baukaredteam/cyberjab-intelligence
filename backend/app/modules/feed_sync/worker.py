@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -84,8 +83,6 @@ class PaidThreatFetcher(Protocol):
 
 @dataclass(frozen=True)
 class SyncResult:
-    """The run outcome plus every client fan-out it produced."""
-
     run: SyncRun
     fanouts: tuple[ClientFanout, ...]
 
@@ -283,16 +280,11 @@ class SyncWorker:
         return SyncResult(run=run, fanouts=tuple(fanouts))
 
 
-def new_run_id() -> uuid.UUID:
-    return uuid.uuid4()
-
-
 __all__ = [
     "MAX_THREATS_PER_RUN",
     "DiscoveryPort",
     "PaidThreatFetcher",
     "SyncResult",
     "SyncWorker",
-    "new_run_id",
     "sync_feed_item",
 ]

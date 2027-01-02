@@ -122,8 +122,6 @@ def _threat(external_id: str, techniques: Sequence[str] = ("T1059.001",)) -> Cac
 
 
 class _Fetch:
-    """A paid fetcher spy: records ids, returns a synthetic threat."""
-
     def __init__(self, techniques: Sequence[str] = ("T1059.001",)) -> None:
         self.calls: list[str] = []
         self._techniques = tuple(techniques)
@@ -593,7 +591,6 @@ def test_in_memory_store_round_trips_the_cursor() -> None:
 
 @db
 def test_sql_sync_store_round_trips_against_0050() -> None:
-    """The durable store writes cursor, run, ledger and tenant fan-out rows."""
     assert MIGRATOR_URL and RUNTIME_URL
     migrator = create_engine(MIGRATOR_URL)
     runtime = create_engine(RUNTIME_URL)

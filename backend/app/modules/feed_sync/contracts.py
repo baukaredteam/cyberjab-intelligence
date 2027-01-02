@@ -24,7 +24,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 DIGEST_PATTERN = r"^[0-9a-f]{64}$"
-TECHNIQUE_ID_PATTERN = r"^T\d{4}(?:\.\d{3})?$"
 MAX_EXTERNAL_ID = 300
 MAX_REASON_CODES = 32
 MAX_APPROVED_TECHNIQUES = 64
@@ -157,8 +156,6 @@ class ClientFanout(BaseModel):
 
 
 class SyncRun(BaseModel):
-    """One sync run's durable outcome, shared by every client."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: uuid.UUID
@@ -177,7 +174,6 @@ __all__ = [
     "MAX_CUSTOMERS_PER_JOB",
     "MAX_EXTERNAL_ID",
     "MAX_REASON_CODES",
-    "TECHNIQUE_ID_PATTERN",
     "CachedThreat",
     "ClientFanout",
     "ClientTarget",

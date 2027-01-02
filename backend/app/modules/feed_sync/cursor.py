@@ -14,8 +14,6 @@ from collections.abc import Mapping, Sequence
 
 from app.modules.feed_sync.contracts import SyncFeedItem
 
-EMPTY_CURSOR_TOKEN = "sha256:" + ("0" * 64)
-
 
 def cursor_token(state: Mapping[str, str]) -> str:
     """A stable token over the sorted ``external_id -> digest`` pairs."""
@@ -25,7 +23,6 @@ def cursor_token(state: Mapping[str, str]) -> str:
 
 
 def normalize_cursor(state: Mapping[str, str]) -> dict[str, str]:
-    """Copy the cursor into a plain ``dict`` with sorted keys."""
     return {key: state[key] for key in sorted(state)}
 
 
@@ -52,7 +49,6 @@ def compute_delta(
 
 
 __all__ = [
-    "EMPTY_CURSOR_TOKEN",
     "compute_delta",
     "cursor_token",
     "normalize_cursor",

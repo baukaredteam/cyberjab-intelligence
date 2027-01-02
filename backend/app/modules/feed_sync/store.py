@@ -26,8 +26,6 @@ _LEDGER_COLUMNS = (
 
 @runtime_checkable
 class SyncStore(Protocol):
-    """Durable side of one sync run."""
-
     def load_cursor(self) -> Mapping[str, str]: ...
 
     def save_cursor(self, state: Mapping[str, str]) -> None: ...
@@ -180,7 +178,6 @@ class SqlSyncStore:
 
 
 def store_metadata() -> Mapping[str, Any]:
-    """A tiny self-description used by the entrypoint's dry-run banner."""
     return {"kind": "feed_sync", "schema": "multiagent", "revision": "0050"}
 
 
