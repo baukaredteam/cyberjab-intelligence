@@ -3,7 +3,7 @@
 The pure cases need no database and open no socket: they prove the OpenAPI
 contract stayed additive versus the golden `b659fe1` and that no forbidden verb,
 path or field entered it. The database cases run against the real test database
-at head `0050` and are skipped when `TEST_DATABASE_URL(_MIGRATOR)` are unset;
+at head `0051` and are skipped when `TEST_DATABASE_URL(_MIGRATOR)` are unset;
 that skip is a truthful PARTIAL, never a pass.
 """
 
@@ -41,7 +41,7 @@ SNAPSHOT = REPO_ROOT / "contracts" / "analyst" / "openapi.json"
 ADDITIVE_SCRIPT = REPO_ROOT / "scripts" / "check-openapi-additive.mjs"
 GOLDEN = "b659fe1"
 BASE = "/api/analyst/v1"
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")

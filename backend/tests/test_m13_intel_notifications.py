@@ -29,7 +29,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 BASE = "/api/analyst/v1"
 PRODUCT_TYPE = "INTEL_NOTIFICATION"
 AUDIT_ACTION = "product.intel_notification.draft_created"
