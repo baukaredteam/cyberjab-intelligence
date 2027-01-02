@@ -30,7 +30,7 @@ from app.integrations.mcp_source.egress_policy import (
     EgressDisabledError,
     EgressPolicy,
     build_wire,
-    canonical_terms,
+    canonical_request_terms,
     pinned_destination,
 )
 from app.integrations.mcp_source.live_adapter import (
@@ -216,7 +216,7 @@ def fetch_source_live(
     source_key = pinned_destination(source.url)
     if global_cache is not None or credit_guard is not None:
         request_digest = V9GlobalCache.request_digest(
-            build_wire(policy.tool, canonical_terms(terms))
+            build_wire(policy.tool, canonical_request_terms(policy.tool, terms))
         )
 
     flight_timeout = max(
