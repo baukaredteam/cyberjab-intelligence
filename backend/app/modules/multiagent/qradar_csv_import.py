@@ -248,29 +248,39 @@ def parse_qradar_csv(
         return _fail(EMPTY_FILE)
 
     reader = csv.reader(io.StringIO(text))
+    # ``csv`` raises ``_csv.Error`` once a single field exceeds its global
+    # ``field_size_limit()`` (128 KiB), before the row-length check below can
+    # run; treat that size breach as a row-length breach, not an exception.
     try:
         header = next(reader)
     except StopIteration:
         return _fail(EMPTY_FILE)
+    except csv.Error:
+        return _fail(ROW_TOO_LONG)
 
     header_error = _check_header(header, cfg)
     if header_error:
         return _fail(header_error)
 
     rows: list[QradarResultRow] = []
-    for raw_row in reader:
-        if not raw_row or (len(raw_row) == 1 and not raw_row[0].strip()):
-            continue
-        if len(raw_row) != len(header):
-            return _fail(ROW_ARITY_MISMATCH)
-        if _encoded_row_len(raw_row, cfg.encoding) > cfg.max_row_bytes:
-            return _fail(ROW_TOO_LONG)
-        if len(rows) >= cfg.max_rows:
-            return _fail(TOO_MANY_ROWS)
-        parsed, reason = _parse_row(dict(zip(header, raw_row, strict=True)), tenant_id)
-        if parsed is None:
-            return _fail(reason)
-        rows.append(parsed)
+    try:
+        for raw_row in reader:
+            if not raw_row or (len(raw_row) == 1 and not raw_row[0].strip()):
+                continue
+            if len(raw_row) != len(header):
+                return _fail(ROW_ARITY_MISMATCH)
+            if _encoded_row_len(raw_row, cfg.encoding) > cfg.max_row_bytes:
+                return _fail(ROW_TOO_LONG)
+            if len(rows) >= cfg.max_rows:
+                return _fail(TOO_MANY_ROWS)
+            parsed, reason = _parse_row(
+                dict(zip(header, raw_row, strict=True)), tenant_id
+            )
+            if parsed is None:
+                return _fail(reason)
+            rows.append(parsed)
+    except csv.Error:
+        return _fail(ROW_TOO_LONG)
 
     return QradarImportResult(
         status="PASS",
