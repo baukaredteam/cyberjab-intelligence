@@ -7,9 +7,10 @@ report/YAML/PIR context, the model answer is refused unless it is the closed
 attempt writes digest/counters/ref/mask only, the budget stops before the next
 call, and only APPROVED pinned skills of the same tenant reach the context.
 
-Every test runs under ``socket_guard()``: the gateway is proved socket-free.
-Database cases for the SQL audit sink and the skills loader are skipped when
-``TEST_DATABASE_URL*`` is unset; a skip is a truthful PARTIAL, never a pass.
+Every non-database test runs under ``socket_guard()``: the gateway is proved
+socket-free. Database cases for the SQL audit sink and the skills loader are
+skipped when ``TEST_DATABASE_URL*`` is unset; a skip is a truthful PARTIAL,
+never a pass.
 """
 
 from __future__ import annotations

@@ -95,12 +95,6 @@ TIMEOUT_ENV: Final[str] = "MULTIAGENT_LLM_TIMEOUT_MS"
 
 COMPLETIONS_PATH: Final[str] = "/chat/completions"
 IN_CONTOUR_ALIAS: Final[str] = "in_contour"
-CLOUD_ALIASES: Final[tuple[str, ...]] = (
-    "opencode",
-    "openrouter",
-    "openai",
-    "anthropic",
-)
 REPORT_CONTEXT_FIELDS: Final[tuple[str, ...]] = (
     "reportRevisionId",
     "yaml",
@@ -404,7 +398,6 @@ def render_candidates_prompt(
 
 
 def request_body(config: InContourLlmConfig, prompt: str, count: int) -> dict[str, Any]:
-    """The one outbound object: a model, the two messages, ``n`` and temperature."""
     return {
         "model": config.modelRef,
         "messages": [
@@ -922,7 +915,6 @@ def _mock_candidate(seed: str, specialty: str, index: int) -> LlmCandidateDraft:
 __all__ = [
     "ALLOWED_HOSTS_ENV",
     "BASE_URL_ENV",
-    "CLOUD_ALIASES",
     "COMPLETIONS_PATH",
     "DEFAULT_MODEL_REF",
     "DEFAULT_PRICE_TABLE",

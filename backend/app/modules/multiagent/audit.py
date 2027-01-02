@@ -38,7 +38,6 @@ MAX_ACTION_LENGTH: Final[int] = 80
 CALL_OBJECT_TYPE: Final[str] = "multiagent_model_call"
 SKILL_OBJECT_TYPE: Final[str] = "agent_skill"
 
-ACTION_CALL: Final[str] = "MULTIAGENT_MODEL_CALL"
 ACTION_DENIED: Final[str] = "MULTIAGENT_MODEL_CALL_DENIED"
 ACTION_BUDGET_STOPPED: Final[str] = "MULTIAGENT_LLM_BUDGET_STOPPED"
 ACTION_SKILL_CONTEXT: Final[str] = "MULTIAGENT_SKILL_CONTEXT_LOADED"
@@ -92,7 +91,6 @@ class ModelCallEvent(BaseModel):
     createdAt: datetime
 
     def audit_payload(self) -> dict[str, Any]:
-        """The frozen event payload: a status, a reason and two digests."""
         return {
             "status": self.status,
             "reasonCode": self.reasonCode,
@@ -231,7 +229,6 @@ class SqlMultiAgentAuditSink:
 
 __all__ = [
     "ACTION_BUDGET_STOPPED",
-    "ACTION_CALL",
     "ACTION_DENIED",
     "ACTION_SKILL_CONTEXT",
     "CALL_OBJECT_TYPE",
