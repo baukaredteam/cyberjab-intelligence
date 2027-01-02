@@ -571,18 +571,20 @@ def test_m15_local_model_zero_cost_still_honours_max_tokens() -> None:
 
 
 def test_m15_pinned_price_table_has_a_zero_cost_local_model() -> None:
-    assert DEFAULT_PRICE_TABLE["in-contour-local"].promptPerToken == 0
-    assert DEFAULT_PRICE_TABLE["in-contour-local"].completionPerToken == 0
-    assert DEFAULT_PRICE_TABLE["in-contour-hosted"].promptPerToken > 0
-    table = model_gateway.load_price_table(_env())
-    assert table["in-contour-hosted"].completionPerToken > 0
+    with socket_guard():
+        assert DEFAULT_PRICE_TABLE["in-contour-local"].promptPerToken == 0
+        assert DEFAULT_PRICE_TABLE["in-contour-local"].completionPerToken == 0
+        assert DEFAULT_PRICE_TABLE["in-contour-hosted"].promptPerToken > 0
+        table = model_gateway.load_price_table(_env())
+        assert table["in-contour-hosted"].completionPerToken > 0
 
 
 def test_m15_no_tenant_daily_or_monthly_limit_exists() -> None:
     """OQ-15: the MVP budget is per run/task; there is no tenant period limit."""
-    source = inspect.getsource(model_gateway)
-    for absent in ("daily", "monthly", "tenant_budget", "period_limit"):
-        assert absent not in source
+    with socket_guard():
+        source = inspect.getsource(model_gateway)
+        for absent in ("daily", "monthly", "tenant_budget", "period_limit"):
+            assert absent not in source
 
 
 # --- AC7 (OQ-14): a cloud alias never sees the report context ----------------
@@ -623,27 +625,29 @@ def test_m15_in_contour_with_a_stubbed_transport_is_allowed() -> None:
 
 
 def test_m15_assert_provider_allowed_accepts_no_context() -> None:
-    for alias in ("in_contour", "openai"):
-        assert_provider_allowed(alias, None)
+    with socket_guard():
+        for alias in ("in_contour", "openai"):
+            assert_provider_allowed(alias, None)
 
 
 def test_m15_assert_provider_allowed_is_the_first_statement() -> None:
     import ast
     import textwrap
 
-    for gateway_type in (InContourLlmGateway, MockLlmGateway):
-        tree = ast.parse(
-            textwrap.dedent(inspect.getsource(gateway_type.complete_candidates))
-        )
-        first = tree.body[0].body[0]
-        # The guard may be wrapped in a try only to audit the refusal first.
-        if isinstance(first, ast.Try):
-            first = first.body[0]
-        assert isinstance(first, ast.Expr)
-        assert isinstance(first.value, ast.Call)
-        assert ast.unparse(first.value.func) == "assert_provider_allowed", (
-            gateway_type.__name__
-        )
+    with socket_guard():
+        for gateway_type in (InContourLlmGateway, MockLlmGateway):
+            tree = ast.parse(
+                textwrap.dedent(inspect.getsource(gateway_type.complete_candidates))
+            )
+            first = tree.body[0].body[0]
+            # The guard may be wrapped in a try only to audit the refusal first.
+            if isinstance(first, ast.Try):
+                first = first.body[0]
+            assert isinstance(first, ast.Expr)
+            assert isinstance(first.value, ast.Call)
+            assert ast.unparse(first.value.func) == "assert_provider_allowed", (
+                gateway_type.__name__
+            )
 
 
 # --- AC8: the APPROVED pinned skills context ---------------------------------
@@ -808,9 +812,10 @@ def test_m15_gateway_includes_approved_skills_in_the_prompt() -> None:
 
 
 def test_m15_skills_context_module_carries_no_executable_code() -> None:
-    source = inspect.getsource(skills_context)
-    for forbidden in ("eval(", "exec(", "subprocess", "importlib", "__import__"):
-        assert forbidden not in source
+    with socket_guard():
+        source = inspect.getsource(skills_context)
+        for forbidden in ("eval(", "exec(", "subprocess", "importlib", "__import__"):
+            assert forbidden not in source
 
 
 # --- the mock port (OQ-12) ---------------------------------------------------
@@ -847,21 +852,23 @@ def test_m15_mock_gateway_honours_the_kill_switch() -> None:
 
 @pytest.mark.parametrize("module", [model_gateway, audit, skills_context])
 def test_m15_modules_are_socket_and_process_free(module: Any) -> None:
-    source = inspect.getsource(module)
-    for forbidden in (
-        "import socket",
-        "socket.socket",
-        "import subprocess",
-        "eval(",
-        "exec(",
-    ):
-        assert forbidden not in source, (module.__name__, forbidden)
+    with socket_guard():
+        source = inspect.getsource(module)
+        for forbidden in (
+            "import socket",
+            "socket.socket",
+            "import subprocess",
+            "eval(",
+            "exec(",
+        ):
+            assert forbidden not in source, (module.__name__, forbidden)
 
 
 def test_m15_structured_output_scan_is_bounded() -> None:
-    assert has_structured_output({"tool_calls": []}) is True
-    assert has_structured_output({"a": {"b": {"function_call": {}}}}) is True
-    assert has_structured_output({"candidates": [{"statement": "x"}]}) is False
+    with socket_guard():
+        assert has_structured_output({"tool_calls": []}) is True
+        assert has_structured_output({"a": {"b": {"function_call": {}}}}) is True
+        assert has_structured_output({"candidates": [{"statement": "x"}]}) is False
 
 
 def test_m15_audit_out_is_frozen_and_closed() -> None:
@@ -885,16 +892,17 @@ def test_m15_audit_out_is_frozen_and_closed() -> None:
         keyMask=audit.KEY_MASK,
         createdAt=NOW,
     )
-    with pytest.raises(PydanticValidationError):
-        entry.status = "OK"  # type: ignore[misc]
-    with pytest.raises(PydanticValidationError):
-        audit.ModelCallAuditOut.model_validate(
-            {**entry.model_dump(), "promptText": "leak"}
-        )
-    with pytest.raises(PydanticValidationError):
-        audit.ModelCallAuditOut.model_validate(
-            {**entry.model_dump(), "keyMask": "sk-1234"}
-        )
+    with socket_guard():
+        with pytest.raises(PydanticValidationError):
+            entry.status = "OK"  # type: ignore[misc]
+        with pytest.raises(PydanticValidationError):
+            audit.ModelCallAuditOut.model_validate(
+                {**entry.model_dump(), "promptText": "leak"}
+            )
+        with pytest.raises(PydanticValidationError):
+            audit.ModelCallAuditOut.model_validate(
+                {**entry.model_dump(), "keyMask": "sk-1234"}
+            )
 
 
 # --- database: the SQL audit sink and the skills loader ----------------------
