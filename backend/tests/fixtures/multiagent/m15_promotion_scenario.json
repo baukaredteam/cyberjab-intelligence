@@ -1,0 +1,280 @@
+{
+  "customerId": "00000000-0000-4000-8000-00000016a000",
+  "candidateRunId": "00000000-0000-4000-8000-00000016a001",
+  "runId": "00000000-0000-4000-8000-00000016a002",
+  "reportId": "00000000-0000-4000-8000-00000016a003",
+  "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+  "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "profileRevisionId": "00000000-0000-4000-8000-00000016a005",
+  "profileDigest": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+  "inventoryRevisionId": "00000000-0000-4000-8000-00000016a006",
+  "inventoryDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+  "foreignCustomerId": "00000000-0000-4000-8000-00000016b000",
+  "now": "2027-01-02T12:00:00+00:00",
+  "affectedPlatforms": ["windows_sysmon"],
+  "allowedTechniques": ["T1059.001", "T1053.005"],
+  "reportBody": "SYNTHETIC_M15_REPORT Campaign overview. WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution. A second stage wrote payload.ps1 and cmd.exe to disk during T1053.005 execution. Analysts noted the actor used a signed binary during T1059.001 execution.",
+  "inventory": {
+    "log_sources": [
+      {
+        "name": "Windows Sysmon",
+        "scope": "customer",
+        "source": "windows_sysmon",
+        "status_code": "verified"
+      }
+    ],
+    "fields": [
+      {"name": "Image", "scope": "customer", "source": "windows_sysmon", "status_code": "verified"},
+      {"name": "CommandLine", "scope": "customer", "source": "windows_sysmon", "status_code": "verified"},
+      {"name": "ParentImage", "scope": "customer", "source": "windows_sysmon", "status_code": "verified"},
+      {"name": "User", "scope": "customer", "source": "windows_sysmon", "status_code": "verified"}
+    ]
+  },
+  "ledgerRows": [],
+  "candidates": [
+    {
+      "id": "valid-t1059-sysmon",
+      "expectedStatus": "PASS",
+      "expectedReasonCodes": [],
+      "expectedTechniqueId": "T1059.001",
+      "expectedBand": "HIGH",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image", "CommandLine"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "valid-t1053-sysmon",
+      "expectedStatus": "PASS",
+      "expectedReasonCodes": [],
+      "expectedTechniqueId": "T1053.005",
+      "expectedBand": "HIGH",
+      "candidate": {
+        "techniqueId": "T1053.005",
+        "hypothesisClass": "EMBERS",
+        "statement": "cmd.exe wrote payload.ps1 to disk before the scheduled task executed during T1053.005 execution.",
+        "quoteSpans": [
+          "A second stage wrote payload.ps1 and cmd.exe to disk during T1053.005 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "A second stage wrote payload.ps1",
+          "evidenceToLookFor": "cmd.exe"
+        },
+        "why": "Observing cmd.exe writing payload.ps1 to disk in the pinned report gives analysts a concrete T1053.005 persistence lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "FILESYSTEM_CHANGE",
+          "statement": "A dropped script precedes scheduled task persistence on the host.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate software deployment does not write this payload path outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "schema-refused-extra-field",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["SCHEMA_REFUSED"],
+      "expectedTechniqueId": null,
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window.",
+        "score": 100
+      }
+    },
+    {
+      "id": "quote-not-verified",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["QUOTE_NOT_VERIFIED"],
+      "expectedTechniqueId": "T1059.001",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": ["this sentence does not appear anywhere in the pinned report"],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "technique-unknown",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["TECHNIQUE_UNKNOWN"],
+      "expectedTechniqueId": null,
+      "candidate": {
+        "techniqueId": "T9999",
+        "hypothesisClass": "ALCHEMY",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported technique against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "unsafe-text",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["UNSAFE_TEXT"],
+      "expectedTechniqueId": "T1059.001",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from http://example.com/dropper during T1059.001 execution in the pinned report.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "ungrounded-able",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["UNGROUNDED_ABLE"],
+      "expectedTechniqueId": "T1059.001",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "A paraphrase that appears in no verified quote at all",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "weak-why",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["WEAK_WHY"],
+      "expectedTechniqueId": "T1059.001",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["windows_sysmon"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "This generic explanation references no specific quoted value from the pinned report text and therefore cannot ground a concrete hunt for the analyst at all.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    },
+    {
+      "id": "hint-unknown",
+      "expectedStatus": "FAIL",
+      "expectedReasonCodes": ["CANDIDATE_HINT_UNKNOWN"],
+      "expectedTechniqueId": "T1059.001",
+      "candidate": {
+        "techniqueId": "T1059.001",
+        "hypothesisClass": "FLAMES",
+        "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+        "quoteSpans": [
+          "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+        ],
+        "requiredLogSourceTypes": ["process_creation"],
+        "requiredFieldNames": ["Image"],
+        "able": {
+          "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+          "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+        },
+        "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+        "discriminator": {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "A parent process spawned the child interpreter with an encoded command.",
+          "quoteIndexes": [0]
+        },
+        "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+      }
+    }
+  ]
+}
