@@ -30,7 +30,6 @@ from app.integrations.threadlinqs_feed_port import credits as credits_module
 from app.integrations.threadlinqs_feed_port import feed_discovery as discovery_module
 from app.integrations.threadlinqs_feed_port.feed_discovery import (
     FEED_JSON_URL,
-    LOCKED_UNLOCK_CODES,
     MAX_DISCOVERY_ITEMS,
     DiscoveryCache,
     DiscoveryPolicyError,
@@ -240,8 +239,6 @@ def test_classify_locked_codes(
 ) -> None:
     status, code = classify_locked(raw)
     assert (status, code) == (expected_status, expected_code)
-    if expected_status == "locked" and expected_code in LOCKED_UNLOCK_CODES:
-        assert expected_code in LOCKED_UNLOCK_CODES
 
 
 def test_paid_tools_are_unreachable_from_discovery() -> None:
