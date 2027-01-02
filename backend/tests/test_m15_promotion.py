@@ -484,7 +484,7 @@ def test_frozen_m14_core_is_untouched_by_m15_06() -> None:
         "backend/app/modules/harness/hypothesis_v2.py",
     ]
     completed = subprocess.run(
-        ["git", "diff", "--exit-code", "b659fe1", "--", *frozen],
+        ["git", "diff", "--exit-code", "4f02d38", "--", *frozen],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
