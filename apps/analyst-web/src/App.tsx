@@ -5,6 +5,7 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { FeedTriagePanel } from "./features/feed/FeedTriagePanel";
 import { HypothesisPanel } from "./features/hunting/HypothesisPanel";
 import { OnboardingPage } from "./features/hunt-hypotheses/OnboardingPage";
+import { MultiagentPage } from "./features/multiagent/MultiagentPage";
 import { AgentStudioPage } from "./pages/AgentStudioPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { CopilotPage } from "./pages/CopilotPage";
@@ -67,6 +68,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { label: "Agent Studio", path: "/agents" },
       { label: "Агенты", path: "/agents-registry" },
+      { label: "Мультиагентная генерация", path: "/multiagent" },
       { label: "Сессии", path: "/sessions" },
     ],
   },
@@ -230,6 +232,7 @@ export function App() {
           <Route path="/run" element={<HuntRunPage />} />
           <Route path="/agents" element={<AgentStudioPage />} />
           <Route path="/agents-registry" element={<AgentsPage />} />
+          <Route path="/multiagent" element={<MultiagentPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/organizations" element={<OrganizationsPage />} />
           <Route path="/work" element={<MemoryPage />} />
