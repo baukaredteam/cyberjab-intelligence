@@ -84,6 +84,48 @@ V3_OPERATIONS = sorted(
 V3_ADDED_SCHEMAS = ("LiveFetchIn", "LiveFetchOut")
 V3_EXTENDED_SCHEMAS = ("EgressQueryArguments",)
 
+# M15-07 adds the tenant-scoped multi-agent surface: nine paths carrying eleven
+# operations, plus the closed schemas they introduce, on the same frozen
+# baseline. The base paths and schemas stay byte-identical; only these are new.
+M15_NEW_PATHS: dict[str, list[str]] = {
+    "/api/analyst/v1/customers/{customer_id}/multiagent/profiles": ["post", "get"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/profiles/{profile_id}:decide": [
+        "post"
+    ],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/provider-keys": ["post", "get"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/tools": ["get"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs": ["post"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}": ["get"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}/stream": ["get"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}:promote": ["post"],
+    "/api/analyst/v1/customers/{customer_id}/multiagent/memory": ["get"],
+}
+M15_OPERATIONS = sorted(
+    (path, method) for path, methods in M15_NEW_PATHS.items() for method in methods
+)
+M15_ADDED_SCHEMAS = (
+    "AgentMemoryOut",
+    "AgentProfileIn",
+    "AgentProfileOut",
+    "CandidateOut",
+    "CandidateRunDetailOut",
+    "CandidateRunIn",
+    "CandidateRunOut",
+    "CandidateValidationOut",
+    "ConsolidationOut",
+    "ExecutionEvent",
+    "ModelCallSummaryOut",
+    "ProfileDecisionIn",
+    "PromoteIn",
+    "PromotionOut",
+    "ProviderKeyEntry",
+    "ProviderKeyIn",
+    "ProviderKeyOut",
+    "ProviderKeysOut",
+    "ToolDescriptor",
+    "WorkerTaskOut",
+)
+
 EXTENDED_SCHEMAS = ("ExportOut", "FeedbackOut")
 ADDED_SCHEMAS = (
     "DeliverableOut",
@@ -528,8 +570,10 @@ def test_openapi_delta_has_zero_removed_paths_and_five_new_operations() -> None:
     removed = sorted(set(BASE_PATH_NAMES) - set(paths))
     assert removed == [], f"REMOVED_PATHS={len(removed)}: {removed}"
 
-    expected_paths = {**NEW_PATHS, **V1_NEW_PATHS, **V3_NEW_PATHS}
-    expected_operations = sorted([*NEW_OPERATIONS, *V1_OPERATIONS, *V3_OPERATIONS])
+    expected_paths = {**NEW_PATHS, **V1_NEW_PATHS, **V3_NEW_PATHS, **M15_NEW_PATHS}
+    expected_operations = sorted(
+        [*NEW_OPERATIONS, *V1_OPERATIONS, *V3_OPERATIONS, *M15_OPERATIONS]
+    )
     added = sorted(set(paths) - set(BASE_PATH_NAMES))
     assert added == sorted(expected_paths), f"unexpected added paths: {added}"
     assert {path: sorted(paths[path]) for path in added} == {
@@ -541,6 +585,8 @@ def test_openapi_delta_has_zero_removed_paths_and_five_new_operations() -> None:
     assert len(V1_OPERATIONS) == 1
     assert len(V3_NEW_PATHS) == 1
     assert len(V3_OPERATIONS) == 1
+    assert len(M15_NEW_PATHS) == 9
+    assert len(M15_OPERATIONS) == 11
     assert sorted(
         (path, method) for path in added for method in paths[path]
     ) == expected_operations
@@ -597,8 +643,10 @@ def test_base_schemas_unchanged_except_the_two_documented_extensions() -> None:
     assert removed == [], f"REMOVED_SCHEMAS={len(removed)}: {removed}"
 
     added = sorted(set(schemas) - set(BASE_SCHEMA_NAMES))
-    assert added == sorted((*ADDED_SCHEMAS, *V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS))
-    for name in (*V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS):
+    assert added == sorted(
+        (*ADDED_SCHEMAS, *V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS, *M15_ADDED_SCHEMAS)
+    )
+    for name in (*V1_ADDED_SCHEMAS, *V3_ADDED_SCHEMAS, *M15_ADDED_SCHEMAS):
         assert schemas[name].get("additionalProperties") is False, name
 
     skipped = set(EXTENDED_SCHEMAS) | set(V3_EXTENDED_SCHEMAS)
