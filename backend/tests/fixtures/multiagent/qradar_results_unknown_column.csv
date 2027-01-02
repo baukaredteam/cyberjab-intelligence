@@ -1,0 +1,2 @@
+offense_id,qid,log_source_id,customer_id,closure_code,finding_count,control_finding_count,window_start,window_end,magic
+4001,6001,ls-dc-01,11111111-1111-4111-8111-111111111111,FINDINGS,2,0,2026-12-30T00:00:00+00:00,2026-12-31T00:00:00+00:00,boom
