@@ -210,14 +210,7 @@ def _cleanup(engine: Engine) -> None:
     _toggle(engine, enable=False)
     try:
         with engine.begin() as connection:
-            for table in (
-                "multiagent.hypothesis_candidates",
-                "multiagent.worker_tasks",
-                "multiagent.candidate_runs",
-                "multiagent.agent_profiles",
-                "agents.agent_definitions",
-                "customers.pir_revisions",
-            ):
+            for table in _MA_TABLES:
                 if connection.execute(
                     text(f"SELECT to_regclass('{table}')")
                 ).scalar_one() is None:

@@ -1525,7 +1525,6 @@ class Orchestrator:
                 )
             candidates = self._multiagent_candidates(
                 customer_id=customer_id,
-                run_id=run_id,
                 candidate_run_id=chosen,
             )
             now = datetime.now(UTC)
@@ -1805,11 +1804,9 @@ class Orchestrator:
         self,
         *,
         customer_id: uuid.UUID,
-        run_id: uuid.UUID,
         candidate_run_id: uuid.UUID,
     ) -> tuple[Mapping[str, Any], ...]:
         """Read a candidate run's drafts through the tenant definer, in order."""
-        del run_id
         rows = (
             self.session.execute(
                 text(
