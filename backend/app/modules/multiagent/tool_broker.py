@@ -32,9 +32,7 @@ from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic import (
-    ValidationError as PydanticValidationError,
-)
+from pydantic import ValidationError as PydanticValidationError
 
 from app.core.errors import ForbiddenError, ValidationError
 from app.modules.harness.hypothesis_evaluation import assess_coverage
@@ -85,8 +83,6 @@ _AQL_SELECT_RE = re.compile(r"^select\b", re.IGNORECASE)
 
 
 class Chokepoint(BaseModel):
-    """One pinned hunt chokepoint: an objective, its variations and the invariant."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(min_length=1, max_length=64)
@@ -97,8 +93,6 @@ class Chokepoint(BaseModel):
 
 @dataclass(frozen=True)
 class ChokepointCatalog:
-    """The validated, immutable ``chokepoints_v1`` document."""
-
     catalogVersion: str
     source: str
     chokepoints: Mapping[str, Chokepoint]
@@ -108,7 +102,6 @@ class ChokepointCatalog:
 
 
 def load_chokepoint_catalog(path: str | Path) -> ChokepointCatalog:
-    """Load and validate the pinned catalog from a local file (fail-closed)."""
     try:
         raw_text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -157,8 +150,6 @@ CHOKEPOINTS: Final = load_chokepoint_catalog(DEFAULT_CHOKEPOINTS_PATH)
 
 
 class SkillRef(BaseModel):
-    """A frozen pointer to one exact skill version, server-resolved."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     skillId: uuid.UUID
@@ -278,8 +269,6 @@ class SkillRegistry(Protocol):
 
 
 class PinnedSkillRegistry:
-    """A registry over the pinned seed skills (the M15-04 seed catalog)."""
-
     def __init__(self, skills: Sequence[SeedSkill] = SEED_SKILLS) -> None:
         self._by_key = {(skill.skillId, skill.version): skill for skill in skills}
 
@@ -296,8 +285,6 @@ DEFAULT_SKILL_REGISTRY: Final = PinnedSkillRegistry()
 
 @dataclass(frozen=True)
 class PinnedInventory:
-    """One pinned inventory revision, tenant-free content and its digest."""
-
     revisionId: uuid.UUID
     digest: str
     content: Mapping[str, Any]
@@ -344,8 +331,6 @@ class InventoryProvider(Protocol):
 
 
 class StaticInventoryProvider:
-    """Return one fixed pinned inventory; the tenant never changes the content."""
-
     def __init__(self, inventory: PinnedInventory = DEFAULT_PINNED_INVENTORY) -> None:
         self._inventory = inventory
 
@@ -386,7 +371,6 @@ def _safe_args_digest(args: Mapping[str, Any]) -> str:
 
 
 def _find_forbidden_tool(value: object) -> str | None:
-    """Return the first human-only/external-execute name anywhere in ``value``."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             if isinstance(key, str) and key in _FORBIDDEN_TOOL_NAMES:
@@ -483,8 +467,6 @@ def _find_chokepoints() -> dict[str, Any]:
 
 
 class ToolBroker:
-    """Dispatches the five typed tools under the tenant, role and skill fences."""
-
     def __init__(
         self,
         *,
@@ -503,7 +485,6 @@ class ToolBroker:
         role_specialty: str,
         skills: Sequence[SkillRef] = (),
     ) -> ToolCallResult:
-        """Run one tool call, or refuse it with the reason the fence fired."""
         args_digest = _safe_args_digest(request.args)
         tool = request.tool
         forbidden = (
@@ -619,7 +600,6 @@ def execute_tool(
     skills: Sequence[SkillRef] = (),
     broker: ToolBroker | None = None,
 ) -> ToolCallResult:
-    """Run one tool call through the given broker (or the module default)."""
     return (broker or DEFAULT_BROKER).execute(
         request, role_specialty=role_specialty, skills=skills
     )

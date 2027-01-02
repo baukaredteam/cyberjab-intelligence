@@ -8,9 +8,6 @@ entries, ``check_telemetry_coverage`` delegating to ``assess_coverage`` with the
 pinned inventory and only the caller's tenant, closed argument schemas, an
 APPROVED-only skill gate, and a module free of ``subprocess``/``eval``/
 ``exec``/``socket``.
-
-RED is the whole file failing to import while ``tool_broker`` is absent; GREEN
-is the broker and the catalog.
 """
 
 from __future__ import annotations
@@ -75,8 +72,6 @@ class _RecordingDenial:
 
 
 class _RecordingInventory:
-    """Records every tenant the coverage tool asks about."""
-
     def __init__(self, inventory: PinnedInventory | None = None) -> None:
         self.customers: list[uuid.UUID] = []
         self._inventory = inventory or DEFAULT_PINNED_INVENTORY

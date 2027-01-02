@@ -18,9 +18,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic import (
-    ValidationError as PydanticValidationError,
-)
+from pydantic import ValidationError as PydanticValidationError
 
 from app.core.errors import ForbiddenError, ValidationError
 from app.modules.multiagent.contracts import (
@@ -126,7 +124,6 @@ MAX_TOOL_FIELDS = 10
 MAX_TOOL_SCHEMA_DEPTH = 8
 
 _SOURCE_TOKEN_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
-_FIELD_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_.-]{0,99}$"
 
 
 class ExtractTtpsArgs(BaseModel):
