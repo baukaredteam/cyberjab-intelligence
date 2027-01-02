@@ -52,8 +52,6 @@ ExecutorStatus = Literal["COMPLETED", "FAILED", "DENIED"]
 
 
 class TaskContext(BaseModel):
-    """The pinned, tenant-free context handed to one worker executor."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     customerId: uuid.UUID
@@ -68,8 +66,6 @@ class TaskContext(BaseModel):
 
 
 class WorkerTaskResult(BaseModel):
-    """What an executor returns: a terminal status, counters and a digest."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: ExecutorStatus
@@ -81,8 +77,6 @@ class WorkerTaskResult(BaseModel):
 
 
 class OrchestrationResult(BaseModel):
-    """The outcome of one run: the plan, the tasks and the stop reason."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     candidateRunId: uuid.UUID
@@ -101,8 +95,6 @@ def _utcnow() -> datetime:
 
 
 class BudgetState:
-    """The running counters against one ``BudgetLimits`` ceiling."""
-
     def __init__(self, limits: BudgetLimits, *, clock: Callable[[], datetime]) -> None:
         self._limits = limits
         self._clock = clock
@@ -142,8 +134,6 @@ class BudgetState:
 
 
 class Orchestrator:
-    """Route, run bounded workers through the pool and keep per-agent memory."""
-
     def __init__(
         self,
         *,

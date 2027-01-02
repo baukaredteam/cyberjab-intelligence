@@ -125,8 +125,6 @@ class MemoryEntry(BaseModel):
 
 @runtime_checkable
 class AgentMemoryStore(Protocol):
-    """The memory port: append one fact, read one profile's window."""
-
     def append(self, entry: MemoryEntry) -> MemoryEntry: ...
 
     def list_for_profile(
@@ -161,7 +159,6 @@ def retention_cutoff(now: datetime) -> datetime:
 
 
 def validate_payload(entry_type: MemoryEntryType, payload: Mapping[str, Any]) -> None:
-    """Refuse a secret, raw text, unknown field, oversize or unbound value."""
     if not payload:
         raise MemoryPolicyError("an empty memory payload is refused")
     keys = set(payload)
@@ -209,7 +206,6 @@ def _check_values(payload: Mapping[str, Any]) -> None:
 def build_memory_entry(
     write: MemoryWrite, *, entry_id: uuid.UUID, created_at: datetime
 ) -> MemoryEntry:
-    """Validate the write and seal it into an immutable entry."""
     validate_payload(write.entryType, write.payload)
     return MemoryEntry(
         id=entry_id,
@@ -227,8 +223,6 @@ def build_memory_entry(
 
 
 class InMemoryAgentMemoryStore:
-    """A process-local store for pure tests; never persists anything."""
-
     def __init__(self, entries: Sequence[MemoryEntry] = ()) -> None:
         self._entries: list[MemoryEntry] = list(entries)
 

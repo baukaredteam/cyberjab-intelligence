@@ -33,8 +33,6 @@ REASON_ROLE_DEPARTMENT_MATCH: Final[str] = "ROLE_DEPARTMENT_MATCH"
 
 
 class RoutingCandidate(BaseModel):
-    """One profile the store returned, before the routing checks."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     customerId: uuid.UUID
@@ -47,8 +45,6 @@ class RoutingCandidate(BaseModel):
 
 
 class RoutingRequest(BaseModel):
-    """The pinned routing input for one candidate run."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     customerId: uuid.UUID
@@ -70,8 +66,6 @@ class RoutingRequest(BaseModel):
 
 
 class RoutingDecision(BaseModel):
-    """One ordered task: the profile to run and the digest of its input."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     profileId: uuid.UUID

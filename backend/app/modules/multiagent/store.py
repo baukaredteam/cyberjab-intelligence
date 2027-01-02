@@ -122,8 +122,6 @@ def order_execution_events(
 
 @runtime_checkable
 class OrchestratorStore(Protocol):
-    """The store port: profiles, idempotent tasks and the task event stream."""
-
     def list_profiles(self, *, customer_id: uuid.UUID) -> tuple[RoutingCandidate, ...]: ...
 
     def find_worker_task(
@@ -146,8 +144,6 @@ class OrchestratorStore(Protocol):
 
 
 class InMemoryOrchestratorStore:
-    """A process-local store for pure tests; never persists anything."""
-
     def __init__(self, profiles: Sequence[RoutingCandidate] = ()) -> None:
         self._profiles: list[RoutingCandidate] = list(profiles)
         self._tasks: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID, int, str], WorkerTaskRecord] = {}

@@ -100,9 +100,6 @@ DIGEST_D = "d" * 64
 FIXED_CLOCK = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
 
 
-# --- builders ----------------------------------------------------------------
-
-
 def _candidate(
     profile_id: uuid.UUID,
     specialty: str,
@@ -204,9 +201,6 @@ def _orchestrator(
     )
 
 
-# --- AC1: deterministic routing, tenant and approval guards ------------------
-
-
 def test_routing_is_deterministic_for_identical_input() -> None:
     profiles = (
         _candidate(PROFILE_HUNT, "threat_hunter"),
@@ -286,9 +280,6 @@ def test_routing_rejects_an_unapproved_definition_version() -> None:
     assert error.value.status_code == 409
 
 
-# --- AC2: idempotent worker tasks -------------------------------------------
-
-
 def test_repeated_submit_is_idempotent_with_zero_duplicate_rows() -> None:
     calls: list[uuid.UUID] = []
 
@@ -354,9 +345,6 @@ def test_worker_task_out_matches_the_closed_contract() -> None:
         resultDigest=DIGEST_B,
         reasonCode=None,
     )
-
-
-# --- AC3: budget stops a task before it exceeds a ceiling --------------------
 
 
 def test_budget_stops_the_next_task_before_exceeding_max_cost() -> None:
@@ -480,9 +468,6 @@ def test_agent_pool_bounds_concurrent_runs() -> None:
     assert gauge.peak <= 2, f"semaphore breached: peak {gauge.peak}"
     assert stats.peak <= 2
     assert stats.completed == 12
-
-
-# --- AC4: per-agent memory is a closed digest/fact record --------------------
 
 
 def _memory_write(**over: Any) -> MemoryWrite:
@@ -616,9 +601,6 @@ def test_memory_modules_never_reference_other_stores() -> None:
         assert not re.search(r"(?<![a-z_])memory\.\w", source)
 
 
-# --- AC5: the ExecutionEvent stream is ordered and text-free -----------------
-
-
 def test_execution_events_order_by_created_at_then_id() -> None:
     base = FIXED_CLOCK
     same_moment = [
@@ -688,9 +670,6 @@ def test_execution_event_stream_after_a_run_is_ordered_and_text_free() -> None:
         }
 
 
-# --- domain purity: no execution, network or foreign schema ------------------
-
-
 def test_orchestrator_modules_have_no_execution_or_network_primitives() -> None:
     for module in (routing_module, memory_module, orchestrator_module):
         source = inspect.getsource(module)
@@ -715,9 +694,6 @@ def test_orchestrator_run_opens_no_socket() -> None:
 
     result = _run(scenario)
     assert result.tasks[0].status == "COMPLETED"
-
-
-# --- database: the 0049 adapters round-trip inside the caller's scope --------
 
 
 def _guarded(engine: Any) -> Any:
@@ -980,9 +956,6 @@ def test_sql_adapters_round_trip_against_0049() -> None:
             _delete_scoped(connection)
         migrator.dispose()
         runtime.dispose()
-
-
-# --- small test doubles ------------------------------------------------------
 
 
 class _Gauge:
