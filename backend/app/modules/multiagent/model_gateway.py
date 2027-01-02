@@ -27,12 +27,8 @@ no ``tool_calls``/``function_call``/``arguments``, no unknown field, at most
 writes digest/counters/ref/mask only (AC5). The default transport is injected,
 so no real network call exists in M15-03. M15-03a adds the live transport
 (``LiveHttpTransport``, an OpenAI-compatible ``urllib`` call) behind the
-``MULTIAGENT_LLM_LIVE_TRANSPORT`` flag, default off: with the flag off
-``select_multiagent_model_port`` returns the deterministic ``MockLlmGateway``
-byte-for-byte, and with the flag on it returns the live gateway, which refuses
-with ``503``/``DENIED`` when no endpoint is pinned and never falls back to a
-cloud provider or to the mock. Tests drive the transport through an injected
-local opener, so no test opens a socket.
+``MULTIAGENT_LLM_LIVE_TRANSPORT`` flag, default off; the flag semantics and the
+fail-closed rules are documented on ``select_multiagent_model_port``.
 """
 
 from __future__ import annotations
@@ -107,8 +103,8 @@ ALLOWED_HOSTS_ENV: Final[str] = "MULTIAGENT_LLM_ALLOWED_HOSTS"
 MODEL_REF_ENV: Final[str] = "MULTIAGENT_LLM_MODEL_REF"
 PRICE_TABLE_ENV: Final[str] = "MULTIAGENT_LLM_PRICE_TABLE"
 TIMEOUT_ENV: Final[str] = "MULTIAGENT_LLM_TIMEOUT_MS"
-# M15-03a: the live in-contour transport and its server-side key. Both are read
-# from the process environment only; neither is a field of the frozen contract.
+# Read from the process environment only; neither is a field of the frozen
+# contract.
 LIVE_TRANSPORT_ENV: Final[str] = "MULTIAGENT_LLM_LIVE_TRANSPORT"
 LIVE_API_KEY_ENV: Final[str] = "MULTIAGENT_LLM_API_KEY"
 
@@ -313,12 +309,7 @@ def llm_kill_switch_enabled(env: Mapping[str, str]) -> bool:
 
 
 def live_transport_enabled(env: Mapping[str, str]) -> bool:
-    """The M15-03a live-transport flag; off unless explicitly enabled.
-
-    The default deployment leaves ``MULTIAGENT_LLM_LIVE_TRANSPORT`` unset, so the
-    deterministic mock stays in force. The kill-switch still wins: the gateway
-    checks it before the secret and the transport on every call.
-    """
+    """The M15-03a live-transport flag; off unless explicitly enabled."""
     return env.get(LIVE_TRANSPORT_ENV, "").strip().lower() in _TRUTHY
 
 
@@ -512,9 +503,7 @@ def _budget_stop_reason(
 class RunBudget(BaseModel):
     """One run's ceilings together with the tenant and run they belong to.
 
-    ``(customerId, runId)`` is the ledger key, so a charge to one run can never
-    touch another: an exhausted run or client cannot block or spend a different
-    one. The ceilings mirror ``BudgetLimits`` and add the two ids.
+    The ceilings mirror ``BudgetLimits`` and add the two ids.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
