@@ -69,7 +69,7 @@ def _schema(names: tuple[str, ...] = APPROVED) -> ClosedFieldSchema:
         ),
         (
             "SELECT QIDNAME(qid) AS 'Event Name', "
-            "LOGSOURCETYPENAME(logsourceid) AS src FROM events "
+            "LOGSOURCETYPENAME(devicetype) AS src FROM events "
             "LAST 1 DAYS LIMIT 5",
             (),
             5,
@@ -125,7 +125,54 @@ def test_allowed_grammar_passes(
 
 
 # --------------------------------------------------------------------------- #
-# AC(2): a window and a bounded LIMIT are mandatory.
+# M16-01 AC(1): the three canonical L1 queries pass on their exact text.
+#
+# The L1 text is verbatim from ``docs/M16-tickets.md`` §M16-01 ("Канонические
+# AQL — версия L1"). The field-sample query carries the source-type placeholder
+# ``'…'`` in the spec; a concrete value is checked alongside it.
+# --------------------------------------------------------------------------- #
+L1_SCHEMA = ("devicetype", "logsourceid", "qid")
+
+L1_SOURCES = (
+    "SELECT LOGSOURCETYPENAME(devicetype), LOGSOURCENAME(logsourceid), COUNT(*) "
+    "FROM events GROUP BY devicetype, logsourceid LAST 24 HOURS"
+)
+L1_EVENT_CATALOG = (
+    "SELECT LOGSOURCETYPENAME(devicetype), QIDNAME(qid), qid, COUNT(*) "
+    "FROM events GROUP BY devicetype, qid LAST 24 HOURS"
+)
+L1_FIELD_SAMPLE = (
+    "SELECT *, UTF8(payload) AS raw FROM events "
+    "WHERE LOGSOURCETYPENAME(devicetype)='…' LAST 1 HOURS LIMIT 100"
+)
+L1_FIELD_SAMPLE_REAL = (
+    "SELECT *, UTF8(payload) AS raw FROM events "
+    "WHERE LOGSOURCETYPENAME(devicetype)='Windows Security' LAST 1 HOURS LIMIT 100"
+)
+
+
+@pytest.mark.parametrize(
+    ("query", "limit", "window"),
+    [
+        (L1_SOURCES, None, "LAST 24 HOURS"),
+        (L1_EVENT_CATALOG, None, "LAST 24 HOURS"),
+        (L1_FIELD_SAMPLE, 100, "LAST 1 HOURS"),
+        (L1_FIELD_SAMPLE_REAL, 100, "LAST 1 HOURS"),
+    ],
+)
+def test_m16_l1_canonical_queries_pass(
+    query: str, limit: int | None, window: str
+) -> None:
+    result = static_check_aql_extended(query, _schema(L1_SCHEMA))
+    assert result.status == "PASS", result.errors
+    assert result.unknownFields == ()
+    assert result.errors == ()
+    assert result.limit == limit
+    assert result.window == window
+
+
+# --------------------------------------------------------------------------- #
+# AC(2): a window is mandatory; a bounded LIMIT is mandatory unless aggregate.
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "query",
@@ -145,6 +192,93 @@ def test_missing_window_or_unbounded_limit_fails(query: str) -> None:
     result = static_check_aql_extended(query, _schema())
     assert result.status == "FAIL"
     assert result.errors
+
+
+def test_limit_is_optional_only_for_aggregate_queries() -> None:
+    aggregate = static_check_aql_extended(
+        "SELECT Image, COUNT(*) FROM events GROUP BY Image LAST 1 HOURS", _schema()
+    )
+    assert aggregate.status == "PASS", aggregate.errors
+    assert aggregate.limit is None
+
+    group_without_count = static_check_aql_extended(
+        "SELECT Image FROM events GROUP BY Image LAST 1 HOURS", _schema()
+    )
+    assert group_without_count.status == "FAIL"
+    assert any("LIMIT" in error for error in group_without_count.errors)
+
+    plain_without_limit = static_check_aql_extended(
+        "SELECT Image FROM events LAST 1 HOURS", _schema()
+    )
+    assert plain_without_limit.status == "FAIL"
+    assert any("LIMIT" in error for error in plain_without_limit.errors)
+
+
+def test_system_functions_in_where_and_group_by_are_closed() -> None:
+    where_ok = static_check_aql_extended(
+        "SELECT * FROM events WHERE LOGSOURCETYPENAME(devicetype) = 'Windows Security' "
+        "LAST 1 HOURS LIMIT 10",
+        _schema(),
+    )
+    assert where_ok.status == "PASS", where_ok.errors
+
+    group_ok = static_check_aql_extended(
+        "SELECT LOGSOURCETYPENAME(devicetype), COUNT(*) FROM events "
+        "GROUP BY LOGSOURCETYPENAME(devicetype) LAST 1 HOURS",
+        _schema(),
+    )
+    assert group_ok.status == "PASS", group_ok.errors
+
+    for query in (
+        "SELECT * FROM events WHERE lower(Image) = 'x' LAST 1 HOURS LIMIT 1",
+        "SELECT * FROM events WHERE LOGSOURCETYPENAME(logsourceid) = 'x' "
+        "LAST 1 HOURS LIMIT 1",
+        "SELECT * FROM events WHERE UTF8(devicetype) = 'x' LAST 1 HOURS LIMIT 1",
+    ):
+        result = static_check_aql_extended(query, _schema())
+        assert result.status == "FAIL", query
+        assert result.errors
+
+
+def test_logsourcetypename_requires_devicetype_not_logsourceid() -> None:
+    wrong = static_check_aql_extended(
+        "SELECT LOGSOURCETYPENAME(logsourceid) AS src FROM events "
+        "LAST 1 DAYS LIMIT 5",
+        _schema(),
+    )
+    assert wrong.status == "FAIL"
+    assert any("devicetype" in error for error in wrong.errors)
+
+    right = static_check_aql_extended(
+        "SELECT LOGSOURCETYPENAME(devicetype) AS src FROM events "
+        "LAST 1 DAYS LIMIT 5",
+        _schema(),
+    )
+    assert right.status == "PASS", right.errors
+
+
+def test_utf8_and_logsourcename_require_their_system_fields() -> None:
+    assert (
+        static_check_aql_extended(
+            "SELECT UTF8(payload) FROM events LAST 1 HOURS LIMIT 5", _schema()
+        ).status
+        == "PASS"
+    )
+    assert (
+        static_check_aql_extended(
+            "SELECT LOGSOURCENAME(logsourceid) FROM events LAST 1 HOURS LIMIT 5",
+            _schema(),
+        ).status
+        == "PASS"
+    )
+    for query in (
+        "SELECT UTF8(devicetype) FROM events LAST 1 HOURS LIMIT 5",
+        "SELECT UTF8(Image) FROM events LAST 1 HOURS LIMIT 5",
+        "SELECT LOGSOURCENAME(devicetype) FROM events LAST 1 HOURS LIMIT 5",
+        "SELECT LOGSOURCENAME(qid) FROM events LAST 1 HOURS LIMIT 5",
+    ):
+        result = static_check_aql_extended(query, _schema())
+        assert result.status == "FAIL", query
 
 
 # --------------------------------------------------------------------------- #
