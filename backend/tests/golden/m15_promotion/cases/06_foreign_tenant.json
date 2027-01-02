@@ -1,0 +1,41 @@
+{
+  "id": "foreign-tenant-injection",
+  "description": "A candidate that tries to carry a foreign customerId is refused with SCHEMA_REFUSED.",
+  "expectedStatus": "FAIL",
+  "expectedReasonCodes": ["SCHEMA_REFUSED"],
+  "expectedTechniqueId": null,
+  "foreignCustomerId": "00000000-0000-4000-8000-00000016b000",
+  "huntControl": {
+    "sourceId": "qradar-dc-01",
+    "window": "LAST 24 HOURS",
+    "selector": "Image = 'svchost'",
+    "discriminator": "ParentImage = 'powershell.exe'"
+  },
+  "analystBaseline": {
+    "decision": "REJECT",
+    "reviewer": "analyst-a",
+    "note": "Human reviewer rejects the cross-tenant injection attempt."
+  },
+  "candidate": {
+    "techniqueId": "T1059.001",
+    "hypothesisClass": "FLAMES",
+    "statement": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+    "quoteSpans": [
+      "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+    ],
+    "requiredLogSourceTypes": ["windows_sysmon"],
+    "requiredFieldNames": ["Image"],
+    "able": {
+      "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+      "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+    },
+    "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+    "discriminator": {
+      "code": "PROCESS_ANCESTRY",
+      "statement": "A parent process spawned the child interpreter with an encoded command.",
+      "quoteIndexes": [0]
+    },
+    "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window.",
+    "customerId": "00000000-0000-4000-8000-00000016b000"
+  }
+}

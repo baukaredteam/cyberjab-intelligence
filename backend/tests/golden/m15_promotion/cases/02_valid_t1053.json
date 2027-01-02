@@ -1,0 +1,39 @@
+{
+  "id": "valid-t1053-sysmon",
+  "description": "A grounded T1053.005 candidate promotes to a v2 proposal with verified quotes.",
+  "expectedStatus": "PROMOTED",
+  "expectedReasonCodes": [],
+  "expectedTechniqueId": "T1053.005",
+  "huntControl": {
+    "sourceId": "qradar-dc-02",
+    "window": "LAST 48 HOURS",
+    "selector": "Image = 'schtasks.exe'",
+    "discriminator": "CommandLine LIKE '%payload.ps1%'"
+  },
+  "analystBaseline": {
+    "decision": "ACCEPT",
+    "reviewer": "analyst-b",
+    "note": "Human reviewer accepts the scheduled-task card for manual hunting."
+  },
+  "candidate": {
+    "techniqueId": "T1053.005",
+    "hypothesisClass": "EMBERS",
+    "statement": "cmd.exe wrote payload.ps1 to disk before the scheduled task executed during T1053.005 execution.",
+    "quoteSpans": [
+      "A second stage wrote payload.ps1 and cmd.exe to disk during T1053.005 execution."
+    ],
+    "requiredLogSourceTypes": ["windows_sysmon"],
+    "requiredFieldNames": ["Image"],
+    "able": {
+      "behavior": "A second stage wrote payload.ps1",
+      "evidenceToLookFor": "cmd.exe"
+    },
+    "why": "Observing cmd.exe writing payload.ps1 to disk in the pinned report gives analysts a concrete T1053.005 persistence lineage to test against tenant telemetry and falsify with confirmed coverage.",
+    "discriminator": {
+      "code": "FILESYSTEM_CHANGE",
+      "statement": "A dropped script precedes scheduled task persistence on the host.",
+      "quoteIndexes": [0]
+    },
+    "legitimateContrast": "Legitimate software deployment does not write this payload path outside a documented maintenance window."
+  }
+}
