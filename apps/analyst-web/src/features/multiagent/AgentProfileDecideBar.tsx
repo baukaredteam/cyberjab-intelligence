@@ -49,6 +49,7 @@ export function AgentProfileDecideBar({
         Обоснование решения
         <textarea
           id={`multiagent-rationale-${profile.id}`}
+          data-testid={`multiagent-decide-rationale-${profile.id}`}
           value={rationale}
           onChange={(event) => setRationale(event.target.value)}
         />

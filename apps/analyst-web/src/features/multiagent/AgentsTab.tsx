@@ -276,6 +276,7 @@ export function AgentsTab({
             <input
               value={draft.name}
               aria-label="Имя профиля"
+              data-testid="multiagent-agent-name"
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
           </label>
@@ -284,6 +285,7 @@ export function AgentsTab({
             <input
               value={draft.definitionId}
               aria-label="ID определения"
+              data-testid="multiagent-agent-definition"
               onChange={(event) => setDraft({ ...draft, definitionId: event.target.value })}
             />
           </label>
@@ -294,6 +296,7 @@ export function AgentsTab({
               min={1}
               value={draft.definitionVersion}
               aria-label="Версия определения"
+              data-testid="multiagent-agent-definition-version"
               onChange={(event) =>
                 setDraft({ ...draft, definitionVersion: Number(event.target.value) || 1 })
               }
@@ -304,6 +307,7 @@ export function AgentsTab({
             <select
               value={draft.roleSpecialty}
               aria-label="Специальность"
+              data-testid="multiagent-agent-specialty"
               onChange={(event) =>
                 setDraft({
                   ...draft,
@@ -323,6 +327,7 @@ export function AgentsTab({
             <select
               value={draft.providerAlias}
               aria-label="Провайдер"
+              data-testid="multiagent-agent-provider"
               onChange={(event) =>
                 setDraft({
                   ...draft,
@@ -347,7 +352,12 @@ export function AgentsTab({
             >
               Предложить профиль
             </button>
-            <button type="button" className="secondary" onClick={() => setDraft(null)}>
+            <button
+              type="button"
+              className="secondary"
+              data-testid="multiagent-agent-cancel"
+              onClick={() => setDraft(null)}
+            >
               Отмена
             </button>
           </div>

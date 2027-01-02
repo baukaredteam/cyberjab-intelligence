@@ -3,7 +3,7 @@ import { EmptyState, ErrorBanner, LoadingState } from "../../components/states";
 import { shortId } from "../harness/mappers";
 import type { CandidateRunDetailOut } from "./contracts";
 import { useRunDetail, useRunStream, type MultiagentQueryContext } from "./hooks";
-import { CONSOLIDATION_STRATEGY_LABELS, label, workerTaskStatus } from "./labels";
+import { CONSOLIDATION_STRATEGY_LABELS, label, ROLE_SPECIALTY_LABELS, workerTaskStatus } from "./labels";
 import { RunStream } from "./RunsTab";
 
 export function AuditPanel({ detail }: { readonly detail: CandidateRunDetailOut }) {
@@ -33,7 +33,7 @@ export function AuditPanel({ detail }: { readonly detail: CandidateRunDetailOut 
             {tasks.map((task) => (
               <li key={task.id} className="multiagent-task" data-testid={`multiagent-task-${task.id}`}>
                 <StatusBadge spec={workerTaskStatus(task.status)} />
-                <span>{task.roleSpecialty}</span>
+                <span>{label(ROLE_SPECIALTY_LABELS, task.roleSpecialty)}</span>
                 <span className="muted">токенов: {task.tokens}</span>
                 <span className="muted">стоимость: {task.cost}</span>
                 {task.reasonCode ? <span className="mono">{task.reasonCode}</span> : null}

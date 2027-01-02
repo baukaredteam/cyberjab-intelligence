@@ -187,19 +187,21 @@ export function CandidatesTab({
       ) : null}
       {candidates.length > 0 ? (
         <>
-          <FilterChips
-            options={Object.entries(counts).map(([status, count]) => ({
-              value: status,
-              label: candidateValidationStatus(status).label,
-              count,
-            }))}
-            value={statuses}
-            onValueChange={setStatuses}
-            all="Все"
-            clearLabel="Сбросить"
-            locale="ru-RU"
-            aria-label="Фильтр кандидатов"
-          />
+          <div data-testid="multiagent-candidates-filter">
+            <FilterChips
+              options={Object.entries(counts).map(([status, count]) => ({
+                value: status,
+                label: candidateValidationStatus(status).label,
+                count,
+              }))}
+              value={statuses}
+              onValueChange={setStatuses}
+              all="Все"
+              clearLabel="Сбросить"
+              locale="ru-RU"
+              aria-label="Фильтр кандидатов"
+            />
+          </div>
           <div className="intel-list" data-testid="multiagent-candidates-list">
             {visible.map((candidate) => (
               <CandidateCard

@@ -147,6 +147,7 @@ export function RunsTab({
           <input
             value={reportRevisionId}
             aria-label="ID ревизии отчёта"
+            data-testid="multiagent-run-report"
             onChange={(event) => setReportRevisionId(event.target.value)}
           />
         </label>
@@ -155,6 +156,7 @@ export function RunsTab({
           <input
             value={inventoryRevisionId}
             aria-label="ID ревизии инвентаря"
+            data-testid="multiagent-run-inventory"
             onChange={(event) => setInventoryRevisionId(event.target.value)}
           />
         </label>
@@ -163,6 +165,7 @@ export function RunsTab({
           <input
             value={pirRevisionId}
             aria-label="ID ревизии PIR"
+            data-testid="multiagent-run-pir"
             onChange={(event) => setPirRevisionId(event.target.value)}
           />
         </label>
@@ -191,6 +194,7 @@ export function RunsTab({
               min={1}
               value={budget.maxTokens}
               aria-label="Макс. токенов"
+              data-testid="multiagent-run-maxtokens"
               onChange={(event) =>
                 setBudget({ ...budget, maxTokens: Number(event.target.value) || 1 })
               }
@@ -204,6 +208,7 @@ export function RunsTab({
               step="0.1"
               value={budget.maxCost}
               aria-label="Макс. стоимость"
+              data-testid="multiagent-run-maxcost"
               onChange={(event) =>
                 setBudget({ ...budget, maxCost: Number(event.target.value) || 0 })
               }
@@ -216,6 +221,7 @@ export function RunsTab({
               min={1}
               value={budget.maxToolCalls}
               aria-label="Макс. вызовов инструментов"
+              data-testid="multiagent-run-maxtoolcalls"
               onChange={(event) =>
                 setBudget({ ...budget, maxToolCalls: Number(event.target.value) || 1 })
               }
@@ -228,6 +234,7 @@ export function RunsTab({
               min={1}
               value={budget.maxDurationSeconds}
               aria-label="Макс. длительность"
+              data-testid="multiagent-run-maxduration"
               onChange={(event) =>
                 setBudget({ ...budget, maxDurationSeconds: Number(event.target.value) || 1 })
               }
@@ -279,6 +286,7 @@ export function RunsTab({
             <input
               value={lookup}
               aria-label="Открыть запуск по ID"
+              data-testid="multiagent-run-lookup"
               onChange={(event) => setLookup(event.target.value)}
             />
           </label>
