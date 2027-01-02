@@ -149,6 +149,19 @@ def test_row_over_the_byte_limit_is_fail_closed() -> None:
     assert result.rows == ()
 
 
+def test_quoted_field_beyond_csv_limit_is_fail_closed_not_an_exception() -> None:
+    # A single quoted field larger than csv.field_size_limit() (128 KiB) makes
+    # the csv reader raise _csv.Error *before* the row-length check can run; the
+    # importer must still refuse the whole file cleanly, never leak an exception.
+    huge = '"' + ("A" * 200_000) + '"'
+    text = _csv(_row(offense=huge))
+    result = parse_qradar_csv(text, tenant_id=TENANT)
+    assert result.status == "FAIL"
+    assert "ROW_TOO_LONG" in result.reasonCodes
+    assert result.rows == ()
+    assert result.rowCount == 0
+
+
 def test_too_many_rows_is_fail_closed() -> None:
     result = parse_qradar_csv(
         _csv(_row(offense="1"), _row(offense="2"), _row(offense="3")),
