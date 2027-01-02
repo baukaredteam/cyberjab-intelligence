@@ -1,0 +1,229 @@
+/* Legacy token layer (styles.css) so dark theme works via data-theme. */
+.multiagent-page {
+  min-width: 0;
+}
+
+.multiagent-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.multiagent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.multiagent-section h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+/* Every free-text, id and digest field wraps instead of widening the page. */
+.multiagent-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.multiagent-agent,
+.multiagent-candidate,
+.multiagent-memory__item {
+  min-width: 0;
+}
+
+.multiagent-agent strong,
+.multiagent-candidate p {
+  overflow-wrap: anywhere;
+}
+
+.multiagent-decide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.multiagent-decide__actions {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+
+.multiagent-key-list,
+.multiagent-tool-list,
+.multiagent-run-list,
+.multiagent-task-list,
+.multiagent-memory,
+.multiagent-quotes,
+.multiagent-reasons ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.multiagent-key-list,
+.multiagent-tool-list,
+.multiagent-task-list,
+.multiagent-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.multiagent-key,
+.multiagent-tool,
+.multiagent-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+.multiagent-run-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.multiagent-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.multiagent-profiles legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.multiagent-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.multiagent-budget {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.multiagent-budget .field,
+.multiagent-lookup {
+  margin-top: 0;
+}
+
+.multiagent-lookup {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.multiagent-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.multiagent-quotes li {
+  padding: 6px 10px;
+  border-left: 2px solid var(--line-strong);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-size: 12.5px;
+}
+
+.multiagent-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.multiagent-reasons ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.multiagent-reasons li {
+  padding: 1px 8px;
+  border: 1px solid var(--status-danger-fg);
+  border-radius: 999px;
+  color: var(--status-danger-fg);
+  font-size: 11.5px;
+}
+
+.multiagent-promoted {
+  align-self: flex-start;
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.multiagent-payload {
+  display: block;
+  max-height: 96px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.multiagent-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.multiagent-audit__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.multiagent-draft {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .multiagent-page {
+    padding: 16px 14px 28px;
+  }
+
+  .multiagent-budget {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .multiagent-decide__actions button {
+    flex: 1 1 auto;
+  }
+}

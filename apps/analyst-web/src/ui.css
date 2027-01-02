@@ -3,6 +3,7 @@
 @import "./styles.css" layer(legacy);
 @import "./features/copilot/copilot.css" layer(legacy);
 @import "./features/harness/harness.css" layer(legacy);
+@import "./features/multiagent/multiagent.css" layer(legacy);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";

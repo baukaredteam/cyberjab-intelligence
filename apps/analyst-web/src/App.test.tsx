@@ -51,18 +51,19 @@ const EXPECTED_NAV: readonly (readonly [string, readonly (readonly [string, stri
     [
       ["Agent Studio", "/agents"],
       ["Агенты", "/agents-registry"],
+      ["Мультиагентная генерация", "/multiagent"],
       ["Сессии", "/sessions"],
     ],
   ],
 ];
 
 describe("App shell", () => {
-  it("groups the 14 navigation routes into four semantic sections", () => {
+  it("groups the 15 navigation routes into four semantic sections", () => {
     expect(NAV_GROUPS).toHaveLength(4);
     expect(NAV_GROUPS.map((group) => group.label)).toEqual(
       EXPECTED_NAV.map(([label]) => label),
     );
-    expect(NAV_ITEMS).toHaveLength(14);
+    expect(NAV_ITEMS).toHaveLength(15);
     EXPECTED_NAV.forEach(([label, items], index) => {
       const group = NAV_GROUPS[index]!;
       expect(group.label).toBe(label);
@@ -72,7 +73,7 @@ describe("App shell", () => {
 
   it("hides the disabled overview item and nav badges from the DOM", () => {
     const html = renderShell();
-    expect(NAV_ITEMS).toHaveLength(14);
+    expect(NAV_ITEMS).toHaveLength(15);
     expect(NAV_ITEMS[0]?.label).toBe("Copilot");
     expect(NAV_ITEMS[0]?.path).toBe("/copilot");
     expect(NAV_ITEMS[1]?.path).toBe("/intelligence");
@@ -92,7 +93,7 @@ describe("App shell", () => {
         expect(html).toContain(`href="${path}"`);
       }
     }
-    expect(html.match(/class="nav-item/g)).toHaveLength(14);
+    expect(html.match(/class="nav-item/g)).toHaveLength(15);
     expect(html.match(/class="nav-group"/g)).toHaveLength(4);
     expect(html).not.toContain("nav-item--disabled");
   });
@@ -114,6 +115,7 @@ describe("App shell", () => {
     ["/onboarding", "hunt-log-onboarding"],
     ["/agents", "agent-studio-panel"],
     ["/agents-registry", "agents-page"],
+    ["/multiagent", "multiagent-page"],
     ["/sessions", "sessions-page"],
     ["/hunt-hypotheses", "hunt-hypothesis-page"],
     ["/hunt-reviews", "hunt-review-queue-page"],
