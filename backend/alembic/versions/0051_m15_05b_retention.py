@@ -142,7 +142,6 @@ def _retention_columns() -> None:
 
 
 def _guard() -> None:
-    op.execute(f"DROP TRIGGER IF EXISTS {IMMUTABLE_TRIGGER} ON {UPLOADS}")
     op.execute(
         f"""
         CREATE FUNCTION {GUARD_FUNCTION}

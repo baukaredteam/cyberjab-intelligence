@@ -13,8 +13,6 @@
 \echo '== 0051: schema, RLS, grants, triggers, definer projections =='
 
 DO $$
-DECLARE
-  v_ok boolean;
 BEGIN
   IF current_user <> 'cyberjab_app' THEN
     RAISE EXCEPTION '0051 probe must run as cyberjab_app, not %', current_user;
