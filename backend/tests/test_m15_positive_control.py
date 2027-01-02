@@ -80,9 +80,6 @@ def _raw_pair(
     )
 
 
-# --------------------------------------------------------------------------- #
-# AC(1): control = selector of the same source/window; hunt = selector AND disc.
-# --------------------------------------------------------------------------- #
 def test_builder_emits_hunt_as_selector_and_discriminator() -> None:
     pair = _pair()
     assert SELECTOR in pair.controlAql
@@ -199,9 +196,6 @@ def test_pair_checker_opens_no_socket() -> None:
     assert result.status == "PASS"
 
 
-# --------------------------------------------------------------------------- #
-# AC(2): an empty hunt without a positive control is negative_unverified.
-# --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "result",
     [
@@ -237,9 +231,6 @@ def test_blocked_telemetry_and_unfeasible_close_their_own_codes() -> None:
     assert decide_closure(ClosureInput(huntFindings=0, feasible=False)) == "unfeasible"
 
 
-# --------------------------------------------------------------------------- #
-# AC(3): coverage is tallied only over closed_findings/closed_negative.
-# --------------------------------------------------------------------------- #
 def test_coverage_counts_only_findings_and_negative() -> None:
     assert counts_toward_coverage("closed_findings") is True
     assert counts_toward_coverage("closed_negative") is True
@@ -263,9 +254,6 @@ def test_coverage_count_over_a_mixed_list_ignores_unverified_closures() -> None:
     assert coverage_count(codes) == 3  # type: ignore[arg-type]
 
 
-# --------------------------------------------------------------------------- #
-# AC(4): the mapping onto the legacy verdicts is deterministic and exhaustive.
-# --------------------------------------------------------------------------- #
 def test_closure_mapping_to_legacy_verdicts_is_frozen() -> None:
     assert {code: legacy_verdict(code) for code in CLOSURE_CODES} == {
         "closed_findings": "SUPPORTED",
@@ -305,9 +293,6 @@ def test_closure_code_is_a_closed_list_of_five() -> None:
     }
 
 
-# --------------------------------------------------------------------------- #
-# Purity: the two new modules never execute or reach the network.
-# --------------------------------------------------------------------------- #
 def test_modules_have_no_execution_or_network_primitives() -> None:
     for module in (hunt_control_module, closures_module):
         source = inspect.getsource(module)

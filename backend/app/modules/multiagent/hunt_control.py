@@ -73,7 +73,6 @@ def _collect_field_predicates(predicate: Predicate | None) -> list[FieldPredicat
 
 
 def _source_of(query: AqlQuery) -> str:
-    """The single log-source predicate of a query, or raise when it is not one."""
     matches = [
         item
         for item in _collect_field_predicates(query.predicate)
@@ -108,8 +107,6 @@ def _control_is_selector(
 
 
 class HuntControlPair(BaseModel):
-    """The two AQL strings of one hunt, their source and their shared window."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     huntAql: str = Field(min_length=1, max_length=20_000)
@@ -139,8 +136,6 @@ class HuntControlPair(BaseModel):
 
 
 class HuntControlCheckResult(BaseModel):
-    """The pair checker's outcome; ``PASS`` requires a valid selector/discriminator pair."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: CheckStatus

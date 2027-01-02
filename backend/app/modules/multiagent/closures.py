@@ -60,23 +60,18 @@ _CLOSURE_TO_LEGACY_VERDICT: Final[dict[ClosureCode, HuntVerdict]] = {
 
 
 def legacy_verdict(code: ClosureCode) -> HuntVerdict:
-    """The frozen legacy verdict for one closure code."""
     return _CLOSURE_TO_LEGACY_VERDICT[code]
 
 
 def counts_toward_coverage(code: ClosureCode) -> bool:
-    """True only for the two codes that mean the telemetry was covered."""
     return code in COVERAGE_CLOSURES
 
 
 def coverage_count(codes: Iterable[ClosureCode]) -> int:
-    """Count the codes that count toward coverage; the rest are ignored."""
     return sum(1 for code in codes if counts_toward_coverage(code))
 
 
 class ClosureInput(BaseModel):
-    """The code-observed outcome of one controlled hunt."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     huntFindings: int = Field(ge=0)
@@ -87,8 +82,6 @@ class ClosureInput(BaseModel):
 
 
 class ClosureVerdict(BaseModel):
-    """One closure code bound to its legacy verdict and its coverage weight."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     code: ClosureCode
@@ -115,7 +108,6 @@ def decide_closure(result: ClosureInput) -> ClosureCode:
 
 
 def classify(result: ClosureInput) -> ClosureVerdict:
-    """Decide the closure and bind it to its legacy verdict and coverage weight."""
     code = decide_closure(result)
     return ClosureVerdict(
         code=code,
