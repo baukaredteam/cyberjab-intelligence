@@ -8,12 +8,15 @@ text search (``q``/``query``). A refused request never reaches the transport.
 
 from __future__ import annotations
 
+import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import ValidationError as AppValidationError
@@ -22,13 +25,23 @@ from app.integrations.mcp_source.egress_policy import (
     THREADLINQS_DESTINATION,
     EgressPolicyError,
     EgressQueryArguments,
+    EgressQueryWire,
     build_wire,
     canonical_query_digest,
     canonical_request_digest,
     canonical_request_terms,
     select_tool,
 )
+from app.integrations.threadlinqs_feed_port.credits import (
+    THREAT_CREDIT_COST,
+    CreditBudget,
+    CreditGuard,
+    CreditLedger,
+)
+from app.integrations.threadlinqs_feed_port.live_adapter import V9GlobalCache
 from app.modules.intel import egress_policy as intel_egress_policy
+from app.modules.intel.live_fetch import fetch_source_live
+from tests import test_m8b_live_adapter as m8b
 from tests.m8_egress_spy import EgressSpy
 from tests.m8_llm_spy import socket_guard
 
@@ -37,6 +50,25 @@ SOURCE_ID = uuid.UUID("00000000-0000-4000-8000-00000015c0d1")
 SOURCE_URL = "https://intel.threadlinqs.com/mcp"
 REAL_ID = "TL-2026-9208"
 ID_TOOLS = ("get_threat", "get_detection")
+db = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL")
+    or not os.environ.get("TEST_DATABASE_URL_MIGRATOR"),
+    reason="TEST_DATABASE_URL(_MIGRATOR) are not set",
+)
+
+# Synthetic lean v9 row for the ID path; ids, hosts and values are invented.
+ID_ROW: dict[str, Any] = {
+    "id": REAL_ID,
+    "title": "Synthetic ID row",
+    "severity": "HIGH",
+    "created_at": "2026-12-27T09:15:00Z",
+    "description": "Synthetic only.",
+    "summary": "Synthetic only.",
+    "techniques": ["T1566.001"],
+    "ttps": ["T1566"],
+    "iocs": ["198.51.100.10"],
+    "tlp": "clear",
+}
 
 
 def _identity() -> Identity:
@@ -231,3 +263,149 @@ def test_public_wire_schema_stays_query_or_q_only() -> None:
     schema = EgressQueryArguments.model_json_schema()
     assert set(schema["properties"]) == {"query", "q"}
     assert "id" not in schema["properties"]
+
+
+class _IdTransport:
+    """Read-only spy recording every wire sent on the live ID path."""
+
+    def __init__(self, response: Mapping[str, object]) -> None:
+        self._response = dict(response)
+        self.wires: list[EgressQueryWire] = []
+        self.connects = 0
+
+    def connect(self, timeout_ms: int) -> None:
+        self.connects += 1
+
+    def call_tool(self, wire: EgressQueryWire, timeout_ms: int) -> Mapping[str, object]:
+        self.wires.append(wire)
+        if wire.name == "account":
+            return {"credits_remaining": 450, "credits_spent": 0, "daily_limit": 450}
+        return dict(self._response)
+
+    def close(self) -> None:
+        return None
+
+
+def _seed_id_harness(migrator: Any, tool: str) -> tuple[uuid.UUID, str, uuid.UUID]:
+    m8b._ensure_head(migrator)
+    with migrator.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO customers.organizations "
+                "(id, name, sector, geo, platforms, siem) VALUES "
+                "(:a, 'M15-02d tenant A', 'aviation', ARRAY['Kazakhstan'], "
+                "ARRAY['synthetic'], 'qradar')"
+            ),
+            {"a": m8b.ORG_A},
+        )
+        user_id, email = m8b._create_user(connection, "m15-02d")
+    source_id = m8b._seed_source(migrator, tool_allowlist=(tool,))
+    return user_id, email, source_id
+
+
+def _live_call(
+    runtime: Any,
+    user_id: uuid.UUID,
+    email: str,
+    source_id: uuid.UUID,
+    terms: Sequence[str],
+    transport: _IdTransport,
+    cache: V9GlobalCache,
+    guard: CreditGuard,
+) -> Any:
+    with Session(runtime) as session, session.begin():
+        session.execute(
+            text("SELECT set_config('app.customer_ids', :ids, true)"),
+            {"ids": str(m8b.ORG_A)},
+        )
+        return fetch_source_live(
+            session,
+            Identity(
+                user_id=user_id,
+                email=email,
+                display_name=email,
+                roles=("ANALYST",),
+                customer_ids=(m8b.ORG_A,),
+            ),
+            customer_id=m8b.ORG_A,
+            source_id=source_id,
+            terms=list(terms),
+            transport_factory=lambda _policy: transport,
+            global_cache=cache,
+            credit_guard=guard,
+        )
+
+
+@db
+@pytest.mark.parametrize("tool", ID_TOOLS)
+def test_fetch_source_live_accepts_id_with_cache_and_credit_guard(tool: str) -> None:
+    migrator = create_engine(os.environ["TEST_DATABASE_URL_MIGRATOR"])
+    runtime = create_engine(os.environ["TEST_DATABASE_URL"])
+    user_id: uuid.UUID | None = None
+    cache = V9GlobalCache(clock=lambda: 1.0)
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+    guard = CreditGuard(
+        budget=CreditBudget(ledger=ledger),
+        account_reader=lambda: {
+            "credits_remaining": 450,
+            "credits_spent": 0,
+            "daily_limit": 450,
+        },
+    )
+    transport = _IdTransport({"threats": [ID_ROW]})
+    try:
+        user_id, email, source_id = _seed_id_harness(migrator, tool)
+        result = _live_call(
+            runtime, user_id, email, source_id, [REAL_ID], transport, cache, guard
+        )
+        assert result.creditStatus is None
+        assert result.stored == 1
+        assert result.queryDigest == canonical_request_digest(tool, [REAL_ID])
+        assert [wire.name for wire in transport.wires] == ["account", tool]
+        paid = next(wire for wire in transport.wires if wire.name == tool)
+        assert paid.model_dump(exclude_none=True) == {
+            "name": tool,
+            "arguments": {"id": REAL_ID},
+        }
+        assert ledger.spent_today == THREAT_CREDIT_COST
+    finally:
+        m8b._purge(migrator, [user_id] if user_id is not None else [])
+        migrator.dispose()
+        runtime.dispose()
+
+
+@db
+@pytest.mark.parametrize("tool", ID_TOOLS)
+@pytest.mark.parametrize(
+    "bad", ["", "   ", "x" * 301, "TL 2026 9208", "TL-2026-9208;unlock", "../etc/passwd"]
+)
+def test_fetch_source_live_refuses_bad_id_before_network(
+    tool: str, bad: str
+) -> None:
+    migrator = create_engine(os.environ["TEST_DATABASE_URL_MIGRATOR"])
+    runtime = create_engine(os.environ["TEST_DATABASE_URL"])
+    user_id: uuid.UUID | None = None
+    cache = V9GlobalCache(clock=lambda: 1.0)
+    ledger = CreditLedger(clock=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+    guard = CreditGuard(
+        budget=CreditBudget(ledger=ledger),
+        account_reader=lambda: {
+            "credits_remaining": 450,
+            "credits_spent": 0,
+            "daily_limit": 450,
+        },
+    )
+    transport = _IdTransport({"threats": [ID_ROW]})
+    try:
+        user_id, email, source_id = _seed_id_harness(migrator, tool)
+        with pytest.raises(EgressPolicyError):
+            _live_call(
+                runtime, user_id, email, source_id, [bad], transport, cache, guard
+            )
+        assert transport.connects == 0
+        assert transport.wires == []
+        assert ledger.spent_today == 0
+    finally:
+        m8b._purge(migrator, [user_id] if user_id is not None else [])
+        migrator.dispose()
+        runtime.dispose()
