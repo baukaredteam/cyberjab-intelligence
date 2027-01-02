@@ -572,6 +572,243 @@
         "title": "AgentEnabledOut",
         "type": "object"
       },
+      "AgentMemoryOut": {
+        "additionalProperties": false,
+        "description": "One memory row; no tenant id and no author id leave the tenant fence.",
+        "properties": {
+          "agentProfileId": {
+            "format": "uuid",
+            "title": "Agentprofileid",
+            "type": "string"
+          },
+          "candidateRunId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidaterunid"
+          },
+          "contentDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Contentdigest",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "entryType": {
+            "enum": [
+              "REPORT_PROCESSED",
+              "HYPOTHESIS_GENERATED",
+              "HYPOTHESIS_REJECTED",
+              "TOOL_RESULT_DIGEST",
+              "ROUTING_DECISION"
+            ],
+            "title": "Entrytype",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "profileVersion": {
+            "minimum": 1.0,
+            "title": "Profileversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agentProfileId",
+          "profileVersion",
+          "entryType",
+          "contentDigest",
+          "payload",
+          "createdAt"
+        ],
+        "title": "AgentMemoryOut",
+        "type": "object"
+      },
+      "AgentProfileIn": {
+        "additionalProperties": false,
+        "description": "A profile proposal; its two policies reject guardrail-forbidden keys.",
+        "properties": {
+          "definitionId": {
+            "format": "uuid",
+            "title": "Definitionid",
+            "type": "string"
+          },
+          "definitionVersion": {
+            "minimum": 1.0,
+            "title": "Definitionversion",
+            "type": "integer"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "title": "Memorypolicy",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "providerAlias": {
+            "enum": [
+              "in_contour",
+              "opencode",
+              "openrouter",
+              "openai",
+              "anthropic"
+            ],
+            "title": "Provideralias",
+            "type": "string"
+          },
+          "roleSpecialty": {
+            "enum": [
+              "cti_analyst",
+              "threat_hunter",
+              "detection_engineer",
+              "soc_lead"
+            ],
+            "title": "Rolespecialty",
+            "type": "string"
+          },
+          "routingPolicy": {
+            "additionalProperties": true,
+            "title": "Routingpolicy",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "definitionId",
+          "definitionVersion",
+          "roleSpecialty",
+          "providerAlias",
+          "routingPolicy",
+          "memoryPolicy"
+        ],
+        "title": "AgentProfileIn",
+        "type": "object"
+      },
+      "AgentProfileOut": {
+        "additionalProperties": false,
+        "description": "A profile read model: the row plus its definition name and decision.",
+        "properties": {
+          "approvedBy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvedby"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "definitionId": {
+            "format": "uuid",
+            "title": "Definitionid",
+            "type": "string"
+          },
+          "definitionVersion": {
+            "minimum": 1.0,
+            "title": "Definitionversion",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "title": "Memorypolicy",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "providerAlias": {
+            "enum": [
+              "in_contour",
+              "opencode",
+              "openrouter",
+              "openai",
+              "anthropic"
+            ],
+            "title": "Provideralias",
+            "type": "string"
+          },
+          "roleSpecialty": {
+            "enum": [
+              "cti_analyst",
+              "threat_hunter",
+              "detection_engineer",
+              "soc_lead"
+            ],
+            "title": "Rolespecialty",
+            "type": "string"
+          },
+          "routingPolicy": {
+            "additionalProperties": true,
+            "title": "Routingpolicy",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "APPROVED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "definitionId",
+          "definitionVersion",
+          "roleSpecialty",
+          "providerAlias",
+          "status",
+          "routingPolicy",
+          "memoryPolicy",
+          "createdAt"
+        ],
+        "title": "AgentProfileOut",
+        "type": "object"
+      },
       "AgentRunOut": {
         "additionalProperties": false,
         "properties": {
@@ -1463,6 +1700,305 @@
         "title": "CancelRunRequest",
         "type": "object"
       },
+      "CandidateOut": {
+        "additionalProperties": false,
+        "description": "A stored candidate read model; no raw report text and no tenant id.",
+        "properties": {
+          "assessmentDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessmentdigest"
+          },
+          "hypothesisClass": {
+            "enum": [
+              "FLAMES",
+              "EMBERS",
+              "ALCHEMY"
+            ],
+            "title": "Hypothesisclass",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "promotedArtifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotedartifactid"
+          },
+          "quoteSpans": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quotespans",
+            "type": "array"
+          },
+          "reasonCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "techniqueId": {
+            "title": "Techniqueid",
+            "type": "string"
+          },
+          "validationStatus": {
+            "enum": [
+              "PENDING",
+              "PASS",
+              "FAIL",
+              "PROMOTED",
+              "REJECTED"
+            ],
+            "title": "Validationstatus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "techniqueId",
+          "hypothesisClass",
+          "statement",
+          "quoteSpans",
+          "validationStatus",
+          "reasonCodes"
+        ],
+        "title": "CandidateOut",
+        "type": "object"
+      },
+      "CandidateRunDetailOut": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "consolidation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsolidationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "modelCalls": {
+            "$ref": "#/components/schemas/ModelCallSummaryOut"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "CONSOLIDATING",
+              "AWAITING_H1",
+              "REJECTED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerTaskOut"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "yamlSnapshotDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Yamlsnapshotdigest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "yamlSnapshotDigest",
+          "tasks",
+          "candidates",
+          "modelCalls"
+        ],
+        "title": "CandidateRunDetailOut",
+        "type": "object"
+      },
+      "CandidateRunIn": {
+        "additionalProperties": false,
+        "description": "A run request over pinned revisions; the tenant comes from the path only.\n\nThe budget field is named ``budgetLimits`` (not ``budget``) because the\nanalyst contract reserves the operator-only property name ``budget``\n(``test_analyst_contract_has_no_operator_surface``); the value is the same\n``BudgetLimits`` component the agent worker surface already exposes.",
+        "properties": {
+          "budgetLimits": {
+            "$ref": "#/components/schemas/BudgetLimits"
+          },
+          "inventoryRevisionId": {
+            "format": "uuid",
+            "title": "Inventoryrevisionid",
+            "type": "string"
+          },
+          "pirRevisionId": {
+            "format": "uuid",
+            "title": "Pirrevisionid",
+            "type": "string"
+          },
+          "profileIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Profileids",
+            "type": "array"
+          },
+          "reportRevisionId": {
+            "format": "uuid",
+            "title": "Reportrevisionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reportRevisionId",
+          "inventoryRevisionId",
+          "pirRevisionId",
+          "profileIds",
+          "budgetLimits"
+        ],
+        "title": "CandidateRunIn",
+        "type": "object"
+      },
+      "CandidateRunOut": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "CONSOLIDATING",
+              "AWAITING_H1",
+              "REJECTED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "yamlSnapshotDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Yamlsnapshotdigest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "yamlSnapshotDigest",
+          "createdAt"
+        ],
+        "title": "CandidateRunOut",
+        "type": "object"
+      },
+      "CandidateValidationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "assessmentDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessmentdigest"
+          },
+          "promotedArtifactId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotedartifactid"
+          },
+          "promotedProposalDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotedproposaldigest"
+          },
+          "reasonCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PASS",
+              "FAIL",
+              "PROMOTED",
+              "REJECTED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reasonCodes"
+        ],
+        "title": "CandidateValidationOut",
+        "type": "object"
+      },
       "ChatMessageIn": {
         "additionalProperties": false,
         "properties": {
@@ -2076,6 +2612,65 @@
           "egressEnabled"
         ],
         "title": "CloudModelProviderConfigOut",
+        "type": "object"
+      },
+      "ConsolidationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "candidateRunId": {
+            "format": "uuid",
+            "title": "Candidaterunid",
+            "type": "string"
+          },
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "outputDigest": {
+            "title": "Outputdigest",
+            "type": "string"
+          },
+          "reasonNotes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasonnotes",
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "selected": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected",
+            "type": "array"
+          },
+          "strategy": {
+            "enum": [
+              "DEDUP_RANK",
+              "ROLE_MERGE"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId",
+          "candidateRunId",
+          "strategy",
+          "selected",
+          "rejected",
+          "reasonNotes",
+          "outputDigest"
+        ],
+        "title": "ConsolidationOut",
         "type": "object"
       },
       "CopilotAgentListOut": {
@@ -4403,6 +4998,74 @@
           "provenance"
         ],
         "title": "EvidenceRequest",
+        "type": "object"
+      },
+      "ExecutionEvent": {
+        "additionalProperties": false,
+        "description": "One ordered stream item: a status, a reason code and a digest, no text.",
+        "properties": {
+          "candidateRunId": {
+            "format": "uuid",
+            "title": "Candidaterunid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "eventType": {
+            "enum": [
+              "TASK",
+              "MEMORY"
+            ],
+            "title": "Eventtype",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoncode"
+          },
+          "status": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "candidateRunId",
+          "eventType",
+          "status",
+          "createdAt"
+        ],
+        "title": "ExecutionEvent",
         "type": "object"
       },
       "ExportOut": {
@@ -8952,6 +9615,48 @@
         "title": "MessageOut",
         "type": "object"
       },
+      "ModelCallSummaryOut": {
+        "additionalProperties": false,
+        "description": "Aggregate model-call cost only: no key reference, no prompt or answer.",
+        "properties": {
+          "completionTokens": {
+            "minimum": 0.0,
+            "title": "Completiontokens",
+            "type": "integer"
+          },
+          "costEstimate": {
+            "minimum": 0.0,
+            "title": "Costestimate",
+            "type": "number"
+          },
+          "count": {
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "promptTokens": {
+            "minimum": 0.0,
+            "title": "Prompttokens",
+            "type": "integer"
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "promptTokens",
+          "completionTokens",
+          "costEstimate",
+          "statuses"
+        ],
+        "title": "ModelCallSummaryOut",
+        "type": "object"
+      },
       "ObservationOut": {
         "additionalProperties": false,
         "properties": {
@@ -9774,6 +10479,37 @@
         "title": "ProfileContentRequest",
         "type": "object"
       },
+      "ProfileDecisionIn": {
+        "additionalProperties": false,
+        "description": "One human decision on a profile version under CAS.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "minimum": 1.0,
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "rationale": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Rationale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "decision"
+        ],
+        "title": "ProfileDecisionIn",
+        "type": "object"
+      },
       "ProfileImportPreviewRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9843,6 +10579,185 @@
           "approved_revision"
         ],
         "title": "ProfileResponse",
+        "type": "object"
+      },
+      "PromoteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "candidateIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Candidateids",
+            "type": "array"
+          },
+          "expectedRunDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expectedrundigest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRunDigest",
+          "candidateIds"
+        ],
+        "title": "PromoteIn",
+        "type": "object"
+      },
+      "PromotionOut": {
+        "additionalProperties": false,
+        "description": "The deterministic promotion result: an S2 artifact, never an H1 decision.",
+        "properties": {
+          "artifactDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Artifactdigest",
+            "type": "string"
+          },
+          "artifactId": {
+            "format": "uuid",
+            "title": "Artifactid",
+            "type": "string"
+          },
+          "promotedCount": {
+            "minimum": 0.0,
+            "title": "Promotedcount",
+            "type": "integer"
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateValidationOut"
+            },
+            "title": "Rejected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifactId",
+          "artifactDigest",
+          "promotedCount",
+          "rejected"
+        ],
+        "title": "PromotionOut",
+        "type": "object"
+      },
+      "ProviderKeyEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKeyRefPresent": {
+            "title": "Apikeyrefpresent",
+            "type": "boolean"
+          },
+          "keyMask": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Keymask",
+            "type": "string"
+          },
+          "providerAlias": {
+            "enum": [
+              "in_contour",
+              "opencode",
+              "openrouter",
+              "openai",
+              "anthropic"
+            ],
+            "title": "Provideralias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "providerAlias",
+          "apiKeyRefPresent",
+          "keyMask"
+        ],
+        "title": "ProviderKeyEntry",
+        "type": "object"
+      },
+      "ProviderKeyIn": {
+        "additionalProperties": false,
+        "description": "The one narrow key ingress; ``SecretStr`` keeps the value out of dumps.",
+        "properties": {
+          "apiKey": {
+            "format": "password",
+            "maxLength": 512,
+            "minLength": 8,
+            "title": "Apikey",
+            "type": "string",
+            "writeOnly": true
+          },
+          "providerAlias": {
+            "enum": [
+              "in_contour",
+              "opencode",
+              "openrouter",
+              "openai",
+              "anthropic"
+            ],
+            "title": "Provideralias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "providerAlias",
+          "apiKey"
+        ],
+        "title": "ProviderKeyIn",
+        "type": "object"
+      },
+      "ProviderKeyOut": {
+        "additionalProperties": false,
+        "description": "The answer to a write: the reference and the opaque mask, nothing else.",
+        "properties": {
+          "apiKeyRef": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Apikeyref",
+            "type": "string"
+          },
+          "keyMask": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Keymask",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKeyRef",
+          "keyMask"
+        ],
+        "title": "ProviderKeyOut",
+        "type": "object"
+      },
+      "ProviderKeysOut": {
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {
+            "format": "uuid",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderKeyEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId",
+          "userId",
+          "entries"
+        ],
+        "title": "ProviderKeysOut",
         "type": "object"
       },
       "QueryPreviewIn": {
@@ -11911,6 +12826,55 @@
         "title": "ToolCallRecord",
         "type": "object"
       },
+      "ToolDescriptor": {
+        "additionalProperties": false,
+        "properties": {
+          "argumentSchema": {
+            "additionalProperties": true,
+            "title": "Argumentschema",
+            "type": "object"
+          },
+          "catalogVersion": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Catalogversion",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "enum": [
+              "extract_ttps",
+              "map_to_attck",
+              "check_telemetry_coverage",
+              "draft_aql",
+              "find_chokepoints"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "argumentSchema",
+          "roles",
+          "catalogVersion"
+        ],
+        "title": "ToolDescriptor",
+        "type": "object"
+      },
       "TriggerRef": {
         "additionalProperties": false,
         "description": "Trigger pins: ids and digests only, no free text.",
@@ -12370,6 +13334,88 @@
           "createdAt"
         ],
         "title": "WorkerOut",
+        "type": "object"
+      },
+      "WorkerTaskOut": {
+        "additionalProperties": false,
+        "description": "The closed public shape of one worker task (the M15-05 contract).",
+        "properties": {
+          "candidateRunId": {
+            "format": "uuid",
+            "title": "Candidaterunid",
+            "type": "string"
+          },
+          "cost": {
+            "minimum": 0.0,
+            "title": "Cost",
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoncode"
+          },
+          "resultDigest": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultdigest"
+          },
+          "roleSpecialty": {
+            "enum": [
+              "cti_analyst",
+              "threat_hunter",
+              "detection_engineer",
+              "soc_lead"
+            ],
+            "title": "Rolespecialty",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "COMPLETED",
+              "BUDGET_STOPPED",
+              "FAILED",
+              "DENIED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tokens": {
+            "minimum": 0.0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "candidateRunId",
+          "roleSpecialty",
+          "status",
+          "tokens",
+          "cost"
+        ],
+        "title": "WorkerTaskOut",
         "type": "object"
       }
     }
@@ -23962,6 +25008,1282 @@
         "tags": [
           "analyst",
           "customers"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/memory": {
+      "get": {
+        "description": "One profile's retained memory window; the access is audited.",
+        "operationId": "list_memory_api_analyst_v1_customers__customer_id__multiagent_memory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profileId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profileid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profileVersion",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Profileversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentMemoryOut"
+                  },
+                  "title": "Response List Memory Api Analyst V1 Customers  Customer Id  Multiagent Memory Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Memory",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/profiles": {
+      "get": {
+        "operationId": "list_profiles_api_analyst_v1_customers__customer_id__multiagent_profiles_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentProfileOut"
+                  },
+                  "title": "Response List Profiles Api Analyst V1 Customers  Customer Id  Multiagent Profiles Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Profiles",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      },
+      "post": {
+        "description": "Propose a profile over an APPROVED definition version (always PROPOSED).",
+        "operationId": "create_profile_api_analyst_v1_customers__customer_id__multiagent_profiles_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Profile",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/profiles/{profile_id}:decide": {
+      "post": {
+        "description": "Approve or reject one profile version under CAS; the author may not decide.",
+        "operationId": "decide_profile_api_analyst_v1_customers__customer_id__multiagent_profiles__profile_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide Profile",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/provider-keys": {
+      "get": {
+        "description": "The caller's own key references only; the raw `api_key_ref` never leaves.",
+        "operationId": "list_keys_api_analyst_v1_customers__customer_id__multiagent_provider_keys_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeysOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Keys",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      },
+      "post": {
+        "description": "Store the caller's provider key in the Vault; only ref + mask come back.",
+        "operationId": "write_key_api_analyst_v1_customers__customer_id__multiagent_provider_keys_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Write Key",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs": {
+      "post": {
+        "description": "Create (or idempotently return) one candidate run over pinned revisions.",
+        "operationId": "create_run_api_analyst_v1_customers__customer_id__multiagent_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Run",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}": {
+      "get": {
+        "description": "The definer projections only: no raw logs, no keys, no report text.",
+        "operationId": "get_run_api_analyst_v1_customers__customer_id__multiagent_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateRunDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}/stream": {
+      "get": {
+        "description": "The append-only execution stream: ordered `(created_at, id)`, no polling.",
+        "operationId": "run_stream_api_analyst_v1_customers__customer_id__multiagent_runs__run_id__stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExecutionEvent"
+                  },
+                  "title": "Response Run Stream Api Analyst V1 Customers  Customer Id  Multiagent Runs  Run Id  Stream Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Run Stream",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/runs/{run_id}:promote": {
+      "post": {
+        "description": "Deterministically promote a run's PASS candidates into one S2 artifact.\n\nThis is not an H1 decision and calls no SIEM: it seals the run's validated\ncandidates into the existing v2 batch through the pure ``promote_candidates``\ncheckpoint. The run's pinned revisions fence the tenant.",
+        "operationId": "promote_run_api_analyst_v1_customers__customer_id__multiagent_runs__run_id__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Promote Run",
+        "tags": [
+          "analyst",
+          "multiagent"
+        ]
+      }
+    },
+    "/api/analyst/v1/customers/{customer_id}/multiagent/tools": {
+      "get": {
+        "description": "The closed, read-only tool catalog; human-only tools are never listed.",
+        "operationId": "list_tools_api_analyst_v1_customers__customer_id__multiagent_tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ToolDescriptor"
+                  },
+                  "title": "Response List Tools Api Analyst V1 Customers  Customer Id  Multiagent Tools Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Tools",
+        "tags": [
+          "analyst",
+          "multiagent"
         ]
       }
     },
