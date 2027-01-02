@@ -1,0 +1,39 @@
+{
+  "id": "unsafe-text",
+  "description": "A link or bidi character in LLM text is refused as UNSAFE_TEXT.",
+  "expectedStatus": "FAIL",
+  "expectedReasonCodes": ["UNSAFE_TEXT"],
+  "expectedTechniqueId": "T1059.001",
+  "huntControl": {
+    "sourceId": "qradar-dc-01",
+    "window": "LAST 24 HOURS",
+    "selector": "Image = 'svchost'",
+    "discriminator": "ParentImage = 'powershell.exe'"
+  },
+  "analystBaseline": {
+    "decision": "REQUEST_CHANGES",
+    "reviewer": "analyst-c",
+    "note": "Human reviewer asks the generator to drop the embedded link."
+  },
+  "candidate": {
+    "techniqueId": "T1059.001",
+    "hypothesisClass": "FLAMES",
+    "statement": "WINWORD.EXE spawned powershell.exe with -enc from http://example.com/dropper during T1059.001 execution in the pinned report.",
+    "quoteSpans": [
+      "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution."
+    ],
+    "requiredLogSourceTypes": ["windows_sysmon"],
+    "requiredFieldNames": ["Image"],
+    "able": {
+      "behavior": "WINWORD.EXE spawned powershell.exe with -enc",
+      "evidenceToLookFor": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin"
+    },
+    "why": "Observing WINWORD.EXE spawning powershell.exe with an encoded flag and writing C:\\Users\\alice\\AppData\\Temp\\dropper.bin in the pinned report gives analysts a concrete T1059.001 lineage to test against tenant telemetry and falsify with confirmed coverage.",
+    "discriminator": {
+      "code": "PROCESS_ANCESTRY",
+      "statement": "A parent process spawned the child interpreter with an encoded command.",
+      "quoteIndexes": [0]
+    },
+    "legitimateContrast": "Legitimate administrative automation does not produce this combination outside a documented maintenance window."
+  }
+}

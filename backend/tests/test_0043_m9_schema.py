@@ -26,7 +26,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0043_m9_agent_control.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0048"
+HEAD_REVISION = "0050"
 GUARD_REVISION = "0043"
 GUARD_MESSAGE = "0043 downgrade drops the M9 agent control objects"
 TABLES = ("agents.agent_sessions", "agents.analyst_keys", "agents.agent_enabled")
@@ -132,6 +132,9 @@ def _alembic(*arguments: str, waiver: bool = False) -> subprocess.CompletedProce
         environment["PGOPTIONS"] = (
             "-c app.allow_m9_drop=true -c app.allow_m11_drop=true"
         )
+    environment["PGOPTIONS"] = (
+        (environment.get("PGOPTIONS", "") + " -c app.allow_m15_drop=true").strip()
+    )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

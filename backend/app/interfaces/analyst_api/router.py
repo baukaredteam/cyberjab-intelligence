@@ -39,6 +39,7 @@ from app.interfaces.analyst_api.intel_notification_routes import (
 from app.interfaces.analyst_api.inventory_routes import router as inventory_router
 from app.interfaces.analyst_api.match_presenter import match_detail as load_match_detail
 from app.interfaces.analyst_api.memory_routes import router as memory_router
+from app.interfaces.analyst_api.multiagent_routes import router as multiagent_router
 from app.interfaces.analyst_api.onboarding_routes import router as onboarding_router
 from app.interfaces.analyst_api.override_routes import router as override_router
 from app.interfaces.analyst_api.pir_routes import router as pir_router
@@ -104,6 +105,10 @@ router.routes.extend(intel_notification_router.routes)
 router.routes.extend(deliverables_router.routes)
 router.include_router(harness_router)
 router.include_router(copilot_router)
+# The M15 multi-agent slice carries absolute customer paths and no prefix, so
+# the shared router applies `/api/analyst/v1` exactly once. It stays additive:
+# no operator path, verb or payload field enters the analyst contract here.
+router.include_router(multiagent_router)
 
 MAX_QUERY_LENGTH = 200
 MAX_PAGE_SIZE = 50

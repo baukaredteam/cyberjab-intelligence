@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Literal, cast
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -33,14 +33,44 @@ from pydantic_core import CoreSchema
 
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 
-# The first (and, until G-3, only) production destination. Pinned host + path.
 THREADLINQS_DESTINATION = "intel.threadlinqs.com/mcp"
+# M15-02e: the keyless JSON Feed 1.1 discovery surface, pinned the same way as
+# the paid MCP endpoint. A separate allowlist entry, so adding it never widens
+# the paid ``/mcp`` destination.
+THREADLINQS_FEED_DESTINATION = "intel.threadlinqs.com/feed.json"
 MAX_DESTINATION_ALLOWLIST = 16
 MAX_QUERY_TERMS = 32
 MAX_QUERY_CHARS = 512
-WIRE_ARGUMENTS: Final[Mapping[str, str]] = {"search_threats": "q"}
+MAX_ID_CHARS = 1024
+
+# Closed read-only tool set. The v9 wire argument names are explicit constants:
+# ``search_threats.q`` and ``get_threat.id`` come from the published v9.0.2
+# catalog; ``search_detections.q`` / ``get_detection.id`` are pinned here as the
+# explicit configuration until a live catalog confirms them. Paid or mutating
+# verbs (``unlock``, ``hunt``, ``confirm``, ...) are never in this set.
+V9_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_threats", "get_threat", "search_detections", "get_detection"}
+)
+ACCOUNT_TOOLS: Final[frozenset[str]] = frozenset({"account"})
+LEGACY_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_reports", "get_report", "list_reports"}
+)
+READ_ONLY_TOOLS: Final[frozenset[str]] = (
+    V9_READ_ONLY_TOOLS | LEGACY_READ_ONLY_TOOLS | ACCOUNT_TOOLS
+)
+# Empty string means the read-only ``account`` tool takes no argument key.
+WIRE_ARGUMENTS: Final[Mapping[str, str]] = {
+    "search_threats": "q",
+    "get_threat": "id",
+    "search_detections": "q",
+    "get_detection": "id",
+    "account": "",
+}
 
 _TERM_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+# Closed identifier shape for runtime ``get_threat`` / ``get_detection`` ids;
+# never applies to ``q``/``query`` terms, which stay in the taxonomy allowlist.
+_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,300}$")
 _DOTTED_HOST_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -141,6 +171,13 @@ def wire_argument(tool: str) -> str:
     return WIRE_ARGUMENTS.get(tool, "query")
 
 
+def require_read_only_tool(tool: str) -> str:
+    """Refuse any tool outside the closed read-only allowlist before egress."""
+    if tool not in READ_ONLY_TOOLS:
+        raise EgressPolicyError(f"tool {tool!r} is outside the read-only allowlist")
+    return tool
+
+
 class _EgressQueryArgumentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -153,10 +190,16 @@ class _EgressQueryArgumentFields(BaseModel):
 class EgressQueryArguments(_EgressQueryArgumentFields):
     """The only outbound argument shape: exactly one ``query`` or ``q`` key."""
 
+    # ``id`` is the v9 read-only wire key for get_threat/get_detection. The
+    # analyst OpenAPI snapshot is frozen in M15-02a, so the public JSON schema
+    # stays derived from ``_EgressQueryArgumentFields`` (query/q only) while the
+    # runtime wire allows the single bounded ``id`` key.
+    id: str | None = Field(default=None, min_length=1, max_length=MAX_ID_CHARS)
+
     @model_validator(mode="after")
     def _exactly_one(self) -> EgressQueryArguments:
-        if (self.query is None) == (self.q is None):
-            raise ValueError("exactly one of query or q is required")
+        if sum(value is not None for value in (self.query, self.q, self.id)) != 1:
+            raise ValueError("exactly one of query, q or id is required")
         return self
 
     @model_serializer(mode="wrap")
@@ -168,6 +211,7 @@ class EgressQueryArguments(_EgressQueryArgumentFields):
     def __get_pydantic_json_schema__(
         cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
+        # Keep the frozen analyst OpenAPI contract byte-identical (M15-02a).
         schema = TypeAdapter(_EgressQueryArgumentFields).json_schema(mode="validation")
         schema["title"] = cls.__name__
         schema["description"] = (cls.__doc__ or "").strip()
@@ -181,6 +225,21 @@ class EgressQueryWire(BaseModel):
 
     name: str = Field(min_length=1, max_length=64)
     arguments: EgressQueryArguments
+
+
+class AccountArguments(BaseModel):
+    """Closed empty argument set for the read-only credit ``account`` tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AccountWire(BaseModel):
+    """Zero-argument wire for ``account``; never carries ``confirm`` or an id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["account"] = "account"
+    arguments: AccountArguments = Field(default_factory=AccountArguments)
 
 
 def _pinned_entry(value: str) -> str:
@@ -273,21 +332,56 @@ def canonical_terms(terms: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted({term.strip().lower() for term in terms}))
 
 
-def canonical_query_digest(terms: Sequence[str]) -> str:
-    """Stable sha256 over the sorted, deduplicated terms; key order never matters."""
-    material = json.dumps(
-        list(canonical_terms(terms)), separators=(",", ":"), ensure_ascii=True
-    )
+def canonical_identifier(terms: Sequence[str]) -> str:
+    if len(terms) != 1 or not isinstance(terms[0], str):
+        raise EgressPolicyError("exactly one identifier is required")
+    identifier = terms[0].strip()
+    if not _ID_RE.fullmatch(identifier):
+        raise EgressPolicyError("identifier is outside the closed id shape")
+    return identifier
+
+
+def canonical_request_terms(tool: str, terms: Sequence[str]) -> tuple[str, ...]:
+    """Canonicalize one request: an id for ``id``-tools, taxonomy terms otherwise."""
+    require_read_only_tool(tool)
+    if wire_argument(tool) == "id":
+        return (canonical_identifier(terms),)
+    return canonical_terms(terms)
+
+
+def _terms_digest(terms: Sequence[str]) -> str:
+    material = json.dumps(list(terms), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def canonical_query_digest(terms: Sequence[str]) -> str:
+    """Stable sha256 over the sorted, deduplicated terms; key order never matters."""
+    return _terms_digest(canonical_terms(terms))
+
+
+def canonical_request_digest(tool: str, terms: Sequence[str]) -> str:
+    return _terms_digest(canonical_request_terms(tool, terms))
+
+
+def build_account_wire() -> EgressQueryWire:
+    """Return the closed zero-argument wire for the read-only ``account`` tool."""
+    require_read_only_tool("account")
+    # ``AccountWire`` shares the two-field transport shape with ``EgressQueryWire``
+    # while keeping its arguments closed and empty; the public preview schema is
+    # untouched, so the frozen OpenAPI snapshot stays byte-identical.
+    return cast(EgressQueryWire, AccountWire())
+
+
 def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
-    """Build the exact wire from a configured tool and allowlisted terms."""
-    query = build_query(query_terms)
-    if wire_argument(tool) == "q":
-        arguments = EgressQueryArguments(q=query)
+    """Build the exact wire from a read-only tool and allowlisted terms/id."""
+    require_read_only_tool(tool)
+    key = wire_argument(tool)
+    if key == "id":
+        arguments = EgressQueryArguments(id=canonical_identifier(query_terms))
+    elif key == "q":
+        arguments = EgressQueryArguments(q=build_query(query_terms))
     else:
-        arguments = EgressQueryArguments(query=query)
+        arguments = EgressQueryArguments(query=build_query(query_terms))
     return EgressQueryWire(name=tool, arguments=arguments)
 
 
@@ -317,8 +411,7 @@ class EgressPolicy:
         """Build the wire without the live flags; never use it as the send path."""
         return build_wire(self.tool, query_terms)
 
-    def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
-        """Fail closed, then return the exact wire; nothing else may leave."""
+    def _require_egress(self) -> None:
         if self.kill_switch:
             raise EgressDisabledError("egress kill switch is set")
         if not self.enabled or not self.egress_enabled:
@@ -326,37 +419,60 @@ class EgressPolicy:
         if not self.destination_allowlist:
             raise EgressDisabledError("destination allowlist is empty")
         self.require_destination()
+
+    def authorize(self, query_terms: Sequence[str]) -> EgressQueryWire:
+        """Fail closed, then return the exact wire; nothing else may leave."""
+        self._require_egress()
         return self._preview(query_terms)
+
+    def authorize_account(self) -> EgressQueryWire:
+        """Fail-closed preflight for the read-only credit ``account`` tool."""
+        self._require_egress()
+        return build_account_wire()
 
 
 def select_tool(tool_allowlist: Sequence[str]) -> str:
-    """Pick a configured tool, preferring a closed ``search_*`` verb."""
-    for tool in tool_allowlist:
+    """Pick a read-only configured tool, preferring a closed ``search_*`` verb."""
+    allowed = [tool for tool in tool_allowlist if tool in READ_ONLY_TOOLS]
+    for tool in allowed:
         if tool.startswith("search_"):
             return tool
-    for tool in tool_allowlist:
+    for tool in allowed:
         return tool
-    raise EgressPolicyError("source has no configured tool")
+    raise EgressPolicyError("source has no read-only tool")
 
 
 __all__ = [
+    "ACCOUNT_TOOLS",
+    "LEGACY_READ_ONLY_TOOLS",
     "MAX_DESTINATION_ALLOWLIST",
+    "MAX_ID_CHARS",
     "MAX_QUERY_CHARS",
     "MAX_QUERY_TERMS",
     "QUERY_TERM_ALLOWLIST",
+    "READ_ONLY_TOOLS",
     "THREADLINQS_DESTINATION",
+    "THREADLINQS_FEED_DESTINATION",
+    "V9_READ_ONLY_TOOLS",
     "WIRE_ARGUMENTS",
+    "AccountArguments",
+    "AccountWire",
     "EgressDisabledError",
     "EgressPolicy",
     "EgressPolicyError",
     "EgressQueryArguments",
     "EgressQueryWire",
+    "build_account_wire",
     "build_query",
     "build_wire",
+    "canonical_identifier",
     "canonical_query_digest",
+    "canonical_request_digest",
+    "canonical_request_terms",
     "canonical_terms",
     "destination_host",
     "pinned_destination",
+    "require_read_only_tool",
     "select_tool",
     "validate_destination_allowlist",
     "wire_argument",

@@ -1,0 +1,251 @@
+{
+  "v1Payload": {
+    "schemaVersion": 1,
+    "customerId": "00000000-0000-4000-8000-00000016a000",
+    "runId": "00000000-0000-4000-8000-00000016a002",
+    "reportId": "00000000-0000-4000-8000-00000016a003",
+    "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+    "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "statement": "Detect PowerShell execution consistent with T1059.001 in approved telemetry.",
+    "techniqueId": "T1059.001",
+    "logSourceType": "windows_sysmon",
+    "evidence": [
+      {
+        "quote": "WINWORD.EXE spawned powershell.exe with -enc from C:\\\\Users\\\\alice\\\\AppData\\\\Temp\\\\dropper.bin during T1059.001 execution.",
+        "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+        "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "verified": true
+      }
+    ],
+    "alternatives": [
+      "Benign administrative scripting."
+    ],
+    "expectedMalicious": "Encoded PowerShell spawned by an office process.",
+    "expectedBenign": "Approved IT automation running PowerShell.",
+    "disproofCriterion": "No matching process events during the confirmed window.",
+    "admiraltyProposal": {
+      "sourceReliability": null,
+      "informationCredibility": null,
+      "confidence": "LOW"
+    },
+    "rubric": {
+      "score": 12,
+      "dimensions": {
+        "Specificity": 2,
+        "Testability": 3,
+        "Falsifiability": 3,
+        "Relevance": 2,
+        "PyramidLevel": 2
+      },
+      "reasons": [
+        "Deterministic workflow rubric; not a probability."
+      ],
+      "convention": "WORKFLOW_NOT_PROBABILITY"
+    }
+  },
+  "v1ContentDigest": "a7e788a3fd25c68fd676f294d539e0b0fe63e89ea7390b929564afa13cf6fd63",
+  "v2Payload": {
+    "schemaVersion": 2,
+    "customerId": "00000000-0000-4000-8000-00000016a000",
+    "runId": "00000000-0000-4000-8000-00000016a002",
+    "reportId": "00000000-0000-4000-8000-00000016a003",
+    "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+    "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "statement": "Hunt for -enc and WINWORD.EXE in windows_sysmon to validate the reported T1059.001 lineage against pinned tenant telemetry.",
+    "techniqueId": "T1059.001",
+    "logSourceType": "windows_sysmon",
+    "evidence": [
+      {
+        "quote": "WINWORD.EXE spawned powershell.exe with -enc from C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 execution.",
+        "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+        "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "verified": true
+      },
+      {
+        "quote": "Analysts noted the actor used a signed binary during T1059.001 execution.",
+        "reportRevisionId": "00000000-0000-4000-8000-00000016a004",
+        "reportDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "verified": true
+      }
+    ],
+    "alternatives": [
+      "Benign administrative or dual-use activity matching T1059.001.",
+      "Reporting inaccuracy or misattribution in the external source."
+    ],
+    "expectedMalicious": "Hosts exhibiting T1059.001 behavior without an approved administrative rationale during the hunting window.",
+    "expectedBenign": "Authorized administrative activity or security tooling that legitimately uses T1059.001.",
+    "disproofCriterion": "No matching telemetry for T1059.001 in the pinned inventory during the hunting window, with confirmed coverage.",
+    "admiraltyProposal": {
+      "sourceReliability": null,
+      "informationCredibility": null,
+      "confidence": "LOW"
+    },
+    "rubric": {
+      "score": 12,
+      "dimensions": {
+        "Specificity": 2,
+        "Testability": 3,
+        "Falsifiability": 3,
+        "Relevance": 2,
+        "PyramidLevel": 2
+      },
+      "reasons": [
+        "Deterministic workflow rubric; not a probability."
+      ],
+      "convention": "WORKFLOW_NOT_PROBABILITY"
+    },
+    "relatedTechniqueIds": [],
+    "assessment": {
+      "attackCatalogVersion": "attack-enterprise-20.2",
+      "telemetryCatalogVersion": "attack-telemetry-v1",
+      "profileRevisionId": "00000000-0000-4000-8000-00000016a005",
+      "profileDigest": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "able": {
+        "actor": {
+          "text": "Reported process or service lineage from the pinned report",
+          "quoteIndexes": [],
+          "basis": "TEMPLATE"
+        },
+        "behavior": {
+          "text": "-enc",
+          "quoteIndexes": [
+            0
+          ],
+          "basis": "QUOTE"
+        },
+        "location": {
+          "text": "Pinned tenant telemetry sources",
+          "quoteIndexes": [],
+          "basis": "TEMPLATE"
+        },
+        "evidenceToLookFor": {
+          "text": "WINWORD.EXE",
+          "quoteIndexes": [
+            0
+          ],
+          "basis": "QUOTE"
+        }
+      },
+      "dataRequired": [
+        {
+          "source": "windows_sysmon",
+          "fields": [
+            "Image",
+            "CommandLine",
+            "ParentImage",
+            "User"
+          ],
+          "purpose": "PROCESS"
+        }
+      ],
+      "coverage": {
+        "status": "READY",
+        "inventoryRevisionId": "00000000-0000-4000-8000-00000016a006",
+        "inventoryDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+        "requirements": [
+          {
+            "source": "windows_sysmon",
+            "matchedSource": "Windows Sysmon",
+            "requiredFields": [
+              "Image",
+              "CommandLine",
+              "ParentImage",
+              "User"
+            ],
+            "matchedFields": [
+              "Image",
+              "CommandLine",
+              "ParentImage",
+              "User"
+            ],
+            "missingFields": [],
+            "status": "READY"
+          }
+        ],
+        "requiredFieldCount": 4,
+        "matchedFieldCount": 4,
+        "gapCodes": []
+      },
+      "novelty": {
+        "maxSimilarity": 0.0,
+        "threshold": 0.8,
+        "lowNovelty": false,
+        "matchedHypothesisIds": [],
+        "windowDays": 180,
+        "corpus": "TENANT_HUNTING_LEDGER"
+      },
+      "discriminators": [
+        {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "Compare -enc against the expected process and telemetry lineage to separate the reported behavior from legitimate activity.",
+          "atomIndexes": [
+            0
+          ]
+        },
+        {
+          "code": "FILESYSTEM_CHANGE",
+          "statement": "Compare C:\\Users\\alice\\AppData\\Temp\\dropper.bin against the expected process and telemetry lineage to separate the reported behavior from legitimate activity.",
+          "atomIndexes": [
+            1
+          ]
+        },
+        {
+          "code": "PROCESS_ANCESTRY",
+          "statement": "Compare WINWORD.EXE against the expected process and telemetry lineage to separate the reported behavior from legitimate activity.",
+          "atomIndexes": [
+            2
+          ]
+        }
+      ],
+      "evidenceAtoms": [
+        {
+          "kind": "COMMAND_FLAG",
+          "value": "-enc",
+          "quoteIndex": 0
+        },
+        {
+          "kind": "PATH",
+          "value": "C:\\Users\\alice\\AppData\\Temp\\dropper.bin",
+          "quoteIndex": 0
+        },
+        {
+          "kind": "PROCESS_OR_SERVICE",
+          "value": "WINWORD.EXE",
+          "quoteIndex": 0
+        },
+        {
+          "kind": "PROCESS_OR_SERVICE",
+          "value": "powershell.exe",
+          "quoteIndex": 0
+        }
+      ],
+      "why": "When -enc appears together with WINWORD.EXE in the pinned report, analysts can scope T1059.001 triage to observable lineage instead of generic alerts; this concrete relation between artifacts and process context makes the resulting hunt testable and falsifiable.",
+      "legitimateContrast": "Legitimate administrative automation does not produce -enc together with WINWORD.EXE outside a documented maintenance window.",
+      "quality": {
+        "status": "PASS",
+        "ruleVersion": "m14-quality-v1",
+        "failures": []
+      },
+      "tenantFeasibility": "READY",
+      "score": {
+        "value": 100,
+        "band": "HIGH",
+        "components": {
+          "relevance": 20.0,
+          "coverage": 55.0,
+          "novelty": 25.0
+        },
+        "ruleVersion": "m14-score-v1",
+        "calculatedBy": "CODE",
+        "reasons": [
+          "RELEVANCE_G0_MATCH=20",
+          "COVERAGE=READY",
+          "NOVELTY_MAX_SIMILARITY=0.000"
+        ]
+      },
+      "modelScoreAudit": null,
+      "precedentDigests": []
+    }
+  },
+  "v2ContentDigest": "6aaf633a495f6c1ab199026dcdece53a1cd19d32eb1166365ac546449eee21d6"
+}

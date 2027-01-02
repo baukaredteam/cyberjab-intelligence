@@ -16,7 +16,7 @@ MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 GUARD_MESSAGE = "egress policy"
 GUARD_REVISION = "0040"
-HEAD_REVISION = "0048"
+HEAD_REVISION = "0050"
 
 CUSTOMER = uuid.UUID("00000000-0000-4000-8000-00000008d0a1")
 SOURCE = uuid.UUID("00000000-0000-4000-8000-00000008d1a1")
@@ -58,6 +58,9 @@ def _alembic(
         )
     if flags:
         environment["PGOPTIONS"] = " ".join(flags)
+    environment["PGOPTIONS"] = (
+        (environment.get("PGOPTIONS", "") + " -c app.allow_m15_drop=true").strip()
+    )
     return subprocess.run(
         ["uv", "run", "alembic", *arguments],
         cwd=BACKEND_DIR,

@@ -15,15 +15,45 @@ inventory:
 
 Anything else (other tables, other selected columns, multiple statements,
 comments, function calls, subqueries) fails with a bounded error list.
+
+``static_check_aql_extended`` is the M15-04a checker: it parses the wider
+read-only grammar in :mod:`app.modules.hunting.aql_parser` (field list, ``LAST``
+or ``START``/``STOP`` window, ``GROUP BY``, ``ORDER BY``, a bounded ``LIMIT``,
+``QIDNAME``/``LOGSOURCETYPENAME``/``LOGSOURCENAME``/``UTF8``/``COUNT`` and
+double-quoted custom properties), requires the time window and — except for an
+aggregate query (``GROUP BY`` with ``COUNT``) — the ``LIMIT``, and checks every
+field against the same closed inventory. The four QRadar system fields
+(``devicetype``, ``logsourceid``, ``qid``, ``payload``) are the only names
+allowed outside that inventory, and only as the fixed argument of their own
+system function, on either side of a predicate or in ``GROUP BY``. It is
+static-only and never runs a query; the base ``static_check_aql`` above is left
+unchanged.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.modules.hunting.aql_parser import (
+    MAX_AQL_DEPTH,
+    MAX_AQL_TOKENS,
+    AndPredicate,
+    AqlQuery,
+    AqlSyntaxError,
+    FieldPredicate,
+    FunctionCall,
+    FunctionPredicate,
+    NotPredicate,
+    OrPredicate,
+    Predicate,
+    format_window,
+    parse_aql,
+)
+from app.modules.hunting.aql_parser import Field as AqlField
 from app.modules.hunting.contracts import AqlStaticCheck
 from app.modules.hunting.log_onboarding import HuntLogStructureOut
 
@@ -62,12 +92,6 @@ _COMPARISONS: Final[frozenset[str]] = frozenset(
     {"=", "!=", "<>", "<", "<=", ">", ">="}
 )
 _STRING_OPERATORS: Final[frozenset[str]] = frozenset({"LIKE", "ILIKE", "IMATCHES"})
-MAX_AQL_TOKENS: Final[int] = 1024
-MAX_AQL_DEPTH: Final[int] = 32
-
-
-class AqlSyntaxError(ValueError):
-    """The draft is outside the closed static-check grammar."""
 
 
 class ClosedField(BaseModel):
@@ -365,7 +389,138 @@ def static_check_aql(query: str, schema: ClosedFieldSchema) -> AqlStaticCheckRes
     )
 
 
+class AqlExtendedCheckResult(BaseModel):
+    """M15-04a static-check outcome for the wider read-only grammar.
+
+    ``PASS`` requires a parsed query with a window, a bounded ``LIMIT`` unless
+    the query is an aggregate (``GROUP BY`` with ``COUNT``) and no field outside
+    the inventory. ``window`` and ``limit`` are set whenever the query parsed,
+    even if a field was unknown.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: AqlStaticCheck
+    fields: tuple[str, ...] = ()
+    unknownFields: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+    window: str | None = None
+    limit: int | None = None
+
+
+_ALLOWED_FUNCTIONS: Final[frozenset[str]] = frozenset(
+    {"QIDNAME", "LOGSOURCETYPENAME", "LOGSOURCENAME", "UTF8", "COUNT"}
+)
+# The only names allowed to sit outside the approved inventory: the four QRadar
+# system fields, each named by exactly its own function. They are never read as
+# tenant fields, so they cannot widen the cross-tenant surface.
+_SYSTEM_FUNCTION_FIELD: Final[dict[str, str]] = {
+    "QIDNAME": "qid",
+    "LOGSOURCETYPENAME": "devicetype",
+    "LOGSOURCENAME": "logsourceid",
+    "UTF8": "payload",
+}
+
+
+def _check_function(
+    call: FunctionCall, errors: list[str], record: Callable[[str], None]
+) -> None:
+    name = call.name.upper()
+    if name not in _ALLOWED_FUNCTIONS:
+        errors.append(f"function not allowed: {call.name}")
+        return
+    if name == "COUNT":
+        if len(call.arguments) != 1:
+            errors.append("COUNT takes exactly one argument")
+            return
+        argument = call.arguments[0]
+        if isinstance(argument, AqlField):
+            record(argument.name)
+        return
+    required = _SYSTEM_FUNCTION_FIELD[name]
+    if len(call.arguments) != 1 or not isinstance(call.arguments[0], AqlField):
+        errors.append(f"{name} requires the {required} system field")
+        return
+    if call.arguments[0].name.casefold() != required:
+        errors.append(f"{name} requires the {required} system field")
+
+
+def _collect_predicate_fields(
+    predicate: Predicate | None, errors: list[str], record: Callable[[str], None]
+) -> None:
+    if predicate is None:
+        return
+    if isinstance(predicate, FieldPredicate):
+        record(predicate.field.name)
+    elif isinstance(predicate, FunctionPredicate):
+        _check_function(predicate.call, errors, record)
+    elif isinstance(predicate, NotPredicate):
+        _collect_predicate_fields(predicate.operand, errors, record)
+    elif isinstance(predicate, (AndPredicate, OrPredicate)):
+        for operand in predicate.operands:
+            _collect_predicate_fields(operand, errors, record)
+
+
+def _collect_query_fields(
+    query: AqlQuery, errors: list[str], record: Callable[[str], None]
+) -> None:
+    for item in query.select:
+        if isinstance(item.expr, AqlField):
+            record(item.expr.name)
+        elif isinstance(item.expr, FunctionCall):
+            _check_function(item.expr, errors, record)
+    _collect_predicate_fields(query.predicate, errors, record)
+    for group_item in query.group_by:
+        if isinstance(group_item, AqlField):
+            record(group_item.name)
+        elif isinstance(group_item, FunctionCall):
+            _check_function(group_item, errors, record)
+    aliases = frozenset(item.alias for item in query.select if item.alias)
+    for term in query.order_by:
+        if not term.field.quoted and term.field.name in aliases:
+            continue
+        record(term.field.name)
+
+
+def static_check_aql_extended(
+    query: str, schema: ClosedFieldSchema
+) -> AqlExtendedCheckResult:
+    """Check one extended read-only query against the closed inventory."""
+    if not isinstance(query, str) or not query.strip():
+        return AqlExtendedCheckResult(status="FAIL", errors=("query is empty",))
+    try:
+        parsed = parse_aql(query)
+    except (AqlSyntaxError, RecursionError) as exc:
+        return AqlExtendedCheckResult(
+            status="FAIL", errors=(str(exc) or "AQL_DEPTH_LIMIT: recursion limit",)
+        )
+
+    schema_names = frozenset(schema.names)
+    errors: list[str] = []
+    fields: list[str] = []
+    unknown: list[str] = []
+
+    def _record(name: str) -> None:
+        if name not in fields:
+            fields.append(name)
+        if name not in schema_names and name not in unknown:
+            unknown.append(name)
+
+    _collect_query_fields(parsed, errors, _record)
+    errors.extend(f"field not in inventory: {name}" for name in unknown)
+
+    return AqlExtendedCheckResult(
+        status="FAIL" if errors else "PASS",
+        fields=tuple(fields),
+        unknownFields=tuple(unknown),
+        errors=tuple(errors),
+        window=format_window(parsed.window),
+        limit=parsed.limit,
+    )
+
+
 __all__ = [
+    "AqlExtendedCheckResult",
     "AqlFieldType",
     "AqlStaticCheckResult",
     "AqlSyntaxError",
@@ -373,4 +528,5 @@ __all__ = [
     "ClosedFieldSchema",
     "closed_schema",
     "static_check_aql",
+    "static_check_aql_extended",
 ]

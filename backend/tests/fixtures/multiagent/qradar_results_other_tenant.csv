@@ -1,0 +1,2 @@
+offense_id,qid,log_source_id,customer_id,closure_code,finding_count,control_finding_count,window_start,window_end
+2001,9001,ls-dc-99,22222222-2222-4222-8222-222222222222,FINDINGS,5,0,2026-12-30T00:00:00+00:00,2026-12-31T00:00:00+00:00

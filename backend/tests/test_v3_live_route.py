@@ -162,10 +162,16 @@ class _FakeMcp:
 
 
 def test_wire_table_maps_search_threats_to_q() -> None:
-    assert dict(WIRE_ARGUMENTS) == {"search_threats": "q"}
+    assert dict(WIRE_ARGUMENTS) == {
+        "search_threats": "q",
+        "get_threat": "id",
+        "search_detections": "q",
+        "get_detection": "id",
+        "account": "",
+    }
     assert wire_argument("search_threats") == "q"
     assert wire_argument("search_reports") == "query"
-    assert wire_argument("get_threat") == "query"
+    assert wire_argument("get_threat") == "id"
 
 
 def test_build_wire_search_threats_sends_only_q() -> None:
@@ -408,21 +414,22 @@ def test_feed_port_reads_normalized_threats_rows() -> None:
 @pytest.mark.parametrize(
     "row",
     [
-        {"id": "TL-2026-5315", "title": "Lean v9 row is mapped in V3-03"},
+        {"id": "TL-2026-5315", "title": "Lean v9 row without created_at"},
         {**_row("v302-extra"), "unexpected": "key"},
         {"external_id": "v302-no-payload", "published_at": "2026-12-27T09:00:00Z"},
         "not-a-mapping",
         42,
     ],
 )
-def test_feed_port_rejects_unknown_v9_threat_row_shape(row: object) -> None:
+def test_feed_port_skips_unknown_v9_threat_row_shape(row: object) -> None:
     mcp = _FakeMcp({"threats": [row]})
     feed = LiveThreadlinqsFeedPort(mcp, _config(), tool="search_threats")
-    with pytest.raises(FeedAdapterUnavailableError):
-        feed.list_since(None, 10)
+    page = feed.list_since(None, 10)
+    assert page.items == ()
+    assert feed.skipped == 1
 
 
-def test_build_v9_row_adapter_accepts_only_normalized_rows() -> None:
+def test_build_v9_row_adapter_rejects_incomplete_rows() -> None:
     row = _row("v302-pure-2")
     assert build_v9_row_adapter(row) == row
     with pytest.raises(FeedAdapterUnavailableError):
@@ -1411,7 +1418,7 @@ def test_route_transport_error_json_is_error_and_broken_json_are_failed(
     "spy_response",
     [
         {"status": "ok"},
-        {"threats": [{"id": "TL-2026-5315", "title": "lean v9 shape"}]},
+        {"threats": "not-a-list"},
     ],
 )
 def test_route_adapter_error_commits_ok_audit_and_returns_200(

@@ -47,7 +47,7 @@ from tests.m8_llm_spy import socket_guard
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0048"
+HEAD_REVISION = "0050"
 BASE = "/api/analyst/v1"
 FIXTURE = (
     Path(__file__).resolve().parents[2]
