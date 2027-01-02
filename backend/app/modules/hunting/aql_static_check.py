@@ -19,10 +19,15 @@ comments, function calls, subqueries) fails with a bounded error list.
 ``static_check_aql_extended`` is the M15-04a checker: it parses the wider
 read-only grammar in :mod:`app.modules.hunting.aql_parser` (field list, ``LAST``
 or ``START``/``STOP`` window, ``GROUP BY``, ``ORDER BY``, a bounded ``LIMIT``,
-``QIDNAME``/``LOGSOURCETYPENAME``/``COUNT`` and double-quoted custom
-properties), requires the time window and the ``LIMIT``, and checks every field
-against the same closed inventory. It is static-only and never runs a query;
-the base ``static_check_aql`` above is left unchanged.
+``QIDNAME``/``LOGSOURCETYPENAME``/``LOGSOURCENAME``/``UTF8``/``COUNT`` and
+double-quoted custom properties), requires the time window and — except for an
+aggregate query (``GROUP BY`` with ``COUNT``) — the ``LIMIT``, and checks every
+field against the same closed inventory. The four QRadar system fields
+(``devicetype``, ``logsourceid``, ``qid``, ``payload``) are the only names
+allowed outside that inventory, and only as the fixed argument of their own
+system function, on either side of a predicate or in ``GROUP BY``. It is
+static-only and never runs a query; the base ``static_check_aql`` above is left
+unchanged.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from app.modules.hunting.aql_parser import (
     AqlSyntaxError,
     FieldPredicate,
     FunctionCall,
+    FunctionPredicate,
     NotPredicate,
     OrPredicate,
     Predicate,
@@ -386,9 +392,10 @@ def static_check_aql(query: str, schema: ClosedFieldSchema) -> AqlStaticCheckRes
 class AqlExtendedCheckResult(BaseModel):
     """M15-04a static-check outcome for the wider read-only grammar.
 
-    ``PASS`` requires a parsed query with a window and a bounded ``LIMIT`` and
-    no field outside the inventory. ``window`` and ``limit`` are set whenever
-    the query parsed, even if a field was unknown.
+    ``PASS`` requires a parsed query with a window, a bounded ``LIMIT`` unless
+    the query is an aggregate (``GROUP BY`` with ``COUNT``) and no field outside
+    the inventory. ``window`` and ``limit`` are set whenever the query parsed,
+    even if a field was unknown.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -402,29 +409,17 @@ class AqlExtendedCheckResult(BaseModel):
 
 
 _ALLOWED_FUNCTIONS: Final[frozenset[str]] = frozenset(
-    {"QIDNAME", "LOGSOURCETYPENAME", "COUNT"}
+    {"QIDNAME", "LOGSOURCETYPENAME", "LOGSOURCENAME", "UTF8", "COUNT"}
 )
-# The only names allowed to sit outside the approved inventory: the two QRadar
-# system fields named by their own normalizer function. They are never read as
+# The only names allowed to sit outside the approved inventory: the four QRadar
+# system fields, each named by exactly its own function. They are never read as
 # tenant fields, so they cannot widen the cross-tenant surface.
-_SYSTEM_FIELD_FOR: Final[dict[str, str]] = {
+_SYSTEM_FUNCTION_FIELD: Final[dict[str, str]] = {
     "QIDNAME": "qid",
-    "LOGSOURCETYPENAME": "logsourceid",
+    "LOGSOURCETYPENAME": "devicetype",
+    "LOGSOURCENAME": "logsourceid",
+    "UTF8": "payload",
 }
-
-
-def _collect_predicate_fields(
-    predicate: Predicate | None, record: Callable[[str], None]
-) -> None:
-    if predicate is None:
-        return
-    if isinstance(predicate, FieldPredicate):
-        record(predicate.field.name)
-    elif isinstance(predicate, NotPredicate):
-        _collect_predicate_fields(predicate.operand, record)
-    elif isinstance(predicate, (AndPredicate, OrPredicate)):
-        for operand in predicate.operands:
-            _collect_predicate_fields(operand, record)
 
 
 def _check_function(
@@ -442,12 +437,28 @@ def _check_function(
         if isinstance(argument, AqlField):
             record(argument.name)
         return
-    required = _SYSTEM_FIELD_FOR[name]
+    required = _SYSTEM_FUNCTION_FIELD[name]
     if len(call.arguments) != 1 or not isinstance(call.arguments[0], AqlField):
         errors.append(f"{name} requires the {required} system field")
         return
     if call.arguments[0].name.casefold() != required:
         errors.append(f"{name} requires the {required} system field")
+
+
+def _collect_predicate_fields(
+    predicate: Predicate | None, errors: list[str], record: Callable[[str], None]
+) -> None:
+    if predicate is None:
+        return
+    if isinstance(predicate, FieldPredicate):
+        record(predicate.field.name)
+    elif isinstance(predicate, FunctionPredicate):
+        _check_function(predicate.call, errors, record)
+    elif isinstance(predicate, NotPredicate):
+        _collect_predicate_fields(predicate.operand, errors, record)
+    elif isinstance(predicate, (AndPredicate, OrPredicate)):
+        for operand in predicate.operands:
+            _collect_predicate_fields(operand, errors, record)
 
 
 def _collect_query_fields(
@@ -458,9 +469,12 @@ def _collect_query_fields(
             record(item.expr.name)
         elif isinstance(item.expr, FunctionCall):
             _check_function(item.expr, errors, record)
-    _collect_predicate_fields(query.predicate, record)
-    for field in query.group_by:
-        record(field.name)
+    _collect_predicate_fields(query.predicate, errors, record)
+    for group_item in query.group_by:
+        if isinstance(group_item, AqlField):
+            record(group_item.name)
+        elif isinstance(group_item, FunctionCall):
+            _check_function(group_item, errors, record)
     aliases = frozenset(item.alias for item in query.select if item.alias)
     for term in query.order_by:
         if not term.field.quoted and term.field.name in aliases:

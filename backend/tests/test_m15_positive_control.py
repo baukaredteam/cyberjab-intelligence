@@ -100,6 +100,18 @@ def test_checker_passes_a_valid_pair_and_reports_its_parts() -> None:
     assert set(result.discriminatorFields) == {"ParentImage", "CommandLine"}
 
 
+def test_l1_system_function_selector_passes_the_pair_check() -> None:
+    pair = build_hunt_control_pair(
+        source_id=SOURCE,
+        window=WINDOW,
+        selector="LOGSOURCETYPENAME(devicetype) = 'Windows Security'",
+        discriminator="Image = 'svchost'",
+    )
+    result = check_hunt_control_pair(pair, _schema())
+    assert result.status == "PASS", result.errors
+    assert set(result.discriminatorFields) == {"Image"}
+
+
 def test_checker_requires_the_control_to_be_the_selector_of_the_hunt() -> None:
     hunt = (
         f"SELECT * FROM events WHERE logsourceid = '{SOURCE}' "
