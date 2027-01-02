@@ -2,9 +2,12 @@
 
 Every paid call is preceded by a read-only ``account`` check. The accounting is
 process-global (the CTI feed is shared by all customers) and never stores a
-customer id, token or report body. Defaults mirror the Purple plan: 450
-credits/day across API + MCP, 3 credits/threat, with a reserve so the service
-stops before the provider cap. No network, no secrets, no paid ``unlock``.
+customer id, token or report body. The daily budget is the provider's own daily
+norm from ``account`` (Purple: 150 credits/day, 3 credits/threat); 450 is the
+configurable ceiling for the API + MCP plan and never raises the budget by
+itself. A missing norm fails closed. The window resets at midnight in
+America/Toronto and a reservation is always settled in the window it was
+created. No network, no secrets, no paid ``unlock``.
 """
 
 from __future__ import annotations
@@ -16,13 +19,17 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
+from zoneinfo import ZoneInfo
 
 PURPLE_DAILY_CREDITS = 450
+CREDIT_RESET_TIMEZONE = "America/Toronto"
 THREAT_CREDIT_COST = 3
 DEFAULT_CREDIT_RESERVE = 30
 MAX_AUDIT_EVENTS = 256
 MAX_BACKOFF_RETRIES = 2
 DEFAULT_BACKOFF_SECONDS = 0.05
+
+_TORONTO: Final = ZoneInfo(CREDIT_RESET_TIMEZONE)
 
 CreditStatus = Literal[
     "ALLOW",
@@ -36,7 +43,7 @@ CreditStatus = Literal[
 
 _REMAINING_KEYS = ("credits_remaining", "remaining_credits", "remaining")
 _SPENT_KEYS = ("credits_spent", "spent_credits", "spent")
-_LIMIT_KEYS = ("daily_limit", "daily_credits", "credits_limit", "cap")
+_NORM_KEYS = ("daily_limit",)
 _RESET_KEYS = ("reset_at", "resets_at", "window_end")
 
 
@@ -63,10 +70,28 @@ def configured_reserve() -> int:
     )
 
 
-def _non_negative_int(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError("account credit value must be a non-negative int")
-    return value
+def _credit_int(value: object) -> int:
+    if isinstance(value, bool):
+        raise ValueError("account credit value must be a non-negative integer")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("account credit value must be a whole number")
+        number = int(value)
+    elif isinstance(value, str):
+        try:
+            parsed = float(value.strip())
+        except ValueError:
+            raise ValueError("account credit value must be a non-negative integer") from None
+        if not parsed.is_integer():
+            raise ValueError("account credit value must be a whole number")
+        number = int(parsed)
+    else:
+        raise ValueError("account credit value must be a non-negative integer")
+    if number < 0:
+        raise ValueError("account credit value must be a non-negative integer")
+    return number
 
 
 _STOP_KEYS: Final = frozenset(
@@ -115,14 +140,14 @@ def classify_provider_marker(payload: object) -> CreditStatus | None:
 class AccountSnapshot:
     remaining: int
     spent: int = 0
-    daily_limit: int = PURPLE_DAILY_CREDITS
+    daily_limit: int | None = None
     reset_at: str | None = None
 
 
 def parse_account_response(
     payload: object, *, daily_cap: int = PURPLE_DAILY_CREDITS
 ) -> AccountSnapshot:
-    """Parse the read-only ``account`` result; malformed values fail closed."""
+    """Parse the read-only ``account`` result; a missing norm fails closed."""
     if not isinstance(payload, Mapping):
         raise ValueError("account response is not an object")
 
@@ -132,18 +157,20 @@ def parse_account_response(
                 return payload[key]
         return None
 
-    remaining = _non_negative_int(pick(_REMAINING_KEYS))
+    remaining = _credit_int(pick(_REMAINING_KEYS))
     spent_value = pick(_SPENT_KEYS)
-    spent = 0 if spent_value is None else _non_negative_int(spent_value)
-    limit_value = pick(_LIMIT_KEYS)
-    limit = daily_cap if limit_value is None else _non_negative_int(limit_value)
+    spent = 0 if spent_value is None else _credit_int(spent_value)
+    norm_value = pick(_NORM_KEYS)
+    if norm_value is None:
+        raise ValueError("account response has no daily credit norm")
+    norm = min(_credit_int(norm_value), daily_cap)
     reset_value = pick(_RESET_KEYS)
     reset_at: str | None = None
     if reset_value is not None:
         if not isinstance(reset_value, str) or not reset_value.strip() or len(reset_value) > 80:
             raise ValueError("account reset window is not a bounded string")
         reset_at = reset_value.strip()
-    return AccountSnapshot(remaining=remaining, spent=spent, daily_limit=limit, reset_at=reset_at)
+    return AccountSnapshot(remaining=remaining, spent=spent, daily_limit=norm, reset_at=reset_at)
 
 
 @dataclass(frozen=True)
@@ -186,7 +213,7 @@ class CreditLedger:
 
     @property
     def day_window(self) -> str:
-        return self.clock().astimezone(UTC).strftime("%Y-%m-%d")
+        return self.clock().astimezone(_TORONTO).strftime("%Y-%m-%d")
 
     def roll_day(self) -> None:
         with self._lock:
@@ -199,7 +226,7 @@ class CreditLedger:
     def record(self, decision: CreditDecision) -> CreditAuditEvent:
         with self._lock:
             self.roll_day()
-            if decision.status == "ALLOW":
+            if decision.status == "ALLOW" and decision.day_window == self._window:
                 self.spent_today += decision.cost
             event = CreditAuditEvent(
                 at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
@@ -215,16 +242,20 @@ class CreditLedger:
                 del self.events[: len(self.events) - MAX_AUDIT_EVENTS]
             return event
 
+    def _settle(self, decision: CreditDecision) -> None:
+        """Release a reservation only inside the window that created it."""
+        self.roll_day()
+        if decision.day_window == self._window:
+            self.reserved_today = max(0, self.reserved_today - decision.cost)
+
     def commit(self, decision: CreditDecision) -> CreditAuditEvent:
         with self._lock:
-            self.roll_day()
-            self.reserved_today = max(0, self.reserved_today - decision.cost)
+            self._settle(decision)
             return self.record(decision)
 
     def rollback(self, decision: CreditDecision) -> CreditAuditEvent:
         with self._lock:
-            self.roll_day()
-            self.reserved_today = max(0, self.reserved_today - decision.cost)
+            self._settle(decision)
             return self.record(decision)
 
     def record_spend(
@@ -232,7 +263,7 @@ class CreditLedger:
     ) -> CreditAuditEvent:
         with self._lock:
             if decision is not None:
-                self.reserved_today = max(0, self.reserved_today - decision.cost)
+                self._settle(decision)
                 return self.record(decision)
             return self.record(
                 CreditDecision(
@@ -248,23 +279,26 @@ class CreditLedger:
             )
 
 
-@dataclass(frozen=True)
+@dataclass
 class CreditBudget:
     ledger: CreditLedger = field(default_factory=CreditLedger)
     daily_cap: int = field(default_factory=configured_daily_cap)
     reserve: int = field(default_factory=configured_reserve)
     clock: Callable[[], datetime] | None = None
+    effective_cap: int = field(init=False, default=0)
+    _cap_window: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.daily_cap < 1 or self.daily_cap > PURPLE_DAILY_CREDITS:
             raise ValueError("daily_cap must be within the Purple plan limit")
         if self.reserve < 0 or self.reserve >= self.daily_cap:
             raise ValueError("reserve must be smaller than daily_cap")
+        self.effective_cap = self.daily_cap
 
     @property
     def day_window(self) -> str:
         clock = self.clock or self.ledger.clock
-        return clock().astimezone(UTC).strftime("%Y-%m-%d")
+        return clock().astimezone(_TORONTO).strftime("%Y-%m-%d")
 
     @property
     def remaining_credits(self) -> int:
@@ -273,8 +307,13 @@ class CreditBudget:
             self.ledger.roll_day()
             return max(
                 0,
-                self.daily_cap - self.ledger.spent_today - self.ledger.reserved_today,
+                self.effective_cap - self.ledger.spent_today - self.ledger.reserved_today,
             )
+
+    @property
+    def planned_threats(self) -> int:
+        """Automatic per-day plan for the budget in force."""
+        return max(0, (self.effective_cap - self.reserve) // THREAT_CREDIT_COST)
 
     def authorize(self, account: AccountSnapshot, *, cost: int) -> CreditDecision:
         """Atomically check the day window and reserve ``cost`` before any paid call."""
@@ -284,15 +323,29 @@ class CreditBudget:
             window = self.day_window
             spent = self.ledger.spent_today
             committed = spent + self.ledger.reserved_today
+            norm = account.daily_limit
+            if norm is not None:
+                cap = min(self.daily_cap, norm)
+                if self._cap_window != window:
+                    self._cap_window = window
+                    self.effective_cap = cap
+                else:
+                    self.effective_cap = min(self.effective_cap, cap)
             common: dict[str, Any] = {
                 "cost": cost,
                 "spent": spent,
                 "remaining": account.remaining,
-                "daily_cap": self.daily_cap,
+                "daily_cap": self.effective_cap,
                 "reserve": self.reserve,
                 "day_window": window,
             }
-            if cost < 1 or cost > self.daily_cap:
+            if norm is None:
+                return CreditDecision(
+                    status="ACCOUNT_UNAVAILABLE",
+                    reason=f"account_unavailable:no_daily_norm:{window}",
+                    **common,
+                )
+            if cost < 1 or cost > self.effective_cap:
                 return CreditDecision(
                     status="BUDGET_STOP",
                     reason=f"budget_stop:invalid_cost:{window}",
@@ -310,10 +363,10 @@ class CreditBudget:
                     reason=f"budget_stop:reserve={self.reserve}:{window}",
                     **common,
                 )
-            if self.daily_cap - self.reserve - committed < cost:
+            if self.effective_cap - self.reserve - committed < cost:
                 return CreditDecision(
                     status="BUDGET_STOP",
-                    reason=f"budget_stop:daily_cap={self.daily_cap}:spent={committed}:{window}",
+                    reason=f"budget_stop:daily_cap={self.effective_cap}:spent={committed}:{window}",
                     **common,
                 )
             self.ledger.reserved_today += cost
@@ -344,7 +397,7 @@ class CreditGuard:
                 cost=cost,
                 spent=self.budget.ledger.spent_today,
                 remaining=0,
-                daily_cap=self.budget.daily_cap,
+                daily_cap=self.budget.effective_cap,
                 reserve=self.budget.reserve,
                 day_window=self.budget.day_window,
                 retries=retries,
@@ -356,10 +409,16 @@ class CreditGuard:
         """Double-checked reservation: account I/O runs outside the shared lock."""
         with self.budget.ledger._lock:
             window = self.budget.day_window
-            if self.budget.remaining_credits - self.budget.reserve < cost:
+            # The pinned cap is only trustworthy once this window's norm has been
+            # read; a new window must re-read the account before any refusal, so a
+            # stale low cap can never wedge the feed until restart.
+            if (
+                self.budget._cap_window == window
+                and self.budget.remaining_credits - self.budget.reserve < cost
+            ):
                 return self._deny(
                     "BUDGET_STOP",
-                    f"budget_stop:daily_cap={self.budget.daily_cap}:"
+                    f"budget_stop:daily_cap={self.budget.effective_cap}:"
                     f"spent={self.budget.ledger.spent_today}:{window}",
                     cost,
                 )
@@ -427,6 +486,7 @@ class CreditGuard:
 
 
 __all__ = [
+    "CREDIT_RESET_TIMEZONE",
     "DEFAULT_BACKOFF_SECONDS",
     "DEFAULT_CREDIT_RESERVE",
     "MAX_BACKOFF_RETRIES",
