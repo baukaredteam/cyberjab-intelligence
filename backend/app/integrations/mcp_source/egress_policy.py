@@ -329,7 +329,6 @@ def canonical_terms(terms: Sequence[str]) -> tuple[str, ...]:
 
 
 def canonical_identifier(terms: Sequence[str]) -> str:
-    """Validate the single closed-shape identifier for ``id``-argument tools."""
     if len(terms) != 1 or not isinstance(terms[0], str):
         raise EgressPolicyError("exactly one identifier is required")
     identifier = terms[0].strip()
@@ -357,7 +356,6 @@ def canonical_query_digest(terms: Sequence[str]) -> str:
 
 
 def canonical_request_digest(tool: str, terms: Sequence[str]) -> str:
-    """Stable sha256 over the canonical request for a read-only tool."""
     return _terms_digest(canonical_request_terms(tool, terms))
 
 

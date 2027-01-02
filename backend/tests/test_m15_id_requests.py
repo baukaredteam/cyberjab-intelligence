@@ -1,9 +1,6 @@
 """M15-02d: ID requests (``get_threat``/``get_detection``) pass without taxonomy.
 
-Pure tests only: no database, no sockets, no live provider calls. The runtime
-``run_egress`` path is driven through an in-memory source row and ``EgressSpy``
-with ``socket_guard()``; the closed ``QUERY_TERM_ALLOWLIST`` stays the rule for
-text search (``q``/``query``). A refused request never reaches the transport.
+No live provider calls: a refused request never reaches the transport.
 """
 
 from __future__ import annotations
