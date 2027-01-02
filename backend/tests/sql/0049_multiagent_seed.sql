@@ -188,7 +188,7 @@ BEGIN
     RAISE EXCEPTION '0049 seed: composite FK did not reject a foreign definition';
   END IF;
 
-  IF (SELECT version_num FROM public.alembic_version) <> '0049'
+  IF (SELECT version_num FROM public.alembic_version) NOT IN ('0049', '0050')
      OR (SELECT count(*) FROM multiagent.agent_profiles
          WHERE revision_id IN ('00000000-0000-4000-8000-000000109a11',
                                '00000000-0000-4000-8000-000000109b11')) <> 2

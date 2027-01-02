@@ -37,7 +37,7 @@ from tests.conftest import build_settings
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0049"
+HEAD_REVISION = "0050"
 BASE = "/api/analyst/v1"
 DELIVERABLES_PATH = f"{BASE}/deliverables"
 

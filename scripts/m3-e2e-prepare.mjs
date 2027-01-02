@@ -2,7 +2,7 @@
 /**
  * Rebuild the disposable test database for the M3-01 runtime gate.
  *
- * Migrates down/up from clean to EXPECTED_HEAD (default 0049), seeds identities
+ * Migrates down/up from clean to EXPECTED_HEAD (default 0050), seeds identities
  * and organizations, imports the synthetic fixtures and recomputes relevance.
  * The Playwright spec starts its own servers, exactly like the M1 gate.
  */
@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0049).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0049";
+// tracks the current branch head (0050).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0050";
 
 const env = {
   ...process.env,
@@ -42,7 +42,8 @@ const env = {
 // hypothesis tables; 0045 refuses to drop the M11 harness objects; 0046
 // refuses to drop HUNT_REPORT products; 0047 refuses to drop the M12 copilot
 // objects; 0048 refuses to drop INTEL_NOTIFICATION products or feedback triage
-// rows; 0049 refuses to drop the M15 multiagent schema without a waiver.
+// rows; 0049 refuses to drop the M15 multiagent schema without a waiver; 0050
+// refuses to drop the Threadlinqs sync storage without a waiver.
 // This is a disposable database and its data is truncated first, so all owner
 // waivers are explicit here and nowhere else.
 const migrationEnv = {

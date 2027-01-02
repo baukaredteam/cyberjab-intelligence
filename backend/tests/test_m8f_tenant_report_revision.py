@@ -27,7 +27,7 @@ MIGRATION = (
 )
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0049"
+HEAD_REVISION = "0050"
 GUARD_MESSAGE = "0042 downgrade restores the cross-tenant function"
 LINK_INDEX = "ix_intel_link_report_digest_status"
 

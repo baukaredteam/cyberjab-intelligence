@@ -1,7 +1,7 @@
 """The 0048 intel-notification migration, its schema, RLS, guard and head pins.
 
 Pure tests pin the migration contract, the ORM models and the repository-wide
-head pin to 0049. Database tests run against the disposable test database and
+head pin to 0050. Database tests run against the disposable test database and
 skip when its URLs are unset; they prove the INTEL_NOTIFICATION shape/FK/RLS
 ties, the append-only feedback_triage table, and the guard/waiver round-trip.
 """
@@ -26,7 +26,7 @@ MIGRATION = BACKEND_DIR / "alembic" / "versions" / "0048_intel_notification.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 
-HEAD_REVISION = "0049"
+HEAD_REVISION = "0050"
 PREVIOUS_REVISION = "0047"
 GUARD_MESSAGE = (
     "0048 downgrade removes INTEL_NOTIFICATION products and all "
@@ -246,12 +246,14 @@ def test_sql_seed_head_pins_accept_0048_and_gate_lists_the_new_probes() -> None:
     seed_0045 = (sql / "0045_harness_seed.sql").read_text(encoding="utf-8")
     seed_0046 = (sql / "0046_hunt_report_seed.sql").read_text(encoding="utf-8")
     seed_0047 = (sql / "0047_copilot_seed.sql").read_text(encoding="utf-8")
-    assert "IN ('0042', '0043', '0044', '0045', '0046', '0047', '0048', '0049')" in seed_0042
-    assert "IN ('0043', '0044', '0045', '0046', '0047', '0048', '0049')" in seed_0043
-    assert "IN ('0044', '0045', '0046', '0047', '0048', '0049')" in seed_0044
-    assert "IN ('0045', '0046', '0047', '0048', '0049')" in seed_0045
-    assert "IN ('0046', '0047', '0048', '0049')" in seed_0046
-    assert "IN ('0047', '0048', '0049')" in seed_0047
+    assert (
+        "IN ('0042', '0043', '0044', '0045', '0046', '0047', '0048', '0049', '0050')" in seed_0042
+    )
+    assert "IN ('0043', '0044', '0045', '0046', '0047', '0048', '0049', '0050')" in seed_0043
+    assert "IN ('0044', '0045', '0046', '0047', '0048', '0049', '0050')" in seed_0044
+    assert "IN ('0045', '0046', '0047', '0048', '0049', '0050')" in seed_0045
+    assert "IN ('0046', '0047', '0048', '0049', '0050')" in seed_0046
+    assert "IN ('0047', '0048', '0049', '0050')" in seed_0047
     gate = (REPO_ROOT / "scripts" / "test.ps1").read_text(encoding="utf-8")
     for probe in (
         "0048_intel_notification_seed.sql",
@@ -259,13 +261,13 @@ def test_sql_seed_head_pins_accept_0048_and_gate_lists_the_new_probes() -> None:
         "0048_intel_notification_cleanup.sql",
     ):
         assert probe in gate
-    assert "EXPECTED_HEAD = '0049'" in gate
+    assert "EXPECTED_HEAD = '0050'" in gate
     prepare = (REPO_ROOT / "scripts" / "m3-e2e-prepare.mjs").read_text(encoding="utf-8")
     assert "app.allow_m13_notification_drop=true" in prepare
-    assert 'process.env.EXPECTED_HEAD ?? "0049"' in prepare
+    assert 'process.env.EXPECTED_HEAD ?? "0050"' in prepare
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "app.allow_m13_notification_drop=true" in ci
-    assert 'EXPECTED_HEAD: "0049"' in ci
+    assert 'EXPECTED_HEAD: "0050"' in ci
 
 
 def test_application_schemas_still_cover_twenty_schemas() -> None:

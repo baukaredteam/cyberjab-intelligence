@@ -1,7 +1,7 @@
 """V1-01: manual JSON report import into a feed source -> digest -> LINKED -> feed.
 
 Pure DTO tests need no database. Storage, scope, revision and route tests run
-against the disposable test database at head 0049 and skip when the test
+against the disposable test database at head 0050 and skip when the test
 database URLs are unset.
 """
 
@@ -43,7 +43,7 @@ from tests.conftest import build_settings
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0049"
+HEAD_REVISION = "0050"
 BASE = "/api/analyst/v1"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000001a001")
