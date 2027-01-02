@@ -8,7 +8,6 @@ export type ProfileDecision = "ACCEPT" | "REJECT";
 export type AgentProfileDecideBarProps = {
   readonly profile: AgentProfileOut;
   readonly canDecide: boolean;
-  /** The profile author, when the contract exposes it; null means unknown. */
   readonly authorId: string | null;
   readonly meId: string | null;
   readonly pending: boolean;
