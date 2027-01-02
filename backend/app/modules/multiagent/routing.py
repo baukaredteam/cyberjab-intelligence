@@ -69,6 +69,7 @@ class RoutingDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     profileId: uuid.UUID
+    profileVersion: int = Field(ge=1)
     definitionVersion: int
     roleSpecialty: AgentSpecialty
     reasonCode: str
@@ -142,6 +143,7 @@ def plan_routes(
         decisions.append(
             RoutingDecision(
                 profileId=profile.profileId,
+                profileVersion=profile.version,
                 definitionVersion=profile.definitionVersion,
                 roleSpecialty=profile.roleSpecialty,
                 reasonCode=reason,
@@ -157,6 +159,7 @@ def route_snapshot(decisions: Sequence[RoutingDecision]) -> dict[str, Any]:
         "decisions": [
             {
                 "profileId": str(decision.profileId),
+                "profileVersion": decision.profileVersion,
                 "definitionVersion": decision.definitionVersion,
                 "roleSpecialty": decision.roleSpecialty,
                 "reasonCode": decision.reasonCode,

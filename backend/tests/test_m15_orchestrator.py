@@ -309,6 +309,41 @@ def test_repeated_submit_is_idempotent_with_zero_duplicate_rows() -> None:
     assert first.tasks == second.tasks
 
 
+def test_routing_keeps_a_distinct_profile_version_per_revision() -> None:
+    calls: list[uuid.UUID] = []
+
+    def executor(decision: Any, context: TaskContext) -> WorkerTaskResult:
+        calls.append(decision.profileId)
+        return _completed()
+
+    store = InMemoryOrchestratorStore(
+        profiles=(
+            _candidate(PROFILE_CTI, "cti_analyst", version=1),
+            _candidate(PROFILE_CTI, "cti_analyst", version=2),
+        )
+    )
+    memory = InMemoryAgentMemoryStore()
+
+    def scenario(pool: AgentPool) -> Any:
+        orch = _orchestrator(pool, store=store, memory=memory, executor=executor)
+        return orch.run(request=_request())
+
+    result = _run(scenario)
+    assert [decision.profileVersion for decision in result.decisions] == [1, 2]
+    assert result.decisions[0].inputDigest != result.decisions[1].inputDigest
+    assert [task.profileVersion for task in result.tasks] == [1, 2]
+    assert calls == [PROFILE_CTI, PROFILE_CTI]
+    assert store.task_count() == 2
+    for version in (1, 2):
+        facts = memory.list_for_profile(
+            customer_id=ORG_A,
+            agent_profile_id=PROFILE_CTI,
+            profile_version=version,
+            since=retention_cutoff(FIXED_CLOCK),
+        )
+        assert len(facts) == 1
+
+
 def test_worker_task_out_matches_the_closed_contract() -> None:
     assert set(WorkerTaskOut.model_fields) == {
         "id",
@@ -592,6 +627,34 @@ def test_orchestrator_writes_a_routing_memory_entry_per_new_task() -> None:
     assert entries[0].payload["inputDigest"] == plan_routes(
         request=_request(), profiles=(_candidate(PROFILE_CTI, "cti_analyst"),)
     )[0].inputDigest
+
+
+def test_routing_memory_fact_uses_the_decision_reason_not_the_executor() -> None:
+    def fact_reason(executor_reason: str | None) -> str:
+        store = InMemoryOrchestratorStore(
+            profiles=(_candidate(PROFILE_CTI, "cti_analyst", departments=("soc",)),)
+        )
+        memory = InMemoryAgentMemoryStore()
+
+        def executor(decision: Any, context: TaskContext) -> WorkerTaskResult:
+            return _completed(reasonCode=executor_reason)
+
+        def scenario(pool: AgentPool) -> Any:
+            orch = _orchestrator(pool, store=store, memory=memory, executor=executor)
+            return orch.run(request=_request(departments=("soc",)))
+
+        _run(scenario)
+        entries = memory.list_for_profile(
+            customer_id=ORG_A,
+            agent_profile_id=PROFILE_CTI,
+            profile_version=1,
+            since=retention_cutoff(FIXED_CLOCK),
+        )
+        assert len(entries) == 1
+        return str(entries[0].payload["reasonCode"])
+
+    assert fact_reason(None) == REASON_ROLE_DEPARTMENT_MATCH
+    assert fact_reason("EXECUTOR_REASON") == REASON_ROLE_DEPARTMENT_MATCH
 
 
 def test_memory_modules_never_reference_other_stores() -> None:
@@ -888,7 +951,7 @@ def _seed(connection: Any) -> None:
 
 
 @db
-def test_sql_adapters_round_trip_against_0049() -> None:
+def test_sql_adapters_round_trip_against_current_head() -> None:
     assert MIGRATOR_URL and RUNTIME_URL
     migrator = create_engine(MIGRATOR_URL)
     runtime = create_engine(RUNTIME_URL)

@@ -158,7 +158,6 @@ class Orchestrator:
     async def run(self, *, request: RoutingRequest) -> OrchestrationResult:
         profiles = self._store.list_profiles(customer_id=request.customerId)
         decisions = plan_routes(request=request, profiles=profiles)
-        versions = {profile.profileId: profile.version for profile in profiles}
         budget = BudgetState(request.budget, clock=self._clock)
         records: list[WorkerTaskRecord] = []
         stopped: str | None = None
@@ -167,7 +166,7 @@ class Orchestrator:
                 customer_id=request.customerId,
                 candidate_run_id=request.candidateRunId,
                 agent_profile_id=decision.profileId,
-                profile_version=versions[decision.profileId],
+                profile_version=decision.profileVersion,
                 input_digest=decision.inputDigest,
             )
             if existing is not None:
@@ -178,7 +177,6 @@ class Orchestrator:
                     self._record(
                         request,
                         decision,
-                        versions,
                         status=BUDGET_STOPPED,
                         reason_code=BUDGET_STOPPED,
                     )
@@ -192,7 +190,6 @@ class Orchestrator:
                 self._record(
                     request,
                     decision,
-                    versions,
                     status=result.status,
                     tokens=result.tokens,
                     cost=result.cost,
@@ -203,7 +200,7 @@ class Orchestrator:
             )
             records.append(stored)
             if created:
-                self._append_routing_fact(request, stored)
+                self._append_routing_fact(request, decision, stored)
             if budget.exceeded():
                 stopped = BUDGET_STOPPED
         return OrchestrationResult(
@@ -263,7 +260,6 @@ class Orchestrator:
         self,
         request: RoutingRequest,
         decision: RoutingDecision,
-        versions: dict[uuid.UUID, int],
         *,
         status: WorkerTaskStatus,
         tokens: int = 0,
@@ -277,7 +273,7 @@ class Orchestrator:
             customerId=request.customerId,
             candidateRunId=request.candidateRunId,
             agentProfileId=decision.profileId,
-            profileVersion=versions[decision.profileId],
+            profileVersion=decision.profileVersion,
             roleSpecialty=decision.roleSpecialty,
             inputDigest=decision.inputDigest,
             status=status,
@@ -290,7 +286,10 @@ class Orchestrator:
         )
 
     def _append_routing_fact(
-        self, request: RoutingRequest, record: WorkerTaskRecord
+        self,
+        request: RoutingRequest,
+        decision: RoutingDecision,
+        record: WorkerTaskRecord,
     ) -> None:
         write = MemoryWrite(
             customerId=record.customerId,
@@ -300,7 +299,7 @@ class Orchestrator:
             entryType="ROUTING_DECISION",
             payload={
                 "profileId": str(record.agentProfileId),
-                "reasonCode": record.reasonCode or "ROLE_MATCH",
+                "reasonCode": decision.reasonCode,
                 "inputDigest": record.inputDigest,
             },
             createdBy=request.analystId,
