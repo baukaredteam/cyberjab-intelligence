@@ -55,7 +55,6 @@ LLM_FACING_MODELS: tuple[type[BaseModel], ...] = (
 
 
 def _models_in(annotation: Any) -> Iterator[type[BaseModel]]:
-    """Yield every Pydantic model reachable from a field annotation."""
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         yield annotation
         return

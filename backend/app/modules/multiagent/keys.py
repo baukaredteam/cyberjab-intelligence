@@ -115,7 +115,6 @@ def write_provider_key(
     body: ProviderKeyIn,
     action: str = KEY_WRITTEN_ACTION,
 ) -> ProviderKeyOut:
-    """Write the raw value to Vault, store the reference, audit ref and mask."""
     raw = body.apiKey.get_secret_value()
     ref = provider_key_ref(customer_id, user_id, body.providerAlias)
     try:

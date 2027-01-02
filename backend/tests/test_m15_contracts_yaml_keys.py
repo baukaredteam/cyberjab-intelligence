@@ -1,11 +1,9 @@
 """M15-02: closed domain contracts, the deterministic YAML snapshot and provider keys.
 
-The domain is pure: no database, no network. Every case runs under
-``socket_guard()`` so a real socket fails the test immediately. The three
-invariants the ticket fixes are: a closed Pydantic surface (``extra="forbid"``),
-a byte-deterministic YAML snapshot built from pinned revisions only, and a
-provider-key path that stores a ``vault://`` reference and audits exactly
-``{apiKeyRef, keyMask}`` -- never a derivative of the value.
+The three invariants the ticket fixes are: a closed Pydantic surface
+(``extra="forbid"``), a byte-deterministic YAML snapshot built from pinned
+revisions only, and a provider-key path that stores a ``vault://`` reference
+and audits exactly ``{apiKeyRef, keyMask}`` -- never a derivative of the value.
 
 Database cases for the SQL store are skipped when ``TEST_DATABASE_URL*`` is
 unset; a skip is a truthful PARTIAL, never a pass.

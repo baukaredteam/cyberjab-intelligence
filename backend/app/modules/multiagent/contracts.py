@@ -209,7 +209,6 @@ class AgentProfileIn(BaseModel):
 
 
 def _reject_forbidden_keys(value: object) -> None:
-    """Refuse any key from ``guardrails.FORBIDDEN_KEYS`` at any depth."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             if not isinstance(key, str):
