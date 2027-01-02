@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 import {
@@ -113,7 +114,7 @@ export async function startBackend(): Promise<void> {
       "--host",
       "127.0.0.1",
       "--port",
-      "8000",
+      new URL(backendUrl).port || "8000",
     ],
     {
       cwd: backendDir,
@@ -135,7 +136,7 @@ export async function startFrontend(): Promise<void> {
   }
   const child = spawn(
     process.execPath,
-    [viteBin, "--host", "127.0.0.1", "--port", "5173", "--strictPort"],
+    [viteBin, "--host", "127.0.0.1", "--port", new URL(frontendUrl).port || "5173", "--strictPort"],
     {
       cwd: frontendDir,
       env: backendEnv(),
@@ -149,8 +150,43 @@ export async function startFrontend(): Promise<void> {
 }
 
 export async function startAll(): Promise<void> {
+  // A stale or foreign server on the default port would answer the readiness probe
+  // and silently produce false results, so refuse to start on a busy port instead.
+  await assertPortFree(backendUrl, "backend");
+  await assertPortFree(frontendUrl, "frontend");
   await startBackend();
   await startFrontend();
+}
+
+// A foreign server may listen on the loopback address, on the IPv4 wildcard, or
+// on the dual-stack IPv6 wildcard, and on Windows none of these blocks another
+// bind without SO_EXCLUSIVEADDRUSE. Probe all three with exclusive binds (Node
+// maps `exclusive` to SO_EXCLUSIVEADDRUSE) so a listener on any of them is
+// detected — a dual-stack `::` listener also answers on 127.0.0.1.
+const PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
+
+async function assertPortFree(url: string, name: string): Promise<void> {
+  const port = Number(new URL(url).port);
+  if (!port) {
+    return;
+  }
+  for (const host of PROBE_HOSTS) {
+    if (await isPortBound(port, host)) {
+      throw new Error(
+        `${name} port ${port} is already in use; another server is still running. ` +
+          "Stop it, or set M1_BACKEND_URL / M1_FRONTEND_URL to free ports, then rerun.",
+      );
+    }
+  }
+}
+
+function isPortBound(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once("error", (error: NodeJS.ErrnoException) => resolve(error.code === "EADDRINUSE"));
+    probe.once("listening", () => probe.close(() => resolve(false)));
+    probe.listen({ port, host, exclusive: true });
+  });
 }
 
 export async function stopAll(): Promise<void> {

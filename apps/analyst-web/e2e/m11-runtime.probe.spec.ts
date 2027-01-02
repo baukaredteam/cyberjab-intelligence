@@ -20,10 +20,16 @@ import { startAll, stopAll } from "./support/servers";
 
 const API = "/api/analyst/v1";
 const ORG_NAME = "Meridian Fintech";
+// v2 (HARNESS_HYPOTHESIS_V2 default) needs code-extractable atoms in the
+// verified quotes; the sentences below carry a process image, a command flag
+// and a path so S2 yields contract-valid proposals instead of EMPTY_HYPOTHESES.
 const QUOTE_A =
-  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts.";
+  "The loader executes PowerShell commands via technique T1059.001 on Windows hosts, " +
+  "spawning powershell.exe with the -EncodedCommand flag and dropping " +
+  "C:\\Users\\public\\Downloads\\invoice.doc before execution.";
 const QUOTE_B =
-  "Persistence uses a scheduled task via technique T1053.005 on Windows hosts.";
+  "Persistence uses a scheduled task via technique T1053.005 on Windows hosts, " +
+  "launching svcrun.exe from C:\\Windows\\Temp with the -ru flag on startup.";
 const CANARY_PII = "CANARY_M11_RUNTIME_PII_198.51.100.88";
 const CANARY_SECRET = "CANARY_M11_RUNTIME_SECRET_sk-do-not-render";
 const REPORT_BODY =
@@ -164,10 +170,13 @@ function seedDatabase(): void {
         status_code: "verified",
       },
     ],
-    fields: ["CommandLine", "Image", "ParentImage"].map((name) => ({
+    // v2 G3/G4 derive the AQL field schema source-scoped from the pinned
+    // inventory, so the sampled fields must carry the telemetry source token
+    // (windows_sysmon) and cover every required field, including User.
+    fields: ["CommandLine", "Image", "ParentImage", "User"].map((name) => ({
       name,
       scope: "customer",
-      source: "synthetic-vpn",
+      source: LOG_SOURCE_TYPE,
       status_code: "verified",
       gap_reason: null,
       last_validated_at: "2026-12-01T00:00:00+00:00",
@@ -459,8 +468,10 @@ test("M11-H-09 runtime probe: H3 deferred path shows DRAFT, 0 deliveries, MEMORY
     await page.goto("/hunt-reviews");
     await expect(page.getByTestId("hunt-review-queue-page")).toBeVisible();
     await page.getByTestId("auth-switch-reviewer").click();
-    for (const quote of [QUOTE_A, QUOTE_B]) {
-      const card = page.getByTestId("hunt-review-item").filter({ hasText: quote });
+    // A v2 card statement is code-composed from atoms and no longer embeds the
+    // report quote, so the queue row is matched by its technique id.
+    for (const techniqueId of ["T1059.001", "T1053.005"]) {
+      const card = page.getByTestId("hunt-review-item").filter({ hasText: techniqueId });
       await expect(card).toHaveCount(1);
       await card.click();
       await expect(page.getByTestId("harness-origin-note")).toBeVisible();
@@ -490,7 +501,7 @@ test("M11-H-09 runtime probe: H3 deferred path shows DRAFT, 0 deliveries, MEMORY
       await page.getByTestId("hunt-review-accept").click();
       await expect(page.getByTestId("hunt-review-notice")).toContainText(/принят/i);
       await expect(
-        page.getByTestId("hunt-review-item").filter({ hasText: quote }),
+        page.getByTestId("hunt-review-item").filter({ hasText: techniqueId }),
       ).toHaveCount(0);
       await page.waitForLoadState("networkidle");
     }
