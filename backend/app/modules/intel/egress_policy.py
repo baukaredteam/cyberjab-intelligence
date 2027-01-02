@@ -41,6 +41,8 @@ from app.integrations.mcp_source.egress_policy import (
     EgressQueryWire,
     build_wire,
     canonical_query_digest,
+    canonical_request_digest,
+    canonical_request_terms,
     canonical_terms,
     destination_host,
     select_tool,
@@ -536,13 +538,13 @@ def run_egress(
     if transport_factory is None:
         raise EgressDisabledError("no live transport is configured")
     try:
-        terms = canonical_terms(terms)
+        terms = canonical_request_terms(policy.tool, terms)
         wire = policy.authorize(terms)
         host = destination_host(policy.destination_url)
     except EgressPolicyError as exc:
         raise ValidationError(str(exc)) from exc
 
-    digest = canonical_query_digest(terms)
+    digest = canonical_request_digest(policy.tool, terms)
     bytes_out = len(wire.model_dump_json().encode("utf-8"))
 
     if not limits.bucket(source_id, policy.rate_per_minute).acquire():

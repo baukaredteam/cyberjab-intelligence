@@ -328,12 +328,35 @@ def canonical_terms(terms: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted({term.strip().lower() for term in terms}))
 
 
+def canonical_identifier(terms: Sequence[str]) -> str:
+    if len(terms) != 1 or not isinstance(terms[0], str):
+        raise EgressPolicyError("exactly one identifier is required")
+    identifier = terms[0].strip()
+    if not _ID_RE.fullmatch(identifier):
+        raise EgressPolicyError("identifier is outside the closed id shape")
+    return identifier
+
+
+def canonical_request_terms(tool: str, terms: Sequence[str]) -> tuple[str, ...]:
+    """Canonicalize one request: an id for ``id``-tools, taxonomy terms otherwise."""
+    require_read_only_tool(tool)
+    if wire_argument(tool) == "id":
+        return (canonical_identifier(terms),)
+    return canonical_terms(terms)
+
+
+def _terms_digest(terms: Sequence[str]) -> str:
+    material = json.dumps(list(terms), separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
 def canonical_query_digest(terms: Sequence[str]) -> str:
     """Stable sha256 over the sorted, deduplicated terms; key order never matters."""
-    material = json.dumps(
-        list(canonical_terms(terms)), separators=(",", ":"), ensure_ascii=True
-    )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return _terms_digest(canonical_terms(terms))
+
+
+def canonical_request_digest(tool: str, terms: Sequence[str]) -> str:
+    return _terms_digest(canonical_request_terms(tool, terms))
 
 
 def build_account_wire() -> EgressQueryWire:
@@ -350,12 +373,7 @@ def build_wire(tool: str, query_terms: Sequence[str]) -> EgressQueryWire:
     require_read_only_tool(tool)
     key = wire_argument(tool)
     if key == "id":
-        if len(query_terms) != 1 or not isinstance(query_terms[0], str):
-            raise EgressPolicyError("exactly one identifier is required")
-        identifier = query_terms[0].strip()
-        if not _ID_RE.fullmatch(identifier):
-            raise EgressPolicyError("identifier is outside the closed id shape")
-        arguments = EgressQueryArguments(id=identifier)
+        arguments = EgressQueryArguments(id=canonical_identifier(query_terms))
     elif key == "q":
         arguments = EgressQueryArguments(q=build_query(query_terms))
     else:
@@ -442,7 +460,10 @@ __all__ = [
     "build_account_wire",
     "build_query",
     "build_wire",
+    "canonical_identifier",
     "canonical_query_digest",
+    "canonical_request_digest",
+    "canonical_request_terms",
     "canonical_terms",
     "destination_host",
     "pinned_destination",
