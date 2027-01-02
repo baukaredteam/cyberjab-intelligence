@@ -36,8 +36,6 @@ DEFAULT_STRATEGY: Final[ConsolidationStrategy] = "DEDUP_RANK"
 
 
 class ConsolidationOut(BaseModel):
-    """The append-only result of one candidate run's consolidation."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     customerId: uuid.UUID
@@ -69,7 +67,6 @@ class ConsolidationRegistry:
 
 
 def consolidation_key(proposal: HypothesisProposalV2) -> tuple[str, str, str, str]:
-    """The dedup identity of one proposal."""
     return (
         str(proposal.customerId),
         str(proposal.reportRevisionId),

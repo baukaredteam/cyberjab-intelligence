@@ -1,8 +1,9 @@
 """M15-06 deterministic promotion of LLM candidates into frozen v2 proposals.
 
-Pure tests only: no database, no sockets, no live provider calls. Every
-assertion runs under ``socket_guard()`` because promotion is a deterministic
-function over closed contracts. The invariants the ticket fixes are: a quote
+Pure tests only: no database, no sockets, no live provider calls. Promotion
+and consolidation assertions run under ``socket_guard()`` because promotion is
+a deterministic function over closed contracts. The invariants the ticket
+fixes are: a quote
 that is not an exact substring of the pinned report is ``FAIL/QUOTE_NOT_VERIFIED``
 with zero promoted artifacts; a PASS candidate seals an ordinary
 ``HypothesisProposalV2`` whose ``evidence``/``assessment``/``contentDigest`` are

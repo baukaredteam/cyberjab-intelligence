@@ -155,8 +155,6 @@ def _workflow_rubric() -> HypothesisRubric:
 
 
 class CandidateValidationOut(BaseModel):
-    """The code verdict of one candidate; ``extra="forbid"`` and frozen."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: PromotionStatus
@@ -168,8 +166,6 @@ class CandidateValidationOut(BaseModel):
 
 @dataclass(frozen=True)
 class PromotionContext:
-    """Everything pinned for one candidate run: report, brief, inventory, ledger."""
-
     run_context: RunContext
     candidate_run_id: uuid.UUID
     report: HuntReportRevision
@@ -190,8 +186,6 @@ class PromotionContext:
 
 @dataclass(frozen=True)
 class PromotionResult:
-    """One candidate run's single promoted batch and its per-candidate verdicts."""
-
     batch: HypothesisProposalBatch
     outcomes: tuple[CandidateValidationOut, ...]
     artifact_id: uuid.UUID
@@ -511,7 +505,6 @@ def _assess(
 def validate(
     candidate: LlmCandidateDraft | Mapping[str, Any], context: PromotionContext
 ) -> CandidateValidationOut:
-    """The deterministic verdict of one candidate: ``PASS`` or ``FAIL``."""
     outcome, _ = _assess(candidate, context)
     return outcome
 
