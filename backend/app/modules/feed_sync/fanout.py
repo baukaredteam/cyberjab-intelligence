@@ -83,10 +83,31 @@ class DeterministicHypothesisFanout:
         )
 
 
+class HarnessHypothesisFanout:
+    """RED stub: accepts the real wiring inputs but publishes nothing to H1."""
+
+    def __init__(self, **kwargs: object) -> None:
+        self._kwargs = kwargs
+
+    def generate(
+        self, target: ClientTarget, threat: CachedThreat
+    ) -> HypothesisArtifact:
+        return HypothesisArtifact(
+            reportRevisionId=target.reportRevisionId,
+            inventoryRevisionId=target.inventoryRevisionId,
+            artifactId=deterministic_artifact_id(target, threat),
+            queueRef=deterministic_queue_ref(target, threat),
+            verdict="FAIL",
+            reasonCodes=("stub",),
+            score=0,
+        )
+
+
 __all__ = [
     "MAX_SCORE",
     "PASS_SCORE_PER_TECHNIQUE",
     "DeterministicHypothesisFanout",
+    "HarnessHypothesisFanout",
     "HypothesisFanoutPort",
     "deterministic_artifact_id",
     "deterministic_queue_ref",

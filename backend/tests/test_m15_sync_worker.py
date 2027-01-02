@@ -46,10 +46,26 @@ from app.modules.feed_sync.contracts import (
 from app.modules.feed_sync.cursor import compute_delta, cursor_token
 from app.modules.feed_sync.fanout import (
     DeterministicHypothesisFanout,
+    HarnessHypothesisFanout,
     deterministic_artifact_id,
 )
 from app.modules.feed_sync.store import InMemorySyncStore, SqlSyncStore
 from app.modules.feed_sync.worker import SyncWorker, sync_feed_item
+from app.modules.harness.contracts import (
+    STAGE_SET_VERSION,
+    HypothesisProposalBatch,
+    RunContext,
+    TriggerRef,
+    trigger_digest,
+)
+from app.modules.hunting.hunt_card_generator import HuntReportRevision
+from app.integrations.model_port.cloud_model_adapter import (
+    CloudHypothesisRequest,
+    CloudModelResponseRef,
+    HypothesisModelPort,
+    canonical_body,
+)
+from app.modules.agents.workers import BudgetLimits
 from tests.m8_llm_spy import socket_guard
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -64,10 +80,25 @@ SOURCE_KEY = "intel.threadlinqs.com/mcp"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-00000015a000")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-00000015b000")
+ORG_C = uuid.UUID("00000000-0000-4000-8000-00000015c000")
 REPORT_REV = uuid.UUID("00000000-0000-4000-8000-00000015e001")
 INVENTORY_REV = uuid.UUID("00000000-0000-4000-8000-00000015e002")
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
+
+# M15-SVC-01c: job-level inputs for the real harness adapter.
+HARNESS_REPORT_ID = uuid.UUID("00000000-0000-4000-8000-00000015f001")
+HARNESS_REVISION_ID = uuid.UUID("00000000-0000-4000-8000-00000015f002")
+HARNESS_REPORT_DIGEST = "5a" * 32
+HARNESS_PROFILE_REV = uuid.UUID("00000000-0000-4000-8000-00000015f003")
+HARNESS_PROFILE_DIGEST = "5b" * 32
+HARNESS_REPORT_BODY = (
+    "SYNTHETIC_M15_SVC_01C_REPORT Campaign overview. "
+    "WINWORD.EXE spawned powershell.exe with -enc from "
+    "C:\\Users\\alice\\AppData\\Temp\\dropper.bin during T1059.001 and T1053.005 "
+    "execution. A second stage used -EncodedCommand with EventID=4688 from "
+    "C:\\ProgramData\\svc\\payload.ps1 during T1105 transfer."
+)
 
 
 def _feed(items: Sequence[object]) -> dict[str, Any]:
@@ -405,6 +436,210 @@ def test_feed_sync_has_no_llm_or_network_imports() -> None:
             "call_tool",
         ):
             assert forbidden not in source, f"{module.__name__}: {forbidden}"
+
+
+# --- M15-SVC-01c: the real adapter runs the existing v2 generator -> H1 ----
+
+
+def _harness_report() -> HuntReportRevision:
+    return HuntReportRevision(
+        report_id=HARNESS_REPORT_ID,
+        report_revision_id=HARNESS_REVISION_ID,
+        revision_no=1,
+        report_digest=HARNESS_REPORT_DIGEST,
+        title="Synthetic M15-SVC-01c report",
+        body=HARNESS_REPORT_BODY,
+        affected_platforms=("synthetic-vpn",),
+        applicability="partial",
+        sectors=("aviation",),
+        geography=("Kazakhstan",),
+    )
+
+
+def _harness_context() -> RunContext:
+    ref = TriggerRef.model_validate(
+        {
+            "reportId": str(HARNESS_REPORT_ID),
+            "reportRevisionId": str(HARNESS_REVISION_ID),
+            "reportDigest": HARNESS_REPORT_DIGEST,
+        }
+    )
+    return RunContext.model_validate(
+        {
+            "schemaVersion": 1,
+            "customerId": str(ORG_A),
+            "runId": str(uuid.uuid4()),
+            "trigger": {
+                "kind": "REPORT_REVISION",
+                "ref": ref.model_dump(mode="json"),
+                "triggerDigest": trigger_digest(ref),
+            },
+            "reportId": str(HARNESS_REPORT_ID),
+            "reportRevisionId": str(HARNESS_REVISION_ID),
+            "reportDigest": HARNESS_REPORT_DIGEST,
+            "profileRevisionId": str(HARNESS_PROFILE_REV),
+            "profileDigest": HARNESS_PROFILE_DIGEST,
+            "inventoryRevisionId": str(INVENTORY_REV),
+            "inventoryDigest": DIGEST_A,
+            "relevance": {
+                "outcome": "MATCH",
+                "ruleVersion": "relevance-v1",
+                "factors": ["platform:MATCH"],
+            },
+            "scope": {"assets": ["asset-a"], "segments": ["segment-a"], "exclusions": []},
+            "budget": {
+                "maxTokens": 2000,
+                "maxCost": 1,
+                "maxToolCalls": 12,
+                "maxStages": 12,
+            },
+            "stageSetVersion": STAGE_SET_VERSION,
+        }
+    )
+
+
+def _harness_inventory() -> dict[str, Any]:
+    return {
+        "log_sources": [
+            {
+                "name": "Windows Sysmon",
+                "scope": "customer",
+                "source": "windows_sysmon",
+                "status_code": "verified",
+            }
+        ],
+        "fields": [
+            {
+                "name": name,
+                "scope": "customer",
+                "source": "windows_sysmon",
+                "status_code": "verified",
+            }
+            for name in ("Image", "CommandLine", "ParentImage", "User")
+        ],
+    }
+
+
+def _harness_target(customer_id: uuid.UUID, techniques: Sequence[str]) -> ClientTarget:
+    return ClientTarget(
+        customerId=customer_id,
+        reportRevisionId=HARNESS_REVISION_ID,
+        inventoryRevisionId=INVENTORY_REV,
+        inventoryDigest=DIGEST_A,
+        approvedTechniques=tuple(techniques),
+    )
+
+
+class _HarnessRegistry:
+    """The injected metadata registry: server-side alias and approved names only."""
+
+    def organization_alias(self, customer_id: uuid.UUID) -> str:
+        del customer_id
+        return "synthetic-alias"
+
+    def connected_log_source_types(self, customer_id: uuid.UUID) -> list[str]:
+        del customer_id
+        return ["windows_sysmon"]
+
+    def approved_field_names(self, customer_id: uuid.UUID) -> list[str]:
+        del customer_id
+        return ["Image", "CommandLine", "ParentImage", "User"]
+
+
+class _HarnessModel(HypothesisModelPort):
+    """In-memory model port: records the four-field request, opens no socket."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+
+    def complete_hypothesis(
+        self,
+        request: CloudHypothesisRequest,
+        *,
+        customer_id: uuid.UUID,
+        budget: BudgetLimits,
+    ) -> CloudModelResponseRef:
+        del customer_id, budget
+        self.requests.append(canonical_body(request))
+        return CloudModelResponseRef(
+            text="in-contour synthetic completion",
+            promptTokens=0,
+            completionTokens=0,
+            costEstimate=0.0,
+            status="OK",
+            attempts=1,
+            payloadDigest="00" * 32,
+        )
+
+
+def test_harness_fanout_delivers_the_existing_v2_batch_to_h1_per_tenant() -> None:
+    # AC4: the real HypothesisFanoutPort adapter runs the existing deterministic
+    # generator and publishes its sealed S2 batch to the H1 queue, per client,
+    # with the tenant taken only from the job context.
+    published: list[Any] = []
+
+    def enqueue(artifact: Any) -> str:
+        published.append(artifact)
+        return f"h1:{artifact.body['customerId']}:{artifact.digest[:12]}"
+
+    model = _HarnessModel()
+    fanout = HarnessHypothesisFanout(
+        context=_harness_context(),
+        report=_harness_report(),
+        inventory_content=_harness_inventory(),
+        metadata_registry=_HarnessRegistry(),
+        enqueue=enqueue,
+        model=model,
+        clock=lambda: FIXED_CLOCK,
+    )
+    # A feed item that claims a foreign tenant must not move the address.
+    item = _item("TL-2027-8001")
+    item["customerId"] = str(ORG_C)
+    item["tenant"] = str(ORG_C)
+    payload = _feed([item])
+    store = InMemorySyncStore()
+    worker = SyncWorker(
+        discovery=FeedDiscovery(lambda: payload),
+        paid_fetcher=_Fetch(),
+        cache=GlobalThreatCache(),
+        credit_guard=_guard(),
+        fanout=fanout,
+        store=store,
+        source_key=SOURCE_KEY,
+        clock=lambda: FIXED_CLOCK,
+    )
+    with socket_guard():
+        result = worker.run(
+            _job(
+                _harness_target(ORG_A, ("T1059.001",)),
+                _harness_target(ORG_B, ("T1566.001",)),
+            )
+        )
+
+    # One sealed S2 HYPOTHESIS_PROPOSAL artifact reached the H1 queue per client.
+    assert len(published) == 2
+    assert {artifact.artifact_type for artifact in published} == {"HYPOTHESIS_PROPOSAL"}
+    assert {artifact.stage for artifact in published} == {"S2"}
+    by_tenant = {artifact.body["customerId"]: artifact for artifact in published}
+    assert set(by_tenant) == {str(ORG_A), str(ORG_B)}
+    assert str(ORG_C) not in by_tenant  # the feed tenant claim never selects an address
+
+    batch_a = HypothesisProposalBatch.model_validate(by_tenant[str(ORG_A)].body)
+    batch_b = HypothesisProposalBatch.model_validate(by_tenant[str(ORG_B)].body)
+    assert batch_a.schemaVersion == 2 and batch_b.schemaVersion == 2
+    assert batch_a.customerId == ORG_A and batch_b.customerId == ORG_B
+    assert "T1059.001" in {p.techniqueId for p in batch_a.proposals}
+    assert all(p.assessment.quality.status == "PASS" for p in batch_a.proposals)
+
+    # The adapter's own verdict mirrors the existing batch, not a private generator.
+    assert {fanout.customerId for fanout in result.fanouts} == {ORG_A, ORG_B}
+    assert all(fanout.verdict == "PASS" for fanout in result.fanouts)
+    assert all(
+        fanout.queueRef is not None and fanout.queueRef.startswith("h1:")
+        for fanout in result.fanouts
+    )
+    assert model.requests  # the four-field model request ran (in-memory, no socket)
+    assert all(set(request) <= {"organizationName", "logSourceTypes", "fieldNames", "techniqueId"} for request in model.requests)
 
 
 # --- AC5: account, budget, reserve and fail-closed stops --------------------
