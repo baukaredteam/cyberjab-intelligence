@@ -77,9 +77,6 @@ def _csv(*rows: str) -> str:
     return "\n".join([HEADER, *rows]) + "\n"
 
 
-# --- AC1: read-only, explicit schema/encoding, bounded sizes -----------------
-
-
 def test_valid_fixture_parses_into_typed_rows() -> None:
     result = read_qradar_csv(VALID, tenant_id=TENANT)
     assert result.status == "PASS"
@@ -183,9 +180,6 @@ def test_read_only_leaves_the_file_byte_identical() -> None:
     assert before == after
 
 
-# --- AC2: unknown column / closure code is fail-closed, no row loaded --------
-
-
 def test_unknown_column_is_fail_closed_with_no_rows() -> None:
     result = read_qradar_csv(UNKNOWN_COLUMN, tenant_id=TENANT)
     assert result.status == "FAIL"
@@ -250,9 +244,6 @@ def test_reversed_window_is_a_bad_row() -> None:
     assert "BAD_ROW" in result.reasonCodes
 
 
-# --- AC3: deterministic tenant scope and legacy mapping ----------------------
-
-
 def test_row_for_another_tenant_is_refused() -> None:
     result = read_qradar_csv(OTHER_TENANT, tenant_id=TENANT)
     assert result.status == "FAIL"
@@ -313,9 +304,6 @@ def test_map_closure_binds_code_and_verdict_deterministically() -> None:
 
 def test_mapping_table_only_points_at_canonical_codes() -> None:
     assert set(QRADAR_CLOSURE_CODES.values()) <= set(CLOSURE_CODES)
-
-
-# --- AC4: no sockets, no subprocess/eval/exec -------------------------------
 
 
 def test_parsing_opens_no_socket() -> None:

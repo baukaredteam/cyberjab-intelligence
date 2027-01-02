@@ -57,7 +57,6 @@ class ClosureMappingOut(BaseModel):
 
 
 def normalize_closure_token(raw: str) -> str:
-    """Fold a raw QRadar token to its canonical lookup form (trim + upper)."""
     return raw.strip().upper()
 
 
@@ -78,7 +77,6 @@ def map_to_legacy_verdict(raw: str) -> HuntVerdict:
 
 
 def map_closure(raw: str) -> ClosureMappingOut:
-    """Bind a raw token to its canonical code and legacy verdict, deterministically."""
     code = map_closure_code(raw)
     return ClosureMappingOut(
         rawCode=normalize_closure_token(raw),
@@ -88,7 +86,6 @@ def map_closure(raw: str) -> ClosureMappingOut:
 
 
 def reachable_closure_codes() -> frozenset[ClosureCode]:
-    """The canonical codes the table can produce; equals all five by construction."""
     return frozenset(QRADAR_CLOSURE_CODES.values())
 
 

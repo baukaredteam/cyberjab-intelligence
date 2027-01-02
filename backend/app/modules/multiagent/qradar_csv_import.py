@@ -78,8 +78,6 @@ ImportStatus = Literal["PASS", "FAIL"]
 
 @dataclass(frozen=True)
 class QradarCsvConfig:
-    """Explicit schema, encoding and bounds for one import."""
-
     columns: tuple[str, ...] = QRADAR_RESULT_COLUMNS
     encoding: str = DEFAULT_ENCODING
     max_file_bytes: int = MAX_FILE_BYTES
