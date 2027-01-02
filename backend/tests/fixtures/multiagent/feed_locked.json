@@ -1,0 +1,38 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Synthetic locked-entry sample (NOT from the live feed)",
+  "home_page_url": "https://intel.threadlinqs.com",
+  "feed_url": "https://intel.threadlinqs.com/feed.json",
+  "description": "Synthetic locked/unlock cases for M15-02e. The live feed.json never marks an entry locked, so the withheld-entry path is exercised here on purpose.",
+  "language": "en",
+  "items": [
+    {
+      "id": "TL-2027-9001",
+      "external_id": "TL-2027-9001",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-9001",
+      "title": "Synthetic withheld report (credits required)",
+      "summary": "Synthetic locked summary.",
+      "date_published": "2027-01-01T09:15:00Z",
+      "locked": true,
+      "unlock": {"code": "credits_required", "cost": 3}
+    },
+    {
+      "id": "TL-2027-9002",
+      "external_id": "TL-2027-9002",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-9002",
+      "title": "Synthetic withheld report (api cap reached)",
+      "date_published": "2027-01-01T08:00:00Z",
+      "locked": true,
+      "unlock": {"code": "api_cap_reached"}
+    },
+    {
+      "id": "TL-2027-9003",
+      "external_id": "TL-2027-9003",
+      "url": "https://intel.threadlinqs.com/threat/TL-2027-9003",
+      "title": "Synthetic free report",
+      "summary": "Synthetic free summary.",
+      "date_published": "2027-01-01T07:00:00Z",
+      "locked": false
+    }
+  ]
+}

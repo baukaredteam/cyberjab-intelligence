@@ -1,9 +1,11 @@
 """M15-02e: free Threadlinqs discovery over the pinned JSON Feed 1.1 endpoint.
 
 Pure tests only: no database, no sockets, no live provider calls. The feed read
-is injected, so every assertion runs under ``socket_guard()`` with the modeled
-``fixtures/multiagent/feed.json`` sample (free, locked, malformed and missing
-entries).
+is injected, so every assertion runs under ``socket_guard()``. The main
+``fixtures/multiagent/feed.json`` sample is derived from a real ``feed.json``
+capture (real envelope, real items); ``fixtures/multiagent/feed_locked.json`` is
+a small synthetic sample for the withheld-entry path, because the live feed
+never marks an entry ``locked``.
 """
 
 from __future__ import annotations
@@ -45,10 +47,23 @@ from app.modules.intel import egress_policy as intel_egress_policy
 from tests.m8_llm_spy import socket_guard
 
 FIXTURE = Path(__file__).parent / "fixtures" / "multiagent" / "feed.json"
+LOCKED_FIXTURE = Path(__file__).parent / "fixtures" / "multiagent" / "feed_locked.json"
+
+# Real external ids as they appear in a live capture: the JSON Feed ``id`` is a
+# full threat URL, used verbatim when ``external_id`` is absent.
+REAL_IDS = (
+    "https://intel.threadlinqs.com/threat/TL-2027-0004",
+    "https://intel.threadlinqs.com/threat/TL-2027-0003",
+    "https://intel.threadlinqs.com/threat/TL-2027-0002",
+)
 
 
 def _load_fixture() -> dict[str, Any]:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+def _load_locked_fixture() -> dict[str, Any]:
+    return json.loads(LOCKED_FIXTURE.read_text(encoding="utf-8"))
 
 
 def _feed(items: Sequence[object], version: str | None = None) -> dict[str, Any]:
@@ -75,16 +90,26 @@ def _item(external_id: str, **extra: Any) -> dict[str, Any]:
 def test_feed_json_fixture_is_a_valid_json_feed_1_1() -> None:
     payload = _load_fixture()
     assert payload["version"] == "https://jsonfeed.org/version/1.1"
+    assert payload["title"] == "Threadlinqs Intelligence Feed"
+    assert payload["home_page_url"] == "https://intel.threadlinqs.com"
     assert payload["feed_url"] == FEED_JSON_URL
+    assert payload["description"] == (
+        "Real-time threat intelligence and detection engineering"
+    )
+    assert payload["language"] == "en"
     raw = feed_items(payload)
-    assert len(raw) == 6
-    assert {entry["external_id"] for entry in raw if "external_id" in entry} == {
-        "TL-2027-1001",
-        "TL-2027-1002",
-        "TL-2027-1003",
-        "TL-2027-1004",
-        "TL-2027-1005",
-    }
+    assert len(raw) == 3
+    assert [entry["id"] for entry in raw] == list(REAL_IDS)
+    # The real item fields survive into the fixture unchanged.
+    first = raw[0]
+    assert first["id"] == first["url"] == REAL_IDS[0]
+    assert first["title"].startswith("Fake NVIDIA Broadcast")
+    assert first["summary"].startswith("Fake software download sites")
+    assert first["content_html"].startswith("<p>Fake software download sites")
+    assert first["date_published"] == "2027-01-01T13:39:29Z"
+    assert first["date_modified"] == "2027-01-01T13:39:29Z"
+    assert first["authors"] == [{"name": "Threadlinqs Team"}]
+    assert "Malware" in first["tags"] and "T1036" in first["tags"]
 
 
 def test_pinned_feed_destination_is_added_without_widening_the_mcp_allowlist() -> None:
@@ -103,32 +128,35 @@ def test_pinned_feed_destination_is_added_without_widening_the_mcp_allowlist() -
 def test_discovery_classifies_free_and_locked_statuses() -> None:
     result = FeedDiscovery(lambda: _load_fixture()).discover()
     assert isinstance(result, DiscoveryResult)
-    assert [item.externalId for item in result.items] == [
-        "TL-2027-1001",
-        "TL-2027-1002",
-        "TL-2027-1003",
-        "TL-2027-1004",
-    ]
-    statuses = {item.externalId: item.status for item in result.items}
-    assert statuses == {
-        "TL-2027-1001": "free",
-        "TL-2027-1002": "locked",
-        "TL-2027-1003": "locked",
-        "TL-2027-1004": "free",
-    }
-    assert [item.locked for item in result.items] == [False, True, True, False]
-    assert result.skipped == 2
+    assert [item.externalId for item in result.items] == list(REAL_IDS)
+    assert [item.status for item in result.items] == ["free", "free", "free"]
+    assert [item.locked for item in result.items] == [False, False, False]
+    assert result.skipped == 0
     assert result.duplicates == 0
-    assert result.newItems == 4
+    assert result.newItems == 3
     assert all(isinstance(item, FeedDiscoveryItem) for item in result.items)
     assert all(isinstance(item.publishedAt, datetime) for item in result.items)
     assert result.sourceDigest
 
-    locked = next(item for item in result.items if item.externalId == "TL-2027-1002")
-    assert locked.metadata["unlockCode"] == "credits_required"
-    free = next(item for item in result.items if item.externalId == "TL-2027-1001")
+    free = result.items[0]
+    assert free.metadata["url"] == REAL_IDS[0]
     assert "unlockCode" not in free.metadata
-    assert free.metadata["url"].endswith("TL-2027-1001")
+
+    # The live feed never marks an entry locked; the withheld path is exercised
+    # on the clearly-synthetic sample.
+    locked_payload = _load_locked_fixture()
+    assert "synthetic" in locked_payload["title"].lower()
+    locked_result = FeedDiscovery(lambda: locked_payload).discover()
+    assert {item.externalId: item.status for item in locked_result.items} == {
+        "TL-2027-9001": "locked",
+        "TL-2027-9002": "locked",
+        "TL-2027-9003": "free",
+    }
+    assert [item.locked for item in locked_result.items] == [True, True, False]
+    locked = next(item for item in locked_result.items if item.externalId == "TL-2027-9001")
+    assert locked.metadata["unlockCode"] == "credits_required"
+    unlocked = next(item for item in locked_result.items if item.externalId == "TL-2027-9003")
+    assert "unlockCode" not in unlocked.metadata
 
 
 def test_repeat_discovery_yields_zero_new_records_and_no_duplicates() -> None:
@@ -136,13 +164,13 @@ def test_repeat_discovery_yields_zero_new_records_and_no_duplicates() -> None:
     discovery = FeedDiscovery(lambda: _load_fixture(), cache=cache)
     first = discovery.discover()
     second = discovery.discover()
-    assert (first.newItems, first.duplicates) == (4, 0)
-    assert (second.newItems, second.duplicates) == (0, 4)
+    assert (first.newItems, first.duplicates) == (3, 0)
+    assert (second.newItems, second.duplicates) == (0, 3)
     for result in (first, second):
         ids = [item.externalId for item in result.items]
         assert len(set(ids)) == len(ids)
     assert first.sourceDigest == second.sourceDigest
-    assert len(cache) == 4
+    assert len(cache) == 3
 
 
 def test_intra_page_duplicates_are_deduplicated_by_external_id() -> None:
@@ -164,13 +192,13 @@ def test_intra_page_duplicates_are_deduplicated_by_external_id() -> None:
 
 def test_locked_item_is_never_cached_as_a_full_threat() -> None:
     cache = DiscoveryCache()
-    FeedDiscovery(lambda: _load_fixture(), cache=cache).discover()
-    locked = cache.get("TL-2027-1002")
+    FeedDiscovery(lambda: _load_locked_fixture(), cache=cache).discover()
+    locked = cache.get("TL-2027-9001")
     assert locked is not None and locked.locked and locked.status == "locked"
-    assert cache.full_threat("TL-2027-1002") is None
+    assert cache.full_threat("TL-2027-9001") is None
     with pytest.raises(DiscoveryPolicyError):
-        cache.attach_full_threat("TL-2027-1002", {"body": "withheld by the provider"})
-    assert cache.full_threat("TL-2027-1002") is None
+        cache.attach_full_threat("TL-2027-9001", {"body": "withheld by the provider"})
+    assert cache.full_threat("TL-2027-9001") is None
     # The cached summary carries discovery metadata only, never a report body.
     assert "body" not in locked.metadata
     assert "summary" not in locked.metadata
@@ -180,9 +208,9 @@ def test_locked_item_is_never_cached_as_a_full_threat() -> None:
 def test_free_item_may_carry_a_full_threat() -> None:
     cache = DiscoveryCache()
     FeedDiscovery(lambda: _load_fixture(), cache=cache).discover()
-    cache.attach_full_threat("TL-2027-1001", {"body": "free full threat"})
-    assert cache.full_threat("TL-2027-1001") == {"body": "free full threat"}
-    assert cache.full_threat("TL-2027-1004") is None
+    cache.attach_full_threat(REAL_IDS[0], {"body": "free full threat"})
+    assert cache.full_threat(REAL_IDS[0]) == {"body": "free full threat"}
+    assert cache.full_threat(REAL_IDS[2]) is None
 
 
 def test_unknown_item_cannot_attach_a_full_threat() -> None:
@@ -247,7 +275,7 @@ def test_discovery_never_calls_the_paid_path(
     with socket_guard():
         result = FeedDiscovery(fetch).discover()
     assert calls["fetch"] == 1
-    assert len(result.items) == 4
+    assert len(result.items) == 3
 
 
 def test_discovery_module_has_no_network_or_paid_imports() -> None:
@@ -339,7 +367,7 @@ def test_feed_discovery_item_is_frozen_and_forbids_extra_fields() -> None:
 def test_discovery_never_opens_a_socket() -> None:
     with socket_guard():
         result = FeedDiscovery(lambda: _load_fixture()).discover()
-    assert len(result.items) == 4
+    assert len(result.items) == 3
 
 
 def test_discovery_caps_items_at_fifty() -> None:
