@@ -52,6 +52,15 @@ ANALYST_A = uuid.UUID("00000000-0000-4000-8000-00000015a1a1")
 REVIEWER_A = uuid.UUID("00000000-0000-4000-8000-00000015a2a1")
 SELF_A = uuid.UUID("00000000-0000-4000-8000-00000015a3a1")
 DEF_A = uuid.UUID("00000000-0000-4000-8000-00000015ada1")
+REPORT_A = uuid.UUID("00000000-0000-4000-8000-00000015a4a1")
+REVISION_A = uuid.UUID("00000000-0000-4000-8000-00000015a4b1")
+MATCH_A = uuid.UUID("00000000-0000-4000-8000-00000015a4c1")
+MATCH_REV_A = uuid.UUID("00000000-0000-4000-8000-00000015a4c2")
+INVENTORY_REV = uuid.UUID("00000000-0000-4000-8000-00000015a4d1")
+PIR_REV = uuid.UUID("00000000-0000-4000-8000-00000015a4e1")
+REPORT_DIGEST = "1" * 64
+INVENTORY_DIGEST = "2" * 64
+PIR_DIGEST = "3" * 64
 
 db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
@@ -293,6 +302,10 @@ _GUARDED_TABLES = (
     "identity.user_roles",
     "identity.users",
     "customers.organizations",
+    "intelligence.report_revisions",
+    "customers.inventory_revisions",
+    "customers.pir_revisions",
+    "relevance.match_revisions",
 )
 
 
@@ -335,6 +348,18 @@ def _purge(engine: Engine) -> None:
             text("DELETE FROM agents.agent_definitions WHERE customer_id IN (:a, :b)"),
             {"a": ORG_A, "b": ORG_B},
         )
+        for statement in (
+            "DELETE FROM relevance.match_revisions WHERE customer_id IN (:a, :b)",
+            "DELETE FROM relevance.matches WHERE customer_id IN (:a, :b)",
+            "DELETE FROM customers.inventory_revisions WHERE customer_id IN (:a, :b)",
+            "DELETE FROM customers.pir_revisions WHERE customer_id IN (:a, :b)",
+            "DELETE FROM intelligence.report_revisions WHERE report_id = :report",
+            "DELETE FROM intelligence.reports WHERE id = :report",
+        ):
+            connection.execute(
+                text(statement), {"a": ORG_A, "b": ORG_B, "report": REPORT_A}
+            )
+    with engine.begin() as connection:
         _toggle(connection, enable=True)
     with engine.begin() as connection:
         connection.execute(
@@ -433,6 +458,78 @@ def _seed(engine: Engine) -> None:
                 ":a, '-', jsonb_build_object('version', 1))"
             ),
             {"id": uuid.uuid4(), "reviewer": REVIEWER_A, "def": DEF_A, "a": ORG_A},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO intelligence.reports (id, source_key) "
+                "VALUES (:report, 'feed:m15-07-run') ON CONFLICT DO NOTHING"
+            ),
+            {"report": REPORT_A},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO intelligence.report_revisions (id, report_id, revision_no, "
+                "title, summary, affected_platforms, applicability, sectors, geography, "
+                "content_digest) VALUES (:rev, :report, 1, 'M15-07 run report', "
+                "'Synthetic run report.', ARRAY['windows'], 'partial', ARRAY['aviation'], "
+                "ARRAY['Kazakhstan'], :digest) ON CONFLICT DO NOTHING"
+            ),
+            {"rev": REVISION_A, "report": REPORT_A, "digest": REPORT_DIGEST},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO relevance.matches (id, customer_id, report_id) "
+                "VALUES (:match, :a, :report) ON CONFLICT DO NOTHING"
+            ),
+            {"match": MATCH_A, "a": ORG_A, "report": REPORT_A},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO relevance.match_revisions (id, match_id, customer_id, "
+                "report_id, report_revision_id, profile_revision_id, revision_no, "
+                "rule_version, outcome, rationale, factors, content_digest, actor) "
+                "VALUES (:id, :match, :a, :report, :rev, NULL, 1, 'relevance-v1', "
+                "'MATCH', 'synthetic M15-07 run match', '[]'::jsonb, :digest, 'system') "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": MATCH_REV_A,
+                "match": MATCH_A,
+                "a": ORG_A,
+                "report": REPORT_A,
+                "rev": REVISION_A,
+                "digest": REPORT_DIGEST,
+            },
+        )
+        connection.execute(
+            text(
+                "UPDATE relevance.matches SET current_revision_id = :rev, "
+                "effective_revision_id = :rev WHERE id = :match"
+            ),
+            {"rev": MATCH_REV_A, "match": MATCH_A},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO customers.inventory_revisions (id, customer_id, revision_no, "
+                "content, content_digest, schema_marker, created_by) VALUES "
+                "(:id, :a, 1, '{\"sources\":[]}'::jsonb, :digest, 'synthetic-v1', :analyst) "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": INVENTORY_REV,
+                "a": ORG_A,
+                "digest": INVENTORY_DIGEST,
+                "analyst": ANALYST_A,
+            },
+        )
+        connection.execute(
+            text(
+                "INSERT INTO customers.pir_revisions (id, customer_id, revision_no, "
+                "content, content_digest, schema_marker, created_by) VALUES "
+                "(:id, :a, 1, '{\"priority\":[]}'::jsonb, :digest, 'synthetic-v1', :analyst) "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {"id": PIR_REV, "a": ORG_A, "digest": PIR_DIGEST, "analyst": ANALYST_A},
         )
         _toggle(connection, enable=True)
 
@@ -699,3 +796,56 @@ def test_run_and_memory_reads_are_fenced(api: dict[str, Any]) -> None:
     )
     assert memory.status_code == 200, memory.text
     assert memory.json() == []
+
+
+def _run_body(profile_ids: Sequence[uuid.UUID]) -> dict[str, Any]:
+    return {
+        "reportRevisionId": str(REVISION_A),
+        "inventoryRevisionId": str(INVENTORY_REV),
+        "pirRevisionId": str(PIR_REV),
+        "profileIds": [str(profile_id) for profile_id in profile_ids],
+        "budgetLimits": BudgetLimits(
+            maxTokens=1000, maxCost=1.0, maxToolCalls=4, maxDurationSeconds=60
+        ).model_dump(),
+    }
+
+
+@db
+def test_run_persists_the_requested_profiles_and_keys_idempotency(
+    api: dict[str, Any], monkeypatch: Any
+) -> None:
+    """P2-1: the requested profiles are persisted, echoed and part of the key.
+
+    A run created with ``profileIds=[P1]`` keeps ``[P1]`` in its routing snapshot
+    and is returned again for the same selection, but the same pinned revisions
+    with ``[P2]`` is a distinct run: the choice is never silently dropped.
+    """
+    monkeypatch.setenv("HARNESS_HYPOTHESIS_MULTIAGENT", "1")
+    first = _create_profile(api)
+    second = _create_profile(api)
+    runs = f"{BASE}/customers/{ORG_A}/multiagent/runs"
+
+    created = api["client"].post(
+        runs, json=_run_body([uuid.UUID(first["id"])]), headers=_headers(ANALYST_A)
+    )
+    assert created.status_code == 201, created.text
+    run_id = created.json()["id"]
+
+    detail = api["client"].get(f"{runs}/{run_id}", headers=_headers(ANALYST_A))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["routingSnapshot"] == {"requestedProfileIds": [first["id"]]}
+
+    repeat = api["client"].post(
+        runs, json=_run_body([uuid.UUID(first["id"])]), headers=_headers(ANALYST_A)
+    )
+    assert repeat.status_code == 201, repeat.text
+    assert repeat.json()["id"] == run_id
+
+    other = api["client"].post(
+        runs, json=_run_body([uuid.UUID(second["id"])]), headers=_headers(ANALYST_A)
+    )
+    assert other.status_code == 201, other.text
+    assert other.json()["id"] != run_id
+
+    still = api["client"].get(f"{runs}/{run_id}", headers=_headers(ANALYST_A))
+    assert still.json()["routingSnapshot"] == {"requestedProfileIds": [first["id"]]}
