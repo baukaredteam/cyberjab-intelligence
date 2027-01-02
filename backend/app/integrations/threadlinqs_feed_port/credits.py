@@ -71,7 +71,6 @@ def configured_reserve() -> int:
 
 
 def _credit_int(value: object) -> int:
-    """Coerce a provider number to a non-negative int; anything else fails closed."""
     if isinstance(value, bool):
         raise ValueError("account credit value must be a non-negative integer")
     if isinstance(value, int):

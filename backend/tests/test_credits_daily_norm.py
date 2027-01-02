@@ -163,7 +163,6 @@ def test_norm_growth_mid_window_does_not_expand_the_budget() -> None:
         assert budget.effective_cap == 150
         assert budget.planned_threats == 40
         ledger.commit(first)
-        # same Toronto window, the provider now reports a larger norm
         second = budget.authorize(
             parse_account_response(_account(450, remaining=447)), cost=THREAT_CREDIT_COST
         )
@@ -171,7 +170,7 @@ def test_norm_growth_mid_window_does_not_expand_the_budget() -> None:
         assert budget.effective_cap == 150
         assert budget.planned_threats == 40
         ledger.commit(second)
-    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)  # next window
+    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
     with socket_guard():
         third = budget.authorize(parse_account_response(_account(450)), cost=THREAT_CREDIT_COST)
     assert third.status == "ALLOW"
