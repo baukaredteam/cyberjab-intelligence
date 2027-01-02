@@ -409,7 +409,13 @@ class CreditGuard:
         """Double-checked reservation: account I/O runs outside the shared lock."""
         with self.budget.ledger._lock:
             window = self.budget.day_window
-            if self.budget.remaining_credits - self.budget.reserve < cost:
+            # The pinned cap is only trustworthy once this window's norm has been
+            # read; a new window must re-read the account before any refusal, so a
+            # stale low cap can never wedge the feed until restart.
+            if (
+                self.budget._cap_window == window
+                and self.budget.remaining_credits - self.budget.reserve < cost
+            ):
                 return self._deny(
                     "BUDGET_STOP",
                     f"budget_stop:daily_cap={self.budget.effective_cap}:"

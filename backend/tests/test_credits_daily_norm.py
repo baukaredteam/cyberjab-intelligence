@@ -238,3 +238,87 @@ def test_bad_norm_types_fail_closed(raw: object) -> None:
         parse_account_response(
             {"credits_remaining": 150, "credits_spent": 0, "daily_limit": raw}
         )
+
+
+def test_norm_below_reserve_recovers_next_window_without_restart() -> None:
+    now = {"t": datetime(2027, 1, 1, 12, 0, tzinfo=UTC)}
+    payload = {"v": _account(20)}
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    calls = {"n": 0}
+
+    def reader() -> dict[str, Any]:
+        calls["n"] += 1
+        return payload["v"]
+
+    guard = CreditGuard(budget=budget, account_reader=reader)
+    with socket_guard():
+        first = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert first.status == "BUDGET_STOP"  # norm 20 < reserve 30
+    assert calls["n"] == 1
+    assert budget.effective_cap == 20
+    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)  # next Toronto window
+    payload["v"] = _account(150)
+    with socket_guard():
+        second = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert calls["n"] == 2  # the account is re-read: the feed is not stuck
+    assert second.status == "ALLOW"
+    assert budget.effective_cap == 150
+
+
+def test_zero_daily_norm_recovers_next_window_without_restart() -> None:
+    now = {"t": datetime(2027, 1, 1, 12, 0, tzinfo=UTC)}
+    payload = {"v": _account(0)}
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    calls = {"n": 0}
+
+    def reader() -> dict[str, Any]:
+        calls["n"] += 1
+        return payload["v"]
+
+    guard = CreditGuard(budget=budget, account_reader=reader)
+    with socket_guard():
+        first = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert first.status == "BUDGET_STOP"
+    assert budget.effective_cap == 0
+    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
+    payload["v"] = _account(150)
+    with socket_guard():
+        second = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert calls["n"] == 2
+    assert second.status == "ALLOW"
+    assert budget.effective_cap == 150
+
+
+def test_supported_large_reserve_does_not_stick_the_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("THREADLINQS_CREDIT_RESERVE", "200")
+    now = {"t": datetime(2027, 1, 1, 12, 0, tzinfo=UTC)}
+    payload = {"v": _account(150)}
+    ledger = CreditLedger(clock=lambda: now["t"])
+    budget = CreditBudget(ledger=ledger, clock=lambda: now["t"])
+    assert budget.reserve == 200
+    calls = {"n": 0}
+
+    def reader() -> dict[str, Any]:
+        calls["n"] += 1
+        return payload["v"]
+
+    guard = CreditGuard(budget=budget, account_reader=reader)
+    with socket_guard():
+        first = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert first.status == "BUDGET_STOP"  # reserve 200 > norm 150
+    assert calls["n"] == 1
+    now["t"] = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
+    with socket_guard():
+        second = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert calls["n"] == 2  # re-read, not stuck on the stale cap
+    assert "reserve" in second.reason
+    payload["v"] = _account(450)  # the account can now satisfy the reserve
+    now["t"] = datetime(2027, 1, 3, 12, 0, tzinfo=UTC)
+    with socket_guard():
+        third = guard.authorize(cost=THREAT_CREDIT_COST)
+    assert third.status == "ALLOW"
+    assert budget.effective_cap == 450
