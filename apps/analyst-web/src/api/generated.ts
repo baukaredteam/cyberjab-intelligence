@@ -3270,6 +3270,10 @@ export interface components {
              */
             id: string;
             modelCalls: components["schemas"]["ModelCallSummaryOut"];
+            /** Routingsnapshot */
+            routingSnapshot: {
+                [key: string]: unknown;
+            };
             /**
              * Status
              * @enum {string}

@@ -1815,6 +1815,11 @@
           "modelCalls": {
             "$ref": "#/components/schemas/ModelCallSummaryOut"
           },
+          "routingSnapshot": {
+            "additionalProperties": true,
+            "title": "Routingsnapshot",
+            "type": "object"
+          },
           "status": {
             "enum": [
               "QUEUED",
@@ -1845,6 +1850,7 @@
           "id",
           "status",
           "yamlSnapshotDigest",
+          "routingSnapshot",
           "tasks",
           "candidates",
           "modelCalls"

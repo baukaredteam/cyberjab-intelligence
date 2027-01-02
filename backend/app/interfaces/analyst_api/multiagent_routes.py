@@ -249,6 +249,7 @@ class CandidateRunDetailOut(BaseModel):
     id: uuid.UUID
     status: RUN_STATUS
     yamlSnapshotDigest: str = Field(pattern=DIGEST_PATTERN)
+    routingSnapshot: Mapping[str, Any]
     tasks: tuple[WorkerTaskOut, ...]
     candidates: tuple[CandidateOut, ...]
     consolidation: ConsolidationOut | None = None
@@ -811,6 +812,22 @@ def _validate_profiles(
         raise NotFoundError("Agent profile not found")
 
 
+def _requested_profiles(profile_ids: Sequence[uuid.UUID]) -> list[str]:
+    """The canonical, order-free profile selection persisted with the run.
+
+    The routing is a pure function of the profile *set* (``plan_routes`` is
+    order-independent), so the stored selection is sorted: the same set always
+    serializes to the same bytes and the same idempotency key.
+    """
+    return sorted(str(profile_id) for profile_id in profile_ids)
+
+
+def _profiles_json(profiles: Sequence[str]) -> str:
+    import json
+
+    return json.dumps(list(profiles), separators=(",", ":"), ensure_ascii=False)
+
+
 @router.post(
     "/customers/{customer_id}/multiagent/runs",
     response_model=CandidateRunOut,
@@ -828,6 +845,8 @@ def create_run(
         raise ServiceUnavailableError("Multi-agent hypothesis runs are not enabled")
     _ids(identity, customer_id)
     _validate_profiles(session, customer_id, body.profileIds)
+    requested = _requested_profiles(body.profileIds)
+    requested_json = _profiles_json(requested)
     report, pinned_report = _pinned_report(
         session, customer_id, body.reportRevisionId
     )
@@ -844,7 +863,12 @@ def create_run(
     )
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"multiagent-run:{customer_id}:{report.report_revision_id}:{snapshot.digest}"},
+        {
+            "key": (
+                f"multiagent-run:{customer_id}:{report.report_revision_id}:"
+                f"{snapshot.digest}:{requested_json}"
+            )
+        },
     )
     existing = (
         session.execute(
@@ -853,12 +877,14 @@ def create_run(
                 "FROM multiagent.authorized_candidate_runs(CAST(:ids AS uuid[])) "
                 "WHERE report_revision_id = CAST(:rev AS uuid) "
                 "AND yaml_snapshot_digest = :digest "
+                "AND routing_snapshot -> 'requestedProfileIds' = CAST(:profiles AS jsonb) "
                 "ORDER BY created_at, id LIMIT 1"
             ),
             {
                 "ids": [customer_id],
                 "rev": report.report_revision_id,
                 "digest": snapshot.digest,
+                "profiles": requested_json,
             },
         )
         .mappings()
@@ -882,7 +908,7 @@ def create_run(
             "CAST(:report_revision_id AS uuid), :report_digest, "
             "CAST(:inventory_revision_id AS uuid), :inventory_digest, "
             "CAST(:pir_revision_id AS uuid), :pir_digest, :yaml_digest, 'QUEUED', "
-            "'{}'::jsonb, CAST(:budget AS jsonb))"
+            "CAST(:routing_snapshot AS jsonb), CAST(:budget AS jsonb))"
         ),
         {
             "id": run_id,
@@ -895,6 +921,7 @@ def create_run(
             "pir_revision_id": pinned_pir.revisionId,
             "pir_digest": pinned_pir.digest,
             "yaml_digest": snapshot.digest,
+            "routing_snapshot": _json({"requestedProfileIds": requested}),
             "budget": _json(body.budgetLimits.model_dump(mode="json")),
         },
     )
@@ -928,7 +955,7 @@ def _run_row(
             text(
                 "SELECT id, report_revision_id, report_digest, inventory_revision_id, "
                 "inventory_digest, pir_revision_id, pir_digest, yaml_snapshot_digest, "
-                "status, budget, created_at "
+                "status, routing_snapshot, budget, created_at "
                 "FROM multiagent.authorized_candidate_runs(CAST(:ids AS uuid[])) "
                 "WHERE id = CAST(:run AS uuid)"
             ),
@@ -1096,6 +1123,7 @@ def get_run(
         id=cast(uuid.UUID, row["id"]),
         status=cast(RUN_STATUS, str(row["status"])),
         yamlSnapshotDigest=str(row["yaml_snapshot_digest"]),
+        routingSnapshot=cast(Mapping[str, Any], row["routing_snapshot"]),
         tasks=_task_outs(session, customer_id, run_id),
         candidates=_candidate_outs(session, customer_id, run_id),
         consolidation=_consolidation_out(session, customer_id, run_id),
