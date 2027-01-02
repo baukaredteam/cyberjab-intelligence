@@ -1,0 +1,56 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Threadlinqs CTI feed (modeled sample)",
+  "home_page_url": "https://intel.threadlinqs.com/",
+  "feed_url": "https://intel.threadlinqs.com/feed.json",
+  "items": [
+    {
+      "id": "TL-2027-1001",
+      "external_id": "TL-2027-1001",
+      "url": "https://intel.threadlinqs.com/threats/TL-2027-1001",
+      "title": "Synthetic phishing campaign",
+      "date_published": "2027-01-01T09:15:00Z",
+      "summary": "Synthetic free summary.",
+      "locked": false
+    },
+    {
+      "id": "TL-2027-1002",
+      "external_id": "TL-2027-1002",
+      "url": "https://intel.threadlinqs.com/threats/TL-2027-1002",
+      "title": "Synthetic ransomware note",
+      "date_published": "2027-01-01T08:00:00Z",
+      "summary": "Synthetic locked summary.",
+      "locked": true,
+      "unlock": {"code": "credits_required", "cost": 3}
+    },
+    {
+      "id": "TL-2027-1003",
+      "external_id": "TL-2027-1003",
+      "url": "https://intel.threadlinqs.com/threats/TL-2027-1003",
+      "title": "Synthetic credential-theft set",
+      "date_published": "2027-01-01T07:30:00Z",
+      "locked": true,
+      "unlock": {"code": "api_cap_reached"}
+    },
+    {
+      "id": "TL-2027-1004",
+      "external_id": "TL-2027-1004",
+      "url": "https://intel.threadlinqs.com/threats/TL-2027-1004",
+      "title": "Synthetic web-shell writeup",
+      "date_published": "2027-01-01T06:00:00Z",
+      "locked": false
+    },
+    {
+      "id": "TL-2027-1005",
+      "external_id": "TL-2027-1005",
+      "title": "Malformed entry (bad date_published)",
+      "date_published": "not-a-date",
+      "locked": false
+    },
+    {
+      "title": "Missing-id entry",
+      "date_published": "2027-01-01T05:00:00Z",
+      "locked": false
+    }
+  ]
+}
