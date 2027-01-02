@@ -101,7 +101,6 @@ def test_checker_passes_a_valid_pair_and_reports_its_parts() -> None:
 
 
 def test_l1_system_function_selector_passes_the_pair_check() -> None:
-    """M16-01 AC(1): a QRadar system function in the selector is a valid pair."""
     pair = build_hunt_control_pair(
         source_id=SOURCE,
         window=WINDOW,

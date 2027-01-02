@@ -125,8 +125,6 @@ class FieldPredicate:
 
 @dataclass(frozen=True, slots=True)
 class FunctionPredicate:
-    """A predicate whose left side is a QRadar system function call."""
-
     call: FunctionCall
     operator: str
     values: tuple[object, ...]

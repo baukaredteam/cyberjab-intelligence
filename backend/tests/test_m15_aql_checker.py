@@ -124,13 +124,9 @@ def test_allowed_grammar_passes(
     assert result.window == window
 
 
-# --------------------------------------------------------------------------- #
-# M16-01 AC(1): the three canonical L1 queries pass on their exact text.
-#
 # The L1 text is verbatim from ``docs/M16-tickets.md`` §M16-01 ("Канонические
 # AQL — версия L1"). The field-sample query carries the source-type placeholder
 # ``'…'`` in the spec; a concrete value is checked alongside it.
-# --------------------------------------------------------------------------- #
 L1_SCHEMA = ("devicetype", "logsourceid", "qid")
 
 L1_SOURCES = (
