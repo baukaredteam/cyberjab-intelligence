@@ -1058,6 +1058,35 @@ def _mock_candidate(seed: str, specialty: str, index: int) -> LlmCandidateDraft:
 
 Opener = Callable[[urllib.request.Request, float], Any]
 
+# A 3xx is refused before any redirect target is contacted: ``urllib``'s
+# ``HTTPRedirectHandler`` copies the request headers (``Authorization`` among
+# them) onto the redirected request, so following one would hand the bearer key
+# to another host. The default opener therefore refuses every redirect.
+_REDIRECT_CODES: Final[range] = range(300, 400)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx instead of following it; the key never leaves the pin."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        return None
+
+
+def _build_default_opener() -> urllib.request.OpenerDirector:
+    """The stdlib opener with redirect-following replaced by a refusal."""
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
+_DEFAULT_OPENER: Final[urllib.request.OpenerDirector] = _build_default_opener()
+
 
 class LiveHttpTransport:
     """OpenAI-compatible HTTP transport for the pinned in-contour endpoint.
@@ -1066,7 +1095,9 @@ class LiveHttpTransport:
     the default opener is ``urllib``, the same stdlib path the other live
     adapters use. Exactly one ``POST`` is made and the answer is bounded before
     it is parsed, so an oversized or non-JSON answer fails closed as a transport
-    failure instead of reaching the candidate schema.
+    failure instead of reaching the candidate schema. A 3xx is refused as a
+    transport failure without a second request, so the bearer key is only ever
+    sent to the pinned endpoint.
     """
 
     def __init__(
@@ -1093,10 +1124,16 @@ class LiveHttpTransport:
         try:
             with self._opener(request, timeout_ms / 1000.0) as response:
                 status = int(getattr(response, "status", 200))
+                if status in _REDIRECT_CODES:
+                    raise TransportError("the in-contour endpoint redirected")
                 raw = response.read(self._max_response_bytes + 1)
         except TimeoutError:
             raise TransportError("the in-contour endpoint timed out") from None
         except urllib.error.HTTPError as exc:
+            if int(exc.code) in _REDIRECT_CODES:
+                # A refused redirect is a transport failure, not a provider
+                # status: the key must not be re-sent to the redirect target.
+                raise TransportError("the in-contour endpoint redirected") from None
             # A 4xx/5xx carries no usable answer; the status is enough for the
             # gateway to record a bounded ``PROVIDER_STATUS`` failure.
             return HttpResponse(status_code=int(exc.code), payload={})
@@ -1110,7 +1147,9 @@ class LiveHttpTransport:
 
 
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(request, timeout=timeout)
+    # ``_DEFAULT_OPENER`` refuses redirects, so a pinned endpoint cannot bounce
+    # the request (and the bearer key) to another host.
+    return _DEFAULT_OPENER.open(request, timeout=timeout)
 
 
 def _json_object(raw: bytes) -> dict[str, Any]:

@@ -20,6 +20,8 @@ from __future__ import annotations
 import inspect
 import json
 import pathlib
+import urllib.error
+import urllib.request
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -30,6 +32,7 @@ from app.core.errors import ValidationError
 from app.integrations.model_port.cloud_model_adapter import (
     CloudModelAdapter,
     InMemoryAuditSink,
+    TransportError,
 )
 from app.integrations.model_port.cloud_model_config import (
     CloudModelProviderConfig,
@@ -360,6 +363,82 @@ def test_m15_live_transport_targets_only_the_pinned_url() -> None:
     body = json.loads(opener.calls[0]["body"].decode("utf-8"))
     assert set(body) <= {"model", "messages", "n", "temperature"}
     assert "organizationName" not in body
+
+
+# --- AC2 (P2-3): a redirect never re-sends the bearer key ---------------------
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_m15_live_transport_refuses_a_redirect_status(status: int) -> None:
+    opener = _StubOpener(_StubResponse(status=status, body=b"{}"))
+    transport = _live_transport(opener)
+    with socket_guard(), pytest.raises(TransportError):
+        transport.post_json(
+            url=ENDPOINT_REF,
+            headers={"Authorization": f"Bearer {RAW_KEY}"},
+            body=b"{}",
+            prompt="p",
+            timeout_ms=1_000,
+        )
+    # The key reached the pinned endpoint once and no redirect target at all.
+    assert [call["url"] for call in opener.calls] == [ENDPOINT_REF]
+
+
+def test_m15_live_transport_refuses_a_redirect_http_error() -> None:
+    # ``urlopen`` reports a refused 3xx as ``HTTPError``; it must fail closed too.
+    error = urllib.error.HTTPError(ENDPOINT_REF, 302, "Found", {}, None)
+    opener = _StubOpener(error=error)
+    transport = _live_transport(opener)
+    with socket_guard(), pytest.raises(TransportError):
+        transport.post_json(
+            url=ENDPOINT_REF,
+            headers={"Authorization": f"Bearer {RAW_KEY}"},
+            body=b"{}",
+            prompt="p",
+            timeout_ms=1_000,
+        )
+
+
+def test_m15_live_redirect_is_a_transport_failure_without_a_second_request() -> None:
+    opener = _StubOpener(_StubResponse(status=302, body=b"{}"))
+    sink = audit.InMemoryMultiAgentAuditSink()
+    gateway = _live_gateway(opener=opener, env=_env(), sink=sink)
+    with socket_guard(), pytest.raises(LlmFailure) as error:
+        _call(gateway)
+    assert error.value.reason_code == "TRANSPORT"
+    assert [call.status for call in sink.calls] == ["FAILED"]
+    # Exactly one request, to the pinned URL, is the only place the key went.
+    assert [call["url"] for call in opener.calls] == [ENDPOINT_REF]
+    assert opener.calls[0]["authorization"] == f"Bearer {RAW_KEY}"
+
+
+def test_m15_live_redirect_answer_does_not_add_a_second_target() -> None:
+    env = _env()
+    redirect_opener = _StubOpener(_StubResponse(status=302, body=b"{}"))
+    redirect_gateway = _live_gateway(opener=redirect_opener, env=env)
+    with socket_guard(), pytest.raises(LlmFailure):
+        _call(redirect_gateway)
+    assert [call["url"] for call in redirect_opener.calls] == [ENDPOINT_REF]
+
+
+def test_m15_live_default_opener_does_not_follow_redirects() -> None:
+    with socket_guard():
+        opener = model_gateway._build_default_opener()
+        redirect_handlers = [
+            handler
+            for handler in opener.handlers
+            if isinstance(handler, urllib.request.HTTPRedirectHandler)
+        ]
+    assert redirect_handlers, "the default opener must carry a redirect handler"
+    request = urllib.request.Request(ENDPOINT_REF, method="POST")
+    for handler in redirect_handlers:
+        # A refusal returns ``None`` so urllib raises instead of re-requesting.
+        assert (
+            handler.redirect_request(
+                request, None, 302, "Found", {}, "https://evil.example/steal"
+            )
+            is None
+        )
 
 
 def test_m15_live_path_never_reaches_a_cloud_adapter() -> None:
