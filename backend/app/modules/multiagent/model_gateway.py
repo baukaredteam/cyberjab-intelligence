@@ -25,7 +25,10 @@ The answer must be the closed ``LlmCandidateDraft`` set -- 3 to 5 candidates,
 no ``tool_calls``/``function_call``/``arguments``, no unknown field, at most
 32768 bytes -- or it is refused with ``SCHEMA_REFUSED`` (AC4). Every attempt
 writes digest/counters/ref/mask only (AC5). The default transport is injected,
-so no real network call exists in M15-03; a live transport is M15-03a.
+so no real network call exists in M15-03. M15-03a adds the live transport
+(``LiveHttpTransport``, an OpenAI-compatible ``urllib`` call) behind the
+``MULTIAGENT_LLM_LIVE_TRANSPORT`` flag, default off; the flag semantics and the
+fail-closed rules are documented on ``select_multiagent_model_port``.
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -46,6 +51,7 @@ from pydantic import ValidationError as PydanticValidationError
 from app.core.errors import AppError, ForbiddenError, ValidationError
 from app.integrations.mcp_source.config import McpConfigError, validate_url
 from app.integrations.model_port.cloud_model_adapter import (
+    HttpResponse,
     HttpTransport,
     TransportError,
 )
@@ -60,6 +66,11 @@ from app.modules.multiagent.audit import (
     ACTION_DENIED,
     KEY_MASK,
     MAX_REQUEST_BYTES,
+    REASON_ENDPOINT_DENIED,
+    REASON_ENDPOINT_NOT_CONFIGURED,
+    REASON_LIVE_ENDPOINT_MISSING,
+    REASON_PROVIDER_STATUS,
+    REASON_TRANSPORT,
     ZERO_DIGEST,
     ModelCallAuditOut,
     ModelCallEvent,
@@ -92,6 +103,10 @@ ALLOWED_HOSTS_ENV: Final[str] = "MULTIAGENT_LLM_ALLOWED_HOSTS"
 MODEL_REF_ENV: Final[str] = "MULTIAGENT_LLM_MODEL_REF"
 PRICE_TABLE_ENV: Final[str] = "MULTIAGENT_LLM_PRICE_TABLE"
 TIMEOUT_ENV: Final[str] = "MULTIAGENT_LLM_TIMEOUT_MS"
+# Read from the process environment only; neither is a field of the frozen
+# contract.
+LIVE_TRANSPORT_ENV: Final[str] = "MULTIAGENT_LLM_LIVE_TRANSPORT"
+LIVE_API_KEY_ENV: Final[str] = "MULTIAGENT_LLM_API_KEY"
 
 COMPLETIONS_PATH: Final[str] = "/chat/completions"
 IN_CONTOUR_ALIAS: Final[str] = "in_contour"
@@ -105,6 +120,9 @@ REPORT_CONTEXT_FIELDS: Final[tuple[str, ...]] = (
 MIN_CANDIDATES: Final[int] = 3
 MAX_CANDIDATES: Final[int] = 5
 MAX_RESPONSE_BYTES: Final[int] = 32768
+# The live transport bounds the raw answer before it is parsed; a larger body is
+# refused as a transport failure instead of being held in memory.
+MAX_LIVE_RESPONSE_BYTES: Final[int] = 1_048_576
 ESTIMATED_TOKENS_PER_CANDIDATE: Final[int] = 512
 ESTIMATED_SECONDS_PER_CALL: Final[int] = 5
 DEFAULT_TIMEOUT_MS: Final[int] = 10_000
@@ -290,6 +308,11 @@ def llm_kill_switch_enabled(env: Mapping[str, str]) -> bool:
     return env.get(KILL_SWITCH_ENV, "").strip().lower() in _TRUTHY
 
 
+def live_transport_enabled(env: Mapping[str, str]) -> bool:
+    """The M15-03a live-transport flag; off unless explicitly enabled."""
+    return env.get(LIVE_TRANSPORT_ENV, "").strip().lower() in _TRUTHY
+
+
 def load_in_contour_config(env: Mapping[str, str]) -> InContourLlmConfig | None:
     """Read the pinned endpoint; ``None`` when no base URL is configured."""
     base = env.get(BASE_URL_ENV, "").strip()
@@ -473,6 +496,91 @@ def _budget_stop_reason(
 
 
 # ---------------------------------------------------------------------------
+# Budget per run and client (OQ-15): isolated and cumulative
+# ---------------------------------------------------------------------------
+
+
+class RunBudget(BaseModel):
+    """One run's ceilings together with the tenant and run they belong to.
+
+    The ceilings mirror ``BudgetLimits`` and add the two ids.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    customerId: uuid.UUID
+    runId: uuid.UUID
+    maxTokens: int = Field(ge=1, le=1_000_000)
+    maxCost: float = Field(ge=0, le=1000)
+    maxToolCalls: int = Field(ge=0, le=64)
+    maxDurationSeconds: int = Field(ge=1, le=3600)
+
+
+class BudgetSpend(BaseModel):
+    """The cumulative spend recorded for one ``(customerId, runId)`` key."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tokens: int = Field(default=0, ge=0)
+    cost: float = Field(default=0.0, ge=0)
+    toolCalls: int = Field(default=0, ge=0)
+    durationSeconds: int = Field(default=0, ge=0)
+
+
+class MultiAgentBudgetLedger:
+    """Cumulative per-run accounting; every key is isolated by construction.
+
+    ``charge`` adds to exactly one ``(customerId, runId)`` key and ``exhausted``
+    reads exactly one, so exhausting run A never blocks and never charges run B.
+    The ledger keeps counters only: no prompt, no answer and no key.
+    """
+
+    def __init__(self) -> None:
+        self._spend: dict[tuple[uuid.UUID, uuid.UUID], BudgetSpend] = {}
+
+    @staticmethod
+    def _key(run: RunBudget) -> tuple[uuid.UUID, uuid.UUID]:
+        return (run.customerId, run.runId)
+
+    def spent(self, run: RunBudget) -> BudgetSpend:
+        """The spend recorded for this key; all zeros while the key is new."""
+        return self._spend.get(self._key(run), BudgetSpend())
+
+    def charge(
+        self,
+        run: RunBudget,
+        *,
+        tokens: int,
+        cost: float,
+        tool_calls: int = 1,
+        duration_seconds: int = 0,
+    ) -> None:
+        """Add one call's usage to this key and no other."""
+        if tokens < 0 or cost < 0 or tool_calls < 0 or duration_seconds < 0:
+            raise ValidationError("a budget charge must be non-negative")
+        current = self.spent(run)
+        self._spend[self._key(run)] = BudgetSpend(
+            tokens=current.tokens + tokens,
+            cost=round(current.cost + cost, 6),
+            toolCalls=current.toolCalls + tool_calls,
+            durationSeconds=current.durationSeconds + duration_seconds,
+        )
+
+    def exhausted(self, run: RunBudget) -> str | None:
+        """The dimension this key has reached, or ``None`` while it has room."""
+        spend = self.spent(run)
+        if spend.tokens >= run.maxTokens:
+            return "maxTokens"
+        if spend.cost >= run.maxCost:
+            return "maxCost"
+        if spend.toolCalls >= run.maxToolCalls:
+            return "maxToolCalls"
+        if spend.durationSeconds >= run.maxDurationSeconds:
+            return "maxDurationSeconds"
+        return None
+
+
+# ---------------------------------------------------------------------------
 # The port and the two implementations
 # ---------------------------------------------------------------------------
 
@@ -512,6 +620,7 @@ class InContourLlmGateway:
         skill_refs: Sequence[PinnedSkillRef] = (),
         max_skills: int = DEFAULT_MAX_SKILLS,
         max_skill_bytes: int = DEFAULT_MAX_BYTES,
+        budget_ledger: MultiAgentBudgetLedger | None = None,
     ) -> None:
         self.transport = transport
         self.secret_resolver = secret_resolver
@@ -528,6 +637,7 @@ class InContourLlmGateway:
         self._skill_refs = tuple(skill_refs)
         self._max_skills = max_skills
         self._max_skill_bytes = max_skill_bytes
+        self._budget_ledger = budget_ledger
 
     def complete_candidates(
         self,
@@ -552,12 +662,17 @@ class InContourLlmGateway:
 
         config = load_in_contour_config(self._env)
         if config is None:
-            self._denied(customer_id, reason_code="ENDPOINT_NOT_CONFIGURED")
+            reason = (
+                REASON_LIVE_ENDPOINT_MISSING
+                if live_transport_enabled(self._env)
+                else REASON_ENDPOINT_NOT_CONFIGURED
+            )
+            self._denied(customer_id, reason_code=reason)
             raise LlmEndpointDenied("in-contour endpoint is not configured")
         try:
             endpoint = pinned_endpoint(config)
         except LlmEndpointDenied:
-            self._denied(customer_id, reason_code="ENDPOINT_DENIED")
+            self._denied(customer_id, reason_code=REASON_ENDPOINT_DENIED)
             raise
 
         if llm_kill_switch_enabled(self._env):
@@ -578,6 +693,13 @@ class InContourLlmGateway:
         if stop is not None:
             self._budget_stopped(customer_id, cause=stop)
             raise LlmBudgetStopped(stop)
+
+        run_budget = self._run_budget(customer_id, budget)
+        if self._budget_ledger is not None:
+            ledger_stop = self._budget_ledger.exhausted(run_budget)
+            if ledger_stop is not None:
+                self._budget_stopped(customer_id, cause=ledger_stop)
+                raise LlmBudgetStopped(ledger_stop)
 
         skills = self._skills(customer_id)
         prompt = render_candidates_prompt(
@@ -646,7 +768,7 @@ class InContourLlmGateway:
                 api_key_ref=key_ref,
                 prompt_digest=prompt_digest,
                 request_bytes=request_bytes,
-                reason_code="TRANSPORT",
+                reason_code=REASON_TRANSPORT,
             )
             raise LlmFailure("TRANSPORT") from None
 
@@ -657,7 +779,7 @@ class InContourLlmGateway:
                 api_key_ref=key_ref,
                 prompt_digest=prompt_digest,
                 request_bytes=request_bytes,
-                reason_code="PROVIDER_STATUS",
+                reason_code=REASON_PROVIDER_STATUS,
             )
             raise LlmFailure("PROVIDER_STATUS")
 
@@ -700,7 +822,25 @@ class InContourLlmGateway:
                 createdAt=self._clock(),
             )
         )
+        if self._budget_ledger is not None:
+            self._budget_ledger.charge(
+                run_budget,
+                tokens=prompt_tokens + completion_tokens,
+                cost=estimate_cost(price, prompt_tokens + completion_tokens),
+                tool_calls=1,
+                duration_seconds=ESTIMATED_SECONDS_PER_CALL,
+            )
         return drafts
+
+    def _run_budget(self, customer_id: uuid.UUID, budget: BudgetLimits) -> RunBudget:
+        return RunBudget(
+            customerId=customer_id,
+            runId=self.candidate_run_id,
+            maxTokens=budget.maxTokens,
+            maxCost=budget.maxCost,
+            maxToolCalls=budget.maxToolCalls,
+            maxDurationSeconds=budget.maxDurationSeconds,
+        )
 
     def _skills(self, customer_id: uuid.UUID) -> SkillContext | None:
         if not self._skill_refs:
@@ -912,6 +1052,183 @@ def _mock_candidate(seed: str, specialty: str, index: int) -> LlmCandidateDraft:
     )
 
 
+# ---------------------------------------------------------------------------
+# The live in-contour transport, under an explicit feature flag (M15-03a)
+# ---------------------------------------------------------------------------
+
+Opener = Callable[[urllib.request.Request, float], Any]
+
+# A 3xx is refused before any redirect target is contacted: ``urllib``'s
+# ``HTTPRedirectHandler`` copies the request headers (``Authorization`` among
+# them) onto the redirected request, so following one would hand the bearer key
+# to another host. The default opener therefore refuses every redirect.
+_REDIRECT_CODES: Final[range] = range(300, 400)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx instead of following it; the key never leaves the pin."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        return None
+
+
+def _build_default_opener() -> urllib.request.OpenerDirector:
+    """The stdlib opener with redirect-following replaced by a refusal."""
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
+_DEFAULT_OPENER: Final[urllib.request.OpenerDirector] = _build_default_opener()
+
+
+class LiveHttpTransport:
+    """OpenAI-compatible HTTP transport for the pinned in-contour endpoint.
+
+    The opener is injected, so a test drives a local stub and opens no socket;
+    the default opener is ``urllib``, the same stdlib path the other live
+    adapters use. Exactly one ``POST`` is made and the answer is bounded before
+    it is parsed, so an oversized or non-JSON answer fails closed as a transport
+    failure instead of reaching the candidate schema. A 3xx is refused as a
+    transport failure without a second request, so the bearer key is only ever
+    sent to the pinned endpoint.
+    """
+
+    def __init__(
+        self,
+        *,
+        opener: Opener | None = None,
+        max_response_bytes: int = MAX_LIVE_RESPONSE_BYTES,
+    ) -> None:
+        self._opener: Opener = opener or _urlopen
+        self._max_response_bytes = max_response_bytes
+
+    def post_json(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        prompt: str,
+        timeout_ms: int,
+    ) -> HttpResponse:
+        request = urllib.request.Request(
+            url, data=body, method="POST", headers=dict(headers)
+        )
+        try:
+            with self._opener(request, timeout_ms / 1000.0) as response:
+                status = int(getattr(response, "status", 200))
+                if status in _REDIRECT_CODES:
+                    raise TransportError("the in-contour endpoint redirected")
+                raw = response.read(self._max_response_bytes + 1)
+        except TimeoutError:
+            raise TransportError("the in-contour endpoint timed out") from None
+        except urllib.error.HTTPError as exc:
+            if int(exc.code) in _REDIRECT_CODES:
+                # A refused redirect is a transport failure, not a provider
+                # status: the key must not be re-sent to the redirect target.
+                raise TransportError("the in-contour endpoint redirected") from None
+            # A 4xx/5xx carries no usable answer; the status is enough for the
+            # gateway to record a bounded ``PROVIDER_STATUS`` failure.
+            return HttpResponse(status_code=int(exc.code), payload={})
+        except OSError as exc:
+            raise TransportError("the in-contour endpoint is unreachable") from exc
+        if len(raw) > self._max_response_bytes:
+            raise TransportError("the in-contour answer exceeds the size bound")
+        if status not in _SUCCESS:
+            return HttpResponse(status_code=status, payload={})
+        return HttpResponse(status_code=status, payload=_json_object(raw))
+
+
+def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
+    # ``_DEFAULT_OPENER`` refuses redirects, so a pinned endpoint cannot bounce
+    # the request (and the bearer key) to another host.
+    return _DEFAULT_OPENER.open(request, timeout=timeout)
+
+
+def _json_object(raw: bytes) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise TransportError("the in-contour answer is not JSON") from None
+    if not isinstance(parsed, dict):
+        raise TransportError("the in-contour answer is not one JSON object")
+    return parsed
+
+
+class EnvSecretResolver:
+    """Resolve the pinned in-contour key from one environment variable.
+
+    The value is server-side configuration: it is read per call, never recorded
+    and never a field of the frozen contract. A missing key raises so the gateway
+    fails closed with ``SECRET_UNAVAILABLE`` instead of calling without a key.
+    """
+
+    def __init__(
+        self, env: Mapping[str, str], *, key_env: str = LIVE_API_KEY_ENV
+    ) -> None:
+        self._env = env
+        self._key_env = key_env
+
+    def resolve(self, ref: str) -> str:
+        if not ref:
+            raise SecretUnavailable("the in-contour key reference is empty")
+        value = self._env.get(self._key_env, "")
+        if not value:
+            raise SecretUnavailable("the in-contour key is not configured")
+        return value
+
+
+def select_multiagent_model_port(
+    *,
+    analyst_id: uuid.UUID,
+    candidate_run_id: uuid.UUID,
+    worker_task_id: uuid.UUID | None = None,
+    provider_alias: ProviderAlias = "in_contour",
+    audit_sink: MultiAgentAuditSink | None = None,
+    transport: HttpTransport | None = None,
+    secret_resolver: SecretResolver | None = None,
+    env: Mapping[str, str] | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> MultiAgentModelPort:
+    """Server-side selection: the flag off keeps the deterministic mock.
+
+    With the flag off the result is the same :class:`MockLlmGateway` the pipeline
+    uses today, so the default deployment is byte-identical. With the flag on the
+    result is always the live in-contour gateway: a missing endpoint is refused
+    with ``503``/``DENIED`` and never degrades to the mock. A live selection with
+    no audit sink fails loudly instead of dropping audit rows.
+    """
+    active_env = os.environ if env is None else env
+    if not live_transport_enabled(active_env):
+        return MockLlmGateway(
+            analyst_id=analyst_id,
+            candidate_run_id=candidate_run_id,
+            worker_task_id=worker_task_id,
+            provider_alias=provider_alias,
+            env=active_env,
+        )
+    if audit_sink is None:
+        raise MultiAgentModelError("the live transport requires an audit sink")
+    return InContourLlmGateway(
+        transport=transport or LiveHttpTransport(),
+        secret_resolver=secret_resolver or EnvSecretResolver(active_env),
+        audit_sink=audit_sink,
+        analyst_id=analyst_id,
+        candidate_run_id=candidate_run_id,
+        worker_task_id=worker_task_id,
+        provider_alias=provider_alias,
+        env=active_env,
+        clock=clock,
+    )
+
+
 __all__ = [
     "ALLOWED_HOSTS_ENV",
     "BASE_URL_ENV",
@@ -922,14 +1239,20 @@ __all__ = [
     "ESTIMATED_TOKENS_PER_CANDIDATE",
     "IN_CONTOUR_ALIAS",
     "KILL_SWITCH_ENV",
+    "LIVE_API_KEY_ENV",
+    "LIVE_TRANSPORT_ENV",
     "MAX_CANDIDATES",
+    "MAX_LIVE_RESPONSE_BYTES",
     "MAX_RESPONSE_BYTES",
     "MIN_CANDIDATES",
     "MODEL_REF_ENV",
     "PRICE_TABLE_ENV",
     "SYSTEM_PROMPT",
+    "BudgetSpend",
+    "EnvSecretResolver",
     "InContourLlmConfig",
     "InContourLlmGateway",
+    "LiveHttpTransport",
     "LlmBudgetStopped",
     "LlmEndpointDenied",
     "LlmFailure",
@@ -937,12 +1260,16 @@ __all__ = [
     "LlmPrice",
     "LlmRequestInvalid",
     "MockLlmGateway",
+    "MultiAgentBudgetLedger",
     "MultiAgentModelError",
     "MultiAgentModelPort",
+    "Opener",
     "ProviderNotAllowedForReportContext",
+    "RunBudget",
     "assert_provider_allowed",
     "estimate_cost",
     "has_structured_output",
+    "live_transport_enabled",
     "llm_kill_switch_enabled",
     "load_in_contour_config",
     "load_price_table",
@@ -950,4 +1277,5 @@ __all__ = [
     "pinned_endpoint",
     "render_candidates_prompt",
     "request_body",
+    "select_multiagent_model_port",
 ]

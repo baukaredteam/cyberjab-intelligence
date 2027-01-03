@@ -42,6 +42,14 @@ ACTION_DENIED: Final[str] = "MULTIAGENT_MODEL_CALL_DENIED"
 ACTION_BUDGET_STOPPED: Final[str] = "MULTIAGENT_LLM_BUDGET_STOPPED"
 ACTION_SKILL_CONTEXT: Final[str] = "MULTIAGENT_SKILL_CONTEXT_LOADED"
 
+# M15-03a adds the live-endpoint code so an ops reader can tell a live request
+# with no pinned endpoint apart from a request made with the live flag off.
+REASON_ENDPOINT_NOT_CONFIGURED: Final[str] = "ENDPOINT_NOT_CONFIGURED"
+REASON_ENDPOINT_DENIED: Final[str] = "ENDPOINT_DENIED"
+REASON_LIVE_ENDPOINT_MISSING: Final[str] = "LIVE_ENDPOINT_MISSING"
+REASON_TRANSPORT: Final[str] = "TRANSPORT"
+REASON_PROVIDER_STATUS: Final[str] = "PROVIDER_STATUS"
+
 
 class ModelCallAuditOut(BaseModel):
     """One ``multiagent.model_calls`` row: digest, counters, ref and mask only."""
@@ -236,6 +244,11 @@ __all__ = [
     "MAX_ENDPOINT_REF_LENGTH",
     "MAX_REF_LENGTH",
     "MAX_REQUEST_BYTES",
+    "REASON_ENDPOINT_DENIED",
+    "REASON_ENDPOINT_NOT_CONFIGURED",
+    "REASON_LIVE_ENDPOINT_MISSING",
+    "REASON_PROVIDER_STATUS",
+    "REASON_TRANSPORT",
     "SKILL_OBJECT_TYPE",
     "ZERO_DIGEST",
     "EventStatus",
