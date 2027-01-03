@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.config import AppEnv
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.integrations.field_suggestion_port.port import MAX_EXCERPT, FieldSuggestionPort
 from app.main import create_app
 from app.modules.customers import field_onboarding
@@ -1277,6 +1277,37 @@ def test_foreign_upload_is_not_found_for_another_tenant(clean: dict[str, Any]) -
                 upload_id=structure.uploadId,
                 port=SpyPort(),
             )
+
+
+@db
+def test_cleared_upload_payload_is_a_domain_error_not_a_crash(
+    clean: dict[str, Any],
+) -> None:
+    """M15-05b P2-1: a retention-cleared hunt payload reads as a domain error."""
+    proposer = _proposer()
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        structure = hunt.upload_hunt_log(
+            session, proposer, customer_id=CUSTOMER_A, body=_upload_body()
+        )
+        session.commit()
+    with clean["migrator"].begin() as connection:
+        connection.execute(
+            text("SELECT set_config('app.onboarding_payload_cleanup', 'true', true)")
+        )
+        connection.execute(
+            text(
+                "UPDATE onboarding.uploaded_files "
+                "SET payload = NULL, payload_cleared_at = now() WHERE id = :id"
+            ),
+            {"id": structure.uploadId},
+        )
+    with _session(clean["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        with pytest.raises(AppError) as excinfo:
+            hunt.get_hunt_structure(
+                session, proposer, customer_id=CUSTOMER_A, upload_id=structure.uploadId
+            )
+        assert excinfo.value.status_code in (409, 410)
+        assert excinfo.value.code == "UPLOAD_PAYLOAD_CLEARED"
 
 
 @db
