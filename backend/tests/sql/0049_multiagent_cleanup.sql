@@ -122,7 +122,7 @@ BEGIN
          WHERE n.nspname = 'multiagent'
            AND t.tgname LIKE 'trg_multiagent_%_immutable'
            AND t.tgenabled <> 'O') <> 0
-     OR (SELECT version_num FROM public.alembic_version) NOT IN ('0049', '0050') THEN
+     OR (SELECT version_num FROM public.alembic_version) NOT IN ('0049', '0050', '0051') THEN
     RAISE EXCEPTION '0049 cleanup: fixtures, triggers or head are not restored';
   END IF;
   RAISE NOTICE '0049 cleanup: fixtures removed, triggers enabled, head 0049';

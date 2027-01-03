@@ -537,6 +537,12 @@ def accept(
 
 def history(session: Session, identity: Identity, *, scope_key: str) -> list[RecordView]:
     """Return the caller's private records plus explicitly shared ones."""
+    # `authorized_history` intersects the argument with the session scope, so the
+    # read must carry the authenticated tenant into the transaction as well.
+    session.execute(
+        text("SELECT set_config('app.customer_ids', :value, true)"),
+        {"value": ",".join(str(value) for value in identity.customer_ids)},
+    )
     rows = (
         session.execute(
             text(

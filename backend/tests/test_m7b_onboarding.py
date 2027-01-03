@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Identity
 from app.core.errors import (
+    AppError,
     ConflictError,
     ForbiddenError,
     NotFoundError,
@@ -66,7 +67,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
 HAS_0035 = any((BACKEND_DIR / "alembic" / "versions").glob("0035_*.py"))
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 
 SOURCE_FILES = (
     "windows_security.ndjson",
@@ -675,6 +676,39 @@ def test_upload_is_redacted_in_storage_and_analysis_is_idempotent(
         ).scalar_one()
         assert count == 1
         session.commit()
+
+
+@db
+def test_cleared_upload_payload_is_a_domain_error_not_a_crash(
+    harness: dict[str, Any],
+) -> None:
+    """M15-05b P2-1: a retention-cleared payload reads as a domain error, not a 500."""
+    proposer = _identity(PROPOSER_A, ("ANALYST", "CUSTOMER_STEWARD"), (CUSTOMER_A,))
+    thread_id, _, upload = _prepare(harness, proposer)
+    with harness["migrator"].begin() as connection:
+        connection.execute(
+            text("SELECT set_config('app.onboarding_payload_cleanup', 'true', true)")
+        )
+        connection.execute(
+            text(
+                "UPDATE onboarding.uploaded_files "
+                "SET payload = NULL, payload_cleared_at = now() WHERE id = :id"
+            ),
+            {"id": upload.id},
+        )
+    with _session(harness["runtime"], CUSTOMER_A, proposer.user_id) as session:
+        with pytest.raises(AppError) as excinfo:
+            analyze_upload(
+                session,
+                proposer,
+                customer_id=CUSTOMER_A,
+                thread_id=thread_id,
+                upload_id=upload.id,
+                request=SuggestionRequest(),
+                port=MockFieldSuggestionPort(),
+            )
+        assert excinfo.value.status_code in (409, 410)
+        assert excinfo.value.code == "UPLOAD_PAYLOAD_CLEARED"
 
 
 @db

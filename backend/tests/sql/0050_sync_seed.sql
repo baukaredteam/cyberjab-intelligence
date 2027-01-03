@@ -20,7 +20,7 @@ ON CONFLICT DO NOTHING;
 
 DO $$
 BEGIN
-  IF (SELECT version_num FROM public.alembic_version) <> '0050' THEN
+  IF (SELECT version_num FROM public.alembic_version) <> '0051' THEN
     RAISE EXCEPTION '0050 seed: head is not 0050';
   END IF;
   IF (SELECT count(*) FROM customers.organizations

@@ -57,7 +57,7 @@ from tests.m8_llm_spy import socket_guard
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 
 ORG_A = uuid.UUID("00000000-0000-4000-8000-0000000b0a01")
 ORG_B = uuid.UUID("00000000-0000-4000-8000-0000000b0b01")
@@ -642,7 +642,7 @@ def _sql_store_harness() -> tuple[Any, Any]:
                 text("SELECT version_num FROM public.alembic_version")
             ).scalar_one()
         )
-        assert version == HEAD_REVISION, "0050 must be the head"
+        assert version == HEAD_REVISION, "0051 must be the head"
         _delete_scoped_rows(connection)
         connection.execute(
             text(

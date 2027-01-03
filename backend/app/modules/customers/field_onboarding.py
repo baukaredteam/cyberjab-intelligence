@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Identity
 from app.core.db_errors import integrity_error
 from app.core.errors import (
+    AppError,
     ConflictError,
     ForbiddenError,
     NotFoundError,
@@ -476,6 +477,19 @@ class StewardRoleRequired(ForbiddenError):
     """A proposal that can become an inventory revision needs a steward."""
 
     message = "Only a CUSTOMER_STEWARD can propose a field suggestion"
+
+
+class UploadPayloadCleared(AppError):
+    """A retention purge cleared the stored payload; only metadata remains.
+
+    Migration 0051 makes `onboarding.uploaded_files.payload` nullable and keeps
+    the row, digest and audit trail. A reader that needs the bytes must fail as
+    a domain error, never as a TypeError that surfaces as a 500.
+    """
+
+    status_code = 410
+    code = "UPLOAD_PAYLOAD_CLEARED"
+    message = "The stored upload payload was cleared by retention"
 
 
 class SuggestedField(BaseModel):
@@ -1576,6 +1590,13 @@ def store_upload(
 def _upload_row(
     session: Session, customer_ids: Sequence[uuid.UUID], upload_id: uuid.UUID
 ) -> UploadRow | None:
+    """Fetch one upload for a payload reader.
+
+    A row whose payload was cleared by retention (migration 0051) raises
+    `UploadPayloadCleared` here: its bytes are gone and every reader — this
+    module, the hunt onboarding service and the copilot tool — must return a
+    domain error instead of a TypeError that would surface as a 500.
+    """
     row = session.execute(
         text(
             "SELECT id, customer_id, thread_id, message_id, filename, digest, "
@@ -1586,6 +1607,11 @@ def _upload_row(
     ).mappings().one_or_none()
     if row is None:
         return None
+    stored_payload = row["payload"]
+    if stored_payload is None:
+        raise UploadPayloadCleared(
+            f"the payload of upload {upload_id} was cleared by retention"
+        )
     return UploadRow(
         id=cast(uuid.UUID, row["id"]),
         customer_id=cast(uuid.UUID, row["customer_id"]),
@@ -1593,7 +1619,7 @@ def _upload_row(
         message_id=cast(uuid.UUID, row["message_id"]),
         filename=str(row["filename"]),
         digest=str(row["digest"]),
-        payload=bytes(cast(bytes, row["payload"])),
+        payload=bytes(cast(bytes, stored_payload)),
     )
 
 

@@ -22,8 +22,8 @@ const runtimeUrl =
 
 // The gate pins its own head so the check keeps meaning what it says when a
 // newer migration lands. Set EXPECTED_HEAD to gate an older branch; the default
-// tracks the current branch head (0050).
-const expectedHead = process.env.EXPECTED_HEAD ?? "0050";
+// tracks the current branch head (0051).
+const expectedHead = process.env.EXPECTED_HEAD ?? "0051";
 
 const env = {
   ...process.env,
@@ -43,7 +43,8 @@ const env = {
 // refuses to drop HUNT_REPORT products; 0047 refuses to drop the M12 copilot
 // objects; 0048 refuses to drop INTEL_NOTIFICATION products or feedback triage
 // rows; 0049 refuses to drop the M15 multiagent schema without a waiver; 0050
-// refuses to drop the Threadlinqs sync storage without a waiver.
+// refuses to drop the Threadlinqs sync storage without a waiver; 0051 refuses to
+// drop redacted raw-log payloads without a waiver.
 // This is a disposable database and its data is truncated first, so all owner
 // waivers are explicit here and nowhere else.
 const migrationEnv = {
@@ -73,6 +74,7 @@ const migrationEnv = {
     "-c app.allow_m12_drop=true",
     "-c app.allow_m13_notification_drop=true",
     "-c app.allow_m15_drop=true",
+    "-c app.allow_m15_05b_drop=true",
   ]
     .filter(Boolean)
     .join(" "),

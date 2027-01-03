@@ -78,7 +78,7 @@ from tests.m8_llm_spy import socket_guard
 
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 db = pytest.mark.skipif(
     not RUNTIME_URL or not MIGRATOR_URL,
     reason="TEST_DATABASE_URL(_MIGRATOR) are not set",
@@ -962,7 +962,7 @@ def test_sql_adapters_round_trip_against_current_head() -> None:
                     text("SELECT version_num FROM public.alembic_version")
                 ).scalar_one()
             )
-            assert version == HEAD_REVISION, "0050 must be the head"
+            assert version == HEAD_REVISION, "0051 must be the head"
             _delete_scoped(connection)
             _seed(connection)
 

@@ -1,7 +1,7 @@
 """V1-02: relevance recompute for one imported report.
 
 Pure CLI and signature tests need no database. Storage and HTTP integration
-tests run against the disposable test database at head 0050 and skip when the
+tests run against the disposable test database at head 0051 and skip when the
 test database URLs are unset.
 """
 
@@ -33,7 +33,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 SCRIPT = BACKEND_DIR / "scripts" / "recompute_relevance.py"
 RUNTIME_URL = os.environ.get("TEST_DATABASE_URL")
 MIGRATOR_URL = os.environ.get("TEST_DATABASE_URL_MIGRATOR")
-HEAD_REVISION = "0050"
+HEAD_REVISION = "0051"
 BASE = "/api/analyst/v1"
 
 ORG_WIN = uuid.UUID("00000000-0000-4000-8000-00000002a001")
